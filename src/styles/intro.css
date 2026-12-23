@@ -1,0 +1,175 @@
+/* Opening logo film and post-login Project Manager reveal. */
+
+.cine-intro {
+  position: fixed; inset: 0; z-index: 700; overflow: hidden;
+  background: #03050a; color: var(--text);
+  transition: opacity 0.5s ease, visibility 0.5s;
+}
+.cine-intro.is-exiting { opacity: 0; visibility: hidden; }
+.ci-space {
+  position: absolute; inset: -20%;
+  background:
+    radial-gradient(760px 560px at 50% 48%, rgba(89,73,190,0.24), transparent 65%),
+    radial-gradient(600px 420px at 16% 16%, rgba(53,214,200,0.07), transparent 65%),
+    radial-gradient(700px 520px at 86% 82%, rgba(139,124,255,0.08), transparent 65%),
+    linear-gradient(135deg, #05070c, #03050a 58%, #070a12);
+  animation: ciSpace 12s ease-in-out infinite alternate;
+}
+.ci-stars { position: absolute; inset: 0; }
+.ci-stars i {
+  position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s);
+  border-radius: 50%; background: #dce6ff; opacity: 0.45;
+  box-shadow: 0 0 7px rgba(180,200,255,0.75);
+  animation: ciTwinkle var(--d) var(--delay) ease-in-out infinite;
+}
+.ci-beam {
+  position: absolute; width: 46vw; height: 140vh; top: -20vh; filter: blur(60px);
+  opacity: 0.16; transform-origin: 50% 0;
+  background: linear-gradient(180deg, rgba(139,124,255,0.38), transparent 68%);
+}
+.ci-beam.beam-a { left: 22%; transform: rotate(18deg); animation: ciBeamA 10s ease-in-out infinite alternate; }
+.ci-beam.beam-b { right: 18%; background: linear-gradient(180deg, rgba(53,214,200,0.22), transparent 70%); transform: rotate(-16deg); animation: ciBeamB 13s ease-in-out infinite alternate; }
+.ci-frame { position: absolute; inset: 28px; pointer-events: none; opacity: 0.55; }
+.ci-frame span { position: absolute; width: 30px; height: 30px; border-color: rgba(139,124,255,0.36); border-style: solid; }
+.ci-frame .tl { top: 0; left: 0; border-width: 1px 0 0 1px; }
+.ci-frame .tr { top: 0; right: 0; border-width: 1px 1px 0 0; }
+.ci-frame .bl { bottom: 0; left: 0; border-width: 0 0 1px 1px; }
+.ci-frame .br { bottom: 0; right: 0; border-width: 0 1px 1px 0; }
+.ci-center {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; padding-bottom: 3vh;
+}
+.ci-mark-wrap {
+  position: relative; width: clamp(190px, 25vw, 292px); aspect-ratio: 1;
+  opacity: 0; transform: scale(0.8); filter: blur(8px);
+  transition: opacity 0.8s ease, transform 1.1s cubic-bezier(0.16,1,0.3,1), filter 0.9s ease;
+}
+.stage-1 .ci-mark-wrap, .stage-2 .ci-mark-wrap, .stage-3 .ci-mark-wrap {
+  opacity: 1; transform: scale(1); filter: blur(0);
+}
+.ci-mark-glow {
+  position: absolute; inset: 8%; border-radius: 50%;
+  background: radial-gradient(circle, rgba(139,124,255,0.24), transparent 66%);
+  filter: blur(18px); animation: ciGlowPulse 3.2s ease-in-out infinite;
+}
+.ci-mark-svg { position: relative; width: 100%; height: 100%; overflow: visible; }
+.ci-halo { stroke-dasharray: 5 9; animation: ciSpin 38s linear infinite; transform-origin: 110px 110px; }
+.ci-halo-2 { animation-direction: reverse; animation-duration: 26s; }
+.ci-tick { opacity: 0.55; }
+.ci-orbit { transform-origin: 110px 110px; animation: ciSpin 7s linear infinite; }
+.ci-o {
+  stroke-dasharray: 340; stroke-dashoffset: 340;
+  animation: ciDraw 1.25s 0.2s cubic-bezier(0.65,0,0.2,1) forwards;
+}
+.ci-o-shine { opacity: 0; animation: ciFadeIn 0.8s 1.05s ease forwards; }
+.ci-core { opacity: 0; transform-origin: 110px 110px; animation: ciCoreIn 0.55s 1.05s cubic-bezier(0.16,1,0.3,1) forwards; }
+.ci-core-dot { opacity: 0; animation: ciFadeIn 0.35s 1.45s ease forwards, ciPulse 2s 1.8s ease-in-out infinite; }
+.ci-cross { opacity: 0; animation: ciFadeIn 0.7s 1.3s ease forwards; }
+.ci-wordmark { margin-top: 9px; text-align: center; }
+.ci-word { display: flex; justify-content: center; gap: clamp(8px, 1.1vw, 16px); }
+.ci-word span {
+  display: inline-block; opacity: 0; transform: translateY(18px); filter: blur(6px);
+  font-size: clamp(38px, 6vw, 78px); line-height: 1; font-weight: 800; letter-spacing: 0.02em;
+  background: linear-gradient(180deg, #ffffff 20%, #b8b1e9 72%, #7b719e);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.stage-2 .ci-word span, .stage-3 .ci-word span {
+  animation: ciLetter 0.82s cubic-bezier(0.16,1,0.3,1) forwards;
+  animation-delay: calc(var(--i) * 0.055s);
+}
+.ci-subword {
+  display: flex; justify-content: center; margin-top: 10px; overflow: hidden;
+  font-size: clamp(8px, 0.9vw, 11px); font-weight: 800; letter-spacing: 0.44em;
+  color: #7d86a2;
+}
+.ci-subword span { opacity: 0; transform: translateY(100%); }
+.stage-3 .ci-subword span {
+  animation: ciSubLetter 0.5s ease forwards; animation-delay: calc(0.2s + var(--i) * 0.018s);
+}
+.ci-tagline {
+  display: flex; align-items: center; gap: 12px; margin-top: 24px;
+  color: #9aa6c1; font-size: 9px; font-weight: 700; letter-spacing: 0.3em;
+  opacity: 0; transform: translateY(8px); transition: 0.6s 0.2s ease;
+}
+.stage-3 .ci-tagline { opacity: 1; transform: none; transition-delay: 0.55s; }
+.ci-rule { width: 34px; height: 1px; background: linear-gradient(90deg, transparent, rgba(139,124,255,0.7)); }
+.ci-rule:last-child { background: linear-gradient(90deg, rgba(139,124,255,0.7), transparent); }
+.ci-bottom {
+  position: absolute; left: 0; right: 0; bottom: 30px; padding: 0 clamp(24px, 5vw, 64px);
+  opacity: 0; transition: opacity 0.6s ease;
+}
+.stage-2 .ci-bottom, .stage-3 .ci-bottom { opacity: 1; transition-delay: 0.5s; }
+.ci-progress { height: 1px; background: rgba(255,255,255,0.08); overflow: hidden; }
+.ci-progress span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); box-shadow: 0 0 10px rgba(139,124,255,0.6); animation: ciProgress 9.8s linear forwards; }
+.ci-bottom-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; }
+.ci-loading { display: inline-flex; align-items: center; gap: 8px; color: #68738a; font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.13em; text-transform: uppercase; }
+.ci-loading i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); animation: pulseDot 1.3s infinite; }
+.ci-bottom-actions { display: flex; align-items: center; gap: 10px; }
+.ci-skip {
+  display: inline-flex; align-items: center; gap: 6px; border: none; background: transparent;
+  color: #8c97ab; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; padding: 6px 0;
+}
+.ci-skip:hover { color: #fff; }
+.ci-skip svg { transition: transform 0.16s; }
+.ci-skip:hover svg { transform: translateX(3px); }
+
+.ci-reveal-bg { position: absolute; inset: 0; background: radial-gradient(650px 500px at 50% 50%, rgba(139,124,255,0.15), transparent 70%), #04060a; }
+.ci-curtain {
+  position: absolute; top: 0; bottom: 0; width: 50.2%; z-index: 2;
+  background: linear-gradient(90deg, #03050a, #080c14 50%, #03050a);
+  box-shadow: 0 0 60px rgba(0,0,0,0.8);
+  transition: transform 0.78s cubic-bezier(0.7,0,0.2,1);
+}
+.ci-curtain.left { left: 0; border-right: 1px solid rgba(139,124,255,0.12); }
+.ci-curtain.right { right: 0; border-left: 1px solid rgba(53,214,200,0.1); }
+.cine-intro.reveal.is-exiting .ci-curtain.left { transform: translateX(-101%); }
+.cine-intro.reveal.is-exiting .ci-curtain.right { transform: translateX(101%); }
+.ci-reveal-content {
+  position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; text-align: center;
+  opacity: 0; transform: translateY(14px); transition: opacity 0.65s ease, transform 0.65s ease;
+}
+.stage-1 .ci-reveal-content, .stage-2 .ci-reveal-content { opacity: 1; transform: none; }
+.cine-intro.reveal.is-exiting .ci-reveal-content { opacity: 0; transform: translateY(-10px); }
+.ci-reveal-mark { width: clamp(110px, 15vw, 160px); margin-bottom: 18px; animation: ciGlowPulse 3s infinite; }
+.ci-reveal-eyebrow { color: var(--accent-2); font-size: 9px; font-weight: 800; letter-spacing: 0.32em; margin-bottom: 15px; }
+.ci-reveal-content h2 { margin: 0; font-size: clamp(30px, 4.8vw, 58px); letter-spacing: -0.045em; line-height: 1.05; font-weight: 650; }
+.ci-reveal-content h2 b { color: #d9d3ff; font-weight: 750; }
+.ci-reveal-content p { margin: 10px 0 0; color: var(--muted); font-size: 12px; letter-spacing: 0.03em; }
+.ci-reveal-progress { width: min(280px, 60vw); height: 2px; background: rgba(255,255,255,0.08); margin-top: 28px; overflow: hidden; }
+.ci-reveal-progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); animation: ciProgress 9.8s linear forwards; }
+.ci-reveal-hint { display: flex; align-items: center; gap: 6px; margin-top: 13px; color: #5d687c; font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.13em; text-transform: uppercase; }
+.ci-reveal-hint svg { color: var(--accent-2); animation: ciHint 1.3s ease-in-out infinite; }
+.ci-reveal-skip { margin-top: 20px; opacity: 0; pointer-events: none; transition: opacity 0.4s ease; }
+.stage-2 .ci-reveal-skip { opacity: 1; pointer-events: auto; }
+
+@keyframes ciSpace { from { transform: scale(1) translate3d(0,0,0); } to { transform: scale(1.06) translate3d(-1%, 1%, 0); } }
+@keyframes ciTwinkle { 0%, 100% { opacity: 0.16; transform: scale(0.7); } 50% { opacity: 0.8; transform: scale(1.2); } }
+@keyframes ciBeamA { from { transform: rotate(18deg) translateX(-5%); opacity: 0.12; } to { transform: rotate(24deg) translateX(6%); opacity: 0.22; } }
+@keyframes ciBeamB { from { transform: rotate(-16deg) translateX(4%); opacity: 0.1; } to { transform: rotate(-22deg) translateX(-5%); opacity: 0.18; } }
+@keyframes ciGlowPulse { 0%, 100% { opacity: 0.65; transform: scale(0.98); } 50% { opacity: 1; transform: scale(1.04); } }
+@keyframes ciSpin { to { transform: rotate(360deg); } }
+@keyframes ciDraw { to { stroke-dashoffset: 0; } }
+@keyframes ciFadeIn { to { opacity: 1; } }
+@keyframes ciCoreIn { from { opacity: 0; transform: scale(0.2); } to { opacity: 1; transform: scale(1); } }
+@keyframes ciPulse { 0%, 100% { opacity: 1; r: 3.4; } 50% { opacity: 0.55; r: 4.6; } }
+@keyframes ciLetter { to { opacity: 1; transform: none; filter: blur(0); } }
+@keyframes ciSubLetter { to { opacity: 0.75; transform: none; } }
+@keyframes ciProgress { from { width: 0; } to { width: 100%; } }
+@keyframes ciHint { 0%, 100% { transform: translateX(0); opacity: 0.55; } 50% { transform: translateX(4px); opacity: 1; } }
+
+@media (max-width: 560px) {
+  .ci-bottom { padding: 0 18px; bottom: 20px; }
+  .ci-frame { inset: 14px; }
+  .ci-word { gap: 6px; }
+  .ci-tagline { font-size: 7.5px; letter-spacing: 0.2em; }
+  .ci-bottom-row { flex-wrap: wrap; gap: 8px; }
+  .ci-loading { font-size: 7.5px; }
+  .ci-reveal-content h2 { font-size: 28px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ci-stars i, .ci-beam, .ci-space, .ci-mark-glow, .ci-halo, .ci-orbit,
+  .ci-core-dot, .ci-reveal-mark, .ci-reveal-hint svg { animation: none !important; }
+  .cine-intro, .ci-curtain, .ci-reveal-content { transition-duration: 0.18s !important; }
+}
