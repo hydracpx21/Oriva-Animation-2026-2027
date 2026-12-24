@@ -76,7 +76,7 @@ export function Timeline({ mode }: { mode: Mode }) {
   };
 
   const ticks = useMemo(() => {
-    const step = ppf >= 16 ? 5 : ppf >= 10 ? 10 : ppf >= 6 ? 20 : 30;
+    const step = ppf >= 16 ? 5 : ppf >= 10 ? 10 : ppf >= 6 ? 20 : ppf >= 3 ? 30 : ppf >= 1 ? 120 : 240;
     const out: number[] = [];
     for (let f = Math.ceil(start / step) * step; f <= end; f += step) out.push(f);
     return out;
@@ -170,9 +170,9 @@ export function Timeline({ mode }: { mode: Mode }) {
           />
         </label>
         <span className="spacer" style={{ flex: 1 }} />
-        <button className="iconbtn" title="Menos zoom" onClick={() => setPpf(Math.max(3, ppf - 2))}><ZoomOut size={13} /></button>
-        <input type="range" min={3} max={40} step={1} value={ppf} onChange={(e) => setPpf(Number(e.target.value))} style={{ width: 90 }} />
-        <button className="iconbtn" title="Mais zoom" onClick={() => setPpf(Math.min(40, ppf + 2))}><ZoomIn size={13} /></button>
+        <button className="iconbtn" title="Menos zoom" onClick={() => setPpf(Math.max(0.5, Number((ppf - (ppf <= 3 ? 0.5 : 2)).toFixed(1))))}><ZoomOut size={13} /></button>
+        <input type="range" min={0.5} max={40} step={0.5} value={ppf} onChange={(e) => setPpf(Number(e.target.value))} style={{ width: 90 }} />
+        <button className="iconbtn" title="Mais zoom" onClick={() => setPpf(Math.min(40, Number((ppf + (ppf < 3 ? 0.5 : 2)).toFixed(1))))}><ZoomIn size={13} /></button>
       </div>
       <div className="tl-scroll" ref={scrollRef}>
         <div className="tl-grid" style={{ width: 188 + width }}>

@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { clock } from './clock';
 import { audioEngine } from '../engine/audio/audioEngine';
 import { getViewportRenderer } from '../engine/render/bridge';
+import { useStudio } from './studioStore';
 
 export type PlayModeStatus = 'stopped' | 'playing' | 'paused';
 
@@ -42,11 +43,22 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
     if (status === 'playing') return;
     const savedFrame = status === 'stopped' ? clock.frame : get().savedFrame;
     clock.speed = speed;
+    clock.onEnded = () => {
+      if (get().status === 'playing') {
+        audioEngine.stopAll();
+        set({ status: 'paused' });
+      }
+    };
+    audioEngine.unlock();
     if (status === 'stopped') {
-      getViewportRenderer()?.resetPlayRuntime();
+      getViewportRenderer()?.resetPlayRuntime(savedFrame);
     }
     set({ status: 'playing', savedFrame, lastInteraction: null });
     clock.play();
+    const project = useStudio.getState().project;
+    if (project?.audioClips?.length) {
+      audioEngine.syncPlayback(project.audioClips, clock.frame, clock.fps, true, speed, status === 'stopped');
+    }
   },
 
   pause: () => {
@@ -65,11 +77,12 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
 
   stop: () => {
     const { status, savedFrame } = get();
+    clock.onEnded = null;
     clock.pause();
     audioEngine.stopAll();
     if (status !== 'stopped') {
-      getViewportRenderer()?.resetPlayRuntime();
       clock.setFrame(savedFrame);
+      getViewportRenderer()?.resetPlayRuntime(savedFrame);
     }
     set({ status: 'stopped', liveFps: 0, lastInteraction: null });
   },
@@ -78,11 +91,22 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
     const { status, speed } = get();
     const savedFrame = status === 'stopped' ? clock.frame : get().savedFrame;
     clock.speed = speed;
+    clock.onEnded = () => {
+      if (get().status === 'playing') {
+        audioEngine.stopAll();
+        set({ status: 'paused' });
+      }
+    };
     audioEngine.stopAll();
-    getViewportRenderer()?.resetPlayRuntime();
+    audioEngine.unlock();
     clock.setFrame(clock.start);
+    getViewportRenderer()?.resetPlayRuntime(clock.start);
     set({ status: 'playing', savedFrame, lastInteraction: null });
     clock.play();
+    const project = useStudio.getState().project;
+    if (project?.audioClips?.length) {
+      audioEngine.syncPlayback(project.audioClips, clock.start, clock.fps, true, speed, true);
+    }
   },
 
   setSpeed: (speed) => {

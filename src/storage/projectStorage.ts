@@ -284,6 +284,10 @@ export function normalizeProject(raw: any): Project {
     style: normalizeProjectStyle(raw.style),
     audioClips: Array.isArray(raw.audioClips) ? raw.audioClips : [],
     dialogues: Array.isArray(raw.dialogues) ? raw.dialogues : [],
+    crowdGroups: Array.isArray(raw.crowdGroups) ? raw.crowdGroups : undefined,
+    expressionSlots: Array.isArray(raw.expressionSlots) ? raw.expressionSlots : undefined,
+    compositor: raw.compositor ?? undefined,
+    systemGraph: raw.systemGraph ?? undefined,
   };
   for (const m of p.materials) {
     m.style = normalizeMaterialStyle(m.style);

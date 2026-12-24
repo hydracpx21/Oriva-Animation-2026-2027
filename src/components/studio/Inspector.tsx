@@ -74,7 +74,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const setExpression = useStudio((s) => s.setExpression);
   const toggleVisible = useStudio((s) => s.toggleVisible);
   const toggleLock = useStudio((s) => s.toggleLock);
-  const togglePhysics = useStudio((s) => s.togglePhysics);
+  const setObjectPhysics = useStudio((s) => s.setObjectPhysics);
   const addModifier = useStudio((s) => s.addModifier);
   const updateModifier = useStudio((s) => s.updateModifier);
   const removeModifier = useStudio((s) => s.removeModifier);
@@ -324,6 +324,46 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               <Field label="Escala"><Vec3Field value={obj.transform.scale} step={0.01} onChange={(v) => setT({ scale: v })} /></Field>
             </Section>
 
+            {!obj.parentId && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
+              const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+              const isStatic = Boolean(obj.physics?.isStatic ?? isFloor);
+              const gravityOn = obj.physics?.gravity ?? !isStatic;
+              const rigidOn = Boolean(obj.physics?.enabled ?? !isStatic);
+              const massVal = obj.physics?.mass ?? (isStatic ? 0 : 1);
+              return (
+                <Section title="Física & Gravidade">
+                  <ToggleRow
+                    label="Gravidade"
+                    hint={isStatic ? 'Desativada em objeto estático' : 'Cai até colidir com uma superfície'}
+                    on={gravityOn}
+                    onChange={(v) => setObjectPhysics(obj.id, { gravity: v })}
+                  />
+                  <ToggleRow
+                    label="Estático (chão / colisão)"
+                    hint="Não cai e serve de superfície"
+                    on={isStatic}
+                    onChange={(v) => setObjectPhysics(obj.id, { isStatic: v })}
+                  />
+                  <ToggleRow
+                    label="Corpo rígido (física)"
+                    hint="Colisão e impulsos"
+                    on={rigidOn}
+                    onChange={(v) => setObjectPhysics(obj.id, { enabled: v })}
+                  />
+                  {!isStatic && (
+                    <SliderField
+                      label="Massa"
+                      value={Math.max(0.1, massVal)}
+                      min={0.1}
+                      max={50}
+                      step={0.1}
+                      onChange={(v) => setObjectPhysics(obj.id, { mass: v }, true)}
+                    />
+                  )}
+                </Section>
+              );
+            })()}
+
             {obj.kind === 'mesh' && obj.mesh && (
               <>
                 <Section title="Malha">
@@ -348,7 +388,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <button className="btn small" style={{ flex: 1 }} onClick={() => setWorkspace('model')}>Editar malha</button>
                     <button className="btn small" style={{ flex: 1 }} onClick={() => setWorkspace('sculpt')}>Esculpir</button>
                   </div>
-                  <ToggleRow label="Corpo rígido" hint="Simulação de física" on={Boolean(obj.physics?.enabled)} onChange={() => togglePhysics(obj.id)} />
                 </Section>
 
                 <Section
@@ -1101,10 +1140,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             <Section title="Física">
               <ToggleRow label="Simulação ativa" on={project.physics.enabled} onChange={(v) => updatePhysics({ enabled: v })} />
               <SliderField label="Gravidade" value={project.physics.gravity} min={0} max={30} step={0.1} onChange={(v) => updatePhysics({ gravity: v }, true)} />
-              <Field label="Nível do chão"><NumberField value={project.physics.groundY} step={0.05} onChange={(v) => updatePhysics({ groundY: v }, true)} /></Field>
               <SliderField label="Restituição" value={project.physics.restitution} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ restitution: v }, true)} />
               <SliderField label="Atrito" value={project.physics.friction} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ friction: v }, true)} />
-              <div className="inspector-subtle-note">Ative “Corpo rígido” nas propriedades de uma malha. A simulação roda durante a reprodução.</div>
+              <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com uma superfície real da cena. Sem superfície abaixo, continuam caindo até sair da área.</div>
             </Section>
 
             <Section title="Coleções" right={<button className="btn tiny" onClick={() => addCollection()}><Plus size={10} /></button>}>

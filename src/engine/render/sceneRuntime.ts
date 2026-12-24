@@ -10,6 +10,7 @@ import { compileMaterial } from '../materials/nodegraph';
 import { ArmatureRuntime, buildSkin, deformSkin, type SkinRT } from './armatureRuntime';
 import {
   ClothSim, HairSim, ParticleSystem, PhysicsSim, bodyRadius, particleMaterial,
+  type BodyState,
 } from '../sim/sims';
 import { CrowdGroupRuntime } from '../sim/crowd';
 import { evaluateTrack } from '../anim/anim';
@@ -252,6 +253,7 @@ export class SceneRuntime {
   private skyboxSeq = 0;
   private physics = new PhysicsSim();
   private physicsIds = new Set<string>();
+  private animatedTransformIds = new Set<string>();
   private crowdRuntimes = new Map<string, CrowdGroupRuntime>();
   private collectionVisible = new Map<string, boolean>();
   shading: 'solid' | 'material' | 'wireframe' | 'rendered' = 'material';
@@ -266,13 +268,14 @@ export class SceneRuntime {
     velZ: number;
     rotY: number;
     grounded: boolean;
-    walkPhase: number;
-    moving: boolean;
     hasOffset: boolean;
   }>();
   private playForward = new THREE.Vector3();
   private playRight = new THREE.Vector3();
   private playMove = new THREE.Vector3();
+  private supportRay = new THREE.Raycaster();
+  private downDir = new THREE.Vector3(0, -1, 0);
+  private rayOrigin = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -514,8 +517,8 @@ export class SceneRuntime {
       if (rt.group.parent !== parent) parent.add(rt.group);
     }
     this.rebuildCrowds(project);
-    this.rebuildPhysics(project);
     this.applyBaseState();
+    this.rebuildPhysics(project);
     this.setShading(this.shading);
   }
 
@@ -1204,14 +1207,86 @@ export class SceneRuntime {
     if (rt.cameraIcon) updateCameraFrustum(rt.cameraIcon, data);
   }
 
+  private measureBodyBounds(rt: Runtime, obj: SceneObject): { radius: number; bottomOffset: number; halfX: number; halfZ: number } {
+    rt.group.updateWorldMatrix(true, true);
+    const box = new THREE.Box3();
+    const tmp = new THREE.Box3();
+    const isHelperNode = (node: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = node;
+      while (cur) {
+        if (cur.userData?.helper) return true;
+        if (cur.name === 'outlineMesh' || cur.name === 'cameraBody' || cur.name === 'lightIcon') return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+    const expandObject = (root: THREE.Object3D) => {
+      root.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        if (isHelperNode(child)) return;
+        const geo = child.geometry;
+        if (!geo) return;
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        if (!geo.boundingBox || geo.boundingBox.isEmpty()) return;
+        tmp.copy(geo.boundingBox).applyMatrix4(child.matrixWorld);
+        box.union(tmp);
+      });
+    };
+    expandObject(rt.group);
+    if (obj.kind === 'armature' && this.project) {
+      for (const other of this.project.objects) {
+        if (other.skin?.armatureId === obj.id) {
+          const otherRt = this.runtimes.get(other.id);
+          if (otherRt?.mesh) {
+            otherRt.group.updateWorldMatrix(true, true);
+            expandObject(otherRt.mesh);
+          }
+        }
+      }
+    }
+    const worldPos = new THREE.Vector3();
+    rt.group.getWorldPosition(worldPos);
+    if (box.isEmpty()) {
+      const r = bodyRadius(obj);
+      return { radius: r, bottomOffset: obj.kind === 'armature' ? 0 : r, halfX: r * 0.7, halfZ: r * 0.7 };
+    }
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const bottomOffset = Math.max(0, worldPos.y - box.min.y);
+    const halfX = Math.max(0.05, size.x * 0.5);
+    const halfZ = Math.max(0.05, size.z * 0.5);
+    const radius = Math.max(0.05, Math.min(8, Math.hypot(size.x, size.y, size.z) * 0.5));
+    return { radius, bottomOffset, halfX, halfZ };
+  }
+
   private rebuildPhysics(project: Project) {
     this.physics = new PhysicsSim();
     this.physicsIds.clear();
+    const eligibleKinds = new Set<SceneObject['kind']>(['mesh', 'armature', 'empty', 'group']);
     for (const obj of project.objects) {
-      if (obj.physics?.enabled) {
-        this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, bodyRadius(obj));
-        this.physicsIds.add(obj.id);
-      }
+      if (obj.parentId) continue;
+      if (!eligibleKinds.has(obj.kind)) continue;
+      const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+      const isStatic = obj.physics?.isStatic ?? isFloor;
+      const useGravity = isStatic ? false : (obj.physics?.gravity ?? true);
+      const enabled = isStatic ? true : (obj.physics?.enabled ?? true);
+      if (!enabled && !isStatic && !useGravity) continue;
+      const rt = this.runtimes.get(obj.id);
+      const boundsInfo = rt
+        ? this.measureBodyBounds(rt, obj)
+        : {
+            radius: bodyRadius(obj),
+            bottomOffset: obj.kind === 'armature' ? 0 : bodyRadius(obj),
+            halfX: bodyRadius(obj) * 0.7,
+            halfZ: bodyRadius(obj) * 0.7,
+          };
+      this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
+        ...boundsInfo,
+        mass: isStatic ? 0 : Math.max(0.05, obj.physics?.mass ?? 1),
+        useGravity,
+        isStatic,
+      });
+      this.physicsIds.add(obj.id);
     }
   }
 
@@ -1230,12 +1305,20 @@ export class SceneRuntime {
       rt.group.visible = obj.visible && (this.collectionVisible.get(obj.collectionId) ?? true);
       this.applyTransform(rt.group, obj.transform);
       if (rt.material && rt.baseColor) rt.material.color.copy(rt.baseColor);
+      if (rt.material && obj.mesh?.materialId) {
+        const matData = this.project.materials.find((m) => m.id === obj.mesh!.materialId);
+        if (matData) {
+          rt.material.roughness = matData.roughness;
+          rt.material.metalness = matData.metallic;
+        }
+      }
       if (rt.light && rt.baseLightColor) {
         rt.light.color.copy(rt.baseLightColor);
         rt.light.intensity = rt.baseLightIntensity ?? rt.light.intensity;
       }
       if (rt.camera && obj.camera) {
         const camData = resolveCamera(obj.camera);
+        delete rt.camera.userData.animatedFov;
         rt.camera.userData.focusDistance = camData.focusDistance;
         rt.camera.userData.aperture = camData.aperture;
         rt.camera.userData.iso = camData.iso;
@@ -1262,6 +1345,7 @@ export class SceneRuntime {
     for (const crt of this.crowdRuntimes.values()) {
       crt.setFrameTime(frame / fps);
     }
+    this.animatedTransformIds.clear();
     if (!action) { this.updateSkeleton(); return; }
     const globalStep = Math.max(1, Math.round(this.project?.style?.frameStep ?? 1));
     this.boneOverrides.clear();
@@ -1277,9 +1361,13 @@ export class SceneRuntime {
       const value = evaluateTrack(track, evalFrame);
       if (!value) continue;
       const path = track.path;
-      if (path === 'position') rt.group.position.set(value[0], value[1], value[2]);
-      else if (path === 'rotation') rt.group.rotation.set(value[0], value[1], value[2], 'XYZ');
-      else if (path === 'scale') rt.group.scale.set(value[0], value[1], value[2]);
+      if (path === 'position') {
+        rt.group.position.set(value[0], value[1], value[2]);
+        this.animatedTransformIds.add(targetId);
+      } else if (path === 'rotation') {
+        rt.group.rotation.set(value[0], value[1], value[2], 'XYZ');
+        this.animatedTransformIds.add(targetId);
+      } else if (path === 'scale') rt.group.scale.set(value[0], value[1], value[2]);
       else if (path === 'material.color' && rt.material) rt.material.color.setRGB(value[0], value[1], value[2], THREE.SRGBColorSpace);
       else if (path === 'material.roughness' && rt.material) rt.material.roughness = value[0];
       else if (path === 'material.metallic' && rt.material) rt.material.metalness = value[0];
@@ -1287,6 +1375,7 @@ export class SceneRuntime {
       else if (path === 'light.color' && rt.light) rt.light.color.setRGB(value[0], value[1], value[2], THREE.SRGBColorSpace);
       else if (path === 'camera.fov' && rt.camera instanceof THREE.PerspectiveCamera) {
         rt.camera.fov = value[0];
+        rt.camera.userData.animatedFov = value[0];
         rt.camera.updateProjectionMatrix();
       } else if (path === 'camera.focusDistance' && rt.camera) {
         rt.camera.userData.focusDistance = value[0];
@@ -1356,7 +1445,7 @@ export class SceneRuntime {
     }
   }
 
-  stepSims(dt: number, playing: boolean) {
+  stepSims(dt: number, playing: boolean, advanceCrowd = true) {
     if (!this.project) return;
     for (const rt of this.runtimes.values()) {
       if (rt.particles && rt.particlePoints && playing) {
@@ -1374,12 +1463,42 @@ export class SceneRuntime {
         rt.hair.updateGeometry(rt.hairLines.geometry);
       }
     }
-    if (playing) {
+    if (playing && advanceCrowd) {
       for (const crt of this.crowdRuntimes.values()) crt.step(dt);
     }
     if (playing && this.project.physics.enabled && this.physics.bodies.length) {
-      this.physics.step(dt, this.project.physics.gravity, this.project.physics.groundY, this.project.physics.restitution, this.project.physics.friction);
+      // Keyframed bodies act as real moving kinematic colliders so animations are never overwritten.
+      const savedStatic = new Map<string, boolean>();
       for (const body of this.physics.bodies) {
+        if (!this.animatedTransformIds.has(body.id)) continue;
+        const rt = this.runtimes.get(body.id);
+        if (!rt) continue;
+        savedStatic.set(body.id, body.isStatic);
+        body.isStatic = true;
+        body.pos[0] = rt.group.position.x;
+        body.pos[1] = rt.group.position.y;
+        body.pos[2] = rt.group.position.z;
+        body.rot[0] = rt.group.rotation.x;
+        body.rot[1] = rt.group.rotation.y;
+        body.rot[2] = rt.group.rotation.z;
+        body.vel[0] = 0;
+        body.vel[1] = 0;
+        body.vel[2] = 0;
+      }
+      this.physics.step(
+        dt,
+        this.project.physics.gravity,
+        this.project.physics.restitution,
+        this.project.physics.friction,
+        (body) => this.sampleBodySurfaceY(body),
+      );
+      for (const body of this.physics.bodies) {
+        const prev = savedStatic.get(body.id);
+        if (prev !== undefined) {
+          body.isStatic = prev;
+          continue;
+        }
+        if (body.isStatic) continue;
         const rt = this.runtimes.get(body.id);
         if (!rt) continue;
         rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
@@ -1398,14 +1517,82 @@ export class SceneRuntime {
     this.physics.reset();
   }
 
+  private isRelatedHierarchy(aId: string, bId: string): boolean {
+    if (aId === bId) return true;
+    const objects = this.project?.objects ?? [];
+    const byId = new Map(objects.map((o) => [o.id, o]));
+    let cur = byId.get(aId);
+    while (cur) {
+      if (cur.id === bId || cur.skin?.armatureId === bId) return true;
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    cur = byId.get(bId);
+    while (cur) {
+      if (cur.id === aId || cur.skin?.armatureId === aId) return true;
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    return false;
+  }
+
+  private collectSurfaceCandidates(excludeId: string): THREE.Object3D[] {
+    const candidates: THREE.Object3D[] = [];
+    for (const rt of this.runtimes.values()) {
+      if (!rt.mesh || !rt.group.visible) continue;
+      if (rt.mesh.userData?.helper) continue;
+      if (this.isRelatedHierarchy(excludeId, rt.id)) continue;
+      rt.group.updateWorldMatrix(true, false);
+      candidates.push(rt.mesh);
+    }
+    return candidates;
+  }
+
+  private sampleBodySurfaceY(body: BodyState): number | null {
+    const candidates = this.collectSurfaceCandidates(body.id);
+    if (!candidates.length) return null;
+    const hx = Math.min(0.45, body.halfX * 0.55);
+    const hz = Math.min(0.45, body.halfZ * 0.55);
+    const originY = body.pos[1] - body.bottomOffset + 0.65;
+    const offsets: Array<[number, number]> = [
+      [0, 0],
+      [hx, hz],
+      [-hx, hz],
+      [hx, -hz],
+      [-hx, -hz],
+    ];
+    let highest: number | null = null;
+    this.supportRay.near = 0;
+    this.supportRay.far = 2500;
+    for (const [ox, oz] of offsets) {
+      this.rayOrigin.set(body.pos[0] + ox, originY, body.pos[2] + oz);
+      this.supportRay.set(this.rayOrigin, this.downDir);
+      const hits = this.supportRay.intersectObjects(candidates, false);
+      if (hits.length) {
+        const y = hits[0].point.y;
+        if (highest === null || y > highest) highest = y;
+      }
+    }
+    return highest;
+  }
+
+  private sampleSupportY(x: number, y: number, z: number, excludeId: string, stepUp = 0.65): number | null {
+    const candidates = this.collectSurfaceCandidates(excludeId);
+    if (!candidates.length) return null;
+    this.rayOrigin.set(x, y + stepUp, z);
+    this.supportRay.set(this.rayOrigin, this.downDir);
+    this.supportRay.near = 0;
+    this.supportRay.far = 2500;
+    const hits = this.supportRay.intersectObjects(candidates, false);
+    if (!hits.length) return null;
+    return hits[0].point.y;
+  }
+
   private ensurePlayState(id: string) {
     let ps = this.playState.get(id);
     if (!ps) {
       ps = {
         dx: 0, dy: 0, dz: 0,
         velX: 0, velY: 0, velZ: 0,
-        rotY: 0, grounded: true,
-        walkPhase: 0, moving: false,
+        rotY: 0, grounded: false,
         hasOffset: false,
       };
       this.playState.set(id, ps);
@@ -1413,31 +1600,12 @@ export class SceneRuntime {
     return ps;
   }
 
-  private findRigForTarget(targetId: string): string | null {
-    if (!this.project) return null;
-    const obj = this.project.objects.find((o) => o.id === targetId);
-    if (!obj) return null;
-    if (obj.kind === 'armature') return obj.id;
-    if (obj.skin?.armatureId) return obj.skin.armatureId;
-    return null;
-  }
-
-  private findBoneIdByPattern(armatureId: string, patterns: string[]): string | null {
-    const arm = this.project?.objects.find((o) => o.id === armatureId)?.armature;
-    if (!arm) return null;
-    for (const b of arm.bones) {
-      const n = b.name.toLowerCase();
-      if (patterns.some((p) => n.includes(p))) return b.id;
-    }
-    return null;
-  }
-
   triggerPlayJump(targetId: string | null): boolean {
     if (!targetId) return false;
     const body = this.physics.getBody(targetId);
     if (body) {
-      this.physics.applyImpulse(targetId, 0, 5.6, 0, 0, 0);
-      return true;
+      if (!body.grounded || body.isStatic) return false;
+      return this.physics.applyImpulse(targetId, 0, 5.6, 0, 0, 0);
     }
     const ps = this.ensurePlayState(targetId);
     if (!ps.grounded) return false;
@@ -1471,10 +1639,26 @@ export class SceneRuntime {
   stepPlayControls(dt: number, targetId: string | null, keys: Set<string>, camera: THREE.Camera) {
     if (!this.project) return;
     const gravity = this.project.physics.gravity || 9.81;
-    let skeletonDirty = false;
+
+    // Ensure non-keyframed root characters without a physics body still obey real gravity.
+    for (const obj of this.project.objects) {
+      if (!obj.visible || obj.parentId) continue;
+      if (this.animatedTransformIds.has(obj.id)) continue;
+      const isStatic = obj.physics?.isStatic ?? false;
+      const gravityOn = obj.physics?.gravity ?? !isStatic;
+      if (!gravityOn || isStatic) continue;
+      if ((obj.kind === 'armature' || (obj.kind === 'mesh' && obj.skin)) && !this.physics.getBody(obj.id)) {
+        this.ensurePlayState(obj.id);
+      }
+    }
 
     // Update target input-driven velocity.
-    if (targetId && this.runtimes.has(targetId)) {
+    if (targetId && this.runtimes.has(targetId) && !this.animatedTransformIds.has(targetId)) {
+      if (!this.physics.getBody(targetId)) {
+        const obj = this.project.objects.find((o) => o.id === targetId);
+        const isStatic = obj?.physics?.isStatic ?? false;
+        if (!isStatic) this.ensurePlayState(targetId);
+      }
       let fwdInput = 0;
       let sideInput = 0;
       if (keys.has('KeyW') || keys.has('ArrowUp')) fwdInput += 1;
@@ -1498,7 +1682,7 @@ export class SceneRuntime {
       }
 
       const body = this.physics.getBody(targetId);
-      if (body && (fwdInput !== 0 || sideInput !== 0)) {
+      if (body && !body.isStatic && (fwdInput !== 0 || sideInput !== 0)) {
         body.vel[0] += this.playMove.x * moveSpeed * dt * 6;
         body.vel[2] += this.playMove.z * moveSpeed * dt * 6;
         const maxV = moveSpeed * 1.35;
@@ -1507,9 +1691,14 @@ export class SceneRuntime {
           body.vel[0] = (body.vel[0] / h) * maxV;
           body.vel[2] = (body.vel[2] / h) * maxV;
         }
-      } else if (!body) {
-        const ps = this.ensurePlayState(targetId);
-        if (fwdInput !== 0 || sideInput !== 0) {
+        const desiredYaw = Math.atan2(this.playMove.x, this.playMove.z);
+        let diff = desiredYaw - body.rot[1];
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        body.rot[1] += diff * Math.min(1, dt * 10);
+      } else if (!body && (fwdInput !== 0 || sideInput !== 0)) {
+        const ps = this.playState.get(targetId);
+        if (ps) {
           ps.dx += this.playMove.x * moveSpeed * dt;
           ps.dz += this.playMove.z * moveSpeed * dt;
           const desiredYaw = Math.atan2(this.playMove.x, this.playMove.z);
@@ -1517,31 +1706,16 @@ export class SceneRuntime {
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
           ps.rotY += diff * Math.min(1, dt * 10);
-          ps.walkPhase += dt * (sprint > 1 ? 11 : 7.5);
-          ps.moving = true;
           ps.hasOffset = true;
-        } else {
-          ps.moving = false;
         }
       }
     }
 
-    // Integrate passive offsets (jump, impulse bounce, drag) and apply to runtimes.
+    // Integrate fallback offsets for objects not registered in PhysicsSim (no fake animation injected).
     for (const [id, ps] of this.playState.entries()) {
       const rt = this.runtimes.get(id);
       if (!rt) continue;
-      if (this.physics.getBody(id)) continue;
-
-      if (!ps.grounded || Math.abs(ps.velY) > 0.001) {
-        ps.velY -= gravity * dt;
-        ps.dy += ps.velY * dt;
-        if (ps.dy <= 0) {
-          ps.dy = 0;
-          ps.velY = 0;
-          ps.grounded = true;
-        }
-        ps.hasOffset = true;
-      }
+      if (this.physics.getBody(id) || this.animatedTransformIds.has(id)) continue;
 
       if (Math.abs(ps.velX) > 0.005 || Math.abs(ps.velZ) > 0.005) {
         ps.dx += ps.velX * dt;
@@ -1555,6 +1729,30 @@ export class SceneRuntime {
         ps.velZ = 0;
       }
 
+      const curX = rt.group.position.x + ps.dx;
+      const curY = rt.group.position.y + ps.dy;
+      const curZ = rt.group.position.z + ps.dz;
+      const supportY = this.sampleSupportY(curX, curY, curZ, id, 0.65);
+
+      if (supportY !== null && ps.velY <= 0 && curY <= supportY + 0.1 && curY >= supportY - 1.2) {
+        const snapDelta = supportY - curY;
+        if (Math.abs(snapDelta) > 1e-4) {
+          ps.dy += snapDelta;
+          ps.hasOffset = true;
+        }
+        ps.velY = 0;
+        ps.grounded = true;
+      } else {
+        ps.grounded = false;
+        ps.velY -= gravity * dt;
+        ps.dy += ps.velY * dt;
+        if (rt.group.position.y + ps.dy < -500) {
+          ps.dy = -500 - rt.group.position.y;
+          ps.velY = 0;
+        }
+        ps.hasOffset = true;
+      }
+
       if (ps.hasOffset) {
         rt.group.position.x += ps.dx;
         rt.group.position.y += ps.dy;
@@ -1563,39 +1761,13 @@ export class SceneRuntime {
           rt.group.rotation.y += ps.rotY;
         }
       }
-
-      // Procedural walk swing on attached/selected armature only while moving.
-      if (id === targetId && (ps.moving || !ps.grounded)) {
-        const armId = this.findRigForTarget(id);
-        if (armId) {
-          const swing = ps.moving ? Math.sin(ps.walkPhase) * 0.45 : 0.28;
-          const bob = ps.moving ? Math.abs(Math.sin(ps.walkPhase)) * 0.045 : 0;
-          rt.group.position.y += bob;
-          const bones = this.boneOverrides.get(armId) ?? new Map<string, Vec3>();
-          const applySwing = (patterns: string[], xRot: number) => {
-            const bid = this.findBoneIdByPattern(armId, patterns);
-            if (!bid) return;
-            const prev = bones.get(bid) ?? [0, 0, 0];
-            bones.set(bid, [prev[0] + xRot, prev[1], prev[2]]);
-          };
-          applySwing(['upper_leg.l', 'thigh.l', 'leg_l', 'leg.l', 'hip.l'], swing);
-          applySwing(['upper_leg.r', 'thigh.r', 'leg_r', 'leg.r', 'hip.r'], -swing);
-          applySwing(['upper_arm.l', 'arm.l', 'arm_l', 'shoulder.l'], -swing * 0.72);
-          applySwing(['upper_arm.r', 'arm.r', 'arm_r', 'shoulder.r'], swing * 0.72);
-          this.boneOverrides.set(armId, bones);
-          skeletonDirty = true;
-        }
-      }
-    }
-
-    if (skeletonDirty) {
-      this.updateSkeleton();
     }
   }
 
   resetPlayState() {
     this.playState.clear();
     this.boneOverrides.clear();
+    this.animatedTransformIds.clear();
     this.resetSims();
     this.applyBaseState();
     this.updateSkeleton();

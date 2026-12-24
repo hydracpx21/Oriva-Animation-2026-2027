@@ -368,17 +368,52 @@ export interface BodyState {
   rot: Vec3;
   spin: Vec3;
   radius: number;
+  bottomOffset: number;
+  halfX: number;
+  halfZ: number;
+  mass: number;
+  useGravity: boolean;
+  isStatic: boolean;
+  grounded: boolean;
   base: Vec3;
   baseRot: Vec3;
   rest: number;
+}
+
+export interface AddBodyOptions {
+  radius: number;
+  bottomOffset?: number;
+  halfX?: number;
+  halfZ?: number;
+  mass?: number;
+  useGravity?: boolean;
+  isStatic?: boolean;
 }
 
 export class PhysicsSim {
   bodies: BodyState[] = [];
   private initial = new Map<string, { pos: Vec3; rot: Vec3 }>();
 
-  add(id: string, pos: Vec3, rot: Vec3, radius: number) {
-    this.bodies.push({ id, pos: [...pos], vel: [0, 0, 0], rot: [...rot], spin: [0, 0, 0], radius, base: [...pos], baseRot: [...rot], rest: 0.35 });
+  add(id: string, pos: Vec3, rot: Vec3, opts: number | AddBodyOptions) {
+    const o: AddBodyOptions = typeof opts === 'number' ? { radius: opts } : opts;
+    this.bodies.push({
+      id,
+      pos: [...pos],
+      vel: [0, 0, 0],
+      rot: [...rot],
+      spin: [0, 0, 0],
+      radius: Math.max(0.05, o.radius),
+      bottomOffset: Math.max(0, o.bottomOffset ?? o.radius),
+      halfX: Math.max(0.05, o.halfX ?? o.radius * 0.7),
+      halfZ: Math.max(0.05, o.halfZ ?? o.radius * 0.7),
+      mass: Math.max(0.05, o.mass ?? 1),
+      useGravity: o.useGravity ?? true,
+      isStatic: o.isStatic ?? false,
+      grounded: false,
+      base: [...pos],
+      baseRot: [...rot],
+      rest: 0.35,
+    });
     this.initial.set(id, { pos: [...pos], rot: [...rot] });
   }
 
@@ -388,6 +423,7 @@ export class PhysicsSim {
       if (init) { b.pos = [...init.pos]; b.rot = [...init.rot]; }
       b.vel = [0, 0, 0];
       b.spin = [0, 0, 0];
+      b.grounded = false;
     }
   }
 
@@ -397,58 +433,115 @@ export class PhysicsSim {
 
   applyImpulse(id: string, vx: number, vy: number, vz: number, spinX = 0, spinZ = 0) {
     const b = this.getBody(id);
-    if (!b) return false;
+    if (!b || b.isStatic) return false;
     b.vel[0] += vx;
     b.vel[1] += vy;
     b.vel[2] += vz;
     b.spin[0] += spinX;
     b.spin[2] += spinZ;
+    if (vy > 0.1) b.grounded = false;
     return true;
   }
 
-  step(dt: number, gravity: number, groundY: number, restitution: number, friction: number) {
-    const steps = Math.max(1, Math.ceil(dt / 0.008));
+  step(
+    dt: number,
+    gravity: number,
+    restitution: number,
+    friction: number,
+    sampleGroundY?: (body: BodyState) => number | null,
+  ) {
+    const steps = Math.max(1, Math.min(8, Math.ceil(dt / 0.01)));
     const h = dt / steps;
+    // Query real scene collision surface once per body per frame for smooth mobile performance.
+    const cachedSurface = new Map<string, number | null>();
+    if (sampleGroundY) {
+      for (const b of this.bodies) {
+        if (b.isStatic || b.pos[1] <= -500) continue;
+        cachedSurface.set(b.id, sampleGroundY(b));
+      }
+    }
+
     for (let s = 0; s < steps; s++) {
       for (const b of this.bodies) {
-        b.vel[1] -= gravity * h;
+        if (b.isStatic) continue;
+        if (b.pos[1] <= -500) {
+          b.vel[1] = 0;
+          b.grounded = false;
+          continue;
+        }
+        const prevBottom = b.pos[1] - b.bottomOffset;
+        if (b.useGravity) b.vel[1] -= gravity * h;
         b.pos[0] += b.vel[0] * h;
         b.pos[1] += b.vel[1] * h;
         b.pos[2] += b.vel[2] * h;
         b.rot[0] += b.spin[0] * h;
         b.rot[1] += b.spin[1] * h;
         b.rot[2] += b.spin[2] * h;
-        if (b.pos[1] - b.radius < groundY) {
-          b.pos[1] = groundY + b.radius;
+
+        const surfaceY = sampleGroundY ? (cachedSurface.get(b.id) ?? null) : null;
+        const curBottom = b.pos[1] - b.bottomOffset;
+
+        if (
+          surfaceY !== null &&
+          curBottom <= surfaceY + 0.04 &&
+          prevBottom >= surfaceY - Math.max(0.6, Math.abs(b.vel[1] * h) + 0.35)
+        ) {
+          b.pos[1] = surfaceY + b.bottomOffset;
           if (b.vel[1] < 0) {
-            b.vel[1] = -b.vel[1] * restitution;
-            if (Math.abs(b.vel[1]) < 0.35) b.vel[1] = 0;
-            b.spin[0] += b.vel[2] * 0.1;
-            b.spin[2] -= b.vel[0] * 0.1;
+            const bounce = -b.vel[1] * restitution;
+            b.vel[1] = bounce < 0.45 ? 0 : bounce;
+            if (Math.abs(b.vel[1]) > 0.2) {
+              b.spin[0] += b.vel[2] * 0.06;
+              b.spin[2] -= b.vel[0] * 0.06;
+            }
           }
-          b.vel[0] *= 1 - friction * 0.5;
-          b.vel[2] *= 1 - friction * 0.5;
-          b.spin[0] *= 1 - friction * 0.2;
-          b.spin[1] *= 1 - friction * 0.2;
-          b.spin[2] *= 1 - friction * 0.2;
+          const damp = Math.max(0, 1 - friction * 0.45);
+          b.vel[0] *= damp;
+          b.vel[2] *= damp;
+          b.spin[0] *= Math.max(0, 1 - friction * 0.28);
+          b.spin[1] *= Math.max(0, 1 - friction * 0.28);
+          b.spin[2] *= Math.max(0, 1 - friction * 0.28);
+          b.grounded = b.vel[1] === 0;
+        } else {
+          b.grounded = false;
         }
       }
+
+      // Dynamic-to-dynamic collision resolution (mass-weighted)
       for (let i = 0; i < this.bodies.length; i++) {
         for (let j = i + 1; j < this.bodies.length; j++) {
-          const a = this.bodies[i], b = this.bodies[j];
-          const dx = b.pos[0] - a.pos[0], dy = b.pos[1] - a.pos[1], dz = b.pos[2] - a.pos[2];
+          const a = this.bodies[i];
+          const b = this.bodies[j];
+          if (a.isStatic && b.isStatic) continue;
+          const dx = b.pos[0] - a.pos[0];
+          const dy = b.pos[1] - a.pos[1];
+          const dz = b.pos[2] - a.pos[2];
           const dist = Math.hypot(dx, dy, dz);
-          const min = a.radius + b.radius;
+          const min = (a.radius + b.radius) * 0.85;
           if (dist > 0.0001 && dist < min) {
-            const push = (min - dist) / 2;
-            const nx = dx / dist, ny = dy / dist, nz = dz / dist;
-            a.pos[0] -= nx * push; a.pos[1] -= ny * push; a.pos[2] -= nz * push;
-            b.pos[0] += nx * push; b.pos[1] += ny * push; b.pos[2] += nz * push;
+            const nx = dx / dist;
+            const ny = dy / dist;
+            const nz = dz / dist;
+            const overlap = min - dist;
+            const invA = a.isStatic ? 0 : 1 / a.mass;
+            const invB = b.isStatic ? 0 : 1 / b.mass;
+            const invSum = invA + invB || 1;
+            a.pos[0] -= nx * overlap * (invA / invSum);
+            a.pos[1] -= ny * overlap * (invA / invSum);
+            a.pos[2] -= nz * overlap * (invA / invSum);
+            b.pos[0] += nx * overlap * (invB / invSum);
+            b.pos[1] += ny * overlap * (invB / invSum);
+            b.pos[2] += nz * overlap * (invB / invSum);
+
             const rel = (b.vel[0] - a.vel[0]) * nx + (b.vel[1] - a.vel[1]) * ny + (b.vel[2] - a.vel[2]) * nz;
             if (rel < 0) {
-              const imp = -(1 + restitution) * rel * 0.5;
-              a.vel[0] -= nx * imp; a.vel[1] -= ny * imp; a.vel[2] -= nz * imp;
-              b.vel[0] += nx * imp; b.vel[1] += ny * imp; b.vel[2] += nz * imp;
+              const imp = (-(1 + restitution) * rel) / invSum;
+              a.vel[0] -= nx * imp * invA;
+              a.vel[1] -= ny * imp * invA;
+              a.vel[2] -= nz * imp * invA;
+              b.vel[0] += nx * imp * invB;
+              b.vel[1] += ny * imp * invB;
+              b.vel[2] += nz * imp * invB;
             }
           }
         }

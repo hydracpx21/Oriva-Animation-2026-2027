@@ -327,9 +327,13 @@ export class EditorRenderer {
     this.playKeys = new Set(keys);
   }
 
-  resetPlayRuntime() {
+  resetPlayRuntime(restoreFrame?: number) {
+    const targetFrame = restoreFrame ?? clock.frame;
     this.runtime.resetPlayState();
-    this.lastFrame = clock.frame;
+    if (this.project) {
+      this.runtime.applyAnimation(this.activeAction(), targetFrame);
+    }
+    this.lastFrame = targetFrame;
   }
 
   triggerPlayJump(): boolean {
@@ -535,8 +539,14 @@ export class EditorRenderer {
   }
 
   raycastScene(clientX: number, clientY: number) {
-    this.ndc(clientX, clientY);
-    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const localX = clientX - canvasRect.left - view.rect.x;
+    const localY = clientY - canvasRect.top - view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+    this.pointer.set((localX / rw) * 2 - 1, -(localY / rh) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, view.camera);
     const hits = this.raycaster.intersectObjects(this.runtime.getPickables(), false);
     if (!hits.length) return null;
     const hit = hits[0];
@@ -632,7 +642,8 @@ export class EditorRenderer {
     if (this.playStatus === 'playing') {
       const hit = this.raycastScene(e.clientX, e.clientY);
       if (hit) {
-        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const view = this.resolveRenderView(false);
+        this.raycaster.setFromCamera(this.pointer, view.camera);
         this.playRayDir.copy(this.raycaster.ray.direction);
         this.runtime.applyPlayImpulse(hit.objectId, this.playRayDir, 6.8);
         const obj = this.project?.objects.find((o) => o.id === hit.objectId);
@@ -755,7 +766,9 @@ export class EditorRenderer {
   private applyCameraLens(camera: THREE.Camera, data: CameraData, aspect: number) {
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.aspect = aspect;
-      camera.fov = verticalFov(data, aspect);
+      camera.fov = typeof camera.userData.animatedFov === 'number'
+        ? camera.userData.animatedFov
+        : verticalFov(data, aspect);
       camera.near = Math.max(0.05, data.near);
       camera.far = Math.min(5000, Math.max(camera.near + 0.5, data.far));
       camera.updateProjectionMatrix();
@@ -899,7 +912,7 @@ export class EditorRenderer {
       if (this.playStatus === 'playing') {
         const simDt = dt * Math.max(0.1, Math.min(4, clock.speed));
         this.runtime.applyAnimation(action, clock.frame, this.draggedId);
-        this.runtime.stepSims(simDt, true);
+        this.runtime.stepSims(simDt, true, false);
         this.runtime.stepPlayControls(simDt, this.playTargetId, this.playKeys, view.camera);
         this.lastFrame = clock.frame;
         this.fpsFrames += 1;
@@ -911,12 +924,16 @@ export class EditorRenderer {
           usePlayMode.getState().setLiveFps(fps);
         }
       } else if (this.playStatus === 'paused') {
-        // Keep simulated poses, physics, particles, cloth, hair and interactive offsets frozen.
+        // Keep simulated physics/particles/cloth/hair frozen; allow manual timeline scrubbing to update keyframes.
+        if (clock.frame !== this.lastFrame) {
+          this.runtime.applyAnimation(action, clock.frame, this.draggedId);
+          this.lastFrame = clock.frame;
+        }
         this.fpsLastAt = now;
         this.fpsFrames = 0;
       } else if (clock.playing) {
         this.runtime.applyAnimation(action, clock.frame, this.draggedId);
-        this.runtime.stepSims(dt, true);
+        this.runtime.stepSims(dt, true, false);
         this.lastFrame = clock.frame;
       } else if (clock.frame !== this.lastFrame) {
         this.runtime.applyAnimation(action, clock.frame, this.draggedId);

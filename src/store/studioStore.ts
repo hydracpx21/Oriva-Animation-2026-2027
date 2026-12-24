@@ -103,6 +103,7 @@ interface StudioState {
   toggleVisible: (id: ID) => void;
   toggleLock: (id: ID) => void;
   togglePhysics: (id: ID) => void;
+  setObjectPhysics: (id: ID, patch: Partial<NonNullable<SceneObject['physics']>>, coalesce?: boolean) => void;
 
   addCollection: (name?: string) => void;
   renameCollection: (id: ID, name: string) => void;
@@ -385,6 +386,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       const obj = createMeshObject({ ...mesh, primitive: kind as any }, nextName(proj, PRIMITIVE_LABELS[kind] ?? 'Objeto'), collectionId, mat.id);
       const b = bounds(mesh);
       if (b.min[1] < -0.0001) obj.transform.position = [0, -b.min[1], 0];
+      const isFloor = kind === 'plane' || kind === 'grid';
+      obj.physics = isFloor
+        ? { enabled: false, mass: 0, gravity: false, isStatic: true }
+        : { enabled: true, mass: 1, gravity: true, isStatic: false };
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, activeMaterialId: mat.id });
     });
@@ -432,6 +437,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().mutate('Adicionar esqueleto', (proj) => {
       const obj = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       obj.armature = createHumanoidArmature();
+      obj.physics = { enabled: true, mass: 1, gravity: true, isStatic: false };
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, mode: 'pose', workspace: 'rig' });
     });
@@ -445,6 +451,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       const mat = ensureDefaultMaterial(proj);
       const armature = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       armature.armature = createHumanoidArmature();
+      armature.physics = { enabled: true, mass: 1, gravity: true, isStatic: false };
       const mesh = createMannequinMesh();
       const body = createMeshObject({ ...mesh, primitive: 'mannequin' }, nextName(proj, 'Personagem'), p.collections[0]?.id ?? '', mat.id);
       body.skin = skinBinding(armature.id);
@@ -595,8 +602,33 @@ export const useStudio = create<StudioState>((set, get) => ({
   }),
   togglePhysics: (id) => get().mutate('Corpo rígido', (p) => {
     const obj = p.objects.find((o) => o.id === id);
-    if (obj) obj.physics = { enabled: !obj.physics?.enabled, mass: obj.physics?.mass ?? 1 };
+    if (!obj) return;
+    const prev = obj.physics ?? { enabled: true, mass: 1, gravity: true, isStatic: false };
+    const nextEnabled = !prev.enabled;
+    obj.physics = { ...prev, enabled: nextEnabled, isStatic: nextEnabled ? false : prev.isStatic };
   }),
+  setObjectPhysics: (id, patch, coalesce = false) => get().mutate('Física do objeto', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj) return;
+    const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+    const prev = obj.physics ?? {
+      enabled: !isFloor,
+      mass: isFloor ? 0 : 1,
+      gravity: !isFloor,
+      isStatic: isFloor,
+    };
+    const next = { ...prev, ...patch };
+    if (patch.isStatic === true) {
+      next.gravity = false;
+      next.enabled = false;
+    } else if (patch.gravity === true) {
+      next.isStatic = false;
+      next.enabled = true;
+    } else if (patch.enabled === false) {
+      next.gravity = false;
+    }
+    obj.physics = next;
+  }, coalesce),
 
   addCollection: (name) => get().mutate('Nova coleção', (p) => {
     p.collections.push({ id: uid('col_'), name: name ?? `Coleção ${p.collections.length}`, visible: true, color: '#35d6c8' });
@@ -870,6 +902,13 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (m) m.nodes = nodes;
   }),
   importObjects: (objects, materials, textures = []) => get().mutate('Importar modelo 3D', (p) => {
+    const importedIds = new Set(objects.map((o) => o.id));
+    for (const o of objects) {
+      const isRoot = !o.parentId || !importedIds.has(o.parentId);
+      if (isRoot && !o.physics && (o.kind === 'mesh' || o.kind === 'empty' || o.kind === 'group' || o.kind === 'armature')) {
+        o.physics = { enabled: true, mass: 1, gravity: true, isStatic: false };
+      }
+    }
     p.materials.push(...materials);
     p.textures.push(...textures);
     p.objects.push(...objects);

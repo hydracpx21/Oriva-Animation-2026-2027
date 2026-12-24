@@ -156,7 +156,7 @@ export function Viewport() {
 
   const playableTargets = useMemo(() => {
     return (project?.objects ?? []).filter(
-      (o) => o.kind === 'armature' || o.kind === 'mesh' || o.kind === 'empty',
+      (o) => !o.parentId && (o.kind === 'armature' || o.kind === 'mesh' || o.kind === 'empty' || o.kind === 'group'),
     );
   }, [project?.objects]);
 

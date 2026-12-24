@@ -15,6 +15,9 @@ import { SettingsMenu } from './settings/SettingsMenu';
 import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
 
+const KAIROS_PROJECT_ID = 'prj_kairos_eclipse_24m';
+const KAIROS_SEED_KEY = 'orvia:seeded_kairos_v1';
+
 const PRESETS = [
   { label: 'Full HD', width: 1920, height: 1080 },
   { label: 'HD', width: 1280, height: 720 },
@@ -59,6 +62,11 @@ export function ProjectManager({ onOpenProject, onLogout, onCloseApp }: ProjectM
 
   useEffect(() => {
     (async () => {
+      try {
+        const existing = await loadProject(KAIROS_PROJECT_ID);
+        if (existing) await deleteProject(KAIROS_PROJECT_ID);
+        localStorage.removeItem(KAIROS_SEED_KEY);
+      } catch { /* ignore storage restrictions */ }
       await refresh();
       const f = await getStorageFolderName();
       setFolder(f);
@@ -289,7 +297,7 @@ export function ProjectManager({ onOpenProject, onLogout, onCloseApp }: ProjectM
               />
             </label>
             <label className="field col"><span className="muted">{t('animationEnd')}</span>
-              <input className="num" type="number" min={1} max={10000} value={frameEnd}
+              <input className="num" type="number" min={1} max={100000} value={frameEnd}
                 onChange={(e) => setFrameEnd(Math.max(1, Number(e.target.value)))} />
             </label>
           </div>

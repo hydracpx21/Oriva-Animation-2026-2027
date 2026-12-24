@@ -49,6 +49,7 @@ class StudioAudioEngine {
   private masterVolume = 1;
   private masterMuted = false;
   private isPlaying = false;
+  private lastTimelineSec = -1;
   private mediaRecorder: MediaRecorder | null = null;
   private micChunks: BlobPart[] = [];
   private micStream: MediaStream | null = null;
@@ -70,6 +71,11 @@ class StudioAudioEngine {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /** Unlock Web Audio synchronously inside a user gesture (Play/Restart). */
+  unlock() {
+    this.ensureContext();
   }
 
   setMasterVolume(vol: number) {
@@ -155,9 +161,10 @@ class StudioAudioEngine {
     }
     this.active.clear();
     this.isPlaying = false;
+    this.lastTimelineSec = -1;
   }
 
-  syncPlayback(clips: AudioClip[], frame: number, fps: number, playing: boolean, speed = 1) {
+  syncPlayback(clips: AudioClip[], frame: number, fps: number, playing: boolean, speed = 1, forceRestart = false) {
     if (!playing) {
       if (this.isPlaying || this.active.size) this.stopAll();
       return;
@@ -165,6 +172,21 @@ class StudioAudioEngine {
     const ctx = this.ensureContext();
     const nowCtx = ctx.currentTime;
     const timelineSec = Math.max(0, frame / Math.max(1, fps));
+    const jumped =
+      forceRestart ||
+      (this.lastTimelineSec >= 0 && (timelineSec < this.lastTimelineSec - 0.12 || Math.abs(timelineSec - this.lastTimelineSec) > 0.65));
+    if (jumped && this.active.size) {
+      for (const node of this.active.values()) {
+        try {
+          node.source.onended = null;
+          node.source.stop();
+          node.source.disconnect();
+          node.gain.disconnect();
+        } catch { /* ignore */ }
+      }
+      this.active.clear();
+    }
+    this.lastTimelineSec = timelineSec;
     this.isPlaying = true;
 
     const validIds = new Set(clips.map((c) => c.id));

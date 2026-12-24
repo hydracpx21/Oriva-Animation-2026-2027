@@ -8,6 +8,8 @@ class PlaybackClock {
   loop = true;
   version = 0;
 
+  onEnded: (() => void) | null = null;
+
   private listeners = new Set<() => void>();
   private raf = 0;
   private last = 0;
@@ -49,8 +51,14 @@ class PlaybackClock {
       this.last = now;
       this.frame += dt * this.fps * this.speed;
       if (this.frame > this.end) {
-        if (this.loop) this.frame = this.start + ((this.frame - this.start) % (this.end - this.start + 1));
-        else { this.frame = this.end; this.pause(); return; }
+        if (this.loop) {
+          this.frame = this.start + ((this.frame - this.start) % Math.max(1, this.end - this.start + 1));
+        } else {
+          this.frame = this.end;
+          this.pause();
+          this.onEnded?.();
+          return;
+        }
       }
       if (Math.floor(this.frame) !== this.lastFrame) {
         this.lastFrame = Math.floor(this.frame);

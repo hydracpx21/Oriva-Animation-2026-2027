@@ -187,7 +187,7 @@ export interface SceneObject {
   hair?: HairData;
   skin?: SkinBinding;
   expressions?: ExpressionWeights;
-  physics?: { enabled: boolean; mass: number };
+  physics?: { enabled: boolean; mass: number; gravity?: boolean; isStatic?: boolean };
   motionStyle?: ObjectMotionStyle;
 }
 
