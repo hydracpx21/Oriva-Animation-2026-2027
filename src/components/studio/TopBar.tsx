@@ -1,21 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowUpFromLine, Bone, Box, Brush, Camera, Check, ChevronLeft, ChevronRight, Circle,
-  Clapperboard, Component, Copy, Download, Eye, EyeOff, Film, FlipHorizontal2, Focus,
+  Activity, ArrowUpFromLine, AudioLines, Bone, Box, Brush, Camera, Check, ChevronLeft, ChevronRight, Circle,
+  Clapperboard, Component, Copy, Crosshair, Eye, EyeOff, Film, FlipHorizontal2, Focus,
   FolderOpen, Grid2x2, HelpCircle, Image as ImageIcon, Info, KeyRound, Keyboard, Layers,
   LayoutDashboard, Lock, Maximize2, Minimize2, MousePointer2, Move3d, PaintBucket,
-  Palette, Pause, Play, Plus, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scissors,
-  SkipBack, SkipForward, Square, SquareDashed, Sun, Terminal, Trash2, Undo2, Unlock,
-  Upload, UserRound, Video, Wind, Workflow,
+  Palette, Pause, Play, Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scissors, Server,
+  SkipBack, SkipForward, Smile, Square, SquareDashed, Sun, Terminal, Trash2, Undo2, Unlock,
+  Upload, UserRound, Users, Video, Wind, Workflow,
 } from 'lucide-react';
 import { useStudio, activeAction } from '../../store/studioStore';
 import { useClock } from '../../store/useClock';
 import { clock } from '../../store/clock';
+import { usePlayMode } from '../../store/playMode';
 import { getViewportRenderer } from '../../engine/render/bridge';
 import { Brand } from '../ui/Brand';
 import { Modal } from '../ui/controls';
 import type { ToolId, Workspace } from '../../types';
+import type { ProToolTab } from './tools/ProToolsModal';
 
 const WORKSPACES: Array<{ id: Workspace; label: string; icon: any }> = [
   { id: 'layout', label: 'Layout', icon: LayoutDashboard },
@@ -51,14 +53,17 @@ interface Props {
   onSave: () => void;
   onBack: () => void;
   onImportModel: () => void;
+  onImportSkybox: () => void;
   onExport: (fmt: 'glb' | 'obj') => void;
   onRenderImage: () => void;
   onRenderVideo: () => void;
   onRenderSettings: () => void;
   onExportProject: () => void;
+  onOpenExtensions?: (tab: 'extensions' | 'mcp') => void;
+  onOpenProTool?: (tab: ProToolTab) => void;
 }
 
-export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage, onRenderVideo, onRenderSettings, onExportProject }: Props) {
+export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRenderImage, onRenderVideo, onRenderSettings, onOpenExtensions, onOpenProTool }: Props) {
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
   const setWorkspace = useStudio((s) => s.setWorkspace);
@@ -108,7 +113,14 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
   const applyMeshTool = useStudio((s) => s.applyMeshTool);
   const bottomTab = useStudio((s) => s.bottomTab);
   const setBottomTab = useStudio((s) => s.setBottomTab);
-  const { frame, playing, fps } = useClock();
+  const { frame, fps } = useClock();
+  const playStatus = usePlayMode((s) => s.status);
+  const startPlay = usePlayMode((s) => s.play);
+  const pausePlay = usePlayMode((s) => s.pause);
+  const stopPlay = usePlayMode((s) => s.stop);
+  const restartPlay = usePlayMode((s) => s.restart);
+  const isPlaying = playStatus === 'playing';
+  const isPaused = playStatus === 'paused';
 
   const [openMenu, setOpenMenu] = useState<string | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
@@ -260,11 +272,11 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
         <div className="menubar" role="menubar" aria-label="Menu principal">
         <Menu id="file" label="File">
           <Row label="Salvar projeto" kbd="Ctrl+S" icon={Save} onClick={() => run(onSave)} />
-          <Row label="Exportar projeto (.over.json)" icon={Download} onClick={() => run(onExportProject)} />
           <div className="menu-sep" />
-          <Row label="Importar modelo 3D (GLB/OBJ)" icon={Upload} onClick={() => run(onImportModel)} />
-          <Row label="Exportar cena GLB" icon={Download} onClick={() => run(() => onExport('glb'))} />
-          <Row label="Exportar cena OBJ" icon={Download} onClick={() => run(() => onExport('obj'))} />
+          <Row label="Importar modelos" icon={Upload} onClick={() => run(onImportModel)} />
+          <Row label="Importar skybox" icon={Sun} onClick={() => run(onImportSkybox)} />
+          <div className="menu-sep" />
+          <Row label="Exportar vídeo (MP4)" icon={Video} onClick={() => run(onRenderVideo)} />
           <div className="menu-sep" />
           <Row label="Voltar aos projetos" icon={FolderOpen} onClick={() => run(onBack)} />
         </Menu>
@@ -337,7 +349,11 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
         </Menu>
 
         <Menu id="animation" label="Animation">
-          <Row label={playing ? 'Pausar' : 'Reproduzir'} kbd="Espaço" icon={playing ? Pause : Play} onClick={() => run(() => clock.toggle())} />
+          <Row label="Play (Executar cena)" kbd="Espaço" icon={Play} onClick={() => run(startPlay)} />
+          <Row label="Pause (Pausar cena)" kbd="Espaço" icon={Pause} disabled={!isPlaying} onClick={() => run(pausePlay)} />
+          <Row label="Stop (Parar e restaurar)" kbd="Esc" icon={Square} disabled={playStatus === 'stopped'} onClick={() => run(stopPlay)} />
+          <Row label="Restart (Reiniciar cena)" icon={RotateCcw} onClick={() => run(restartPlay)} />
+          <div className="menu-sep" />
           <Row label="Ir para início" icon={SkipBack} onClick={() => run(() => clock.setFrame(frameStart))} />
           <Row label="Ir para fim" icon={SkipForward} onClick={() => run(() => clock.setFrame(frameEnd))} />
           <Row label="Keyframe anterior" icon={ChevronLeft} onClick={() => run(() => stepKey(-1))} />
@@ -353,6 +369,7 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
           <Row label="Linha do tempo" icon={Film} onClick={() => run(() => setBottomTab('timeline'))} />
           <Row label="Dope Sheet" icon={Layers} onClick={() => run(() => setBottomTab('dope'))} />
           <Row label="Graph Editor" icon={Workflow} onClick={() => run(() => setBottomTab('graph'))} />
+          <Row label="Áudio & Lip Sync" icon={AudioLines} onClick={() => run(() => setBottomTab('audio'))} />
         </Menu>
 
         <Menu id="rigging" label="Rigging">
@@ -385,7 +402,7 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
 
         <Menu id="rendering" label="Rendering">
           <Row label="Renderizar imagem (PNG)" icon={ImageIcon} onClick={() => run(onRenderImage)} />
-          <Row label="Renderizar animação (WebM)" icon={Video} onClick={() => run(onRenderVideo)} />
+          <Row label="Renderizar vídeo (MP4)" icon={Video} onClick={() => run(onRenderVideo)} />
           <Row label="Configurações de renderização" icon={Camera} onClick={() => run(onRenderSettings)} />
           <div className="menu-sep" />
           <div className="menu-title">Sombreamento</div>
@@ -414,8 +431,24 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
           <Row label="Linha do tempo" icon={bottomTab === 'timeline' ? Check : Film} onClick={() => run(() => setBottomTab('timeline'))} />
           <Row label="Dope Sheet" icon={bottomTab === 'dope' ? Check : Layers} onClick={() => run(() => setBottomTab('dope'))} />
           <Row label="Graph Editor" icon={bottomTab === 'graph' ? Check : Workflow} onClick={() => run(() => setBottomTab('graph'))} />
+          <Row label="Áudio & Lip Sync" icon={bottomTab === 'audio' ? Check : AudioLines} onClick={() => run(() => setBottomTab('audio'))} />
           <Row label="Arquivos" icon={bottomTab === 'assets' ? Check : FolderOpen} onClick={() => run(() => setBottomTab('assets'))} />
           <Row label="Console" icon={bottomTab === 'console' ? Check : Terminal} onClick={() => run(() => setBottomTab('console'))} />
+          <div className="menu-sep" />
+          <div className="menu-title">Ferramentas Pro</div>
+          <Row label="Motion Capture" icon={Camera} onClick={() => run(() => onOpenProTool?.('mocap'))} />
+          <Row label="Facial Animation" icon={Smile} onClick={() => run(() => onOpenProTool?.('facial'))} />
+          <Row label="Procedural Animation" icon={Activity} onClick={() => run(() => onOpenProTool?.('procedural'))} />
+          <Row label="Tecido & Cabelo" icon={Wind} onClick={() => run(() => onOpenProTool?.('clothHair'))} />
+          <Row label="Crowd Animation (Multidão)" icon={Users} onClick={() => run(() => onOpenProTool?.('crowd'))} />
+          <Row label="Camera Tracking" icon={Crosshair} onClick={() => run(() => onOpenProTool?.('tracking'))} />
+          <Row label="Compositor 2D / 3D" icon={Layers} onClick={() => run(() => onOpenProTool?.('compositor'))} />
+          <Row label="Node Editor (Sistemas)" icon={Workflow} onClick={() => run(() => setWorkspace('nodes'))} />
+          <Row label="Render Farm" icon={Server} onClick={() => run(() => onOpenProTool?.('farm'))} />
+          <div className="menu-sep" />
+          <div className="menu-title">Integrações</div>
+          <Row label="Extensões & Plugins" icon={Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
+          <Row label="MCP (Ferramentas externas)" icon={Plug} onClick={() => run(() => onOpenExtensions?.('mcp'))} />
           <div className="menu-sep" />
           <Row label={isFullscreen ? 'Sair da tela cheia' : 'Tela cheia'} icon={isFullscreen ? Minimize2 : Maximize2} onClick={() => run(toggleFullscreen)} />
         </Menu>
@@ -425,6 +458,51 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
           <div className="menu-sep" />
           <Row label="Sobre o Orvia Animation" icon={Info} onClick={() => run(() => setHelpModal('about'))} />
         </Menu>
+      </div>
+
+      <span className="topbar-strip-spacer" />
+
+      <div className="topbar-strip-actions">
+        <button
+          type="button"
+          className={`topbar-play-btn${isPlaying ? ' is-active' : ''}`}
+          title="Executar cena real no Play Mode (Espaço)"
+          aria-pressed={isPlaying}
+          onClick={startPlay}
+        >
+          <Play size={12} fill="currentColor" />
+          <span>Play</span>
+        </button>
+        <button
+          type="button"
+          className={`topbar-pause-btn${isPaused ? ' is-active' : ''}`}
+          title="Pausar execução mantendo física e partículas (Espaço)"
+          aria-pressed={isPaused}
+          disabled={!isPlaying}
+          onClick={pausePlay}
+        >
+          <Pause size={12} fill="currentColor" />
+          <span>Pause</span>
+        </button>
+        <button
+          type="button"
+          className={`topbar-stop-btn${playStatus !== 'stopped' ? ' is-ready' : ''}`}
+          title="Parar Play Mode e restaurar cena original (Esc)"
+          disabled={playStatus === 'stopped'}
+          onClick={stopPlay}
+        >
+          <Square size={10} fill="currentColor" />
+          <span>Stop</span>
+        </button>
+        <button
+          type="button"
+          className="topbar-restart-btn"
+          title="Reiniciar cena do início em tempo real"
+          onClick={restartPlay}
+        >
+          <RotateCcw size={12} />
+          <span>Restart</span>
+        </button>
       </div>
       </div>
 
@@ -442,8 +520,37 @@ export function TopBar({ onSave, onBack, onImportModel, onExport, onRenderImage,
         <div className="transport">
           <button className="iconbtn" title="Início" onClick={() => clock.setFrame(frameStart)}><SkipBack size={14} /></button>
           <button className="iconbtn" title="Keyframe anterior" onClick={() => stepKey(-1)}><ChevronLeft size={15} /></button>
-          <button className="iconbtn" title={playing ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)'} onClick={() => clock.toggle()} style={{ color: playing ? 'var(--accent)' : undefined }}>
-            {playing ? <Pause size={15} /> : <Play size={15} />}
+          <button
+            className={`iconbtn transport-play${isPlaying ? ' active' : ''}`}
+            title="Play Mode (Espaço)"
+            onClick={startPlay}
+            aria-pressed={isPlaying}
+          >
+            <Play size={14} fill="currentColor" />
+          </button>
+          <button
+            className={`iconbtn transport-pause${isPaused ? ' active' : ''}`}
+            title="Pausar Play Mode (Espaço)"
+            onClick={pausePlay}
+            disabled={!isPlaying}
+            aria-pressed={isPaused}
+          >
+            <Pause size={14} fill="currentColor" />
+          </button>
+          <button
+            className={`iconbtn transport-stop${playStatus !== 'stopped' ? ' ready' : ''}`}
+            title="Parar Play Mode e restaurar cena (Esc)"
+            onClick={stopPlay}
+            disabled={playStatus === 'stopped'}
+          >
+            <Square size={12} fill="currentColor" />
+          </button>
+          <button
+            className="iconbtn transport-restart"
+            title="Reiniciar cena em tempo real"
+            onClick={restartPlay}
+          >
+            <RotateCcw size={13} />
           </button>
           <button className="iconbtn" title="Próximo keyframe" onClick={() => stepKey(1)}><ChevronRight size={15} /></button>
           <button className="iconbtn" title="Fim" onClick={() => clock.setFrame(frameEnd)}><SkipForward size={14} /></button>

@@ -48,8 +48,11 @@ export function RenderDialog({ onClose }: { onClose: () => void }) {
           project.render.frameStart, project.render.frameEnd, project.render.fps,
           (p) => setProgress(p),
         );
-        downloadBlob(blob, `${safeName}.webm`);
-        setMessage('Animação renderizada e baixada em WebM.');
+        const ext = blob.__ext === 'webm' ? 'webm' : 'mp4';
+        downloadBlob(blob, `${safeName}.${ext}`);
+        setMessage(ext === 'mp4'
+          ? 'Vídeo MP4 (H.264) renderizado e baixado com sucesso.'
+          : 'Vídeo renderizado e baixado (WebM — MP4 indisponível neste navegador).');
       }
       setProgress(1);
     } catch (e: any) {
@@ -99,7 +102,7 @@ export function RenderDialog({ onClose }: { onClose: () => void }) {
           ) : (
             <>Nenhuma câmera na cena: a renderização usa a vista atual.</>
           )}{' '}
-          A renderização avalia a ação ativa, materiais, iluminação, sombras, DOF e simulações. O vídeo é gravado em tempo real (WebM/VP9).
+          A renderização avalia a ação ativa, materiais, iluminação, sombras, skybox, DOF e simulações e exporta em MP4 (H.264) quadro a quadro.
         </span>
       </div>
       {busy && (

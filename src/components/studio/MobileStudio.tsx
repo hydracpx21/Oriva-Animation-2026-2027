@@ -11,8 +11,16 @@ import { Inspector } from './Inspector';
 import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
+import { ExtensionsMcpModal } from './ExtensionsMcpModal';
+import { ProToolsModal, type ProToolTab } from './tools/ProToolsModal';
 import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
-import { downloadScene, importModelFile } from '../../engine/io/modelIO';
+import {
+  SUPPORTED_MODEL_ACCEPT,
+  SUPPORTED_SKYBOX_ACCEPT,
+  downloadScene,
+  importModelFile,
+  importSkyboxFile,
+} from '../../engine/io/modelIO';
 import { exportProjectFile, saveProject } from '../../storage/projectStorage';
 import { Modal, Toast, useToast } from '../ui/controls';
 
@@ -28,11 +36,14 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const [compactRight, setCompactRight] = useState(false);
   const [compactDock, setCompactDock] = useState(false);
   const [showRender, setShowRender] = useState(false);
+  const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
+  const [proToolTab, setProToolTab] = useState<ProToolTab | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const skyboxRef = useRef<HTMLInputElement>(null);
   const { message, show } = useToast();
   const exit = onExit ?? (() => useStudio.getState().closeProject());
 
@@ -100,6 +111,25 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     }
   };
 
+  const importSkybox = async (file: File | null) => {
+    if (!file) return;
+    setImporting(true);
+    try {
+      const skybox = await importSkyboxFile(file);
+      useStudio.getState().mutate('Definir skybox oficial', (p) => {
+        p.environment.background = 'skybox';
+        p.environment.skybox = skybox;
+      });
+      show(`“${skybox.name}” definido como skybox oficial da cena.`, { title: 'Skybox importado', variant: 'success' });
+      useStudio.getState().log(`Skybox oficial: ${file.name} (${skybox.kind})`);
+    } catch (e: any) {
+      show(e?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
+    } finally {
+      setImporting(false);
+      if (skyboxRef.current) skyboxRef.current.value = '';
+    }
+  };
+
   const closeCompactPanels = () => { setCompactLeft(false); setCompactRight(false); };
 
   return (
@@ -108,11 +138,14 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
         onSave={() => void save()}
         onBack={back}
         onImportModel={() => fileRef.current?.click()}
+        onImportSkybox={() => skyboxRef.current?.click()}
         onExport={exportScene}
         onRenderImage={renderImageNow}
         onRenderVideo={() => setShowRender(true)}
         onRenderSettings={() => useStudio.getState().setWorkspace('render')}
         onExportProject={exportProject}
+        onOpenExtensions={(tab) => setExtModalTab(tab)}
+        onOpenProTool={(tab) => setProToolTab(tab)}
       />
       <div className="studio-body">
         <ToolRail />
@@ -134,6 +167,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
               onImportModel={() => fileRef.current?.click()}
               onExport={exportScene}
               onExportProject={exportProject}
+              onOpenProTool={(tab) => setProToolTab(tab)}
             />
           )}
           {!compactDock && (
@@ -179,8 +213,10 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
         </span>
       </div>
 
-      <input ref={fileRef} type="file" accept=".glb,.gltf,.obj" hidden
+      <input ref={fileRef} type="file" accept={SUPPORTED_MODEL_ACCEPT} hidden
         onChange={(e) => void importModel(e.target.files?.[0] ?? null)} />
+      <input ref={skyboxRef} type="file" accept={SUPPORTED_SKYBOX_ACCEPT} hidden
+        onChange={(e) => void importSkybox(e.target.files?.[0] ?? null)} />
 
       {preview && (
         <Modal title="Imagem renderizada" onClose={() => setPreview(null)} wide
@@ -193,6 +229,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
         </Modal>
       )}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
+      {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
+      {proToolTab && <ProToolsModal initialTab={proToolTab} onClose={() => setProToolTab(null)} />}
 
       {showExit && (
         <Modal title="Sair do projeto" onClose={() => setShowExit(false)}

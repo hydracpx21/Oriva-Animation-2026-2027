@@ -3,7 +3,7 @@ import { Download, FileJson, Image as ImageIcon, Plus, Trash2, Upload, Boxes, Te
 import { useStudio } from '../../store/studioStore';
 import { Toast, useToast } from '../ui/controls';
 
-export function AssetsPanel({ onImportModel, onExport, onExportProject }: {
+export function AssetsPanel({ onImportModel }: {
   onImportModel: () => void; onExport: (fmt: 'glb' | 'obj') => void; onExportProject: () => void;
 }) {
   const project = useStudio((s) => s.project);
@@ -76,12 +76,7 @@ export function AssetsPanel({ onImportModel, onExport, onExportProject }: {
         </div>
         <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 7 }}>Modelos 3D</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <button className="btn" onClick={onImportModel}><Upload size={13} /> Importar GLB / glTF / OBJ</button>
-          <div className="row">
-            <button className="btn" style={{ flex: 1 }} onClick={() => onExport('glb')}><Download size={13} /> GLB</button>
-            <button className="btn" style={{ flex: 1 }} onClick={() => onExport('obj')}><Download size={13} /> OBJ</button>
-          </div>
-          <button className="btn" onClick={onExportProject}><FileJson size={13} /> Exportar projeto</button>
+          <button className="btn" onClick={onImportModel}><Upload size={13} /> Importar modelos</button>
         </div>
         <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, margin: '14px 0 7px' }}>Estatísticas</div>
         <div className="mono" style={{ fontSize: 10, color: 'var(--muted)', lineHeight: 1.8 }}>

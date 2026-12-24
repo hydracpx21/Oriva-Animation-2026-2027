@@ -1029,9 +1029,60 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     { value: 'gradient', label: 'Gradiente' },
                     { value: 'solid', label: 'Sólido' },
                     { value: 'sky', label: 'Céu' },
+                    { value: 'skybox', label: 'Skybox oficial' },
                   ]}
                 />
               </Field>
+              {project.environment.skybox && (
+                <div className="inspector-subtle-note" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="row between">
+                    <b style={{ fontSize: 11 }}>{project.environment.skybox.name}</b>
+                    <span className="badge mono">{project.environment.skybox.format.toUpperCase()}</span>
+                  </div>
+                  <SliderField
+                    label="Rotação (°)"
+                    value={project.environment.skybox.rotation}
+                    min={0}
+                    max={360}
+                    step={1}
+                    onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, rotation: v } }, true)}
+                  />
+                  <SliderField
+                    label="Intensidade"
+                    value={project.environment.skybox.intensity}
+                    min={0.05}
+                    max={3}
+                    step={0.05}
+                    onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, intensity: v } }, true)}
+                  />
+                  {project.environment.skybox.kind === 'model' ? (
+                    <SliderField
+                      label="Escala do skybox 3D"
+                      value={project.environment.skybox.scale || 1}
+                      min={0.2}
+                      max={5}
+                      step={0.05}
+                      onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, scale: v } }, true)}
+                    />
+                  ) : (
+                    <SliderField
+                      label="Desfoque"
+                      value={project.environment.skybox.blur || 0}
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, blur: v } }, true)}
+                    />
+                  )}
+                  <button
+                    type="button"
+                    className="btn small danger"
+                    onClick={() => updateEnvironment({ background: 'gradient', skybox: null }, false)}
+                  >
+                    Remover skybox
+                  </button>
+                </div>
+              )}
               <Field label="Cor superior"><ColorField value={project.environment.colorA} onChange={(v) => updateEnvironment({ colorA: v }, true)} /></Field>
               <Field label="Cor inferior"><ColorField value={project.environment.colorB} onChange={(v) => updateEnvironment({ colorB: v }, true)} /></Field>
               <Field label="Luz ambiente"><ColorField value={project.environment.ambientColor} onChange={(v) => updateEnvironment({ ambientColor: v }, true)} /></Field>

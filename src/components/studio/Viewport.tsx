@@ -4,6 +4,7 @@ import {
   BoxSelect, Camera, Crosshair, Eye, Focus, Grid2x2, Magnet, MousePointer2, Move3d,
   Rotate3d, Scaling, Square, Video, Scan, Brush, Bone, ArrowUpFromLine, SquareDashed,
   Scissors, Component, PaintBucket, FlipHorizontal2, CircleDashed, Plus,
+  Play, Pause, RotateCcw, ArrowUp, Zap,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportRenderer } from '../../engine/render/bridge';
@@ -11,6 +12,7 @@ import { CameraGuides } from './CameraGuides';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
+import { usePlayMode } from '../../store/playMode';
 import type { MeshData, SelectionState, ToolId } from '../../types';
 import { cloneObjectDeep } from '../../lib/utils';
 import {
@@ -58,13 +60,28 @@ export function Viewport() {
   const setTransformSpace = useStudio((s) => s.setTransformSpace);
   const setSnap = useStudio((s) => s.setSnap);
   const setSculpt = useStudio((s) => s.setSculpt);
-  const { frame, playing } = useClock();
+  const { frame, playing, fps } = useClock();
+  const playStatus = usePlayMode((s) => s.status);
+  const playSpeed = usePlayMode((s) => s.speed);
+  const playTargetId = usePlayMode((s) => s.targetId);
+  const playUseActiveCam = usePlayMode((s) => s.useActiveCamera);
+  const playClean = usePlayMode((s) => s.cleanViewport);
+  const liveFps = usePlayMode((s) => s.liveFps);
+  const startPlay = usePlayMode((s) => s.play);
+  const pausePlay = usePlayMode((s) => s.pause);
+  const stopPlay = usePlayMode((s) => s.stop);
+  const restartPlay = usePlayMode((s) => s.restart);
+  const setPlaySpeed = usePlayMode((s) => s.setSpeed);
+  const setPlayTargetId = usePlayMode((s) => s.setTargetId);
+  const setPlayUseActiveCam = usePlayMode((s) => s.setUseActiveCamera);
+  const setPlayClean = usePlayMode((s) => s.setCleanViewport);
   const [showGrid, setShowGrid] = useState(true);
   const [stats, setStats] = useState({ tris: 0, verts: 0, objects: 0 });
   const [amount, setAmount] = useState(0.22);
   const { message, show } = useToast();
   const dragRef = useRef<any>(null);
   const lastPointer = useRef({ x: 0, y: 0 });
+  const playKeysRef = useRef<Set<string>>(new Set());
 
   const selectedObj = useMemo(
     () => project?.objects.find((o) => o.id === selection.objectIds[0]) ?? null,
@@ -88,6 +105,9 @@ export function Viewport() {
       onBoneSelect: (objectId, boneId) => {
         useStudio.getState().setSelection([objectId]);
         useStudio.getState().setBone(boneId);
+      },
+      onPlayInteract: (_id, name) => {
+        show(`Impulso aplicado em "${name}"`);
       },
     });
     rendererRef.current = r;
@@ -133,6 +153,74 @@ export function Viewport() {
     });
     if (mode !== 'sculpt') r.setBrushCursor(null, null, sculpt.radius);
   }, [mode, tool, shading, showOverlays, showGrid, cameraView, orthographic, activeCameraId, selection, transformSpace, snap, sculpt.radius]);
+
+  const playableTargets = useMemo(() => {
+    return (project?.objects ?? []).filter(
+      (o) => o.kind === 'armature' || o.kind === 'mesh' || o.kind === 'empty',
+    );
+  }, [project?.objects]);
+
+  const resolvedPlayTargetId = useMemo(() => {
+    if (playTargetId && playableTargets.some((o) => o.id === playTargetId)) return playTargetId;
+    if (selectedObj && playableTargets.some((o) => o.id === selectedObj.id)) return selectedObj.id;
+    const arm = playableTargets.find((o) => o.kind === 'armature');
+    if (arm) return arm.id;
+    return playableTargets[0]?.id ?? null;
+  }, [playTargetId, playableTargets, selectedObj]);
+
+  useEffect(() => {
+    const r = rendererRef.current;
+    if (!r) return;
+    r.setPlayMode({
+      status: playStatus,
+      clean: playClean,
+      useActiveCamera: playUseActiveCam,
+      targetId: resolvedPlayTargetId,
+    });
+  }, [playStatus, playClean, playUseActiveCam, resolvedPlayTargetId]);
+
+  useEffect(() => {
+    if (playStatus === 'stopped') {
+      playKeysRef.current.clear();
+      rendererRef.current?.setPlayKeys([]);
+      return;
+    }
+    const tracked = new Set([
+      'KeyW', 'KeyA', 'KeyS', 'KeyD',
+      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+      'ShiftLeft', 'ShiftRight',
+    ]);
+    const onDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable)) return;
+      if (tracked.has(e.code)) {
+        if (e.code.startsWith('Arrow')) e.preventDefault();
+        playKeysRef.current.add(e.code);
+        rendererRef.current?.setPlayKeys(playKeysRef.current);
+      } else if (e.code === 'KeyJ' && playStatus === 'playing') {
+        rendererRef.current?.triggerPlayJump();
+      } else if (e.code === 'KeyC' && activeCameraId) {
+        setPlayUseActiveCam(!usePlayMode.getState().useActiveCamera);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (playKeysRef.current.delete(e.code)) {
+        rendererRef.current?.setPlayKeys(playKeysRef.current);
+      }
+    };
+    const onBlur = () => {
+      playKeysRef.current.clear();
+      rendererRef.current?.setPlayKeys([]);
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [playStatus, activeCameraId, setPlayUseActiveCam]);
 
   const localDelta = (dx: number, dy: number, point: THREE.Vector3, objectId: string) => {
     const r = rendererRef.current!;
@@ -400,8 +488,9 @@ export function Viewport() {
         onPointerUp={endPointer}
         onPointerLeave={() => { endPointer(); rendererRef.current?.setBrushCursor(null, null, 0); }}
       />
-      {cameraView && project && <CameraGuides project={project} />}
+      {(cameraView || (playStatus !== 'stopped' && playUseActiveCam)) && project && <CameraGuides project={project} />}
       <div className="viewport-overlay">
+        {playStatus === 'stopped' && (
         <div className="vp-toolbar">
           <div className="vp-modes">
             {modeBtn('object', 'Objeto', MousePointer2)}
@@ -448,12 +537,15 @@ export function Viewport() {
           />
           <button className="iconbtn" title="Focar seleção (F)" onClick={() => rendererRef.current?.focusSelection()}><Focus size={14} /></button>
         </div>
+        )}
 
+        {playStatus === 'stopped' && (
         <div className="vp-right">
           <div className="axis-widget"><span className="y">Y</span><span className="x">X</span><span className="z">Z</span></div>
         </div>
+        )}
 
-        {mode === 'edit' && (
+        {playStatus === 'stopped' && mode === 'edit' && (
           <div className="tool-options">
             <h4>Edição de malha</h4>
             <div className="vp-modes" style={{ marginBottom: 8 }}>
@@ -496,7 +588,7 @@ export function Viewport() {
           </div>
         )}
 
-        {mode === 'sculpt' && (
+        {playStatus === 'stopped' && mode === 'sculpt' && (
           <div className="tool-options">
             <h4>Escultura</h4>
             <div className="slider-row" style={{ marginBottom: 6 }}>
@@ -515,7 +607,7 @@ export function Viewport() {
           </div>
         )}
 
-        {mode === 'pose' && (
+        {playStatus === 'stopped' && mode === 'pose' && (
           <div className="tool-options">
             <h4>Pose</h4>
             <div className="hint">
@@ -527,18 +619,131 @@ export function Viewport() {
           </div>
         )}
 
+        {playStatus !== 'stopped' && (
+          <div className="play-hud" role="toolbar" aria-label="Controles do Play Mode">
+            <span className={`play-hud-badge${playStatus === 'paused' ? ' is-paused' : ''}`}>
+              <span className="play-hud-dot" />
+              {playStatus === 'playing' ? 'AO VIVO' : 'PAUSADO'}
+            </span>
+            <div className="play-hud-sep" />
+            <button
+              type="button"
+              className={`play-hud-btn play${playStatus === 'playing' ? ' active' : ''}`}
+              title="Executar / Retomar (Espaço)"
+              onClick={startPlay}
+            >
+              <Play size={12} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className={`play-hud-btn pause${playStatus === 'paused' ? ' active' : ''}`}
+              title="Pausar cena mantendo física e partículas (Espaço)"
+              disabled={playStatus !== 'playing'}
+              onClick={pausePlay}
+            >
+              <Pause size={12} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className="play-hud-btn stop"
+              title="Parar e restaurar cena (Esc)"
+              onClick={stopPlay}
+            >
+              <Square size={10} fill="currentColor" />
+            </button>
+            <button
+              type="button"
+              className="play-hud-btn"
+              title="Reiniciar cena do início"
+              onClick={restartPlay}
+            >
+              <RotateCcw size={12} />
+            </button>
+            <div className="play-hud-sep" />
+            <SelectField
+              size="sm"
+              style={{ width: 68 }}
+              value={String(playSpeed)}
+              title="Velocidade de execução"
+              onChange={(v) => setPlaySpeed(Number(v) || 1)}
+              options={[
+                { value: '0.25', label: '0.25×' },
+                { value: '0.5', label: '0.5×' },
+                { value: '1', label: '1×' },
+                { value: '1.5', label: '1.5×' },
+                { value: '2', label: '2×' },
+              ]}
+            />
+            {playableTargets.length > 0 && (
+              <SelectField
+                size="sm"
+                style={{ width: 126 }}
+                value={resolvedPlayTargetId ?? ''}
+                title="Objeto/personagem controlado por WASD"
+                onChange={(v) => setPlayTargetId(v || null)}
+                options={playableTargets.map((o) => ({ value: o.id, label: o.name }))}
+              />
+            )}
+            <button
+              type="button"
+              className="play-hud-action"
+              title="Pular (tecla J)"
+              disabled={playStatus !== 'playing' || !resolvedPlayTargetId}
+              onClick={() => rendererRef.current?.triggerPlayJump()}
+            >
+              <ArrowUp size={12} /> Pular
+            </button>
+            <button
+              type="button"
+              className="play-hud-action"
+              title="Aplicar impulso físico no alvo (ou clique em qualquer objeto na cena)"
+              disabled={playStatus !== 'playing' || !resolvedPlayTargetId}
+              onClick={() => {
+                if (rendererRef.current?.triggerPlayImpulse(resolvedPlayTargetId)) {
+                  const name = playableTargets.find((o) => o.id === resolvedPlayTargetId)?.name ?? 'alvo';
+                  show(`Impulso aplicado em "${name}"`);
+                }
+              }}
+            >
+              <Zap size={12} /> Impulso
+            </button>
+            <button
+              type="button"
+              className={`play-hud-action${playUseActiveCam ? ' active' : ''}`}
+              title="Alternar entre Câmera Ativa e Câmera Livre (C)"
+              disabled={!activeCameraId}
+              onClick={() => setPlayUseActiveCam(!playUseActiveCam)}
+            >
+              <Camera size={12} /> {playUseActiveCam ? 'Câm. ativa' : 'Câm. livre'}
+            </button>
+            <button
+              type="button"
+              className={`play-hud-action${!playClean ? ' active' : ''}`}
+              title="Mostrar/ocultar guias e gizmos durante o Play Mode"
+              onClick={() => setPlayClean(!playClean)}
+            >
+              <Eye size={12} /> Guias
+            </button>
+            <div className="play-hud-sep" />
+            <span className="play-hud-metric">
+              <b>{Math.round(frame)}</b>/{project?.render.frameEnd ?? 120} · {(frame / Math.max(1, fps)).toFixed(2)}s · {liveFps || fps}fps
+            </span>
+          </div>
+        )}
+
         <div className="vp-stats">
           <span><b>{stats.objects}</b> objetos</span>
           <span><b>{stats.verts.toLocaleString('pt-BR')}</b> vértices</span>
           <span><b>{stats.tris.toLocaleString('pt-BR')}</b> tris</span>
           <span><b>{Math.round(frame)}</b>/{project?.render.frameEnd ?? 120}</span>
-          {playing && <span style={{ color: 'var(--accent-2)' }}>▶ {project?.render.fps ?? 30}fps</span>}
+          {(playing || playStatus === 'playing') && <span style={{ color: 'var(--accent-2)' }}>▶ {liveFps || project?.render.fps || 30}fps</span>}
         </div>
         <div className="vp-hint">
-          {mode === 'object' ? <>Botão do meio orbita · direito move · roda aproxima · <b>F</b> foca</>
-            : mode === 'edit' ? <>Edição de malha · <b>Tab</b> alterna modo</>
-              : mode === 'sculpt' ? <>Pincel ativo · ajuste raio e força à esquerda</>
-                : <>Pose · clique no osso · arraste para girar</>}
+          {playStatus !== 'stopped' ? <><b>WASD</b> move · <b>Shift</b> corre · <b>J</b> pula · <b>Clique</b> impulso · <b>C</b> câmera · <b>Espaço</b> pausa · <b>Esc</b> sai</>
+            : mode === 'object' ? <>Botão do meio orbita · direito move · roda aproxima · <b>F</b> foca</>
+              : mode === 'edit' ? <>Edição de malha · <b>Tab</b> alterna modo</>
+                : mode === 'sculpt' ? <>Pincel ativo · ajuste raio e força à esquerda</>
+                  : <>Pose · clique no osso · arraste para girar</>}
         </div>
       </div>
       <Toast message={message} />

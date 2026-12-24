@@ -565,7 +565,8 @@ export function compileMaterial(
       emissive: mat.emissive,
       emissiveIntensity: mat.emissiveIntensity,
       opacity: mat.opacity,
-      transparent: mat.transparent || mat.opacity < 1,
+      transparent: mat.transparent || mat.opacity < 0.995,
+      depthWrite: !(mat.transparent || mat.opacity < 0.995),
       side: mat.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
       flatShading: mat.flatShading,
       wireframe: mat.wireframe,
@@ -611,7 +612,8 @@ export function compileMaterial(
           if (emis.color) m.emissive.setRGB(emis.color[0], emis.color[1], emis.color[2], THREE.SRGBColorSpace);
           m.emissiveIntensity = emisStr.scalar ?? 0;
           m.opacity = alpha.scalar ?? 1;
-          m.transparent = m.opacity < 1 || mat.transparent;
+          m.transparent = mat.transparent || m.opacity < 0.995;
+          m.depthWrite = !m.transparent;
           if (normalLink) {
             const nv = sourceValue(ctx, normalLink);
             if (nv.texture) { m.normalMap = nv.texture; out.textures.push(nv.texture); }
@@ -627,15 +629,25 @@ export function compileMaterial(
       const key = `${asset.id}:${srgb ? 'srgb' : 'linear'}`;
       let tex = imageCache.get(key);
       if (!tex) {
-        tex = new THREE.TextureLoader().load(asset.dataUrl);
+        tex = new THREE.TextureLoader().load(asset.dataUrl, (loaded) => {
+          loaded.needsUpdate = true;
+        });
         tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         tex.flipY = asset.flipY ?? true;
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.anisotropy = 4;
         imageCache.set(key, tex);
       }
       const clone = tex.clone();
-      clone.needsUpdate = true;
       clone.flipY = asset.flipY ?? true;
+      clone.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      clone.generateMipmaps = true;
+      clone.minFilter = THREE.LinearMipmapLinearFilter;
+      clone.magFilter = THREE.LinearFilter;
+      clone.anisotropy = 4;
       clone.repeat.set(
         mat.textureRepeat?.[0] ?? mat.textureScale,
         mat.textureRepeat?.[1] ?? mat.textureScale,
@@ -643,6 +655,7 @@ export function compileMaterial(
       if (mat.textureOffset) clone.offset.set(mat.textureOffset[0], mat.textureOffset[1]);
       clone.rotation = mat.textureRotation ?? 0;
       clone.wrapS = clone.wrapT = mat.textureWrap === 'clamp' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+      if (clone.image) clone.needsUpdate = true;
       out.textures.push(clone);
       return clone;
     };
@@ -654,7 +667,7 @@ export function compileMaterial(
     const normal = loadAsset(mat.normalTextureId, false);
     if (normal) {
       out.material.normalMap = normal;
-      out.material.normalScale.setScalar(mat.normalScale ?? 1);
+      out.material.normalScale.setScalar(Math.min(1.5, Math.max(0, mat.normalScale ?? 1)));
     }
     const roughness = loadAsset(mat.roughnessTextureId, false);
     if (roughness) out.material.roughnessMap = roughness;

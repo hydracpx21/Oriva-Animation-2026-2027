@@ -11,8 +11,11 @@ import { ArmatureRuntime, buildSkin, deformSkin, type SkinRT } from './armatureR
 import {
   ClothSim, HairSim, ParticleSystem, PhysicsSim, bodyRadius, particleMaterial,
 } from '../sim/sims';
+import { CrowdGroupRuntime } from '../sim/crowd';
 import { evaluateTrack } from '../anim/anim';
+import { sampleLipSyncAtFrame } from '../audio/lipSync';
 import { aspectValue, resolveCamera } from '../camera/cinematic';
+import { loadSkyboxAsset } from '../io/modelIO';
 import {
   normalizeMaterialStyle,
   normalizeObjectMotionStyle,
@@ -61,7 +64,7 @@ export interface Runtime {
   exprOverride?: Partial<ExpressionWeights>;
 }
 
-const DEFAULT_MESH_MAT = () => new THREE.MeshStandardMaterial({ color: '#aeb6c4', roughness: 0.55, metalness: 0.05 });
+const DEFAULT_MESH_MAT = () => new THREE.MeshStandardMaterial({ color: '#d2d6dc', roughness: 0.52, metalness: 0.04 });
 const ACCENT = 0x8b7cff;
 
 function cameraFrustumPoints(data?: CameraData): THREE.Vector3[] {
@@ -226,8 +229,8 @@ export class SceneRuntime {
   private materials = new Map<string, { key: string; mat: THREE.MeshStandardMaterial; textures: THREE.Texture[] }>();
   private imageCache = new Map<string, THREE.Texture>();
   defaultMaterial = DEFAULT_MESH_MAT();
-  clayMaterial = new THREE.MeshStandardMaterial({ color: '#b9c1cf', roughness: 0.7, metalness: 0.02 });
-  wireMaterial = new THREE.MeshBasicMaterial({ color: '#8fa3bf', wireframe: true });
+  clayMaterial = new THREE.MeshStandardMaterial({ color: '#c8ccd4', roughness: 0.62, metalness: 0.02 });
+  wireMaterial = new THREE.MeshBasicMaterial({ color: '#23262c', wireframe: true });
   private helperGroup = new THREE.Group();
   private grid: THREE.Mesh;
   private gridMaterial: THREE.ShaderMaterial;
@@ -237,29 +240,58 @@ export class SceneRuntime {
   private ambient: THREE.AmbientLight;
   private hemi: THREE.HemisphereLight;
   private keyLight: THREE.DirectionalLight;
+  private fillLight: THREE.DirectionalLight;
   private backgroundSig = '';
   private backgroundTex: THREE.Texture | null = null;
+  private rendererRef: THREE.WebGLRenderer | null = null;
+  private defaultEnvTex: THREE.Texture | null = null;
+  private skyboxGroup = new THREE.Group();
+  private skyboxSig = '';
+  private skyboxTex: THREE.Texture | null = null;
+  private skyboxEnvTex: THREE.Texture | null = null;
+  private skyboxSeq = 0;
   private physics = new PhysicsSim();
   private physicsIds = new Set<string>();
+  private crowdRuntimes = new Map<string, CrowdGroupRuntime>();
   private collectionVisible = new Map<string, boolean>();
   shading: 'solid' | 'material' | 'wireframe' | 'rendered' = 'material';
   editMode = false;
   boneOverrides = new Map<string, Map<string, Vec3>>();
+  private playState = new Map<string, {
+    dx: number;
+    dy: number;
+    dz: number;
+    velX: number;
+    velY: number;
+    velZ: number;
+    rotY: number;
+    grounded: boolean;
+    walkPhase: number;
+    moving: boolean;
+    hasOffset: boolean;
+  }>();
+  private playForward = new THREE.Vector3();
+  private playRight = new THREE.Vector3();
+  private playMove = new THREE.Vector3();
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
+    this.skyboxGroup.name = 'official-skybox';
+    this.skyboxGroup.visible = false;
+    this.skyboxGroup.renderOrder = -1000;
+    scene.add(this.skyboxGroup);
     this.helperGroup.name = 'helpers';
     scene.add(this.helperGroup);
 
     this.gridMaterial = new THREE.ShaderMaterial({
       uniforms: {
-        uMinor: { value: new THREE.Color('#34445f') },
-        uMajor: { value: new THREE.Color('#7486a8') },
-        uAxisX: { value: new THREE.Color('#b84b58') },
-        uAxisZ: { value: new THREE.Color('#4666b8') },
-        uGroundColor: { value: new THREE.Color('#0d1016') },
+        uMinor: { value: new THREE.Color('#61656d') },
+        uMajor: { value: new THREE.Color('#818691') },
+        uAxisX: { value: new THREE.Color('#c95a63') },
+        uAxisZ: { value: new THREE.Color('#5a86c9') },
+        uGroundColor: { value: new THREE.Color('#484b52') },
         uGridAlpha: { value: 1 },
-        uGroundAlpha: { value: 0.55 },
+        uGroundAlpha: { value: 0.36 },
         uFade: { value: 320 },
         uCameraPos: { value: new THREE.Vector3() },
         uViewProj: { value: new THREE.Matrix4() },
@@ -346,10 +378,18 @@ export class SceneRuntime {
 
     this.ground = new THREE.Mesh(
       new THREE.PlaneGeometry(400, 400),
-      new THREE.ShadowMaterial({ color: '#000000', opacity: 0.28, transparent: true, depthWrite: false }),
+      new THREE.ShadowMaterial({
+        color: '#1b1d22',
+        opacity: 0.22,
+        transparent: true,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: 1,
+        polygonOffsetUnits: 1,
+      }),
     );
     this.ground.rotation.x = -Math.PI / 2;
-    this.ground.position.y = 0.0005;
+    this.ground.position.y = -0.002;
     this.ground.receiveShadow = true;
     this.ground.renderOrder = 2;
     this.ground.userData.helper = true;
@@ -359,19 +399,23 @@ export class SceneRuntime {
     this.axes.userData.helper = true;
     this.helperGroup.add(this.axes);
 
-    this.ambient = new THREE.AmbientLight('#9fb4ff', 0.5);
-    this.hemi = new THREE.HemisphereLight('#bcd0ff', '#0a0c10', 0.5);
-    this.keyLight = new THREE.DirectionalLight('#fff6ea', 1.4);
+    this.ambient = new THREE.AmbientLight('#f0f2f5', 0.78);
+    this.hemi = new THREE.HemisphereLight('#f5f6f8', '#595d63', 0.75);
+    this.keyLight = new THREE.DirectionalLight('#fffdf9', 1.55);
     this.keyLight.position.set(5, 9, 6);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(2048, 2048);
-    this.keyLight.shadow.normalBias = 0.03;
+    this.keyLight.shadow.normalBias = 0.035;
+    this.keyLight.shadow.bias = -0.0006;
+    this.keyLight.shadow.radius = 4;
     this.keyLight.shadow.camera.left = -12;
     this.keyLight.shadow.camera.right = 12;
     this.keyLight.shadow.camera.top = 12;
     this.keyLight.shadow.camera.bottom = -12;
     this.keyLight.shadow.camera.far = 40;
-    scene.add(this.ambient, this.hemi, this.keyLight);
+    this.fillLight = new THREE.DirectionalLight('#dfe4ec', 0.55);
+    this.fillLight.position.set(-6, 4, -5);
+    scene.add(this.ambient, this.hemi, this.keyLight, this.fillLight);
     this.keyLight.target.position.set(0, 0.8, 0);
     scene.add(this.keyLight.target);
   }
@@ -469,43 +513,215 @@ export class SceneRuntime {
       const parent = obj.parentId ? this.runtimes.get(obj.parentId)?.group ?? this.scene : this.scene;
       if (rt.group.parent !== parent) parent.add(rt.group);
     }
+    this.rebuildCrowds(project);
     this.rebuildPhysics(project);
     this.applyBaseState();
     this.setShading(this.shading);
   }
 
+  private rebuildCrowds(project: Project) {
+    const groups = project.crowdGroups ?? [];
+    const alive = new Set<string>();
+    for (const g of groups) {
+      alive.add(g.id);
+      let crt = this.crowdRuntimes.get(g.id);
+      if (!crt) {
+        crt = new CrowdGroupRuntime(g);
+        this.crowdRuntimes.set(g.id, crt);
+        this.scene.add(crt.group);
+      } else {
+        crt.rebuild(g);
+      }
+    }
+    for (const [id, crt] of [...this.crowdRuntimes]) {
+      if (!alive.has(id)) {
+        this.scene.remove(crt.group);
+        crt.dispose();
+        this.crowdRuntimes.delete(id);
+      }
+    }
+  }
+
+  setRenderer(renderer: THREE.WebGLRenderer, defaultEnv: THREE.Texture | null) {
+    this.rendererRef = renderer;
+    this.defaultEnvTex = defaultEnv;
+  }
+
+  syncSkyboxCamera(cameraPos: THREE.Vector3) {
+    if (this.skyboxGroup.visible) {
+      this.skyboxGroup.position.copy(cameraPos);
+    }
+  }
+
+  private clearSkyboxModel() {
+    while (this.skyboxGroup.children.length) {
+      const child = this.skyboxGroup.children[0];
+      child.traverse((n) => {
+        const m = n as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry?.dispose();
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          mats.forEach((mat) => {
+            const bm = mat as THREE.MeshBasicMaterial;
+            bm?.map?.dispose?.();
+            bm?.dispose?.();
+          });
+        }
+      });
+      this.skyboxGroup.remove(child);
+    }
+    this.skyboxGroup.visible = false;
+  }
+
+  private clearSkyboxTextures() {
+    if (this.skyboxTex) { this.skyboxTex.dispose(); this.skyboxTex = null; }
+    if (this.skyboxEnvTex) { this.skyboxEnvTex.dispose(); this.skyboxEnvTex = null; }
+    if (this.defaultEnvTex) {
+      this.scene.environment = this.defaultEnvTex;
+      this.scene.environmentIntensity = 0.5;
+    }
+    this.scene.backgroundBlurriness = 0;
+    this.scene.backgroundIntensity = 1;
+    this.scene.backgroundRotation.set(0, 0, 0);
+  }
+
   private applyEnvironment(project: Project) {
     const env = project.environment;
-    const sig = JSON.stringify(env);
-    if (sig !== this.backgroundSig) {
-      this.backgroundSig = sig;
-      if (this.backgroundTex) this.backgroundTex.dispose();
-      this.backgroundTex = null;
-      if (env.background === 'solid') {
-        this.scene.background = new THREE.Color(env.colorB);
+    const isSkybox = env.background === 'skybox' && Boolean(env.skybox?.dataUrl);
+    if (isSkybox && env.skybox) {
+      const sb = env.skybox;
+      const assetSig = `${sb.kind}:${sb.format}:${sb.name}:${sb.dataUrl.length}:${sb.dataUrl.slice(-48)}`;
+      const rotRad = THREE.MathUtils.degToRad(sb.rotation || 0);
+      if (assetSig !== this.skyboxSig) {
+        this.skyboxSig = assetSig;
+        this.backgroundSig = '';
+        const seq = ++this.skyboxSeq;
+        this.clearSkyboxModel();
+        this.clearSkyboxTextures();
+        void loadSkyboxAsset(sb).then(({ texture, model }) => {
+          if (seq !== this.skyboxSeq) {
+            texture?.dispose();
+            return;
+          }
+          if (texture) {
+            this.skyboxTex = texture;
+            this.scene.background = texture;
+            this.scene.backgroundIntensity = sb.intensity ?? 1;
+            this.scene.backgroundBlurriness = sb.blur ?? 0;
+            this.scene.backgroundRotation.set(0, THREE.MathUtils.degToRad(sb.rotation || 0), 0);
+            if (this.rendererRef) {
+              const pmrem = new THREE.PMREMGenerator(this.rendererRef);
+              this.skyboxEnvTex = pmrem.fromEquirectangular(texture).texture;
+              this.scene.environment = this.skyboxEnvTex;
+              this.scene.environmentIntensity = Math.min(2, (sb.intensity ?? 1) * 0.75);
+              pmrem.dispose();
+            }
+          } else if (model) {
+            const box = new THREE.Box3().setFromObject(model);
+            const center = new THREE.Vector3();
+            const size = new THREE.Vector3();
+            box.getCenter(center);
+            box.getSize(size);
+            const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+            const baseScale = 450 / maxDim;
+            model.position.sub(center);
+            model.traverse((n) => {
+              const m = n as THREE.Mesh;
+              if (m.isMesh) {
+                m.castShadow = false;
+                m.receiveShadow = false;
+                m.frustumCulled = false;
+                m.renderOrder = -1000;
+                const srcMat = Array.isArray(m.material) ? m.material[0] : m.material;
+                const std = srcMat as THREE.MeshStandardMaterial | undefined;
+                const basic = new THREE.MeshBasicMaterial({
+                  color: std?.color ? std.color.clone().multiplyScalar(sb.intensity ?? 1) : new THREE.Color('#ffffff').multiplyScalar(sb.intensity ?? 1),
+                  map: std?.map ?? null,
+                  side: THREE.DoubleSide,
+                  depthWrite: false,
+                  fog: false,
+                  transparent: Boolean(std?.transparent),
+                  opacity: std?.opacity ?? 1,
+                });
+                if (basic.map) basic.map.colorSpace = THREE.SRGBColorSpace;
+                m.material = basic;
+              }
+            });
+            const holder = new THREE.Group();
+            holder.add(model);
+            holder.scale.setScalar(baseScale * Math.max(0.1, sb.scale || 1));
+            holder.userData.baseScale = baseScale;
+            this.skyboxGroup.add(holder);
+            this.skyboxGroup.rotation.set(0, THREE.MathUtils.degToRad(sb.rotation || 0), 0);
+            this.skyboxGroup.visible = true;
+            this.scene.background = new THREE.Color('#4a4e54');
+          }
+        }).catch(() => {
+          // keep fallback background cleanly
+        });
       } else {
-        const c = document.createElement('canvas');
-        c.width = 8; c.height = 256;
-        const ctx = c.getContext('2d')!;
-        const g = ctx.createLinearGradient(0, 0, 0, 256);
-        g.addColorStop(0, env.colorA);
-        g.addColorStop(1, env.colorB);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 8, 256);
-        const tex = new THREE.CanvasTexture(c);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        this.backgroundTex = tex;
-        this.scene.background = tex;
+        // Live update manual skybox parameters (rotation, intensity, blur, scale)
+        this.scene.backgroundIntensity = sb.intensity ?? 1;
+        this.scene.backgroundBlurriness = sb.blur ?? 0;
+        this.scene.backgroundRotation.set(0, rotRad, 0);
+        if (this.skyboxEnvTex) {
+          this.scene.environmentIntensity = Math.min(2, (sb.intensity ?? 1) * 0.75);
+        }
+        if (this.skyboxGroup.visible) {
+          this.skyboxGroup.rotation.set(0, rotRad, 0);
+          const holder = this.skyboxGroup.children[0];
+          if (holder) {
+            const baseScale = Number(holder.userData.baseScale || 1);
+            holder.scale.setScalar(baseScale * Math.max(0.1, sb.scale || 1));
+          }
+          this.skyboxGroup.traverse((n) => {
+            const m = n as THREE.Mesh;
+            if (m.isMesh && m.material instanceof THREE.MeshBasicMaterial) {
+              const s = Math.max(0.05, sb.intensity ?? 1);
+              m.material.color.setScalar(s);
+            }
+          });
+        }
+      }
+    } else {
+      if (this.skyboxSig) {
+        this.skyboxSig = '';
+        this.skyboxSeq++;
+        this.clearSkyboxModel();
+        this.clearSkyboxTextures();
+      }
+      const sig = JSON.stringify({ bg: env.background, a: env.colorA, b: env.colorB });
+      if (sig !== this.backgroundSig) {
+        this.backgroundSig = sig;
+        if (this.backgroundTex) this.backgroundTex.dispose();
+        this.backgroundTex = null;
+        if (env.background === 'solid') {
+          this.scene.background = new THREE.Color(env.colorB);
+        } else {
+          const c = document.createElement('canvas');
+          c.width = 8; c.height = 256;
+          const ctx = c.getContext('2d')!;
+          const g = ctx.createLinearGradient(0, 0, 0, 256);
+          g.addColorStop(0, env.colorA);
+          g.addColorStop(1, env.colorB);
+          ctx.fillStyle = g;
+          ctx.fillRect(0, 0, 8, 256);
+          const tex = new THREE.CanvasTexture(c);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          this.backgroundTex = tex;
+          this.scene.background = tex;
+        }
       }
     }
     this.scene.fog = env.fogEnabled ? new THREE.Fog(env.fogColor, env.fogNear, env.fogFar) : null;
     this.ambient.color.set(env.ambientColor);
     this.ambient.intensity = env.ambientIntensity;
-    this.hemi.intensity = env.ambientIntensity * 0.8;
+    this.hemi.intensity = Math.max(0.55, env.ambientIntensity * 0.92);
     this.hemi.color.set(env.ambientColor);
+    this.hemi.groundColor.set('#595d63');
     const gridOn = this.gridEnabled && env.gridVisible;
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
-    this.gridMaterial.uniforms.uGroundAlpha.value = env.groundVisible ? 0.55 : 0;
+    this.gridMaterial.uniforms.uGroundAlpha.value = env.groundVisible ? 0.36 : 0;
     (this.gridMaterial.uniforms.uGroundColor.value as THREE.Color).set(env.groundColor);
     this.grid.visible = gridOn || env.groundVisible;
     this.ground.visible = env.groundVisible;
@@ -1042,6 +1258,10 @@ export class SceneRuntime {
 
   applyAnimation(action: ActionData | undefined, frame: number, skipId?: string | null) {
     this.applyBaseState(skipId);
+    const fps = Math.max(1, this.project?.render.fps ?? 24);
+    for (const crt of this.crowdRuntimes.values()) {
+      crt.setFrameTime(frame / fps);
+    }
     if (!action) { this.updateSkeleton(); return; }
     const globalStep = Math.max(1, Math.round(this.project?.style?.frameStep ?? 1));
     this.boneOverrides.clear();
@@ -1085,6 +1305,21 @@ export class SceneRuntime {
       } else if (path.startsWith('expression.') && obj) {
         const key = path.split('.')[1] as keyof ExpressionWeights;
         rt.exprOverride = { ...(rt.exprOverride ?? {}), [key]: value[0] };
+      }
+    }
+    if (this.project?.dialogues?.length) {
+      for (const obj of this.project.objects) {
+        if (!obj.skin) continue;
+        const rt = this.runtimes.get(obj.id);
+        if (!rt || rt.id === skipId) continue;
+        const live = sampleLipSyncAtFrame(this.project.dialogues, obj.id, frame);
+        if (live) {
+          rt.exprOverride = {
+            ...(obj.expressions ?? { smile: 0, frown: 0, blink: 0, jawOpen: 0, browRaise: 0, squint: 0 }),
+            ...(rt.exprOverride ?? {}),
+            ...live,
+          };
+        }
       }
     }
     this.updateSkeleton();
@@ -1139,6 +1374,9 @@ export class SceneRuntime {
         rt.hair.updateGeometry(rt.hairLines.geometry);
       }
     }
+    if (playing) {
+      for (const crt of this.crowdRuntimes.values()) crt.step(dt);
+    }
     if (playing && this.project.physics.enabled && this.physics.bodies.length) {
       this.physics.step(dt, this.project.physics.gravity, this.project.physics.groundY, this.project.physics.restitution, this.project.physics.friction);
       for (const body of this.physics.bodies) {
@@ -1156,7 +1394,238 @@ export class SceneRuntime {
       if (rt.cloth) { rt.cloth.reset(); if (rt.clothMesh) rt.cloth.updateGeometry(rt.clothMesh.geometry); }
       if (rt.hair) { rt.hair.reset(); if (rt.hairLines) rt.hair.updateGeometry(rt.hairLines.geometry); }
     }
+    for (const crt of this.crowdRuntimes.values()) crt.reset();
     this.physics.reset();
+  }
+
+  private ensurePlayState(id: string) {
+    let ps = this.playState.get(id);
+    if (!ps) {
+      ps = {
+        dx: 0, dy: 0, dz: 0,
+        velX: 0, velY: 0, velZ: 0,
+        rotY: 0, grounded: true,
+        walkPhase: 0, moving: false,
+        hasOffset: false,
+      };
+      this.playState.set(id, ps);
+    }
+    return ps;
+  }
+
+  private findRigForTarget(targetId: string): string | null {
+    if (!this.project) return null;
+    const obj = this.project.objects.find((o) => o.id === targetId);
+    if (!obj) return null;
+    if (obj.kind === 'armature') return obj.id;
+    if (obj.skin?.armatureId) return obj.skin.armatureId;
+    return null;
+  }
+
+  private findBoneIdByPattern(armatureId: string, patterns: string[]): string | null {
+    const arm = this.project?.objects.find((o) => o.id === armatureId)?.armature;
+    if (!arm) return null;
+    for (const b of arm.bones) {
+      const n = b.name.toLowerCase();
+      if (patterns.some((p) => n.includes(p))) return b.id;
+    }
+    return null;
+  }
+
+  triggerPlayJump(targetId: string | null): boolean {
+    if (!targetId) return false;
+    const body = this.physics.getBody(targetId);
+    if (body) {
+      this.physics.applyImpulse(targetId, 0, 5.6, 0, 0, 0);
+      return true;
+    }
+    const ps = this.ensurePlayState(targetId);
+    if (!ps.grounded) return false;
+    ps.velY = 5.4;
+    ps.grounded = false;
+    ps.hasOffset = true;
+    return true;
+  }
+
+  applyPlayImpulse(objectId: string, dir: THREE.Vector3, strength = 6.5): boolean {
+    const rt = this.runtimes.get(objectId);
+    if (!rt) return false;
+    const d = dir.clone();
+    if (d.lengthSq() < 1e-6) d.set(0, 0, -1);
+    d.normalize();
+    const vx = d.x * strength;
+    const vy = Math.max(2.6, d.y * strength + 2.8);
+    const vz = d.z * strength;
+    if (this.physics.applyImpulse(objectId, vx, vy, vz, d.z * 2.2, -d.x * 2.2)) {
+      return true;
+    }
+    const ps = this.ensurePlayState(objectId);
+    ps.velX += vx * 0.55;
+    ps.velY = Math.max(ps.velY, vy * 0.65);
+    ps.velZ += vz * 0.55;
+    ps.grounded = false;
+    ps.hasOffset = true;
+    return true;
+  }
+
+  stepPlayControls(dt: number, targetId: string | null, keys: Set<string>, camera: THREE.Camera) {
+    if (!this.project) return;
+    const gravity = this.project.physics.gravity || 9.81;
+    let skeletonDirty = false;
+
+    // Update target input-driven velocity.
+    if (targetId && this.runtimes.has(targetId)) {
+      let fwdInput = 0;
+      let sideInput = 0;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) fwdInput += 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) fwdInput -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) sideInput += 1;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) sideInput -= 1;
+
+      const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1.85 : 1;
+      const moveSpeed = 3.4 * sprint;
+
+      this.playMove.set(0, 0, 0);
+      if (fwdInput !== 0 || sideInput !== 0) {
+        camera.getWorldDirection(this.playForward);
+        this.playForward.y = 0;
+        if (this.playForward.lengthSq() < 1e-6) this.playForward.set(0, 0, -1);
+        this.playForward.normalize();
+        this.playRight.set(-this.playForward.z, 0, this.playForward.x).normalize();
+        this.playMove.addScaledVector(this.playForward, fwdInput);
+        this.playMove.addScaledVector(this.playRight, sideInput);
+        if (this.playMove.lengthSq() > 1e-6) this.playMove.normalize();
+      }
+
+      const body = this.physics.getBody(targetId);
+      if (body && (fwdInput !== 0 || sideInput !== 0)) {
+        body.vel[0] += this.playMove.x * moveSpeed * dt * 6;
+        body.vel[2] += this.playMove.z * moveSpeed * dt * 6;
+        const maxV = moveSpeed * 1.35;
+        const h = Math.hypot(body.vel[0], body.vel[2]);
+        if (h > maxV) {
+          body.vel[0] = (body.vel[0] / h) * maxV;
+          body.vel[2] = (body.vel[2] / h) * maxV;
+        }
+      } else if (!body) {
+        const ps = this.ensurePlayState(targetId);
+        if (fwdInput !== 0 || sideInput !== 0) {
+          ps.dx += this.playMove.x * moveSpeed * dt;
+          ps.dz += this.playMove.z * moveSpeed * dt;
+          const desiredYaw = Math.atan2(this.playMove.x, this.playMove.z);
+          let diff = desiredYaw - ps.rotY;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          ps.rotY += diff * Math.min(1, dt * 10);
+          ps.walkPhase += dt * (sprint > 1 ? 11 : 7.5);
+          ps.moving = true;
+          ps.hasOffset = true;
+        } else {
+          ps.moving = false;
+        }
+      }
+    }
+
+    // Integrate passive offsets (jump, impulse bounce, drag) and apply to runtimes.
+    for (const [id, ps] of this.playState.entries()) {
+      const rt = this.runtimes.get(id);
+      if (!rt) continue;
+      if (this.physics.getBody(id)) continue;
+
+      if (!ps.grounded || Math.abs(ps.velY) > 0.001) {
+        ps.velY -= gravity * dt;
+        ps.dy += ps.velY * dt;
+        if (ps.dy <= 0) {
+          ps.dy = 0;
+          ps.velY = 0;
+          ps.grounded = true;
+        }
+        ps.hasOffset = true;
+      }
+
+      if (Math.abs(ps.velX) > 0.005 || Math.abs(ps.velZ) > 0.005) {
+        ps.dx += ps.velX * dt;
+        ps.dz += ps.velZ * dt;
+        const damp = Math.max(0, 1 - dt * 3.8);
+        ps.velX *= damp;
+        ps.velZ *= damp;
+        ps.hasOffset = true;
+      } else {
+        ps.velX = 0;
+        ps.velZ = 0;
+      }
+
+      if (ps.hasOffset) {
+        rt.group.position.x += ps.dx;
+        rt.group.position.y += ps.dy;
+        rt.group.position.z += ps.dz;
+        if (Math.abs(ps.rotY) > 1e-4) {
+          rt.group.rotation.y += ps.rotY;
+        }
+      }
+
+      // Procedural walk swing on attached/selected armature only while moving.
+      if (id === targetId && (ps.moving || !ps.grounded)) {
+        const armId = this.findRigForTarget(id);
+        if (armId) {
+          const swing = ps.moving ? Math.sin(ps.walkPhase) * 0.45 : 0.28;
+          const bob = ps.moving ? Math.abs(Math.sin(ps.walkPhase)) * 0.045 : 0;
+          rt.group.position.y += bob;
+          const bones = this.boneOverrides.get(armId) ?? new Map<string, Vec3>();
+          const applySwing = (patterns: string[], xRot: number) => {
+            const bid = this.findBoneIdByPattern(armId, patterns);
+            if (!bid) return;
+            const prev = bones.get(bid) ?? [0, 0, 0];
+            bones.set(bid, [prev[0] + xRot, prev[1], prev[2]]);
+          };
+          applySwing(['upper_leg.l', 'thigh.l', 'leg_l', 'leg.l', 'hip.l'], swing);
+          applySwing(['upper_leg.r', 'thigh.r', 'leg_r', 'leg.r', 'hip.r'], -swing);
+          applySwing(['upper_arm.l', 'arm.l', 'arm_l', 'shoulder.l'], -swing * 0.72);
+          applySwing(['upper_arm.r', 'arm.r', 'arm_r', 'shoulder.r'], swing * 0.72);
+          this.boneOverrides.set(armId, bones);
+          skeletonDirty = true;
+        }
+      }
+    }
+
+    if (skeletonDirty) {
+      this.updateSkeleton();
+    }
+  }
+
+  resetPlayState() {
+    this.playState.clear();
+    this.boneOverrides.clear();
+    this.resetSims();
+    this.applyBaseState();
+    this.updateSkeleton();
+  }
+
+  setPlayHelpersHidden(hidden: boolean, showGrid: boolean) {
+    if (hidden) {
+      this.helperGroup.visible = false;
+      this.grid.visible = showGrid && (this.project?.environment.gridVisible ?? true) || (this.project?.environment.groundVisible ?? true);
+      this.gridMaterial.uniforms.uGridAlpha.value = showGrid && (this.project?.environment.gridVisible ?? true) ? 1 : 0;
+      for (const rt of this.runtimes.values()) {
+        if (rt.lightHelper) rt.lightHelper.visible = false;
+        if (rt.cameraIcon) rt.cameraIcon.visible = false;
+        if (rt.lightIcon) rt.lightIcon.visible = false;
+        if (rt.armature) {
+          rt.armature.lines.visible = false;
+          rt.armature.joints.visible = false;
+          rt.armature.selectedLine.visible = false;
+        }
+      }
+    } else {
+      this.gridMaterial.uniforms.uGridAlpha.value = (showGrid && (this.project?.environment.gridVisible ?? true)) ? 1 : 0;
+      this.grid.visible = (showGrid && (this.project?.environment.gridVisible ?? true)) || (this.project?.environment.groundVisible ?? true);
+      for (const rt of this.runtimes.values()) {
+        if (rt.armature) {
+          rt.armature.lines.visible = true;
+          rt.armature.joints.visible = true;
+        }
+      }
+    }
   }
 
   updateHelpers() {
@@ -1271,7 +1740,11 @@ export class SceneRuntime {
   dispose() {
     for (const rt of this.runtimes.values()) this.disposeRuntime(rt);
     this.runtimes.clear();
+    for (const crt of this.crowdRuntimes.values()) { this.scene.remove(crt.group); crt.dispose(); }
+    this.crowdRuntimes.clear();
     for (const m of this.materials.values()) { m.mat.dispose(); m.textures.forEach((t) => t.dispose()); }
+    this.clearSkyboxModel();
+    this.clearSkyboxTextures();
     this.defaultMaterial.dispose();
     this.clayMaterial.dispose();
     this.backgroundTex?.dispose();

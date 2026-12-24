@@ -17,6 +17,8 @@ import { StylizedPostShader, syncPostStyleUniforms } from '../style/postStylePas
 import { SceneRuntime } from './sceneRuntime';
 import { edgesOf, getVertex } from '../geometry/meshData';
 import { clock } from '../../store/clock';
+import { usePlayMode, type PlayModeStatus } from '../../store/playMode';
+import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 
 RectAreaLightUniformsLib.init();
 
@@ -41,6 +43,7 @@ export interface RendererCallbacks {
   onTransformCommit: (id: string, transform: Transform) => void;
   onTransformStart?: () => void;
   onBoneSelect?: (objectId: string, boneId: string | null) => void;
+  onPlayInteract?: (objectId: string, name: string) => void;
 }
 
 export interface EditorStateInput {
@@ -101,6 +104,14 @@ export class EditorRenderer {
   private composerKey = '';
   private downPos = { x: 0, y: 0 };
   private disposed = false;
+  private playStatus: PlayModeStatus = 'stopped';
+  private playClean = true;
+  private playUseActiveCam = false;
+  private playTargetId: string | null = null;
+  private playKeys = new Set<string>();
+  private fpsFrames = 0;
+  private fpsLastAt = 0;
+  private playRayDir = new THREE.Vector3();
 
   constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks) {
     this.canvas = canvas;
@@ -108,22 +119,24 @@ export class EditorRenderer {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color('#4a4e54');
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.35;
+    this.scene.environmentIntensity = 0.5;
     pmrem.dispose();
 
-    this.perspCamera = new THREE.PerspectiveCamera(45, 1, 0.01, 100000);
+    this.perspCamera = new THREE.PerspectiveCamera(45, 1, 0.08, 2000);
     this.perspCamera.position.set(4.5, 3.2, 5.6);
-    this.orthoCamera = new THREE.OrthographicCamera(-4, 4, 4, -4, -100000, 100000);
+    this.orthoCamera = new THREE.OrthographicCamera(-4, 4, 4, -4, -2000, 2000);
     this.orthoCamera.position.copy(this.perspCamera.position);
     this.runtime = new SceneRuntime(this.scene);
+    this.runtime.setRenderer(this.renderer, this.scene.environment);
     this.scene.add(this.editOverlay);
     this.editOverlay.name = 'editOverlay';
 
@@ -279,7 +292,60 @@ export class EditorRenderer {
     return true;
   }
 
+  setPlayMode(opts: { status: PlayModeStatus; clean: boolean; useActiveCamera: boolean; targetId: string | null }) {
+    const prevStatus = this.playStatus;
+    const prevClean = this.playClean;
+    this.playStatus = opts.status;
+    this.playClean = opts.clean;
+    this.playUseActiveCam = opts.useActiveCamera;
+    this.playTargetId = opts.targetId;
+    if (opts.status === 'stopped') {
+      this.playKeys.clear();
+      this.fpsFrames = 0;
+      this.fpsLastAt = 0;
+    }
+    if (prevStatus !== opts.status || prevClean !== opts.clean) {
+      const hideHelpers = opts.status !== 'stopped' && opts.clean;
+      this.runtime.setPlayHelpersHidden(hideHelpers, hideHelpers ? false : this.showGrid);
+      if (!hideHelpers) {
+        this.runtime.setHelpersVisible(this.showOverlays);
+      }
+      if (hideHelpers) {
+        this.detachGizmo();
+      }
+      this.refreshSelectionVisuals();
+      if (hideHelpers) {
+        for (const box of this.boxes.values()) box.visible = false;
+        for (const e of this.selectionEdges.values()) e.visible = false;
+        this.editOverlay.visible = false;
+        this.brushCursor.visible = false;
+      }
+    }
+  }
+
+  setPlayKeys(keys: Iterable<string>) {
+    this.playKeys = new Set(keys);
+  }
+
+  resetPlayRuntime() {
+    this.runtime.resetPlayState();
+    this.lastFrame = clock.frame;
+  }
+
+  triggerPlayJump(): boolean {
+    return this.runtime.triggerPlayJump(this.playTargetId);
+  }
+
+  triggerPlayImpulse(objectId?: string | null): boolean {
+    const id = objectId ?? this.playTargetId;
+    if (!id) return false;
+    const view = this.resolveRenderView(false);
+    view.camera.getWorldDirection(this.playRayDir);
+    return this.runtime.applyPlayImpulse(id, this.playRayDir, 7.2);
+  }
+
   private resolveGizmoTarget(): THREE.Object3D | null {
+    if (this.playStatus !== 'stopped') return null;
     if (!this.showOverlays || this.transformMode === 'none' || this.mode !== 'object') return null;
     if (!this.project || this.selection.objectIds.length === 0) return null;
     const id = this.selection.objectIds[0];
@@ -343,14 +409,19 @@ export class EditorRenderer {
       this.scene.add(box);
       this.boxes.set(id, box);
       if (rt.mesh) {
-        const edges = new THREE.LineSegments(
-          new THREE.EdgesGeometry(rt.mesh.geometry, 25),
-          new THREE.LineBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.55, depthTest: false }),
-        );
-        edges.userData.helper = true;
-        edges.renderOrder = 7;
-        rt.mesh.add(edges);
-        this.selectionEdges.set(id, edges);
+        const triCount = rt.mesh.geometry.index
+          ? rt.mesh.geometry.index.count / 3
+          : (rt.mesh.geometry.getAttribute('position')?.count ?? 0) / 3;
+        if (triCount <= 12000) {
+          const edges = new THREE.LineSegments(
+            new THREE.EdgesGeometry(rt.mesh.geometry, 28),
+            new THREE.LineBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.45, depthTest: false }),
+          );
+          edges.userData.helper = true;
+          edges.renderOrder = 7;
+          rt.mesh.add(edges);
+          this.selectionEdges.set(id, edges);
+        }
       }
     }
 
@@ -558,6 +629,18 @@ export class EditorRenderer {
     if (e.button !== 0) return;
     const dist = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y);
     if (dist > 5 || this.dragging) return;
+    if (this.playStatus === 'playing') {
+      const hit = this.raycastScene(e.clientX, e.clientY);
+      if (hit) {
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        this.playRayDir.copy(this.raycaster.ray.direction);
+        this.runtime.applyPlayImpulse(hit.objectId, this.playRayDir, 6.8);
+        const obj = this.project?.objects.find((o) => o.id === hit.objectId);
+        this.callbacks.onPlayInteract?.(hit.objectId, obj?.name ?? 'Objeto');
+      }
+      return;
+    }
+    if (this.playStatus !== 'stopped') return;
     if (this.mode !== 'object') {
       if (this.mode === 'pose') {
         const bone = this.pickBone(e.clientX, e.clientY);
@@ -673,16 +756,16 @@ export class EditorRenderer {
     if (camera instanceof THREE.PerspectiveCamera) {
       camera.aspect = aspect;
       camera.fov = verticalFov(data, aspect);
-      camera.near = Math.max(0.001, data.near);
-      camera.far = Math.max(camera.near + 0.1, data.far);
+      camera.near = Math.max(0.05, data.near);
+      camera.far = Math.min(5000, Math.max(camera.near + 0.5, data.far));
       camera.updateProjectionMatrix();
     } else if (camera instanceof THREE.OrthographicCamera) {
       camera.left = -data.orthoSize * aspect;
       camera.right = data.orthoSize * aspect;
       camera.top = data.orthoSize;
       camera.bottom = -data.orthoSize;
-      camera.near = Math.max(0.001, data.near);
-      camera.far = Math.max(camera.near + 0.1, data.far);
+      camera.near = Math.max(-2000, data.near);
+      camera.far = Math.min(2000, Math.max(camera.near + 0.5, data.far));
       camera.updateProjectionMatrix();
     }
   }
@@ -703,7 +786,8 @@ export class EditorRenderer {
   private resolveRenderView(forOutput: boolean) {
     const w = forOutput ? this.outputSize.width : (this.canvas.clientWidth || this.canvas.width || 1);
     const h = forOutput ? this.outputSize.height : (this.canvas.clientHeight || this.canvas.height || 1);
-    if (!forOutput && !this.cameraView) {
+    const useCam = forOutput || this.cameraView || (this.playStatus !== 'stopped' && this.playUseActiveCam);
+    if (!useCam) {
       return { camera: this.camera, data: null as CameraData | null, rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) } };
     }
     const active = this.activeCameraRuntime(forOutput);
@@ -744,6 +828,7 @@ export class EditorRenderer {
     data: CameraData | null,
     timeSec = performance.now() / 1000,
   ) {
+    this.runtime.syncSkyboxCamera(camera.position);
     const output = this.outputMode;
     const fullW = output ? this.outputSize.width : (this.canvas.clientWidth || this.canvas.width || 1);
     const fullH = output ? this.outputSize.height : (this.canvas.clientHeight || this.canvas.height || 1);
@@ -806,9 +891,30 @@ export class EditorRenderer {
     const dt = this.lastTime ? Math.min(0.1, (now - this.lastTime) / 1000) : 0.016;
     this.lastTime = now;
 
+    const view = this.resolveRenderView(false);
+    const hidePlayHelpers = this.playStatus !== 'stopped' && this.playClean;
+
     if (this.project) {
       const action = this.activeAction();
-      if (clock.playing) {
+      if (this.playStatus === 'playing') {
+        const simDt = dt * Math.max(0.1, Math.min(4, clock.speed));
+        this.runtime.applyAnimation(action, clock.frame, this.draggedId);
+        this.runtime.stepSims(simDt, true);
+        this.runtime.stepPlayControls(simDt, this.playTargetId, this.playKeys, view.camera);
+        this.lastFrame = clock.frame;
+        this.fpsFrames += 1;
+        if (!this.fpsLastAt) this.fpsLastAt = now;
+        if (now - this.fpsLastAt >= 350) {
+          const fps = Math.round((this.fpsFrames * 1000) / Math.max(1, now - this.fpsLastAt));
+          this.fpsFrames = 0;
+          this.fpsLastAt = now;
+          usePlayMode.getState().setLiveFps(fps);
+        }
+      } else if (this.playStatus === 'paused') {
+        // Keep simulated poses, physics, particles, cloth, hair and interactive offsets frozen.
+        this.fpsLastAt = now;
+        this.fpsFrames = 0;
+      } else if (clock.playing) {
         this.runtime.applyAnimation(action, clock.frame, this.draggedId);
         this.runtime.stepSims(dt, true);
         this.lastFrame = clock.frame;
@@ -818,13 +924,26 @@ export class EditorRenderer {
         this.lastFrame = clock.frame;
       }
     }
-    this.runtime.updateHelpers();
-    for (const rt of this.runtime.runtimes.values()) {
-      if (rt.cameraIcon) {
-        rt.cameraIcon.visible = !this.outputMode && this.showOverlays && (!this.cameraView || rt.id !== this.activeCameraId);
+
+    if (hidePlayHelpers) {
+      this.runtime.setPlayHelpersHidden(true, false);
+    } else {
+      this.runtime.updateHelpers();
+      for (const rt of this.runtime.runtimes.values()) {
+        if (rt.cameraIcon) {
+          rt.cameraIcon.visible = !this.outputMode && this.showOverlays && (!this.cameraView || rt.id !== this.activeCameraId);
+        }
       }
     }
-    for (const box of this.boxes.values()) box.update();
+
+    for (const box of this.boxes.values()) {
+      box.visible = !hidePlayHelpers;
+      if (!hidePlayHelpers) box.update();
+    }
+    for (const e of this.selectionEdges.values()) {
+      e.visible = !hidePlayHelpers;
+    }
+
     if (this.orthographic) {
       this.orthoCamera.updateProjectionMatrix();
     }
@@ -839,14 +958,14 @@ export class EditorRenderer {
           this.gizmo.attach(target);
         }
       }
-      this.gizmoHelper.visible = Boolean(target) && Boolean((this.gizmo as any).object);
-      this.editOverlay.visible = this.mode === 'edit' || this.mode === 'sculpt';
-      this.brushCursor.visible = this.brushCursor.visible && (this.mode === 'sculpt');
+      this.gizmoHelper.visible = !hidePlayHelpers && Boolean(target) && Boolean((this.gizmo as any).object);
+      this.editOverlay.visible = !hidePlayHelpers && (this.mode === 'edit' || this.mode === 'sculpt');
+      this.brushCursor.visible = !hidePlayHelpers && this.brushCursor.visible && (this.mode === 'sculpt');
     }
     const timeSec = now / 1000;
     this.runtime.updateStylizedMaterials(timeSec);
-    const view = this.resolveRenderView(false);
-    this.runtime.updateGrid(view.camera, this.cameraView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target);
+    const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && this.playUseActiveCam);
+    this.runtime.updateGrid(view.camera, activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target);
     this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.05;
     this.renderScene(view.camera, view.rect, view.data, timeSec);
   };
@@ -915,37 +1034,130 @@ export class EditorRenderer {
   async renderAnimation(
     width: number, height: number, start: number, end: number, fps: number,
     onProgress: (p: number) => void,
-  ): Promise<Blob> {
+  ): Promise<Blob & { __ext?: 'mp4' | 'webm' }> {
     const active = this.activeCameraRuntime(true);
     const activeData = active ? this.cameraDataFor(active.rt, active.obj) : null;
-    const sized = activeData ? fitAspect(width, height, aspectValue(activeData.aspect)) : { width, height };
+    const rawSized = activeData ? fitAspect(width, height, aspectValue(activeData.aspect)) : { width, height };
+    // H.264 requires even width/height
+    const sized = {
+      width: Math.max(2, Math.floor(rawSized.width / 2) * 2),
+      height: Math.max(2, Math.floor(rawSized.height / 2) * 2),
+    };
     this.beginOutput(sized.width, sized.height);
     const canvas = this.renderer.domElement;
-    const stream = canvas.captureStream(0);
-    const track = stream.getVideoTracks()[0] as any;
-    const mime = MediaRecorder.isTypeSupported('video/webm;codecs=vp9') ? 'video/webm;codecs=vp9' : 'video/webm';
-    const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 16_000_000 });
-    const chunks: BlobPart[] = [];
-    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-    const done = new Promise<Blob>((resolve) => {
-      recorder.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
-    });
     this.runtime.resetSims();
     const action = this.activeAction();
-    recorder.start();
     const total = Math.max(1, end - start + 1);
+    const safeFps = Math.max(1, Math.round(fps));
+
+    // Path 1: True frame-accurate MP4 (H.264) via WebCodecs + mp4-muxer
+    const canWebCodecs = typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
+    let h264Supported = false;
+    if (canWebCodecs) {
+      try {
+        const support = await VideoEncoder.isConfigSupported({
+          codec: 'avc1.42001f',
+          width: sized.width,
+          height: sized.height,
+          bitrate: 12_000_000,
+          framerate: safeFps,
+        });
+        h264Supported = Boolean(support.supported);
+      } catch {
+        h264Supported = false;
+      }
+    }
+
+    if (h264Supported) {
+      try {
+        const target = new ArrayBufferTarget();
+        const muxer = new Muxer({
+          target,
+          video: { codec: 'avc', width: sized.width, height: sized.height },
+          fastStart: 'in-memory',
+        });
+        let encodeError: Error | null = null;
+        const encoder = new VideoEncoder({
+          output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+          error: (e) => { encodeError = e instanceof Error ? e : new Error(String(e)); },
+        });
+        encoder.configure({
+          codec: 'avc1.42001f',
+          width: sized.width,
+          height: sized.height,
+          bitrate: 12_000_000,
+          framerate: safeFps,
+        });
+
+        for (let f = start; f <= end; f++) {
+          if (encodeError) throw encodeError;
+          const idx = f - start;
+          const timeSec = f / safeFps;
+          this.runtime.applyAnimation(action, f);
+          this.runtime.stepSims(1 / safeFps, true);
+          this.runtime.updateStylizedMaterials(timeSec);
+          const view = this.resolveRenderView(true);
+          this.runtime.syncSkyboxCamera(view.camera.position);
+          this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.1;
+          this.renderScene(view.camera, view.rect, view.data, timeSec);
+          const timestampUs = Math.round((idx / safeFps) * 1_000_000);
+          const durationUs = Math.round((1 / safeFps) * 1_000_000);
+          const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: durationUs });
+          encoder.encode(frame, { keyFrame: idx % Math.max(1, safeFps) === 0 });
+          frame.close();
+          onProgress((idx + 1) / total);
+          // Yield to keep UI responsive
+          if (idx % 2 === 0) await new Promise((r) => setTimeout(r, 0));
+        }
+
+        await encoder.flush();
+        encoder.close();
+        if (encodeError) throw encodeError;
+        muxer.finalize();
+        this.endOutput();
+        const mp4Blob = new Blob([target.buffer], { type: 'video/mp4' }) as Blob & { __ext?: 'mp4' | 'webm' };
+        mp4Blob.__ext = 'mp4';
+        return mp4Blob;
+      } catch {
+        // Fall through cleanly to MediaRecorder if H.264 encoder fails at runtime
+      }
+    }
+
+    // Path 2: Native MediaRecorder preferring MP4, falling back to WebM only if unsupported
+    const stream = canvas.captureStream(0);
+    const track = stream.getVideoTracks()[0] as any;
+    const mp4Mime = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4'].find((m) =>
+      typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m),
+    );
+    const webmMime = ['video/webm;codecs=vp9', 'video/webm'].find((m) =>
+      typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m),
+    );
+    const chosenMime = mp4Mime ?? webmMime ?? 'video/webm';
+    const ext: 'mp4' | 'webm' = mp4Mime ? 'mp4' : 'webm';
+    const recorder = new MediaRecorder(stream, { mimeType: chosenMime, videoBitsPerSecond: 12_000_000 });
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+    const done = new Promise<Blob & { __ext?: 'mp4' | 'webm' }>((resolve) => {
+      recorder.onstop = () => {
+        const b = new Blob(chunks, { type: ext === 'mp4' ? 'video/mp4' : 'video/webm' }) as Blob & { __ext?: 'mp4' | 'webm' };
+        b.__ext = ext;
+        resolve(b);
+      };
+    });
+    recorder.start();
     try {
       for (let f = start; f <= end; f++) {
-        const timeSec = f / Math.max(1, fps);
+        const timeSec = f / safeFps;
         this.runtime.applyAnimation(action, f);
-        this.runtime.stepSims(1 / fps, true);
+        this.runtime.stepSims(1 / safeFps, true);
         this.runtime.updateStylizedMaterials(timeSec);
         const view = this.resolveRenderView(true);
-        this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.05;
+        this.runtime.syncSkyboxCamera(view.camera.position);
+        this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.1;
         this.renderScene(view.camera, view.rect, view.data, timeSec);
         track.requestFrame?.();
         onProgress((f - start + 1) / total);
-        await new Promise((r) => setTimeout(r, 1000 / fps));
+        await new Promise((r) => setTimeout(r, 1000 / safeFps));
       }
     } finally {
       recorder.stop();

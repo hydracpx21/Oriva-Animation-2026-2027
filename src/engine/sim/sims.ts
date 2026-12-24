@@ -391,6 +391,21 @@ export class PhysicsSim {
     }
   }
 
+  getBody(id: string): BodyState | undefined {
+    return this.bodies.find((b) => b.id === id);
+  }
+
+  applyImpulse(id: string, vx: number, vy: number, vz: number, spinX = 0, spinZ = 0) {
+    const b = this.getBody(id);
+    if (!b) return false;
+    b.vel[0] += vx;
+    b.vel[1] += vy;
+    b.vel[2] += vz;
+    b.spin[0] += spinX;
+    b.spin[2] += spinZ;
+    return true;
+  }
+
   step(dt: number, gravity: number, groundY: number, restitution: number, friction: number) {
     const steps = Math.max(1, Math.ceil(dt / 0.008));
     const h = dt / steps;

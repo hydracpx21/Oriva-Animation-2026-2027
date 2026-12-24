@@ -12,6 +12,7 @@ import { useStudio } from './store/studioStore';
 import { useAuth } from './store/authStore';
 import { detectUiMode, type UiMode } from './lib/uiMode';
 import { cinematicAudio } from './audio/cinematicAudio';
+import { ToastHost } from './components/ui/controls';
 import type { Project } from './types';
 
 type Phase = 'intro' | 'auth' | 'reveal' | 'ready';
@@ -196,6 +197,8 @@ export default function App() {
       {authStatus === 'booting' && phase === 'intro' && (
         <div className="boot-a11y-hint" aria-live="polite">Preparando autenticação local…</div>
       )}
+
+      <ToastHost />
     </>
   );
 }

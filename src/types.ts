@@ -359,8 +359,19 @@ export interface ActionData {
 /* World                                                               */
 /* ------------------------------------------------------------------ */
 
+export interface SkyboxData {
+  kind: 'image' | 'hdr' | 'exr' | 'model';
+  name: string;
+  format: string;
+  dataUrl: string;
+  rotation: number;
+  intensity: number;
+  blur: number;
+  scale: number;
+}
+
 export interface EnvironmentData {
-  background: 'solid' | 'gradient' | 'sky';
+  background: 'solid' | 'gradient' | 'sky' | 'skybox';
   colorA: string;
   colorB: string;
   fogEnabled: boolean;
@@ -372,6 +383,7 @@ export interface EnvironmentData {
   groundVisible: boolean;
   groundColor: string;
   gridVisible: boolean;
+  skybox?: SkyboxData | null;
 }
 
 export interface PhysicsSettings {
@@ -412,7 +424,236 @@ export interface Project {
   physics: PhysicsSettings;
   render: RenderSettings;
   style?: ProjectStyleSettings;
+  audioClips?: AudioClip[];
+  dialogues?: DialogueLine[];
+  crowdGroups?: CrowdGroupData[];
+  expressionSlots?: ExpressionSlot[];
+  compositor?: CompositorState;
+  systemGraph?: SystemNodeGraph;
 }
+
+/* ------------------------------------------------------------------ */
+/* Audio, Dialogues & Lip Sync                                         */
+/* ------------------------------------------------------------------ */
+
+export type AudioCategory = 'dialogue' | 'sfx' | 'music';
+
+export interface AudioClip {
+  id: ID;
+  name: string;
+  dataUrl: string;
+  duration: number;
+  mimeType: string;
+  peaks: number[];
+  startFrame: number;
+  offsetSec: number;
+  volume: number;
+  muted: boolean;
+  loop: boolean;
+  track: number;
+  fadeIn: number;
+  fadeOut: number;
+  category: AudioCategory;
+  characterId?: ID | null;
+}
+
+export type Viseme = 'rest' | 'A' | 'E' | 'I' | 'O' | 'U' | 'MBP' | 'FV' | 'L' | 'SZ';
+export type DialogueEmotion = 'neutral' | 'happy' | 'sad' | 'angry' | 'surprised';
+
+export interface LipSyncCue {
+  id: ID;
+  frame: number;
+  duration: number;
+  viseme: Viseme;
+  intensity: number;
+  label?: string;
+}
+
+export interface DialogueLine {
+  id: ID;
+  characterId: ID | null;
+  audioClipId: ID | null;
+  speaker: string;
+  text: string;
+  startFrame: number;
+  endFrame: number;
+  emotion: DialogueEmotion;
+  cues: LipSyncCue[];
+  liveSync: boolean;
+}
+
+/* ------------------------------------------------------------------ */
+/* MCP & Extensions                                                    */
+/* ------------------------------------------------------------------ */
+
+export type McpTransport = 'http' | 'websocket';
+
+export interface McpServerConfig {
+  id: ID;
+  name: string;
+  url: string;
+  transport: McpTransport;
+  token?: string;
+  enabled: boolean;
+  autoConnect: boolean;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, any>;
+}
+
+export type ExtensionPermission =
+  | 'scene:read'
+  | 'scene:write'
+  | 'timeline:control'
+  | 'audio:read'
+  | 'mcp:call'
+  | 'network:webhook'
+  | 'ui:notify';
+
+export interface ExtensionConfigField {
+  key: string;
+  label: string;
+  type: 'string' | 'number' | 'boolean' | 'select' | 'color';
+  defaultValue: string | number | boolean;
+  options?: Array<{ value: string; label: string }>;
+  min?: number;
+  max?: number;
+  step?: number;
+  description?: string;
+}
+
+export interface ExtensionCommand {
+  id: string;
+  label: string;
+  description?: string;
+}
+
+export interface ExtensionManifest {
+  id: string;
+  name: string;
+  version: string;
+  author: string;
+  description: string;
+  kind: 'plugin' | 'webhook' | 'integration';
+  permissions: ExtensionPermission[];
+  configSchema: ExtensionConfigField[];
+  commands: ExtensionCommand[];
+  webhookUrl?: string;
+  webhookEvents?: Array<'onSave' | 'onRender' | 'onDialogue' | 'manual'>;
+  /** Optional sandboxed JS executed inside a dedicated Web Worker (no DOM/cookies). */
+  script?: string;
+}
+
+export interface InstalledExtension {
+  manifest: ExtensionManifest;
+  enabled: boolean;
+  config: Record<string, string | number | boolean>;
+  installedAt: number;
+  lastRunAt?: number;
+  lastError?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Advanced Studio Tools (100% manual)                                 */
+/* ------------------------------------------------------------------ */
+
+export type CrowdBehavior = 'idle' | 'walk' | 'march' | 'orbit' | 'scatter';
+
+export interface CrowdGroupData {
+  id: ID;
+  name: string;
+  enabled: boolean;
+  count: number;
+  areaWidth: number;
+  areaDepth: number;
+  origin: Vec3;
+  behavior: CrowdBehavior;
+  speed: number;
+  directionDeg: number;
+  scatter: number;
+  scaleMin: number;
+  scaleMax: number;
+  colorBase: string;
+  colorVariance: number;
+  phaseOffset: number;
+  seed: number;
+  limbSwing: number;
+}
+
+export interface ExpressionSlot {
+  id: ID;
+  name: string;
+  weights: ExpressionWeights;
+}
+
+export type CompositorBlend = 'source-over' | 'multiply' | 'screen' | 'overlay' | 'lighter';
+export type CompositorLayerKind = 'viewport' | 'solid' | 'image' | 'text';
+
+export interface CompositorLayer {
+  id: ID;
+  name: string;
+  kind: CompositorLayerKind;
+  visible: boolean;
+  opacity: number;
+  blend: CompositorBlend;
+  x: number;
+  y: number;
+  scale: number;
+  rotation: number;
+  color?: string;
+  colorB?: string;
+  imageUrl?: string;
+  text?: string;
+  fontSize?: number;
+}
+
+export interface CompositorGrade {
+  exposure: number;
+  contrast: number;
+  saturation: number;
+  hue: number;
+  vignette: number;
+}
+
+export interface CompositorState {
+  layers: CompositorLayer[];
+  grade: CompositorGrade;
+}
+
+export interface SystemNode {
+  id: ID;
+  type:
+    | 'time'
+    | 'const'
+    | 'wave'
+    | 'noise'
+    | 'math'
+    | 'clamp'
+    | 'map'
+    | 'mix'
+    | 'output_transform';
+  x: number;
+  y: number;
+  params: Record<string, number | string | boolean>;
+}
+
+export interface SystemLink {
+  id: ID;
+  from: ID;
+  fromPort: string;
+  to: ID;
+  toPort: string;
+}
+
+export interface SystemNodeGraph {
+  targetObjectId: ID | null;
+  nodes: SystemNode[];
+  links: SystemLink[];
+}
+
 
 export interface ProjectStyleSettings {
   dimension: '3d' | '2d';

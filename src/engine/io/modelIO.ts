@@ -3,10 +3,147 @@ import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
-import type { ID, MaterialData, MeshData, Project, SceneObject, TextureAsset, Transform, Vec3 } from '../../types';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
+import { ColladaLoader } from 'three/examples/jsm/loaders/ColladaLoader.js';
+import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
+import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js';
+import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
+import type { ID, MaterialData, MeshData, Project, SceneObject, SkyboxData, TextureAsset, Transform, Vec3 } from '../../types';
 import { evaluateModifiers } from '../modifiers/modifiers';
 import { toBufferGeometry } from '../geometry/meshData';
 import { baseObject, defaultMaterial, downloadBlob, uid } from '../../lib/utils';
+
+export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.fbx,.stl,.dae,.ply,.3mf';
+export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gltf,.fbx,.obj,.dae,.stl,.ply,.3mf';
+
+async function parseThreeObjectFromArrayBuffer(buf: ArrayBuffer, filename: string): Promise<THREE.Object3D> {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'glb' || ext === 'gltf') {
+    const gltf = await new GLTFLoader().parseAsync(buf, '');
+    return gltf.scene;
+  }
+  if (ext === 'obj') {
+    const text = new TextDecoder().decode(buf);
+    return new OBJLoader().parse(text);
+  }
+  if (ext === 'fbx') {
+    const group = new FBXLoader().parse(buf, '');
+    return group;
+  }
+  if (ext === 'stl') {
+    const geo = new STLLoader().parse(buf);
+    geo.computeVertexNormals();
+    return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: '#d2d6dc', roughness: 0.55, metalness: 0.05 }));
+  }
+  if (ext === 'dae') {
+    const text = new TextDecoder().decode(buf);
+    const collada = new ColladaLoader().parse(text, '');
+    return collada.scene;
+  }
+  if (ext === 'ply') {
+    const geo = new PLYLoader().parse(buf);
+    if (!geo.getAttribute('normal')) geo.computeVertexNormals();
+    const hasColors = Boolean(geo.getAttribute('color'));
+    return new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: hasColors ? '#ffffff' : '#d2d6dc', vertexColors: hasColors, roughness: 0.58, metalness: 0.04 }));
+  }
+  if (ext === '3mf') {
+    return new ThreeMFLoader().parse(buf);
+  }
+  throw new Error(`Formato não suportado (.${ext}). Use GLB, glTF, FBX, OBJ, STL, DAE, PLY ou 3MF.`);
+}
+
+export function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
+  const comma = dataUrl.indexOf(',');
+  const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes.buffer;
+}
+
+export async function importSkyboxFile(file: File): Promise<SkyboxData> {
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  let kind: SkyboxData['kind'];
+  if (ext === 'hdr') kind = 'hdr';
+  else if (ext === 'exr') kind = 'exr';
+  else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) kind = 'image';
+  else if (['glb', 'gltf', 'fbx', 'obj', 'dae', 'stl', 'ply', '3mf'].includes(ext)) kind = 'model';
+  else throw new Error(`Formato de skybox não suportado (.${ext}). Use HDR, EXR, PNG, JPG, WebP, GLB, glTF, FBX, OBJ, DAE, STL, PLY ou 3MF.`);
+
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error('Falha ao ler arquivo de skybox.'));
+    reader.readAsDataURL(file);
+  });
+
+  // Validate parse immediately so invalid files fail cleanly before becoming the official skybox.
+  if (kind === 'model') {
+    const buf = dataUrlToArrayBuffer(dataUrl);
+    await parseThreeObjectFromArrayBuffer(buf, file.name);
+  } else if (kind === 'hdr') {
+    const buf = dataUrlToArrayBuffer(dataUrl);
+    new RGBELoader().parse(buf);
+  } else if (kind === 'exr') {
+    const buf = dataUrlToArrayBuffer(dataUrl);
+    new EXRLoader().parse(buf);
+  }
+
+  return {
+    kind,
+    name: file.name.replace(/\.[^.]+$/, ''),
+    format: ext,
+    dataUrl,
+    rotation: 0,
+    intensity: 1,
+    blur: 0,
+    scale: 1,
+  };
+}
+
+export async function loadSkyboxAsset(skybox: SkyboxData): Promise<{
+  texture?: THREE.Texture;
+  model?: THREE.Object3D;
+}> {
+  if (skybox.kind === 'image') {
+    const tex = await new Promise<THREE.Texture>((resolve, reject) => {
+      new THREE.TextureLoader().load(skybox.dataUrl, resolve, undefined, () => reject(new Error('Falha ao carregar imagem de skybox.')));
+    });
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.needsUpdate = true;
+    return { texture: tex };
+  }
+  if (skybox.kind === 'hdr') {
+    const buf = dataUrlToArrayBuffer(skybox.dataUrl);
+    const parsed = new RGBELoader().parse(buf);
+    const tex = new THREE.DataTexture(parsed.data, parsed.width, parsed.height, THREE.RGBAFormat, parsed.type as THREE.TextureDataType);
+    tex.colorSpace = THREE.LinearSRGBColorSpace;
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.flipY = true;
+    tex.needsUpdate = true;
+    return { texture: tex };
+  }
+  if (skybox.kind === 'exr') {
+    const buf = dataUrlToArrayBuffer(skybox.dataUrl);
+    const parsed = new EXRLoader().parse(buf);
+    const tex = new THREE.DataTexture(parsed.data, parsed.width, parsed.height, parsed.format as THREE.PixelFormat, parsed.type as THREE.TextureDataType);
+    tex.colorSpace = THREE.LinearSRGBColorSpace;
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.flipY = true;
+    tex.needsUpdate = true;
+    return { texture: tex };
+  }
+  const buf = dataUrlToArrayBuffer(skybox.dataUrl);
+  const obj = await parseThreeObjectFromArrayBuffer(buf, `skybox.${skybox.format}`);
+  return { model: obj };
+}
 
 function composeWorld(project: Project, obj: SceneObject): THREE.Matrix4 {
   const chain: SceneObject[] = [];
@@ -133,6 +270,7 @@ function geometryToMeshData(
     const a = index ? index.getX(i) : i;
     const b = index ? index.getX(i + 1) : i + 1;
     const c = index ? index.getX(i + 2) : i + 2;
+    if (a === b || b === c || a === c) continue;
     faces.push([vertex(a), vertex(b), vertex(c)]);
   }
   if (!positions.length || !faces.length) return null;
@@ -216,13 +354,13 @@ async function materialFromSource(
     const std = src as THREE.MeshStandardMaterial | undefined;
     const mat = defaultMaterial(src?.name ? `Importado · ${src.name}` : `Importado · ${meshName}`);
     if (std?.color) mat.color = `#${std.color.getHexString()}`;
-    if (std && Number.isFinite(std.roughness)) mat.roughness = std.roughness;
+    if (std && Number.isFinite(std.roughness)) mat.roughness = Math.max(0.08, std.roughness);
     if (std && Number.isFinite(std.metalness)) mat.metallic = std.metalness;
     if (std?.emissive) mat.emissive = `#${std.emissive.getHexString()}`;
     if (std && Number.isFinite(std.emissiveIntensity)) mat.emissiveIntensity = std.emissiveIntensity;
     if (std && Number.isFinite(std.opacity)) mat.opacity = std.opacity;
     if (std) {
-      mat.transparent = std.transparent || std.opacity < 1;
+      mat.transparent = std.opacity < 0.995;
       mat.doubleSided = std.side === THREE.DoubleSide;
       mat.flatShading = std.flatShading;
       mat.wireframe = std.wireframe;
@@ -239,7 +377,7 @@ async function materialFromSource(
     mat.roughnessTextureId = await textureAsset((std as any)?.roughnessMap, `${meshName} · roughness`, textures, textureCache);
     mat.metalnessTextureId = await textureAsset((std as any)?.metalnessMap, `${meshName} · metalness`, textures, textureCache);
     mat.emissiveTextureId = await textureAsset((std as any)?.emissiveMap, `${meshName} · emissive`, textures, textureCache);
-    mat.normalScale = (std as any)?.normalScale?.x ?? 1;
+    mat.normalScale = Math.min(1.5, Math.max(0, (std as any)?.normalScale?.x ?? 1));
     mat.vertexColors = forceVertexColors;
     if (mat.vertexColors && mat.textureId) mat.color = '#ffffff';
     return mat;
@@ -258,18 +396,9 @@ export async function importModelFile(file: File, collectionId: string): Promise
   const root = new THREE.Group();
   let rootNode: THREE.Object3D;
 
-  if (/\.(glb|gltf)$/i.test(file.name)) {
-    const buf = await file.arrayBuffer();
-    const gltf = await new GLTFLoader().parseAsync(buf, '');
-    rootNode = gltf.scene;
-    root.add(rootNode);
-  } else if (/\.obj$/i.test(file.name)) {
-    const text = await file.text();
-    rootNode = new OBJLoader().parse(text);
-    root.add(rootNode);
-  } else {
-    throw new Error('Formato não suportado. Use GLB, glTF ou OBJ.');
-  }
+  const buf = await file.arrayBuffer();
+  rootNode = await parseThreeObjectFromArrayBuffer(buf, file.name);
+  root.add(rootNode);
   root.updateMatrixWorld(true);
 
   const makeEmpty = (node: THREE.Object3D, parentId: ID | null, transform: Transform): SceneObject => {

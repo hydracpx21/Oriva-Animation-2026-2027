@@ -39,16 +39,16 @@ export const IDENTITY_TRANSFORM = (): Transform => ({
 
 export const DEFAULT_ENVIRONMENT: EnvironmentData = {
   background: 'gradient',
-  colorA: '#161d29',
-  colorB: '#070a10',
+  colorA: '#5c6066',
+  colorB: '#3c3f44',
   fogEnabled: false,
-  fogColor: '#0b0f16',
+  fogColor: '#4f5359',
   fogNear: 12,
   fogFar: 60,
-  ambientColor: '#9fb4ff',
-  ambientIntensity: 0.55,
+  ambientColor: '#f0f2f5',
+  ambientIntensity: 0.78,
   groundVisible: true,
-  groundColor: '#11161f',
+  groundColor: '#484b52',
   gridVisible: true,
 };
 
@@ -113,6 +113,8 @@ export function createEmptyProject(name: string, render: Partial<RenderSettings>
     physics: { enabled: true, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6 },
     render: { ...DEFAULT_RENDER, ...render },
     style: defaultProjectStyle(),
+    audioClips: [],
+    dialogues: [],
   };
 }
 

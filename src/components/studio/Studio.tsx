@@ -3,6 +3,7 @@ import { AlertTriangle, Download, Save, X } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
+import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
 import { ToolRail } from './ToolRail';
 import { Outliner } from './Outliner';
@@ -11,8 +12,20 @@ import { Inspector } from './Inspector';
 import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
+import { ExtensionsMcpModal } from './ExtensionsMcpModal';
+import { ProToolsModal, type ProToolTab } from './tools/ProToolsModal';
+import { audioEngine } from '../../engine/audio/audioEngine';
+import { mcpManager } from '../../engine/mcp/mcpClient';
+import { extensionManager } from '../../engine/extensions/extensionManager';
+import { renderFarm } from '../../engine/render/renderFarm';
 import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
-import { downloadScene, importModelFile } from '../../engine/io/modelIO';
+import {
+  SUPPORTED_MODEL_ACCEPT,
+  SUPPORTED_SKYBOX_ACCEPT,
+  downloadScene,
+  importModelFile,
+  importSkyboxFile,
+} from '../../engine/io/modelIO';
 import { exportProjectFile, saveProject } from '../../storage/projectStorage';
 import { Modal, Toast, useToast } from '../ui/controls';
 
@@ -24,12 +37,17 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   const selection = useStudio((s) => s.selection);
   const autoKey = useStudio((s) => s.autoKey);
   const { frame, fps } = useClock();
+  const playStatus = usePlayMode((s) => s.status);
+  const playSpeed = usePlayMode((s) => s.speed);
   const [showRender, setShowRender] = useState(false);
+  const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
+  const [proToolTab, setProToolTab] = useState<ProToolTab | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const skyboxRef = useRef<HTMLInputElement>(null);
   const { message, show } = useToast();
   const exit = onExit ?? (() => useStudio.getState().closeProject());
   const saveRef = useRef<() => Promise<void>>(async () => {});
@@ -44,9 +62,10 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       await saveProject(p, thumb);
       st.markSaved();
       st.log('Projeto salvo.');
-      if (!silent) show('Projeto salvo.');
+      extensionManager.emitEvent('onSave', { projectId: p.id, name: p.name });
+      if (!silent) show(`“${p.name}” salvo localmente com sucesso.`, { title: 'Projeto salvo', variant: 'success' });
     } catch (e: any) {
-      show(e?.message ?? 'Não foi possível salvar o projeto.');
+      show(e?.message ?? 'Não foi possível salvar o projeto.', { title: 'Falha ao salvar', variant: 'error' });
     } finally {
       setSaving(false);
     }
@@ -63,15 +82,18 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     if (!p) return;
     try {
       await downloadScene(p, fmt);
-      show(`Cena exportada em ${fmt.toUpperCase()}.`);
+      show(`Cena exportada em ${fmt.toUpperCase()}.`, { title: 'Exportação concluída', variant: 'success' });
     } catch {
-      show('Falha ao exportar a cena.');
+      show('Falha ao exportar a cena.', { title: 'Erro na exportação', variant: 'error' });
     }
   };
 
   const exportProject = () => {
     const p = useStudio.getState().project;
-    if (p) exportProjectFile(p);
+    if (p) {
+      exportProjectFile(p);
+      show(`Arquivo de projeto “${p.name}” baixado.`, { title: 'Backup exportado', variant: 'success' });
+    }
   };
 
   const renderImageNow = async () => {
@@ -82,9 +104,10 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       const data = await r.captureImage(p.render.width, p.render.height, Math.round(clock.frame));
       const name = `${p.name.replace(/[^\w\-]+/g, '-').toLowerCase()}-frame-${Math.round(clock.frame)}.png`;
       setPreview({ url: data, name });
-      show('Imagem renderizada.');
+      extensionManager.emitEvent('onRender', { frame: Math.round(clock.frame), file: name });
+      show(`Frame ${Math.round(clock.frame)} renderizado em ${p.render.width}×${p.render.height}.`, { title: 'Imagem renderizada', variant: 'success' });
     } catch {
-      show('Falha ao renderizar imagem.');
+      show('Falha ao renderizar imagem.', { title: 'Erro de render', variant: 'error' });
     }
   };
 
@@ -96,13 +119,32 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     try {
       const res = await importModelFile(file, p.collections[0].id);
       useStudio.getState().importObjects(res.objects, res.materials, res.textures);
-      show(`${res.objects.length} malha(s) importada(s).`);
+      show(`${res.objects.length} malha(s) importada(s) de “${file.name}”.`, { title: 'Modelo importado', variant: 'success' });
       useStudio.getState().log(`Modelo importado: ${file.name}`);
     } catch (e: any) {
-      show(e?.message ?? 'Falha ao importar modelo.');
+      show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
       setImporting(false);
       if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  const importSkybox = async (file: File | null) => {
+    if (!file) return;
+    setImporting(true);
+    try {
+      const skybox = await importSkyboxFile(file);
+      useStudio.getState().mutate('Definir skybox oficial', (p) => {
+        p.environment.background = 'skybox';
+        p.environment.skybox = skybox;
+      });
+      show(`“${skybox.name}” definido como skybox oficial da cena.`, { title: 'Skybox importado', variant: 'success' });
+      useStudio.getState().log(`Skybox oficial: ${file.name} (${skybox.kind})`);
+    } catch (e: any) {
+      show(e?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
+    } finally {
+      setImporting(false);
+      if (skyboxRef.current) skyboxRef.current.value = '';
     }
   };
 
@@ -138,8 +180,16 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         }
         return;
       }
-      if (e.key === ' ') { e.preventDefault(); clock.toggle(); return; }
-      if (e.key === 'Escape') { st.setMode('object'); return; }
+      if (e.key === ' ') { e.preventDefault(); usePlayMode.getState().togglePlayPause(); return; }
+      if (e.key === 'Escape') {
+        if (usePlayMode.getState().status !== 'stopped') {
+          usePlayMode.getState().stop();
+        } else {
+          st.setMode('object');
+        }
+        return;
+      }
+      if (usePlayMode.getState().status !== 'stopped') return;
       if (e.key.toLowerCase() === 'k') { for (const id of st.selection.objectIds) st.keyframeObject(id, ['position', 'rotation', 'scale']); return; }
       if (e.key.toLowerCase() === 'f') { r?.focusSelection(); return; }
       if (e.key.toLowerCase() === 'a' && !e.ctrlKey && !e.metaKey) { st.setSelection(st.project?.objects.map((o) => o.id) ?? []); return; }
@@ -162,6 +212,38 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
+  useEffect(() => {
+    mcpManager.bindLocalHost();
+    renderFarm.setLocalRenderer(async (w, h, f) => {
+      const r = getViewportRenderer();
+      if (!r) throw new Error('Viewport indisponível para renderizar frame.');
+      return r.captureImage(w, h, f);
+    });
+    renderFarm.bindWorker();
+    return () => {
+      renderFarm.unbindWorker();
+      renderFarm.setLocalRenderer(null);
+      usePlayMode.getState().stop();
+      audioEngine.stopAll();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (project?.id) {
+      usePlayMode.getState().stop();
+    }
+  }, [project?.id]);
+
+  useEffect(() => {
+    if (project?.audioClips?.length) {
+      audioEngine.preloadClips(project.audioClips);
+    }
+  }, [project?.id, project?.audioClips?.length]);
+
+  useEffect(() => {
+    audioEngine.syncPlayback(project?.audioClips ?? [], frame, fps, playStatus === 'playing', playSpeed);
+  }, [project?.audioClips, frame, fps, playStatus, playSpeed]);
+
   if (!project) return null;
 
   return (
@@ -170,11 +252,14 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         onSave={() => void save()}
         onBack={back}
         onImportModel={() => fileRef.current?.click()}
+        onImportSkybox={() => skyboxRef.current?.click()}
         onExport={exportScene}
         onRenderImage={renderImageNow}
         onRenderVideo={() => setShowRender(true)}
         onRenderSettings={() => useStudio.getState().setWorkspace('render')}
         onExportProject={exportProject}
+        onOpenExtensions={(tab) => setExtModalTab(tab)}
+        onOpenProTool={(tab) => setProToolTab(tab)}
       />
       <div className="studio-body">
         <ToolRail />
@@ -189,6 +274,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
               onImportModel={() => fileRef.current?.click()}
               onExport={exportScene}
               onExportProject={exportProject}
+              onOpenProTool={(tab) => setProToolTab(tab)}
             />
           )}
         </div>
@@ -212,8 +298,10 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         </span>
       </div>
 
-      <input ref={fileRef} type="file" accept=".glb,.gltf,.obj" hidden
+      <input ref={fileRef} type="file" accept={SUPPORTED_MODEL_ACCEPT} hidden
         onChange={(e) => importModel(e.target.files?.[0] ?? null)} />
+      <input ref={skyboxRef} type="file" accept={SUPPORTED_SKYBOX_ACCEPT} hidden
+        onChange={(e) => importSkybox(e.target.files?.[0] ?? null)} />
 
       {preview && (
         <Modal title="Imagem renderizada" onClose={() => setPreview(null)} wide
@@ -226,6 +314,8 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         </Modal>
       )}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
+      {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
+      {proToolTab && <ProToolsModal initialTab={proToolTab} onClose={() => setProToolTab(null)} />}
 
       {showExit && (
         <Modal

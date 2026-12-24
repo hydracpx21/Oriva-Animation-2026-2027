@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, ChevronDown, Search, X } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, Info, Search, X, XCircle } from 'lucide-react';
+import { notify, useToastStore, type ToastItem, type ToastOptions, type ToastVariant } from '../../store/toastStore';
 
 export function Section({
   title, children, defaultOpen = true, right, dense, icon,
@@ -585,20 +586,90 @@ export function TextField({
 }
 
 export function useToast() {
-  const [message, setMessage] = useState<string | null>(null);
-  const timer = useRef<number | null>(null);
-  const show = (msg: string) => {
-    setMessage(msg);
-    if (timer.current) window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setMessage(null), 2600);
-  };
-  useEffect(() => () => { if (timer.current) window.clearTimeout(timer.current); }, []);
-  return { message, show };
+  const show = useCallback((msg: string, options?: ToastOptions | ToastVariant) => {
+    notify(msg, options);
+  }, []);
+  return { message: null as string | null, show };
 }
 
-export function Toast({ message }: { message: string | null }) {
-  if (!message) return null;
-  return <div className="toast">{message}</div>;
+function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: number) => void }) {
+  const [paused, setPaused] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const remainingRef = useRef(item.duration);
+  const startedAtRef = useRef(Date.now());
+  const timerRef = useRef<number | null>(null);
+
+  const close = useCallback(() => {
+    setExiting(true);
+    window.setTimeout(() => onDismiss(item.id), 180);
+  }, [item.id, onDismiss]);
+
+  useEffect(() => {
+    if (paused || exiting) return;
+    startedAtRef.current = Date.now();
+    timerRef.current = window.setTimeout(close, Math.max(250, remainingRef.current));
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAtRef.current));
+    };
+  }, [paused, exiting, close]);
+
+  const Icon = item.variant === 'success'
+    ? CheckCircle2
+    : item.variant === 'error'
+      ? XCircle
+      : item.variant === 'warning'
+        ? AlertTriangle
+        : Info;
+
+  return (
+    <div
+      className={`orvia-toast is-${item.variant}${exiting ? ' is-exit' : ''}${paused ? ' is-paused' : ''}`}
+      role={item.variant === 'error' ? 'alert' : 'status'}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+    >
+      <div className="orvia-toast-accent" aria-hidden="true" />
+      <div className="orvia-toast-icon" aria-hidden="true">
+        <Icon size={16} />
+      </div>
+      <div className="orvia-toast-body">
+        <div className="orvia-toast-title">{item.title}</div>
+        <div className="orvia-toast-msg">{item.message}</div>
+      </div>
+      <button
+        type="button"
+        className="orvia-toast-close"
+        aria-label="Fechar notificação"
+        onClick={close}
+      >
+        <X size={13} />
+      </button>
+      <div
+        className="orvia-toast-progress"
+        style={{ animationDuration: `${item.duration}ms` }}
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
+export function ToastHost() {
+  const items = useToastStore((s) => s.items);
+  const dismiss = useToastStore((s) => s.dismiss);
+  if (!items.length) return null;
+  return createPortal(
+    <div className="orvia-toast-stack" aria-live="polite">
+      {items.map((item) => (
+        <ToastCard key={item.id} item={item} onDismiss={dismiss} />
+      ))}
+    </div>,
+    document.body,
+  );
+}
+
+export function Toast({ message: _message }: { message: string | null }) {
+  return null;
 }
 
 export function ColorSwatch({ color, size = 14 }: { color: string; size?: number }) {

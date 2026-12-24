@@ -247,18 +247,43 @@ export function normalizeProject(raw: any): Project {
     }],
     activeActionId: raw.activeActionId ?? 'act_default',
     activeCameraId: raw.activeCameraId ?? null,
-    environment: {
-      background: 'gradient', colorA: '#10141d', colorB: '#05070a', fogEnabled: false,
-      fogColor: '#0b0f16', fogNear: 12, fogFar: 60, ambientColor: '#9fb4ff',
-      ambientIntensity: 0.55, groundVisible: true, groundColor: '#0d1016', gridVisible: true,
-      ...(raw.environment ?? {}),
-    },
+    environment: (() => {
+      const env = {
+        background: 'gradient' as const,
+        colorA: '#5c6066',
+        colorB: '#3c3f44',
+        fogEnabled: false,
+        fogColor: '#4f5359',
+        fogNear: 12,
+        fogFar: 60,
+        ambientColor: '#f0f2f5',
+        ambientIntensity: 0.78,
+        groundVisible: true,
+        groundColor: '#484b52',
+        gridVisible: true,
+        ...(raw.environment ?? {}),
+      };
+      const legacyTop = new Set(['#10141d', '#161d29']);
+      const legacyBottom = new Set(['#05070a', '#070a10']);
+      const legacyGround = new Set(['#0d1016', '#11161f']);
+      if (legacyTop.has(env.colorA.toLowerCase()) && legacyBottom.has(env.colorB.toLowerCase())) {
+        env.colorA = '#5c6066';
+        env.colorB = '#3c3f44';
+      }
+      if (legacyGround.has(env.groundColor.toLowerCase())) env.groundColor = '#484b52';
+      if (env.fogColor.toLowerCase() === '#0b0f16') env.fogColor = '#4f5359';
+      if (env.ambientColor.toLowerCase() === '#9fb4ff') env.ambientColor = '#f0f2f5';
+      if (env.ambientIntensity <= 0.56) env.ambientIntensity = 0.78;
+      return env;
+    })(),
     physics: { enabled: true, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6, ...(raw.physics ?? {}) },
     render: {
       width: 1920, height: 1080, fps: 30, frameStart: 0, frameEnd: 120,
       transparent: false, quality: 'boa', ...(raw.render ?? {}),
     },
     style: normalizeProjectStyle(raw.style),
+    audioClips: Array.isArray(raw.audioClips) ? raw.audioClips : [],
+    dialogues: Array.isArray(raw.dialogues) ? raw.dialogues : [],
   };
   for (const m of p.materials) {
     m.style = normalizeMaterialStyle(m.style);

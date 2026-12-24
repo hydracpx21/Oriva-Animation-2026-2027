@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type {
-  ActionData, CollectionData, EditMode, ExpressionWeights, ID, LightData, MaterialData,
+  ActionData, AudioClip, CollectionData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, Project, ProjectStyleSettings,
   SceneObject, SculptSettings, SelectMode, SelectionState, TextureAsset, ToolId, Transform,
   Vec3, Workspace,
@@ -17,8 +17,10 @@ import { createHumanoidArmature, createMannequinMesh, defaultExpressions, skinBi
 import { defaultModifier } from '../engine/modifiers/modifiers';
 import { keyframeLabel, objectChannelValue } from '../engine/anim/channels';
 import { ensureTrack, removeKeyframe, removeTrack, setKeyframe } from '../engine/anim/anim';
+import { bakeDialogueToAction } from '../engine/audio/lipSync';
 import { aimRotationAt, computeCameraMove, resolveCamera, type CameraMoveKind } from '../engine/camera/cinematic';
 import { clock } from './clock';
+import { notify } from './toastStore';
 
 export const PRIMITIVE_LABELS: Record<string, string> = {
   cube: 'Cubo', plane: 'Plano', grid: 'Grade', circle: 'Círculo', cylinder: 'Cilindro',
@@ -47,7 +49,7 @@ interface StudioState {
   autoKey: boolean;
   sculpt: SculptSettings;
   console: string[];
-  bottomTab: 'timeline' | 'dope' | 'graph' | 'assets' | 'console';
+  bottomTab: 'timeline' | 'dope' | 'graph' | 'audio' | 'assets' | 'console';
   activeMaterialId: string | null;
   historyLabel: string;
 
@@ -78,7 +80,7 @@ interface StudioState {
   setOrthographic: (v: boolean) => void;
   setAutoKey: (v: boolean) => void;
   setSculpt: (s: Partial<SculptSettings>) => void;
-  setBottomTab: (t: 'timeline' | 'dope' | 'graph' | 'assets' | 'console') => void;
+  setBottomTab: (t: 'timeline' | 'dope' | 'graph' | 'audio' | 'assets' | 'console') => void;
   setActiveMaterial: (id: string | null) => void;
   log: (msg: string) => void;
 
@@ -146,6 +148,15 @@ interface StudioState {
   updateProjectStyle: (patch: Partial<ProjectStyleSettings>, coalesce?: boolean) => void;
   updateMaterialStyle: (materialId: ID, patch: Partial<MaterialStyleData>, coalesce?: boolean) => void;
   updateObjectMotionStyle: (objectId: ID, patch: Partial<ObjectMotionStyle>, coalesce?: boolean) => void;
+
+  addAudioClip: (clip: AudioClip) => void;
+  updateAudioClip: (clipId: ID, patch: Partial<AudioClip>, coalesce?: boolean) => void;
+  removeAudioClip: (clipId: ID) => void;
+  addDialogue: (dialogue: DialogueLine) => void;
+  updateDialogue: (dialogueId: ID, patch: Partial<DialogueLine>, coalesce?: boolean) => void;
+  removeDialogue: (dialogueId: ID) => void;
+  importDialogues: (lines: DialogueLine[]) => void;
+  bakeDialogueLipSync: (dialogueId: ID, intensityScale?: number) => number;
 }
 
 let coalesceState = { label: '', time: 0 };
@@ -367,7 +378,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     const p = get().project;
     if (!p) return;
     const collectionId = p.collections[0]?.id ?? '';
-    get().mutate(`Adicionar ${PRIMITIVE_LABELS[kind] ?? kind}`, (proj) => {
+    const label = PRIMITIVE_LABELS[kind] ?? kind;
+    get().mutate(`Adicionar ${label}`, (proj) => {
       const mat = ensureDefaultMaterial(proj);
       const mesh = createPrimitive(kind);
       const obj = createMeshObject({ ...mesh, primitive: kind as any }, nextName(proj, PRIMITIVE_LABELS[kind] ?? 'Objeto'), collectionId, mat.id);
@@ -376,14 +388,16 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, activeMaterialId: mat.id });
     });
-    get().log(`Objeto criado: ${PRIMITIVE_LABELS[kind] ?? kind}`);
+    get().log(`Objeto criado: ${label}`);
+    notify(`${label} adicionado à cena.`, { title: 'Objeto adicionado', variant: 'success' });
   },
 
   addLight: (type) => {
     const p = get().project;
     if (!p) return;
+    const lightLabel = type === 'directional' ? 'Sol' : type === 'spot' ? 'Spot' : type === 'area' ? 'Área' : type === 'ambient' ? 'Ambiente' : 'Ponto';
     get().mutate('Adicionar luz', (proj) => {
-      const obj = baseObject('light', nextName(proj, type === 'directional' ? 'Sol' : type === 'spot' ? 'Spot' : type === 'area' ? 'Área' : type === 'ambient' ? 'Ambiente' : 'Ponto'), p.collections[0]?.id ?? '');
+      const obj = baseObject('light', nextName(proj, lightLabel), p.collections[0]?.id ?? '');
       obj.transform.position = [2.5, 3.5, 2.5];
       obj.light = {
         type, color: '#ffffff', intensity: type === 'ambient' ? 0.4 : 8, distance: 0, decay: 2,
@@ -392,6 +406,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
+    notify(`Luz "${lightLabel}" adicionada à cena.`, { title: 'Iluminação atualizada', variant: 'success' });
   },
 
   addCamera: () => {
@@ -408,6 +423,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.activeCameraId = obj.id;
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
+    notify('Nova câmera adicionada e definida como ativa.', { title: 'Câmera adicionada', variant: 'success' });
   },
 
   addArmature: () => {
@@ -419,6 +435,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, mode: 'pose', workspace: 'rig' });
     });
+    notify('Esqueleto humanoide adicionado ao rig.', { title: 'Armadura adicionada', variant: 'success' });
   },
 
   addCharacter: () => {
@@ -437,6 +454,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       set({ selection: { ...emptySelection(), objectIds: [armature.id] }, mode: 'pose', workspace: 'rig' });
     });
     get().log('Personagem base criado com esqueleto humanoide e pesos automáticos.');
+    notify('Personagem base criado com esqueleto e pesos.', { title: 'Personagem adicionado', variant: 'success' });
   },
 
   addParticles: () => {
@@ -453,6 +471,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
+    notify('Sistema de partículas adicionado à cena.', { title: 'Efeito adicionado', variant: 'success' });
   },
 
   addCloth: () => {
@@ -468,6 +487,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
+    notify('Simulação de tecido adicionada à cena.', { title: 'Efeito adicionado', variant: 'success' });
   },
 
   addHair: () => {
@@ -483,6 +503,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
+    notify('Sistema de cabelo adicionado à cena.', { title: 'Efeito adicionado', variant: 'success' });
   },
 
   addEmpty: () => {
@@ -493,15 +514,18 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
+    notify('Objeto vazio adicionado à cena.', { title: 'Objeto adicionado', variant: 'success' });
   },
 
   duplicateSelected: () => {
     const p = get().project;
     const sel = get().selection.objectIds;
     if (!p || !sel.length) return;
+    let count = 0;
     get().mutate('Duplicar', (proj) => {
       const idMap = new Map<string, string>();
       const toDup = proj.objects.filter((o) => sel.includes(o.id));
+      count = toDup.length;
       for (const obj of toDup) idMap.set(obj.id, uid('obj_'));
       const copies = toDup.map((obj) => {
         const c = structuredClone(obj);
@@ -516,12 +540,14 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(...copies);
       set({ selection: { ...emptySelection(), objectIds: copies.map((c) => c.id) } });
     });
+    notify(`${count} objeto(s) duplicado(s).`, { title: 'Seleção duplicada', variant: 'info' });
   },
 
   deleteSelected: () => {
     const p = get().project;
     const ids = new Set(get().selection.objectIds);
     if (!p || !ids.size) return;
+    let removedCount = 0;
     get().mutate('Excluir', (proj) => {
       const remove = new Set(ids);
       let changed = true;
@@ -531,6 +557,7 @@ export const useStudio = create<StudioState>((set, get) => ({
           if (o.parentId && remove.has(o.parentId) && !remove.has(o.id)) { remove.add(o.id); changed = true; }
         }
       }
+      removedCount = remove.size;
       proj.objects = proj.objects.filter((o) => !remove.has(o.id));
       for (const o of proj.objects) {
         if (o.skin && remove.has(o.skin.armatureId)) o.skin = undefined;
@@ -539,6 +566,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       set({ selection: emptySelection() });
     });
     get().log('Objetos excluídos.');
+    notify(`${removedCount} objeto(s) removido(s) da cena.`, { title: 'Objeto removido', variant: 'warning' });
   },
 
   setParent: (id, parentId) => get().mutate('Reagrupar', (p) => {
@@ -876,6 +904,53 @@ export const useStudio = create<StudioState>((set, get) => ({
     const o = p.objects.find((x) => x.id === objectId);
     if (o) o.motionStyle = { ...normalizeObjectMotionStyle(o.motionStyle), ...patch };
   }, coalesce),
+
+  addAudioClip: (clip) => get().mutate('Adicionar áudio', (p) => {
+    if (!p.audioClips) p.audioClips = [];
+    p.audioClips.push(clip);
+    const clipEnd = Math.ceil(clip.startFrame + clip.duration * Math.max(1, p.render.fps));
+    const act = activeActionOf(p);
+    if (act && clipEnd > act.frameEnd) {
+      act.frameEnd = clipEnd;
+      p.render.frameEnd = Math.max(p.render.frameEnd, clipEnd);
+      clock.setRange(act.frameStart, act.frameEnd);
+    }
+  }),
+  updateAudioClip: (clipId, patch, coalesce = true) => get().mutate('Editar áudio', (p) => {
+    const c = p.audioClips?.find((x) => x.id === clipId);
+    if (c) Object.assign(c, patch);
+  }, coalesce),
+  removeAudioClip: (clipId) => get().mutate('Remover áudio', (p) => {
+    p.audioClips = (p.audioClips ?? []).filter((c) => c.id !== clipId);
+    if (p.dialogues) {
+      for (const d of p.dialogues) if (d.audioClipId === clipId) d.audioClipId = null;
+    }
+  }),
+  addDialogue: (dialogue) => get().mutate('Adicionar diálogo', (p) => {
+    if (!p.dialogues) p.dialogues = [];
+    p.dialogues.push(dialogue);
+  }),
+  updateDialogue: (dialogueId, patch, coalesce = true) => get().mutate('Editar diálogo', (p) => {
+    const d = p.dialogues?.find((x) => x.id === dialogueId);
+    if (d) Object.assign(d, patch);
+  }, coalesce),
+  removeDialogue: (dialogueId) => get().mutate('Remover diálogo', (p) => {
+    p.dialogues = (p.dialogues ?? []).filter((d) => d.id !== dialogueId);
+  }),
+  importDialogues: (lines) => get().mutate('Importar legendas SRT', (p) => {
+    if (!p.dialogues) p.dialogues = [];
+    p.dialogues.push(...lines);
+  }),
+  bakeDialogueLipSync: (dialogueId, intensityScale = 1) => {
+    let written = 0;
+    get().mutate('Aplicar Lip Sync (Keyframes)', (p) => {
+      const dlg = p.dialogues?.find((d) => d.id === dialogueId);
+      const act = activeActionOf(p);
+      if (!dlg || !act || !dlg.characterId) return;
+      written = bakeDialogueToAction(act, dlg, dlg.characterId, intensityScale);
+    });
+    return written;
+  },
 }));
 
 export const activeAction = (p: Project | null) => (p ? activeActionOf(p) : null);
