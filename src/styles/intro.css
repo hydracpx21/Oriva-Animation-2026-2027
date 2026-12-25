@@ -1,175 +1,340 @@
-/* Opening logo film and post-login Project Manager reveal. */
+/* Minimalist premium Japanese software opening and fluid shoji transition. */
 
 .cine-intro {
-  position: fixed; inset: 0; z-index: 700; overflow: hidden;
-  background: #03050a; color: var(--text);
-  transition: opacity 0.5s ease, visibility 0.5s;
+  position: fixed;
+  inset: 0;
+  z-index: 700;
+  overflow: hidden;
+  background: #030407;
+  color: var(--text);
+  transition: opacity 0.76s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.76s;
 }
-.cine-intro.is-exiting { opacity: 0; visibility: hidden; }
-.ci-space {
-  position: absolute; inset: -20%;
+
+.cine-intro.mode-reveal {
+  background: transparent;
+}
+
+.cine-intro.is-exiting {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.ci-obsidian {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   background:
-    radial-gradient(760px 560px at 50% 48%, rgba(89,73,190,0.24), transparent 65%),
-    radial-gradient(600px 420px at 16% 16%, rgba(53,214,200,0.07), transparent 65%),
-    radial-gradient(700px 520px at 86% 82%, rgba(139,124,255,0.08), transparent 65%),
-    linear-gradient(135deg, #05070c, #03050a 58%, #070a12);
-  animation: ciSpace 12s ease-in-out infinite alternate;
+    radial-gradient(60vw 50vh at 50% 48%, rgba(255, 255, 255, 0.035), transparent 72%),
+    radial-gradient(46vw 42vh at 66% 38%, rgba(218, 56, 72, 0.075), transparent 70%),
+    linear-gradient(170deg, #030407 0%, #060810 56%, #020306 100%);
+  transition: opacity 0.55s ease;
 }
-.ci-stars { position: absolute; inset: 0; }
-.ci-stars i {
-  position: absolute; left: var(--x); top: var(--y); width: var(--s); height: var(--s);
-  border-radius: 50%; background: #dce6ff; opacity: 0.45;
-  box-shadow: 0 0 7px rgba(180,200,255,0.75);
-  animation: ciTwinkle var(--d) var(--delay) ease-in-out infinite;
+
+.cine-intro.mode-reveal .ci-obsidian {
+  opacity: 0.72;
 }
-.ci-beam {
-  position: absolute; width: 46vw; height: 140vh; top: -20vh; filter: blur(60px);
-  opacity: 0.16; transform-origin: 50% 0;
-  background: linear-gradient(180deg, rgba(139,124,255,0.38), transparent 68%);
+
+.cine-intro.is-exiting .ci-obsidian {
+  opacity: 0;
 }
-.ci-beam.beam-a { left: 22%; transform: rotate(18deg); animation: ciBeamA 10s ease-in-out infinite alternate; }
-.ci-beam.beam-b { right: 18%; background: linear-gradient(180deg, rgba(53,214,200,0.22), transparent 70%); transform: rotate(-16deg); animation: ciBeamB 13s ease-in-out infinite alternate; }
-.ci-frame { position: absolute; inset: 28px; pointer-events: none; opacity: 0.55; }
-.ci-frame span { position: absolute; width: 30px; height: 30px; border-color: rgba(139,124,255,0.36); border-style: solid; }
-.ci-frame .tl { top: 0; left: 0; border-width: 1px 0 0 1px; }
-.ci-frame .tr { top: 0; right: 0; border-width: 1px 1px 0 0; }
-.ci-frame .bl { bottom: 0; left: 0; border-width: 0 0 1px 1px; }
-.ci-frame .br { bottom: 0; right: 0; border-width: 0 1px 1px 0; }
+
+.ci-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  transition: opacity 0.5s ease;
+}
+
+.cine-intro.is-exiting .ci-canvas {
+  opacity: 0;
+}
+
+/* Japanese frosted obsidian shoji curtains */
+.ci-shoji {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50.2%;
+  z-index: 3;
+  background: linear-gradient(90deg, #020306, #060810 60%, #020306);
+  transition: transform 1.15s cubic-bezier(0.76, 0, 0.24, 1);
+  pointer-events: none;
+}
+
+.ci-shoji.left {
+  left: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.ci-shoji.right {
+  right: 0;
+  border-left: 1px solid rgba(255, 255, 255, 0.045);
+}
+
+.cine-intro.mode-boot.stage-1 .ci-shoji.left,
+.cine-intro.mode-boot.stage-2 .ci-shoji.left,
+.cine-intro.mode-boot.stage-3 .ci-shoji.left,
+.cine-intro.mode-reveal.is-exiting .ci-shoji.left {
+  transform: translate3d(-101%, 0, 0);
+}
+
+.cine-intro.mode-boot.stage-1 .ci-shoji.right,
+.cine-intro.mode-boot.stage-2 .ci-shoji.right,
+.cine-intro.mode-boot.stage-3 .ci-shoji.right,
+.cine-intro.mode-reveal.is-exiting .ci-shoji.right {
+  transform: translate3d(101%, 0, 0);
+}
+
+.cine-intro.mode-reveal .ci-shoji {
+  transition-duration: 0.78s;
+}
+
+/* Subtle horizon light filament */
+.ci-horizon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  z-index: 3;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(218, 56, 72, 0.42) 26%,
+    rgba(255, 255, 255, 0.88) 50%,
+    rgba(200, 224, 255, 0.42) 74%,
+    transparent 100%
+  );
+  opacity: 0;
+  transform: scaleX(0.03);
+  transition: transform 1.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.9s ease;
+}
+
+.stage-1 .ci-horizon {
+  opacity: 0.9;
+  transform: scaleX(1);
+}
+
+.stage-2 .ci-horizon,
+.stage-3 .ci-horizon {
+  opacity: 0.12;
+  transform: scaleX(0.62);
+}
+
+/* Minimalist Japanese corner hairline brackets (Kagikakko) */
+.ci-kagikakko {
+  position: absolute;
+  inset: clamp(20px, 3.6vw, 44px);
+  z-index: 4;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s 0.35s ease;
+}
+
+.stage-1 .ci-kagikakko,
+.stage-2 .ci-kagikakko,
+.stage-3 .ci-kagikakko {
+  opacity: 0.36;
+}
+
+.cine-intro.is-exiting .ci-kagikakko {
+  opacity: 0;
+}
+
+.ci-kagikakko span {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border-color: rgba(255, 255, 255, 0.32);
+  border-style: solid;
+}
+
+.ci-kagikakko .tl { top: 0; left: 0; border-width: 1px 0 0 1px; }
+.ci-kagikakko .tr { top: 0; right: 0; border-width: 1px 1px 0 0; }
+.ci-kagikakko .bl { bottom: 0; left: 0; border-width: 0 0 1px 1px; }
+.ci-kagikakko .br { bottom: 0; right: 0; border-width: 0 1px 1px 0; }
+
+/* Center focal stage — ONLY the official proportional logo */
 .ci-center {
-  position: absolute; inset: 0; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; padding-bottom: 3vh;
+  position: relative;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
 }
-.ci-mark-wrap {
-  position: relative; width: clamp(190px, 25vw, 292px); aspect-ratio: 1;
-  opacity: 0; transform: scale(0.8); filter: blur(8px);
-  transition: opacity 0.8s ease, transform 1.1s cubic-bezier(0.16,1,0.3,1), filter 0.9s ease;
+
+.ci-logo-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(1.055);
+  filter: blur(13px);
+  transition:
+    opacity 1.25s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 1.5s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 1.25s ease;
 }
-.stage-1 .ci-mark-wrap, .stage-2 .ci-mark-wrap, .stage-3 .ci-mark-wrap {
-  opacity: 1; transform: scale(1); filter: blur(0);
+
+.stage-2 .ci-logo-stage,
+.stage-3 .ci-logo-stage {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  filter: blur(0);
 }
-.ci-mark-glow {
-  position: absolute; inset: 8%; border-radius: 50%;
-  background: radial-gradient(circle, rgba(139,124,255,0.24), transparent 66%);
-  filter: blur(18px); animation: ciGlowPulse 3.2s ease-in-out infinite;
+
+.cine-intro.is-exiting .ci-logo-stage {
+  opacity: 0;
+  transform: scale(0.985);
+  filter: blur(4px);
+  transition: opacity 0.48s ease, transform 0.56s ease, filter 0.48s ease;
 }
-.ci-mark-svg { position: relative; width: 100%; height: 100%; overflow: visible; }
-.ci-halo { stroke-dasharray: 5 9; animation: ciSpin 38s linear infinite; transform-origin: 110px 110px; }
-.ci-halo-2 { animation-direction: reverse; animation-duration: 26s; }
-.ci-tick { opacity: 0.55; }
-.ci-orbit { transform-origin: 110px 110px; animation: ciSpin 7s linear infinite; }
-.ci-o {
-  stroke-dasharray: 340; stroke-dashoffset: 340;
-  animation: ciDraw 1.25s 0.2s cubic-bezier(0.65,0,0.2,1) forwards;
+
+.ci-logo-halo {
+  position: absolute;
+  width: clamp(240px, 34vw, 440px);
+  aspect-ratio: 2 / 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    ellipse at center,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(218, 56, 72, 0.085) 45%,
+    transparent 74%
+  );
+  filter: blur(28px);
+  pointer-events: none;
+  animation: ciHaloBreath 4.8s ease-in-out infinite;
 }
-.ci-o-shine { opacity: 0; animation: ciFadeIn 0.8s 1.05s ease forwards; }
-.ci-core { opacity: 0; transform-origin: 110px 110px; animation: ciCoreIn 0.55s 1.05s cubic-bezier(0.16,1,0.3,1) forwards; }
-.ci-core-dot { opacity: 0; animation: ciFadeIn 0.35s 1.45s ease forwards, ciPulse 2s 1.8s ease-in-out infinite; }
-.ci-cross { opacity: 0; animation: ciFadeIn 0.7s 1.3s ease forwards; }
-.ci-wordmark { margin-top: 9px; text-align: center; }
-.ci-word { display: flex; justify-content: center; gap: clamp(8px, 1.1vw, 16px); }
-.ci-word span {
-  display: inline-block; opacity: 0; transform: translateY(18px); filter: blur(6px);
-  font-size: clamp(38px, 6vw, 78px); line-height: 1; font-weight: 800; letter-spacing: 0.02em;
-  background: linear-gradient(180deg, #ffffff 20%, #b8b1e9 72%, #7b719e);
-  -webkit-background-clip: text; background-clip: text; color: transparent;
+
+.ci-logo-shell {
+  position: relative;
+  overflow: hidden;
+  padding: 10px 14px;
 }
-.stage-2 .ci-word span, .stage-3 .ci-word span {
-  animation: ciLetter 0.82s cubic-bezier(0.16,1,0.3,1) forwards;
-  animation-delay: calc(var(--i) * 0.055s);
+
+.ci-logo-img {
+  display: block;
+  width: clamp(210px, 26vw, 340px);
+  max-width: 72vw;
+  max-height: 24vh;
+  height: auto;
+  object-fit: contain;
+  user-select: none;
+  filter: drop-shadow(0 16px 40px rgba(0, 0, 0, 0.8));
 }
-.ci-subword {
-  display: flex; justify-content: center; margin-top: 10px; overflow: hidden;
-  font-size: clamp(8px, 0.9vw, 11px); font-weight: 800; letter-spacing: 0.44em;
-  color: #7d86a2;
+
+.ci-logo-fallback {
+  font-size: clamp(22px, 3vw, 34px);
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: #ffffff;
 }
-.ci-subword span { opacity: 0; transform: translateY(100%); }
-.stage-3 .ci-subword span {
-  animation: ciSubLetter 0.5s ease forwards; animation-delay: calc(0.2s + var(--i) * 0.018s);
+
+.ci-logo-sheen {
+  position: absolute;
+  inset: -15% -42%;
+  background: linear-gradient(
+    112deg,
+    transparent 39%,
+    rgba(255, 255, 255, 0.16) 49%,
+    rgba(255, 255, 255, 0.28) 51%,
+    rgba(255, 255, 255, 0.16) 53%,
+    transparent 63%
+  );
+  transform: translate3d(-115%, 0, 0);
+  pointer-events: none;
+  mix-blend-mode: screen;
 }
-.ci-tagline {
-  display: flex; align-items: center; gap: 12px; margin-top: 24px;
-  color: #9aa6c1; font-size: 9px; font-weight: 700; letter-spacing: 0.3em;
-  opacity: 0; transform: translateY(8px); transition: 0.6s 0.2s ease;
+
+.stage-3 .ci-logo-sheen {
+  animation: ciSheenPass 2s 0.2s cubic-bezier(0.25, 1, 0.5, 1) forwards;
 }
-.stage-3 .ci-tagline { opacity: 1; transform: none; transition-delay: 0.55s; }
-.ci-rule { width: 34px; height: 1px; background: linear-gradient(90deg, transparent, rgba(139,124,255,0.7)); }
-.ci-rule:last-child { background: linear-gradient(90deg, rgba(139,124,255,0.7), transparent); }
-.ci-bottom {
-  position: absolute; left: 0; right: 0; bottom: 30px; padding: 0 clamp(24px, 5vw, 64px);
-  opacity: 0; transition: opacity 0.6s ease;
+
+/* Whisper-quiet corner controls (no bottom bar, no status text) */
+.ci-corner-actions {
+  position: absolute;
+  right: clamp(20px, 3.6vw, 44px);
+  bottom: clamp(18px, 3.2vw, 36px);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  opacity: 0;
+  transition: opacity 0.6s 0.4s ease;
 }
-.stage-2 .ci-bottom, .stage-3 .ci-bottom { opacity: 1; transition-delay: 0.5s; }
-.ci-progress { height: 1px; background: rgba(255,255,255,0.08); overflow: hidden; }
-.ci-progress span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); box-shadow: 0 0 10px rgba(139,124,255,0.6); animation: ciProgress 9.8s linear forwards; }
-.ci-bottom-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 12px; }
-.ci-loading { display: inline-flex; align-items: center; gap: 8px; color: #68738a; font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.13em; text-transform: uppercase; }
-.ci-loading i { width: 4px; height: 4px; border-radius: 50%; background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); animation: pulseDot 1.3s infinite; }
-.ci-bottom-actions { display: flex; align-items: center; gap: 10px; }
+
+.stage-2 .ci-corner-actions,
+.stage-3 .ci-corner-actions {
+  opacity: 0.62;
+}
+
+.ci-corner-actions:hover {
+  opacity: 1;
+}
+
+.cine-intro.is-exiting .ci-corner-actions {
+  opacity: 0;
+}
+
 .ci-skip {
-  display: inline-flex; align-items: center; gap: 6px; border: none; background: transparent;
-  color: #8c97ab; font-size: 10px; font-weight: 600; letter-spacing: 0.02em; padding: 6px 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: transparent;
+  color: #9ba7c2;
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.03em;
+  padding: 5px 2px;
+  transition: color 0.16s ease;
 }
-.ci-skip:hover { color: #fff; }
-.ci-skip svg { transition: transform 0.16s; }
-.ci-skip:hover svg { transform: translateX(3px); }
 
-.ci-reveal-bg { position: absolute; inset: 0; background: radial-gradient(650px 500px at 50% 50%, rgba(139,124,255,0.15), transparent 70%), #04060a; }
-.ci-curtain {
-  position: absolute; top: 0; bottom: 0; width: 50.2%; z-index: 2;
-  background: linear-gradient(90deg, #03050a, #080c14 50%, #03050a);
-  box-shadow: 0 0 60px rgba(0,0,0,0.8);
-  transition: transform 0.78s cubic-bezier(0.7,0,0.2,1);
+.ci-skip:hover {
+  color: #ffffff;
 }
-.ci-curtain.left { left: 0; border-right: 1px solid rgba(139,124,255,0.12); }
-.ci-curtain.right { right: 0; border-left: 1px solid rgba(53,214,200,0.1); }
-.cine-intro.reveal.is-exiting .ci-curtain.left { transform: translateX(-101%); }
-.cine-intro.reveal.is-exiting .ci-curtain.right { transform: translateX(101%); }
-.ci-reveal-content {
-  position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; text-align: center;
-  opacity: 0; transform: translateY(14px); transition: opacity 0.65s ease, transform 0.65s ease;
-}
-.stage-1 .ci-reveal-content, .stage-2 .ci-reveal-content { opacity: 1; transform: none; }
-.cine-intro.reveal.is-exiting .ci-reveal-content { opacity: 0; transform: translateY(-10px); }
-.ci-reveal-mark { width: clamp(110px, 15vw, 160px); margin-bottom: 18px; animation: ciGlowPulse 3s infinite; }
-.ci-reveal-eyebrow { color: var(--accent-2); font-size: 9px; font-weight: 800; letter-spacing: 0.32em; margin-bottom: 15px; }
-.ci-reveal-content h2 { margin: 0; font-size: clamp(30px, 4.8vw, 58px); letter-spacing: -0.045em; line-height: 1.05; font-weight: 650; }
-.ci-reveal-content h2 b { color: #d9d3ff; font-weight: 750; }
-.ci-reveal-content p { margin: 10px 0 0; color: var(--muted); font-size: 12px; letter-spacing: 0.03em; }
-.ci-reveal-progress { width: min(280px, 60vw); height: 2px; background: rgba(255,255,255,0.08); margin-top: 28px; overflow: hidden; }
-.ci-reveal-progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); animation: ciProgress 9.8s linear forwards; }
-.ci-reveal-hint { display: flex; align-items: center; gap: 6px; margin-top: 13px; color: #5d687c; font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.13em; text-transform: uppercase; }
-.ci-reveal-hint svg { color: var(--accent-2); animation: ciHint 1.3s ease-in-out infinite; }
-.ci-reveal-skip { margin-top: 20px; opacity: 0; pointer-events: none; transition: opacity 0.4s ease; }
-.stage-2 .ci-reveal-skip { opacity: 1; pointer-events: auto; }
 
-@keyframes ciSpace { from { transform: scale(1) translate3d(0,0,0); } to { transform: scale(1.06) translate3d(-1%, 1%, 0); } }
-@keyframes ciTwinkle { 0%, 100% { opacity: 0.16; transform: scale(0.7); } 50% { opacity: 0.8; transform: scale(1.2); } }
-@keyframes ciBeamA { from { transform: rotate(18deg) translateX(-5%); opacity: 0.12; } to { transform: rotate(24deg) translateX(6%); opacity: 0.22; } }
-@keyframes ciBeamB { from { transform: rotate(-16deg) translateX(4%); opacity: 0.1; } to { transform: rotate(-22deg) translateX(-5%); opacity: 0.18; } }
-@keyframes ciGlowPulse { 0%, 100% { opacity: 0.65; transform: scale(0.98); } 50% { opacity: 1; transform: scale(1.04); } }
-@keyframes ciSpin { to { transform: rotate(360deg); } }
-@keyframes ciDraw { to { stroke-dashoffset: 0; } }
-@keyframes ciFadeIn { to { opacity: 1; } }
-@keyframes ciCoreIn { from { opacity: 0; transform: scale(0.2); } to { opacity: 1; transform: scale(1); } }
-@keyframes ciPulse { 0%, 100% { opacity: 1; r: 3.4; } 50% { opacity: 0.55; r: 4.6; } }
-@keyframes ciLetter { to { opacity: 1; transform: none; filter: blur(0); } }
-@keyframes ciSubLetter { to { opacity: 0.75; transform: none; } }
-@keyframes ciProgress { from { width: 0; } to { width: 100%; } }
-@keyframes ciHint { 0%, 100% { transform: translateX(0); opacity: 0.55; } 50% { transform: translateX(4px); opacity: 1; } }
+.ci-skip svg {
+  transition: transform 0.18s ease;
+}
+
+.ci-skip:hover svg {
+  transform: translate3d(3px, 0, 0);
+}
+
+@keyframes ciHaloBreath {
+  0%, 100% { opacity: 0.68; transform: scale(0.96); }
+  50% { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes ciSheenPass {
+  from { transform: translate3d(-115%, 0, 0); }
+  to { transform: translate3d(118%, 0, 0); }
+}
 
 @media (max-width: 560px) {
-  .ci-bottom { padding: 0 18px; bottom: 20px; }
-  .ci-frame { inset: 14px; }
-  .ci-word { gap: 6px; }
-  .ci-tagline { font-size: 7.5px; letter-spacing: 0.2em; }
-  .ci-bottom-row { flex-wrap: wrap; gap: 8px; }
-  .ci-loading { font-size: 7.5px; }
-  .ci-reveal-content h2 { font-size: 28px; }
+  .ci-kagikakko { inset: 16px; }
+  .ci-corner-actions { right: 16px; bottom: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ci-stars i, .ci-beam, .ci-space, .ci-mark-glow, .ci-halo, .ci-orbit,
-  .ci-core-dot, .ci-reveal-mark, .ci-reveal-hint svg { animation: none !important; }
-  .cine-intro, .ci-curtain, .ci-reveal-content { transition-duration: 0.18s !important; }
+  .ci-logo-halo,
+  .ci-logo-sheen {
+    animation: none !important;
+  }
+
+  .cine-intro,
+  .ci-shoji,
+  .ci-horizon,
+  .ci-logo-stage {
+    transition-duration: 0.18s !important;
+  }
 }

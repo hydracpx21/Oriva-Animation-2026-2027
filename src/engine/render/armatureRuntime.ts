@@ -87,7 +87,12 @@ export class ArmatureRuntime {
       const obj = new THREE.Object3D();
       obj.name = b.name;
       obj.userData.boneId = b.id;
-      if (parent) {
+      if (b.restLocalPos && b.restLocalQuat) {
+        obj.position.set(b.restLocalPos[0], b.restLocalPos[1], b.restLocalPos[2]);
+        obj.quaternion.set(b.restLocalQuat[0], b.restLocalQuat[1], b.restLocalQuat[2], b.restLocalQuat[3]);
+        if (parent) parent.obj.add(obj);
+        else this.group.add(obj);
+      } else if (parent) {
         const inv = parent.restQuat.clone().invert();
         const offset = new THREE.Vector3(
           b.head[0] - parent.data.head[0], b.head[1] - parent.data.head[1], b.head[2] - parent.data.head[2],
@@ -100,16 +105,20 @@ export class ArmatureRuntime {
         obj.quaternion.copy(q);
         this.group.add(obj);
       }
-      const restWorld = new THREE.Matrix4().compose(
-        new THREE.Vector3(b.head[0], b.head[1], b.head[2]), q, new THREE.Vector3(1, 1, 1),
-      );
+      const restWorld = b.restWorldInv && b.restWorldInv.length === 16
+        ? null
+        : new THREE.Matrix4().compose(
+            new THREE.Vector3(b.head[0], b.head[1], b.head[2]), q, new THREE.Vector3(1, 1, 1),
+          );
       this.bones.set(b.id, {
         data: b,
         obj,
         length,
         restQuat: q,
         restLocalQuat: obj.quaternion.clone(),
-        restWorldInv: restWorld.clone().invert(),
+        restWorldInv: b.restWorldInv && b.restWorldInv.length === 16
+          ? new THREE.Matrix4().fromArray(b.restWorldInv)
+          : restWorld!.clone().invert(),
       });
     }
     const linePos = new Float32Array(data.bones.length * 6);
@@ -160,8 +169,8 @@ export class ArmatureRuntime {
       const m = rel.get(id)!;
       m.decompose(head, quat, scale);
       tail.set(0, b.length, 0).applyQuaternion(quat).add(head);
-      lineAttr.setXYZ(i, head.x, head.y, head.z);
-      lineAttr.setXYZ(i + 1, tail.x, tail.y, tail.z);
+      lineAttr.setXYZ(i * 2, head.x, head.y, head.z);
+      lineAttr.setXYZ(i * 2 + 1, tail.x, tail.y, tail.z);
       jointAttr.setXYZ(i, head.x, head.y, head.z);
       i++;
     }
@@ -204,6 +213,39 @@ export class ArmatureRuntime {
 }
 
 export function buildSkin(mesh: MeshData, armature: ArmatureData, influences: number): SkinRT {
+  const vCount = Math.floor(mesh.positions.length / 3);
+  if (
+    mesh.skinBoneIds?.length &&
+    mesh.skinIndices &&
+    mesh.skinWeights &&
+    mesh.skinIndices.length === vCount * 4 &&
+    mesh.skinWeights.length === vCount * 4
+  ) {
+    const indices: number[][] = [];
+    const weights: number[][] = [];
+    for (let v = 0; v < vCount; v++) {
+      const vi: number[] = [];
+      const vw: number[] = [];
+      for (let k = 0; k < 4; k++) {
+        const bi = mesh.skinIndices[v * 4 + k];
+        const bw = mesh.skinWeights[v * 4 + k];
+        if (bw > 1e-5 && bi >= 0 && bi < mesh.skinBoneIds.length) {
+          vi.push(bi);
+          vw.push(bw);
+        }
+      }
+      const sum = vw.reduce((a, b) => a + b, 0);
+      indices.push(vi);
+      weights.push(sum > 0 ? vw.map((w) => w / sum) : vw);
+    }
+    return {
+      weights: { boneIds: [...mesh.skinBoneIds], indices, weights, restWorld: [] },
+      source: mesh,
+      sig: '',
+      exprPositions: null,
+      exprSig: '',
+    };
+  }
   return {
     weights: computeSkinWeights(mesh, armature, influences),
     source: mesh,
@@ -224,32 +266,46 @@ export function deformSkin(
   rel: Map<string, THREE.Matrix4>,
   target: THREE.BufferAttribute,
   poseSig: string,
+  meshToArm?: THREE.Matrix4 | null,
 ): boolean {
   const expr = { ...DEFAULT_EXPR, ...(expressions ?? {}) };
   const exprSig = JSON.stringify(expr);
   if (!skin.exprPositions || skin.exprSig !== exprSig) {
-    const morphed = applyExpressions(skin.source, expr);
-    skin.exprPositions = new Float32Array(morphed.positions);
+    const hasActiveExpr = Object.values(expr).some((v) => Math.abs(v) > 1e-4);
+    skin.exprPositions = hasActiveExpr
+      ? new Float32Array(applyExpressions(skin.source, expr).positions)
+      : new Float32Array(skin.source.positions);
     skin.exprSig = exprSig;
   }
   if (skin.sig === poseSig) return false;
   skin.sig = poseSig;
 
+  const armToMesh = meshToArm ? meshToArm.clone().invert() : null;
   const mats = new Map<string, THREE.Matrix4>();
   for (const boneId of skin.weights.boneIds) {
     const rt = arm.bones.get(boneId);
     if (!rt) continue;
     const relM = rel.get(boneId)!;
-    mats.set(boneId, new THREE.Matrix4().multiplyMatrices(relM, rt.restWorldInv));
+    const boneDelta = new THREE.Matrix4().multiplyMatrices(relM, rt.restWorldInv);
+    if (meshToArm && armToMesh) {
+      mats.set(boneId, armToMesh.clone().multiply(boneDelta).multiply(meshToArm));
+    } else {
+      mats.set(boneId, boneDelta);
+    }
   }
   const src = skin.exprPositions;
-  const count = src.length / 3;
+  const count = Math.min(Math.floor(src.length / 3), target.count);
   const out = target.array as Float32Array;
   for (let v = 0; v < count; v++) {
     const x = src[v * 3], y = src[v * 3 + 1], z = src[v * 3 + 2];
-    let ox = 0, oy = 0, oz = 0;
     const ids = skin.weights.indices[v];
     const ws = skin.weights.weights[v];
+    if (!ids?.length) {
+      out[v * 3] = x; out[v * 3 + 1] = y; out[v * 3 + 2] = z;
+      continue;
+    }
+    let ox = 0, oy = 0, oz = 0;
+    let applied = 0;
     for (let k = 0; k < ids.length; k++) {
       const m = mats.get(skin.weights.boneIds[ids[k]]);
       if (!m) continue;
@@ -258,8 +314,13 @@ export function deformSkin(
       ox += (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
       oy += (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
       oz += (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+      applied += w;
     }
-    out[v * 3] = ox; out[v * 3 + 1] = oy; out[v * 3 + 2] = oz;
+    if (applied > 1e-5) {
+      out[v * 3] = ox; out[v * 3 + 1] = oy; out[v * 3 + 2] = oz;
+    } else {
+      out[v * 3] = x; out[v * 3 + 1] = y; out[v * 3 + 2] = z;
+    }
   }
   target.needsUpdate = true;
   return true;

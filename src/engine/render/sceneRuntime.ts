@@ -5,7 +5,7 @@ import type {
   Project, SceneObject, Transform, Vec3,
 } from '../../types';
 import { evaluateModifiers } from '../modifiers/modifiers';
-import { bounds, edgesOf, toBufferGeometry, triangulate } from '../geometry/meshData';
+import { bounds, cloneMeshData, edgesOf, toBufferGeometry, triangulate, visibleTriangleFaceMap } from '../geometry/meshData';
 import { compileMaterial } from '../materials/nodegraph';
 import { ArmatureRuntime, buildSkin, deformSkin, type SkinRT } from './armatureRuntime';
 import {
@@ -17,6 +17,8 @@ import { evaluateTrack } from '../anim/anim';
 import { sampleLipSyncAtFrame } from '../audio/lipSync';
 import { aspectValue, resolveCamera } from '../camera/cinematic';
 import { loadSkyboxAsset } from '../io/modelIO';
+import { evaluateSystemGraph } from '../nodes/systemGraph';
+import { effectiveLightColorHex, kelvinToHex, normalizeLightData } from './lightingUtils';
 import {
   normalizeMaterialStyle,
   normalizeObjectMotionStyle,
@@ -49,6 +51,9 @@ export interface Runtime {
   light?: THREE.Light;
   lightHelper?: THREE.Object3D;
   lightIcon?: THREE.Mesh;
+  lightPickSphere?: THREE.Mesh;
+  lightGizmo?: THREE.Group;
+  lightData?: LightData;
   baseLightColor?: THREE.Color;
   baseLightIntensity?: number;
   camera?: THREE.Camera;
@@ -218,8 +223,11 @@ function addSphericalUVs(geo: THREE.BufferGeometry, mesh: MeshData) {
 function hashSample(m: MeshData): number {
   const n = m.positions.length;
   if (!n) return 0;
-  let h = n * 31 + m.faces.length;
+  let h = n * 31 + m.faces.length + (m.hiddenFaces?.length ?? 0) * 17 + (m.skinBoneIds?.length ?? 0) * 7;
   for (const i of [0, Math.floor(n / 3), n - 3]) h = (h * 131 + Math.round(m.positions[i] * 1000)) | 0;
+  if (m.hiddenFaces?.length) {
+    h = (h * 131 + m.hiddenFaces[0] + m.hiddenFaces[m.hiddenFaces.length - 1] * 13) | 0;
+  }
   return h;
 }
 
@@ -246,11 +254,23 @@ export class SceneRuntime {
   private backgroundTex: THREE.Texture | null = null;
   private rendererRef: THREE.WebGLRenderer | null = null;
   private defaultEnvTex: THREE.Texture | null = null;
+  private selectedIds = new Set<string>();
+  private cubeTarget: THREE.WebGLCubeRenderTarget | null = null;
+  private cubeCamera: THREE.CubeCamera | null = null;
+  private realtimeEnvTex: THREE.Texture | null = null;
+  private pmremGen: THREE.PMREMGenerator | null = null;
+  private reflectionDirty = true;
+  private lastReflectionAt = 0;
+  private envReflectionIntensity = 0.75;
+  private envRealtimeReflections = true;
+  shadowsEnabled = true;
+  globalExposure = 1.05;
   private skyboxGroup = new THREE.Group();
   private skyboxSig = '';
   private skyboxTex: THREE.Texture | null = null;
   private skyboxEnvTex: THREE.Texture | null = null;
   private skyboxSeq = 0;
+  private skyboxPromise: Promise<void> | null = null;
   private physics = new PhysicsSim();
   private physicsIds = new Set<string>();
   private animatedTransformIds = new Set<string>();
@@ -382,8 +402,8 @@ export class SceneRuntime {
     this.ground = new THREE.Mesh(
       new THREE.PlaneGeometry(400, 400),
       new THREE.ShadowMaterial({
-        color: '#1b1d22',
-        opacity: 0.22,
+        color: '#0e1015',
+        opacity: 0.34,
         transparent: true,
         depthWrite: false,
         polygonOffset: true,
@@ -402,20 +422,20 @@ export class SceneRuntime {
     this.axes.userData.helper = true;
     this.helperGroup.add(this.axes);
 
-    this.ambient = new THREE.AmbientLight('#f0f2f5', 0.78);
-    this.hemi = new THREE.HemisphereLight('#f5f6f8', '#595d63', 0.75);
+    this.ambient = new THREE.AmbientLight('#f0f2f5', 0.72);
+    this.hemi = new THREE.HemisphereLight('#f5f6f8', '#3d414a', 0.65);
     this.keyLight = new THREE.DirectionalLight('#fffdf9', 1.55);
     this.keyLight.position.set(5, 9, 6);
     this.keyLight.castShadow = true;
     this.keyLight.shadow.mapSize.set(2048, 2048);
     this.keyLight.shadow.normalBias = 0.035;
-    this.keyLight.shadow.bias = -0.0006;
-    this.keyLight.shadow.radius = 4;
-    this.keyLight.shadow.camera.left = -12;
-    this.keyLight.shadow.camera.right = 12;
-    this.keyLight.shadow.camera.top = 12;
-    this.keyLight.shadow.camera.bottom = -12;
-    this.keyLight.shadow.camera.far = 40;
+    this.keyLight.shadow.bias = -0.0005;
+    this.keyLight.shadow.radius = 3.5;
+    this.keyLight.shadow.camera.left = -14;
+    this.keyLight.shadow.camera.right = 14;
+    this.keyLight.shadow.camera.top = 14;
+    this.keyLight.shadow.camera.bottom = -14;
+    this.keyLight.shadow.camera.far = 45;
     this.fillLight = new THREE.DirectionalLight('#dfe4ec', 0.55);
     this.fillLight.position.set(-6, 4, -5);
     scene.add(this.ambient, this.hemi, this.keyLight, this.fillLight);
@@ -432,15 +452,39 @@ export class SceneRuntime {
     return true;
   }
 
+  setSelectedIds(ids: string[]) {
+    this.selectedIds = new Set(ids);
+    if (!this.project) return;
+    for (const obj of this.project.objects) {
+      if (obj.kind !== 'light' || !obj.light) continue;
+      const rt = this.runtimes.get(obj.id);
+      if (rt) this.syncLightGizmo(rt, obj, normalizeLightData(obj.light));
+    }
+  }
+
   setHelpersVisible(visible: boolean) {
     this.helperGroup.visible = visible;
     this.grid.visible = visible && ((this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (this.project?.environment.groundVisible ?? true));
-    this.ground.visible = visible && (this.project?.environment.groundVisible ?? true);
+    this.ground.visible = (this.project?.environment.groundVisible ?? true);
     for (const rt of this.runtimes.values()) {
       const objVis = this.isVisibleInHierarchy(rt.group);
       if (rt.lightHelper) rt.lightHelper.visible = visible && objVis;
       if (rt.cameraIcon) rt.cameraIcon.visible = visible && objVis;
       if (rt.lightIcon) rt.lightIcon.visible = visible && objVis;
+      if (rt.lightPickSphere) rt.lightPickSphere.visible = visible && objVis;
+      if (rt.lightGizmo) rt.lightGizmo.visible = visible && objVis;
+      for (const child of rt.group.children) {
+        if (
+          child.userData?.helper &&
+          child !== rt.outlineMesh &&
+          child !== rt.lightIcon &&
+          child !== rt.lightPickSphere &&
+          child !== rt.lightGizmo &&
+          child !== rt.cameraIcon
+        ) {
+          child.visible = visible && objVis;
+        }
+      }
     }
   }
 
@@ -488,9 +532,9 @@ export class SceneRuntime {
 
   sync(project: Project) {
     this.project = project;
+    this.collectionVisible = new Map(project.collections.map((c) => [c.id, c.visible]));
     this.applyEnvironment(project);
     this.rebuildMaterials(project);
-    this.collectionVisible = new Map(project.collections.map((c) => [c.id, c.visible]));
     const ordered = [...project.objects].sort((a, b) => {
       if (a.kind === 'armature' && b.kind !== 'armature') return -1;
       if (b.kind === 'armature' && a.kind !== 'armature') return 1;
@@ -513,13 +557,21 @@ export class SceneRuntime {
     for (const obj of project.objects) {
       const rt = this.runtimes.get(obj.id);
       if (!rt) continue;
-      const parent = obj.parentId ? this.runtimes.get(obj.parentId)?.group ?? this.scene : this.scene;
+      let parent: THREE.Object3D = this.scene;
+      if (obj.boneAttachment) {
+        const armRt = this.runtimes.get(obj.boneAttachment.armatureId);
+        const boneRt = armRt?.armature?.bones.get(obj.boneAttachment.boneId);
+        parent = boneRt?.obj ?? (obj.parentId ? this.runtimes.get(obj.parentId)?.group ?? this.scene : this.scene);
+      } else if (obj.parentId) {
+        parent = this.runtimes.get(obj.parentId)?.group ?? this.scene;
+      }
       if (rt.group.parent !== parent) parent.add(rt.group);
     }
     this.rebuildCrowds(project);
     this.applyBaseState();
     this.rebuildPhysics(project);
     this.setShading(this.shading);
+    this.reflectionDirty = true;
   }
 
   private rebuildCrowds(project: Project) {
@@ -550,9 +602,21 @@ export class SceneRuntime {
     this.defaultEnvTex = defaultEnv;
   }
 
-  syncSkyboxCamera(cameraPos: THREE.Vector3) {
-    if (this.skyboxGroup.visible) {
-      this.skyboxGroup.position.copy(cameraPos);
+  waitForAssets(): Promise<void> {
+    return this.skyboxPromise ?? Promise.resolve();
+  }
+
+  syncSkyboxCamera(cameraPos: THREE.Vector3, cameraFar = 500) {
+    if (!this.skyboxGroup.visible) return;
+    this.skyboxGroup.position.copy(cameraPos);
+    const holder = this.skyboxGroup.children[0];
+    if (holder) {
+      const baseScale = Number(holder.userData.baseScale || 1);
+      const userScale = Number(holder.userData.userScale || 1);
+      const maxDim = Number(holder.userData.maxDim || 90);
+      const desired = baseScale * userScale;
+      const safeLimit = Math.max(0.01, (cameraFar * 0.42) / Math.max(0.001, maxDim * 0.5));
+      holder.scale.setScalar(Math.min(desired, safeLimit));
     }
   }
 
@@ -588,6 +652,75 @@ export class SceneRuntime {
     this.scene.backgroundRotation.set(0, 0, 0);
   }
 
+  private convertSkyboxMeshMaterials(model: THREE.Object3D, intensity: number) {
+    model.traverse((n) => {
+      const m = n as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.castShadow = false;
+      m.receiveShadow = false;
+      m.frustumCulled = false;
+      m.renderOrder = -1000;
+      const hasVertexColors = Boolean(m.geometry?.getAttribute('color'));
+      const srcMats = Array.isArray(m.material) ? m.material : [m.material];
+      const converted = srcMats.map((srcMat) => {
+        const std = srcMat as THREE.MeshStandardMaterial | undefined;
+        const chosenMap = std?.map ?? std?.emissiveMap ?? null;
+        let baseColor = new THREE.Color('#ffffff');
+        if (std?.emissiveMap && !std?.map) {
+          const em = std.emissive && std.emissive.getHex() !== 0 ? std.emissive : null;
+          baseColor = em ? em.clone() : new THREE.Color('#ffffff');
+        } else if (std?.color) {
+          baseColor = (std.color.getHex() === 0 && std?.emissive && std.emissive.getHex() !== 0)
+            ? std.emissive.clone()
+            : std.color.clone();
+        }
+        const basic = new THREE.MeshBasicMaterial({
+          color: baseColor.clone().multiplyScalar(Math.max(0.05, intensity)),
+          map: chosenMap,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          depthTest: true,
+          fog: false,
+          toneMapped: false,
+          vertexColors: hasVertexColors,
+          transparent: Boolean(std?.transparent),
+          opacity: std?.opacity ?? 1,
+        });
+        basic.userData.baseColor = baseColor;
+        if (basic.map) {
+          basic.map.colorSpace = THREE.SRGBColorSpace;
+          basic.map.needsUpdate = true;
+        }
+        return basic;
+      });
+      m.material = converted.length === 1 ? converted[0] : converted;
+    });
+  }
+
+  private buildEnvFromSkyboxModel(holder: THREE.Object3D, intensity: number) {
+    if (!this.rendererRef) return;
+    try {
+      const envScene = new THREE.Scene();
+      const clone = holder.clone(true);
+      envScene.add(clone);
+      const cubeTarget = new THREE.WebGLCubeRenderTarget(128, {
+        generateMipmaps: true,
+        minFilter: THREE.LinearMipmapLinearFilter,
+      });
+      const cubeCam = new THREE.CubeCamera(0.1, 400, cubeTarget);
+      cubeCam.update(this.rendererRef, envScene);
+      const pmrem = new THREE.PMREMGenerator(this.rendererRef);
+      pmrem.compileCubemapShader();
+      this.skyboxEnvTex = pmrem.fromCubemap(cubeTarget.texture).texture;
+      this.scene.environment = this.skyboxEnvTex;
+      this.scene.environmentIntensity = Math.min(2, intensity * 0.75);
+      pmrem.dispose();
+      cubeTarget.dispose();
+    } catch {
+      // ignore fallback when renderer isn't ready for cubemap readback
+    }
+  }
+
   private applyEnvironment(project: Project) {
     const env = project.environment;
     const isSkybox = env.background === 'skybox' && Boolean(env.skybox?.dataUrl);
@@ -601,7 +734,7 @@ export class SceneRuntime {
         const seq = ++this.skyboxSeq;
         this.clearSkyboxModel();
         this.clearSkyboxTextures();
-        void loadSkyboxAsset(sb).then(({ texture, model }) => {
+        this.skyboxPromise = loadSkyboxAsset(sb).then(({ texture, model }) => {
           if (seq !== this.skyboxSeq) {
             texture?.dispose();
             return;
@@ -620,44 +753,28 @@ export class SceneRuntime {
               pmrem.dispose();
             }
           } else if (model) {
+            model.updateMatrixWorld(true);
             const box = new THREE.Box3().setFromObject(model);
             const center = new THREE.Vector3();
             const size = new THREE.Vector3();
             box.getCenter(center);
             box.getSize(size);
             const maxDim = Math.max(size.x, size.y, size.z, 0.001);
-            const baseScale = 450 / maxDim;
+            const baseScale = 90 / maxDim;
             model.position.sub(center);
-            model.traverse((n) => {
-              const m = n as THREE.Mesh;
-              if (m.isMesh) {
-                m.castShadow = false;
-                m.receiveShadow = false;
-                m.frustumCulled = false;
-                m.renderOrder = -1000;
-                const srcMat = Array.isArray(m.material) ? m.material[0] : m.material;
-                const std = srcMat as THREE.MeshStandardMaterial | undefined;
-                const basic = new THREE.MeshBasicMaterial({
-                  color: std?.color ? std.color.clone().multiplyScalar(sb.intensity ?? 1) : new THREE.Color('#ffffff').multiplyScalar(sb.intensity ?? 1),
-                  map: std?.map ?? null,
-                  side: THREE.DoubleSide,
-                  depthWrite: false,
-                  fog: false,
-                  transparent: Boolean(std?.transparent),
-                  opacity: std?.opacity ?? 1,
-                });
-                if (basic.map) basic.map.colorSpace = THREE.SRGBColorSpace;
-                m.material = basic;
-              }
-            });
+            this.convertSkyboxMeshMaterials(model, sb.intensity ?? 1);
             const holder = new THREE.Group();
             holder.add(model);
-            holder.scale.setScalar(baseScale * Math.max(0.1, sb.scale || 1));
+            const userScale = Math.max(0.1, sb.scale || 1);
+            holder.scale.setScalar(baseScale * userScale);
             holder.userData.baseScale = baseScale;
+            holder.userData.userScale = userScale;
+            holder.userData.maxDim = maxDim;
             this.skyboxGroup.add(holder);
             this.skyboxGroup.rotation.set(0, THREE.MathUtils.degToRad(sb.rotation || 0), 0);
             this.skyboxGroup.visible = true;
-            this.scene.background = new THREE.Color('#4a4e54');
+            this.scene.background = new THREE.Color('#20242c');
+            this.buildEnvFromSkyboxModel(holder, sb.intensity ?? 1);
           }
         }).catch(() => {
           // keep fallback background cleanly
@@ -674,14 +791,18 @@ export class SceneRuntime {
           this.skyboxGroup.rotation.set(0, rotRad, 0);
           const holder = this.skyboxGroup.children[0];
           if (holder) {
-            const baseScale = Number(holder.userData.baseScale || 1);
-            holder.scale.setScalar(baseScale * Math.max(0.1, sb.scale || 1));
+            holder.userData.userScale = Math.max(0.1, sb.scale || 1);
           }
           this.skyboxGroup.traverse((n) => {
             const m = n as THREE.Mesh;
-            if (m.isMesh && m.material instanceof THREE.MeshBasicMaterial) {
-              const s = Math.max(0.05, sb.intensity ?? 1);
-              m.material.color.setScalar(s);
+            if (!m.isMesh) return;
+            const mats = Array.isArray(m.material) ? m.material : [m.material];
+            const s = Math.max(0.05, sb.intensity ?? 1);
+            for (const mat of mats) {
+              if (mat instanceof THREE.MeshBasicMaterial) {
+                const base = (mat.userData.baseColor as THREE.Color | undefined) ?? new THREE.Color('#ffffff');
+                mat.color.copy(base).multiplyScalar(s);
+              }
             }
           });
         }
@@ -717,17 +838,121 @@ export class SceneRuntime {
       }
     }
     this.scene.fog = env.fogEnabled ? new THREE.Fog(env.fogColor, env.fogNear, env.fogFar) : null;
+
+    const hasUserLights = project.objects.some(
+      (o) => o.kind === 'light' && o.visible && (this.collectionVisible.get(o.collectionId) ?? true),
+    );
+    const studioMode = env.studioLightMode ?? 'auto';
+    const studioActive = studioMode === 'on' || (studioMode === 'auto' && !hasUserLights);
+    this.shadowsEnabled = env.shadowsEnabled ?? true;
+    this.globalExposure = Math.max(0.1, Math.min(4, env.exposure ?? 1.05));
+    this.envReflectionIntensity = Math.max(0, Math.min(3, env.reflectionIntensity ?? 0.75));
+    this.envRealtimeReflections = env.realtimeReflections ?? true;
+
+    this.keyLight.intensity = studioActive ? 1.55 : 0;
+    this.keyLight.castShadow = studioActive && this.shadowsEnabled;
+    this.fillLight.intensity = studioActive ? 0.55 : 0;
+
     this.ambient.color.set(env.ambientColor);
     this.ambient.intensity = env.ambientIntensity;
-    this.hemi.intensity = Math.max(0.55, env.ambientIntensity * 0.92);
+    const giOn = env.giEnabled ?? true;
     this.hemi.color.set(env.ambientColor);
-    this.hemi.groundColor.set('#595d63');
+    this.hemi.groundColor.set(env.giGroundColor ?? '#3d414a');
+    this.hemi.intensity = giOn ? (env.giIntensity ?? 0.65) : 0;
+
+    const envMult = isSkybox && env.skybox ? (env.skybox.intensity ?? 1) : 1;
+    if (!this.envRealtimeReflections && this.scene.environment === this.realtimeEnvTex) {
+      this.scene.environment = this.skyboxEnvTex ?? this.defaultEnvTex;
+    }
+    this.scene.environmentIntensity = Math.min(3, this.envReflectionIntensity * envMult);
+
     const gridOn = this.gridEnabled && env.gridVisible;
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
     this.gridMaterial.uniforms.uGroundAlpha.value = env.groundVisible ? 0.36 : 0;
     (this.gridMaterial.uniforms.uGroundColor.value as THREE.Color).set(env.groundColor);
     this.grid.visible = gridOn || env.groundVisible;
     this.ground.visible = env.groundVisible;
+    this.ground.receiveShadow = this.shadowsEnabled;
+    const groundMat = this.ground.material as THREE.ShadowMaterial;
+    groundMat.opacity = this.shadowsEnabled ? 0.34 : 0;
+  }
+
+  markReflectionsDirty() {
+    this.reflectionDirty = true;
+  }
+
+  updateRealtimeReflections(force = false, extraHidden: THREE.Object3D[] = []) {
+    if (!this.rendererRef || !this.project) return;
+    if (!this.envRealtimeReflections || this.shading === 'solid' || this.shading === 'wireframe') {
+      const baseEnv = this.skyboxEnvTex ?? this.defaultEnvTex;
+      if (baseEnv && this.scene.environment !== baseEnv) {
+        this.scene.environment = baseEnv;
+      }
+      return;
+    }
+    const now = performance.now();
+    if (!force && !this.reflectionDirty && now - this.lastReflectionAt < 140) return;
+
+    try {
+      if (!this.cubeTarget) {
+        this.cubeTarget = new THREE.WebGLCubeRenderTarget(128, {
+          type: THREE.HalfFloatType,
+          generateMipmaps: true,
+          minFilter: THREE.LinearMipmapLinearFilter,
+        });
+        this.cubeCamera = new THREE.CubeCamera(0.2, 260, this.cubeTarget);
+      }
+      if (!this.pmremGen) {
+        this.pmremGen = new THREE.PMREMGenerator(this.rendererRef);
+        this.pmremGen.compileCubemapShader();
+      }
+      const hidden: Array<[THREE.Object3D, boolean]> = [];
+      const hideNode = (o: THREE.Object3D | undefined | null) => {
+        if (!o) return;
+        hidden.push([o, o.visible]);
+        o.visible = false;
+      };
+      hideNode(this.helperGroup);
+      for (const o of extraHidden) hideNode(o);
+      for (const rt of this.runtimes.values()) {
+        hideNode(rt.lightIcon);
+        hideNode(rt.lightPickSphere);
+        hideNode(rt.lightGizmo);
+        hideNode(rt.lightHelper);
+        hideNode(rt.cameraIcon);
+        if (rt.armature) {
+          hideNode(rt.armature.lines);
+          hideNode(rt.armature.joints);
+          hideNode(rt.armature.selectedLine);
+        }
+      }
+
+      const prevEnv = this.scene.environment;
+      const prevEnvIntensity = this.scene.environmentIntensity;
+      this.scene.environment = this.skyboxEnvTex ?? this.defaultEnvTex;
+      this.scene.environmentIntensity = Math.min(1.5, this.envReflectionIntensity * 0.65);
+
+      this.cubeCamera!.position.set(0, 1.35, 0);
+      if (this.skyboxGroup.visible) {
+        this.syncSkyboxCamera(this.cubeCamera!.position, 260);
+      }
+      this.cubeCamera!.update(this.rendererRef, this.scene);
+      const nextEnv = this.pmremGen.fromCubemap(this.cubeTarget.texture).texture;
+      if (this.realtimeEnvTex) this.realtimeEnvTex.dispose();
+      this.realtimeEnvTex = nextEnv;
+      this.scene.environment = nextEnv;
+      this.scene.environmentIntensity = this.envReflectionIntensity;
+
+      for (const [o, v] of hidden) o.visible = v;
+      if (!this.scene.environment) {
+        this.scene.environment = prevEnv;
+        this.scene.environmentIntensity = prevEnvIntensity;
+      }
+      this.reflectionDirty = false;
+      this.lastReflectionAt = now;
+    } catch {
+      // Ignore probe capture fallback if WebGL context is busy
+    }
   }
 
   private rebuildMaterials(project: Project) {
@@ -777,12 +1002,28 @@ export class SceneRuntime {
       rt.outlineMesh = outlineMesh;
       rt.outlineMat = outlineMat;
     } else if (obj.kind === 'light') {
-      rt.lightIcon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.055, 12, 8),
+      const icon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.085, 14, 10),
         new THREE.MeshBasicMaterial({ color: obj.light?.color ?? '#ffffff' }),
       );
-      rt.lightIcon.userData.helper = true;
-      group.add(rt.lightIcon);
+      icon.userData.helper = true;
+      icon.userData.objectId = obj.id;
+      icon.name = 'lightIcon';
+      icon.renderOrder = 10;
+      const pick = new THREE.Mesh(
+        new THREE.SphereGeometry(0.28, 12, 8),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+      );
+      pick.userData.helper = true;
+      pick.userData.objectId = obj.id;
+      pick.name = 'lightPickSphere';
+      const gizmo = new THREE.Group();
+      gizmo.userData.helper = true;
+      gizmo.name = 'lightGizmo';
+      group.add(icon, pick, gizmo);
+      rt.lightIcon = icon;
+      rt.lightPickSphere = pick;
+      rt.lightGizmo = gizmo;
     } else if (obj.kind === 'camera') {
       const cam = new THREE.PerspectiveCamera(50, 1, 0.1, 1000);
       group.add(cam);
@@ -865,8 +1106,10 @@ export class SceneRuntime {
         const armRt = obj.skin ? this.runtimes.get(obj.skin.armatureId) : undefined;
         if (armObj?.armature && armRt?.armature) {
           const source = rt.meshData!;
-          if (!rt.skin || rt.skin.source.positions.length !== source.positions.length) {
+          const skinRev = String(obj.meshRev ?? 0);
+          if (!rt.skin || rt.sigs.skinRev !== skinRev || rt.skin.source.positions.length !== source.positions.length) {
             rt.skin = buildSkin(source, armObj.armature, obj.skin.influences);
+            rt.sigs.skinRev = skinRev;
           } else {
             rt.skin.source = source;
           }
@@ -928,13 +1171,7 @@ export class SceneRuntime {
 
   private rebuildMesh(rt: Runtime, obj: SceneObject, project: Project) {
     if (!obj.mesh || !rt.mesh) return;
-    const base: MeshData = {
-      positions: [...obj.mesh.positions],
-      faces: obj.mesh.faces.map((f) => [...f]),
-      uvs: obj.mesh.uvs ? [...obj.mesh.uvs] : undefined,
-      normals: obj.mesh.normals ? [...obj.mesh.normals] : undefined,
-      colors: obj.mesh.colors ? [...obj.mesh.colors] : undefined,
-    };
+    const base = cloneMeshData(obj.mesh);
     const evaluated = this.editMode ? base : evaluateModifiers(base, obj.modifiers ?? []);
     const modifiersActive = !this.editMode && (obj.modifiers ?? []).some((m) => m.enabled);
     const geo = toBufferGeometry(evaluated, false, !modifiersActive);
@@ -944,14 +1181,14 @@ export class SceneRuntime {
     if (rt.outlineMesh) rt.outlineMesh.geometry = geo;
     rt.meshData = evaluated;
     rt.baseMeshData = base;
-    rt.triToFace = [];
-    evaluated.faces.forEach((f, fi) => {
-      for (let i = 1; i < f.length - 1; i++) rt.triToFace!.push(fi);
-    });
+    rt.triToFace = visibleTriangleFaceMap(evaluated);
     rt.skin = undefined;
     if (obj.skin) {
       const armObj = project.objects.find((o) => o.id === obj.skin!.armatureId);
-      if (armObj?.armature) rt.skin = buildSkin(evaluated, armObj.armature, obj.skin.influences);
+      if (armObj?.armature) {
+        rt.skin = buildSkin(evaluated, armObj.armature, obj.skin.influences);
+        rt.sigs.skinRev = String(obj.meshRev ?? 0);
+      }
     }
     const matData = project.materials.find((m) => m.id === obj.mesh!.materialId);
     const eff = this.effectiveShaderModel(matData);
@@ -1031,20 +1268,30 @@ export class SceneRuntime {
       this.styleLightColor.set(projStyle.highlightColor);
       lightIntensity = 1.2 + projStyle.highlightStrength * 0.8;
     } else {
-      let dirLight: THREE.DirectionalLight | null = null;
+      let bestLight: THREE.Light | null = null;
+      let bestScore = -1;
       for (const rt of this.runtimes.values()) {
-        if (rt.light instanceof THREE.DirectionalLight && rt.group.visible) {
-          dirLight = rt.light;
-          break;
+        if (!rt.light || !this.isVisibleInHierarchy(rt.group)) continue;
+        if (rt.light instanceof THREE.AmbientLight || rt.light instanceof THREE.HemisphereLight) continue;
+        const score = rt.light.intensity * (rt.light instanceof THREE.DirectionalLight ? 1.5 : 1);
+        if (score > bestScore) {
+          bestScore = score;
+          bestLight = rt.light;
         }
       }
-      const light = dirLight ?? this.keyLight;
-      light.getWorldPosition(this.styleLightDir);
-      light.target.getWorldPosition(this.styleLightTmp);
-      this.styleLightDir.sub(this.styleLightTmp).normalize();
+      const chosen = bestLight ?? this.keyLight;
+      if (chosen instanceof THREE.DirectionalLight || chosen instanceof THREE.SpotLight) {
+        chosen.getWorldPosition(this.styleLightDir);
+        chosen.target.getWorldPosition(this.styleLightTmp);
+        this.styleLightDir.sub(this.styleLightTmp).normalize();
+      } else if (chosen instanceof THREE.RectAreaLight) {
+        chosen.getWorldDirection(this.styleLightDir).negate().normalize();
+      } else {
+        chosen.getWorldPosition(this.styleLightDir).normalize();
+      }
       if (this.styleLightDir.lengthSq() < 0.001) this.styleLightDir.set(0.5, 0.8, 0.55).normalize();
-      this.styleLightColor.copy(light.color);
-      lightIntensity = light.intensity;
+      this.styleLightColor.copy(chosen.color);
+      lightIntensity = chosen.intensity;
     }
 
     for (const rt of this.runtimes.values()) {
@@ -1113,78 +1360,303 @@ export class SceneRuntime {
     }
   }
 
-  private updateLight(rt: Runtime, obj: SceneObject, data: LightData) {
-    const sig = JSON.stringify(data);
-    if (rt.sigs.light !== sig) {
-      rt.sigs.light = sig;
-      if (rt.light) { rt.light.removeFromParent(); }
-      if (rt.lightHelper) { rt.lightHelper.removeFromParent(); }
-      if (rt.lightIcon) rt.lightIcon.removeFromParent();
+  private syncLightGizmo(rt: Runtime, obj: SceneObject, data: LightData) {
+    if (!rt.lightGizmo) return;
+    const isSelected = this.selectedIds.has(obj.id);
+    const showDetail = isSelected && data.showGizmo !== false;
+    const colorHex = effectiveLightColorHex(data);
+    const sig = JSON.stringify({
+      type: data.type,
+      sel: isSelected,
+      detail: showDetail,
+      color: colorHex,
+      ground: data.groundColor ?? colorHex,
+      distance: data.distance,
+      angle: Math.round(data.angle * 1000),
+      penumbra: Math.round(data.penumbra * 1000),
+      width: data.width,
+      height: data.height,
+      shadowRange: data.shadowRange ?? 16,
+    });
+    if (rt.sigs.lightGizmo === sig) return;
+    rt.sigs.lightGizmo = sig;
+
+    while (rt.lightGizmo.children.length) {
+      const ch = rt.lightGizmo.children[0];
+      ch.traverse((n) => {
+        const g = (n as THREE.Line).geometry;
+        g?.dispose?.();
+        const m = (n as THREE.Line).material;
+        if (Array.isArray(m)) m.forEach((mm) => mm.dispose());
+        else m?.dispose?.();
+      });
+      rt.lightGizmo.remove(ch);
+    }
+
+    const baseColor = new THREE.Color(colorHex);
+    const primaryColor = isSelected ? baseColor.clone().lerp(new THREE.Color('#b6abff'), 0.32) : baseColor;
+    const opacity = isSelected ? 0.92 : 0.42;
+    const subOpacity = isSelected ? 0.45 : 0.2;
+
+    const addSegments = (pts: THREE.Vector3[], col: THREE.Color | number, op: number) => {
+      if (!pts.length) return;
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const mat = new THREE.LineBasicMaterial({ color: col, transparent: true, opacity: op, depthTest: !isSelected });
+      const segs = new THREE.LineSegments(geo, mat);
+      segs.userData.helper = true;
+      segs.renderOrder = isSelected ? 12 : 9;
+      rt.lightGizmo!.add(segs);
+    };
+
+    const addCircle = (radius: number, plane: 'xy' | 'xz' | 'yz', zOffset: number, col: THREE.Color | number, op: number, segs = 40) => {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        const c0 = Math.cos(a0) * radius;
+        const s0 = Math.sin(a0) * radius;
+        const c1 = Math.cos(a1) * radius;
+        const s1 = Math.sin(a1) * radius;
+        if (plane === 'xy') {
+          pts.push(new THREE.Vector3(c0, s0, zOffset), new THREE.Vector3(c1, s1, zOffset));
+        } else if (plane === 'xz') {
+          pts.push(new THREE.Vector3(c0, zOffset, s0), new THREE.Vector3(c1, zOffset, s1));
+        } else {
+          pts.push(new THREE.Vector3(zOffset, c0, s0), new THREE.Vector3(zOffset, c1, s1));
+        }
+      }
+      addSegments(pts, col, op);
+    };
+
+    const addDirectionArrow = (len: number) => {
+      const pts = [
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, -len),
+        new THREE.Vector3(0, 0, -len), new THREE.Vector3(0.11, 0, -len + 0.24),
+        new THREE.Vector3(0, 0, -len), new THREE.Vector3(-0.11, 0, -len + 0.24),
+        new THREE.Vector3(0, 0, -len), new THREE.Vector3(0, 0.11, -len + 0.24),
+        new THREE.Vector3(0, 0, -len), new THREE.Vector3(0, -0.11, -len + 0.24),
+      ];
+      addSegments(pts, primaryColor, opacity);
+    };
+
+    if (data.type === 'point') {
+      addCircle(0.24, 'xy', 0, primaryColor, opacity, 24);
+      addCircle(0.24, 'xz', 0, primaryColor, opacity, 24);
+      if (showDetail) {
+        const range = data.distance > 0 ? Math.min(35, data.distance) : 3.2;
+        addCircle(range, 'xy', 0, primaryColor, subOpacity, 48);
+        addCircle(range, 'xz', 0, primaryColor, subOpacity, 48);
+        addCircle(range, 'yz', 0, primaryColor, subOpacity, 48);
+        if (data.distance > 0) {
+          addSegments([new THREE.Vector3(0, 0, 0), new THREE.Vector3(range, 0, 0)], ACCENT, 0.65);
+        }
+      }
+    } else if (data.type === 'directional') {
+      addCircle(0.28, 'xy', 0, primaryColor, opacity, 28);
+      // Sun rays
+      const rayPts: THREE.Vector3[] = [];
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        rayPts.push(
+          new THREE.Vector3(Math.cos(a) * 0.34, Math.sin(a) * 0.34, 0),
+          new THREE.Vector3(Math.cos(a) * 0.48, Math.sin(a) * 0.48, 0),
+        );
+      }
+      addSegments(rayPts, primaryColor, opacity);
+      addDirectionArrow(showDetail ? 2.6 : 1.1);
+      if (showDetail) {
+        const sr = Math.min(4, Math.max(0.8, (data.shadowRange ?? 16) * 0.14));
+        const r = 0.55;
+        addSegments([
+          new THREE.Vector3(-r, -r, 0), new THREE.Vector3(-r, -r, -2.2),
+          new THREE.Vector3(r, -r, 0), new THREE.Vector3(r, -r, -2.2),
+          new THREE.Vector3(r, r, 0), new THREE.Vector3(r, r, -2.2),
+          new THREE.Vector3(-r, r, 0), new THREE.Vector3(-r, r, -2.2),
+          new THREE.Vector3(-sr, -sr, -2.2), new THREE.Vector3(sr, -sr, -2.2),
+          new THREE.Vector3(sr, -sr, -2.2), new THREE.Vector3(sr, sr, -2.2),
+          new THREE.Vector3(sr, sr, -2.2), new THREE.Vector3(-sr, sr, -2.2),
+          new THREE.Vector3(-sr, sr, -2.2), new THREE.Vector3(-sr, -sr, -2.2),
+        ], ACCENT, subOpacity);
+      }
+    } else if (data.type === 'spot') {
+      const len = showDetail ? (data.distance > 0 ? Math.min(24, data.distance) : 6.0) : 1.2;
+      const outerR = Math.tan(Math.min(Math.PI / 2 - 0.04, data.angle)) * len;
+      addCircle(0.18, 'xy', 0, primaryColor, opacity, 20);
+      addDirectionArrow(showDetail ? Math.min(len, 2.2) : 0.9);
+      addCircle(outerR, 'xy', -len, primaryColor, showDetail ? opacity : subOpacity, 40);
+      const coneRays: THREE.Vector3[] = [];
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        coneRays.push(new THREE.Vector3(0, 0, 0), new THREE.Vector3(Math.cos(a) * outerR, Math.sin(a) * outerR, -len));
+      }
+      addSegments(coneRays, primaryColor, showDetail ? 0.65 : subOpacity);
+      if (showDetail && data.penumbra > 0.02) {
+        const innerAngle = Math.max(0.02, data.angle * (1 - data.penumbra));
+        const innerR = Math.tan(innerAngle) * len;
+        addCircle(innerR, 'xy', -len, ACCENT, 0.72, 32);
+        const innerRays: THREE.Vector3[] = [];
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2;
+          innerRays.push(new THREE.Vector3(0, 0, 0), new THREE.Vector3(Math.cos(a) * innerR, Math.sin(a) * innerR, -len));
+        }
+        addSegments(innerRays, ACCENT, 0.45);
+      }
+    } else if (data.type === 'area') {
+      const hw = Math.max(0.05, data.width * 0.5);
+      const hh = Math.max(0.05, data.height * 0.5);
+      addSegments([
+        new THREE.Vector3(-hw, -hh, 0), new THREE.Vector3(hw, -hh, 0),
+        new THREE.Vector3(hw, -hh, 0), new THREE.Vector3(hw, hh, 0),
+        new THREE.Vector3(hw, hh, 0), new THREE.Vector3(-hw, hh, 0),
+        new THREE.Vector3(-hw, hh, 0), new THREE.Vector3(-hw, -hh, 0),
+        new THREE.Vector3(-hw, -hh, 0), new THREE.Vector3(hw, hh, 0),
+        new THREE.Vector3(hw, -hh, 0), new THREE.Vector3(-hw, hh, 0),
+      ], primaryColor, opacity);
+      addDirectionArrow(showDetail ? 2.0 : 0.85);
+      if (showDetail) {
+        const s = 1.25;
+        addSegments([
+          new THREE.Vector3(-hw, -hh, 0), new THREE.Vector3(-hw * s, -hh * s, -1.6),
+          new THREE.Vector3(hw, -hh, 0), new THREE.Vector3(hw * s, -hh * s, -1.6),
+          new THREE.Vector3(hw, hh, 0), new THREE.Vector3(hw * s, hh * s, -1.6),
+          new THREE.Vector3(-hw, hh, 0), new THREE.Vector3(-hw * s, hh * s, -1.6),
+        ], ACCENT, subOpacity);
+      }
+    } else if (data.type === 'ambient') {
+      addCircle(0.32, 'xz', 0, primaryColor, opacity, 32);
+      addCircle(0.24, 'xy', 0, primaryColor, subOpacity, 24);
+      addCircle(0.24, 'yz', 0, new THREE.Color(data.groundColor ?? colorHex), subOpacity, 24);
+    }
+  }
+
+  private updateLight(rt: Runtime, obj: SceneObject, rawData: LightData) {
+    const data = normalizeLightData(rawData);
+    const colorHex = effectiveLightColorHex(data);
+    rt.lightData = data;
+
+    if (!rt.light || rt.sigs.lightType !== data.type) {
+      rt.sigs.lightType = data.type;
+      if (rt.light) {
+        if ('target' in rt.light) (rt.light as THREE.DirectionalLight | THREE.SpotLight).target?.removeFromParent();
+        (rt.light as any).shadow?.map?.dispose?.();
+        rt.light.removeFromParent();
+      }
+      if (rt.lightHelper) {
+        rt.lightHelper.removeFromParent();
+        rt.lightHelper = undefined;
+      }
+
       let light: THREE.Light;
       switch (data.type) {
-        case 'ambient': light = new THREE.AmbientLight(data.color, data.intensity); break;
+        case 'ambient': {
+          light = new THREE.HemisphereLight(colorHex, rawData.groundColor || colorHex, data.intensity);
+          break;
+        }
         case 'directional': {
-          const d = new THREE.DirectionalLight(data.color, data.intensity);
-          d.castShadow = data.castShadow;
-          d.shadow.mapSize.set(2048, 2048);
-          d.shadow.normalBias = 0.03;
-          d.shadow.camera.left = -12; d.shadow.camera.right = 12;
-          d.shadow.camera.top = 12; d.shadow.camera.bottom = -12;
-          d.target.position.set(0, 0.8, 0);
+          const d = new THREE.DirectionalLight(colorHex, data.intensity);
+          d.position.set(0, 0, 0);
+          d.target.position.set(0, 0, -1);
           rt.group.add(d.target);
           light = d;
           break;
         }
         case 'spot': {
-          const s = new THREE.SpotLight(data.color, data.intensity, data.distance, data.angle, data.penumbra, data.decay);
-          s.castShadow = data.castShadow;
-          s.shadow.mapSize.set(2048, 2048);
-          s.shadow.normalBias = 0.03;
-          s.target.position.set(0, 0, 0);
+          const s = new THREE.SpotLight(colorHex, data.intensity, data.distance, data.angle, data.penumbra, data.decay);
+          s.position.set(0, 0, 0);
+          s.target.position.set(0, 0, -1);
           rt.group.add(s.target);
           light = s;
           break;
         }
         case 'area': {
-          const a = new THREE.RectAreaLight(data.color, data.intensity, data.width, data.height);
+          const a = new THREE.RectAreaLight(colorHex, data.intensity, data.width, data.height);
+          a.position.set(0, 0, 0);
           a.lookAt(0, 0, -1);
           light = a;
           break;
         }
-        case 'point': default: {
-          const p = new THREE.PointLight(data.color, data.intensity, data.distance, data.decay);
-          p.castShadow = data.castShadow;
-          p.shadow.mapSize.set(1024, 1024);
-          p.shadow.normalBias = 0.04;
+        case 'point':
+        default: {
+          const p = new THREE.PointLight(colorHex, data.intensity, data.distance, data.decay);
+          p.position.set(0, 0, 0);
           light = p;
+          break;
         }
       }
       rt.light = light;
-      rt.baseLightColor = new THREE.Color(data.color);
-      rt.baseLightIntensity = data.intensity;
       rt.group.add(light);
-      const icon = new THREE.Mesh(
-        new THREE.SphereGeometry(0.06, 12, 8),
-        new THREE.MeshBasicMaterial({ color: data.color }),
-      );
-      icon.userData.helper = true;
-      rt.group.add(icon);
-      rt.lightIcon = icon;
-      let helper: THREE.Object3D | null = null;
-      if (data.type === 'point') helper = new THREE.PointLightHelper(light as THREE.PointLight, 0.25, data.color);
-      else if (data.type === 'directional') helper = new THREE.DirectionalLightHelper(light as THREE.DirectionalLight, 0.6, data.color);
-      else if (data.type === 'spot') helper = new THREE.SpotLightHelper(light as THREE.SpotLight, data.color);
-      if (helper) {
-        helper.userData.helper = true;
-        this.scene.add(helper);
-        rt.lightHelper = helper;
-      }
-    } else if (rt.light) {
-      rt.light.color.set(data.color);
-      rt.light.intensity = data.intensity;
-      rt.baseLightColor = new THREE.Color(data.color);
-      rt.baseLightIntensity = data.intensity;
     }
+
+    const light = rt.light;
+    light.color.set(colorHex);
+    light.intensity = data.intensity;
+    rt.baseLightColor = new THREE.Color(colorHex);
+    rt.baseLightIntensity = data.intensity;
+
+    const mapSize = data.shadowMapSize ?? (data.type === 'directional' ? 2048 : 1024);
+    const applyShadowMapSize = (l: THREE.DirectionalLight | THREE.SpotLight | THREE.PointLight) => {
+      if (l.shadow.mapSize.x !== mapSize || l.shadow.mapSize.y !== mapSize) {
+        l.shadow.map?.dispose();
+        l.shadow.map = null;
+        l.shadow.mapSize.set(mapSize, mapSize);
+        l.shadow.needsUpdate = true;
+      }
+    };
+
+    if (light instanceof THREE.HemisphereLight) {
+      light.groundColor.set(rawData.groundColor || colorHex);
+    } else if (light instanceof THREE.DirectionalLight) {
+      light.castShadow = Boolean(data.castShadow) && this.shadowsEnabled;
+      const range = data.shadowRange ?? 16;
+      light.shadow.camera.left = -range;
+      light.shadow.camera.right = range;
+      light.shadow.camera.top = range;
+      light.shadow.camera.bottom = -range;
+      light.shadow.camera.near = 0.4;
+      light.shadow.camera.far = Math.max(45, range * 3.5);
+      light.shadow.camera.updateProjectionMatrix();
+      light.shadow.radius = data.shadowRadius ?? 2.5;
+      light.shadow.bias = data.shadowBias ?? -0.0004;
+      light.shadow.normalBias = 0.025;
+      applyShadowMapSize(light);
+    } else if (light instanceof THREE.SpotLight) {
+      light.distance = data.distance;
+      light.decay = data.decay;
+      light.angle = data.angle;
+      light.penumbra = data.penumbra;
+      light.castShadow = Boolean(data.castShadow) && this.shadowsEnabled;
+      light.shadow.radius = data.shadowRadius ?? 2.5;
+      light.shadow.bias = data.shadowBias ?? -0.0004;
+      light.shadow.normalBias = 0.025;
+      light.shadow.camera.near = 0.2;
+      light.shadow.camera.far = data.distance > 0 ? Math.max(12, data.distance * 1.25) : 60;
+      light.shadow.camera.updateProjectionMatrix();
+      applyShadowMapSize(light);
+    } else if (light instanceof THREE.PointLight) {
+      light.distance = data.distance;
+      light.decay = data.decay;
+      light.castShadow = Boolean(data.castShadow) && this.shadowsEnabled;
+      light.shadow.radius = data.shadowRadius ?? 2.5;
+      light.shadow.bias = data.shadowBias ?? -0.0004;
+      light.shadow.normalBias = 0.035;
+      light.shadow.camera.near = 0.2;
+      light.shadow.camera.far = data.distance > 0 ? Math.max(12, data.distance * 1.25) : 45;
+      light.shadow.camera.updateProjectionMatrix();
+      applyShadowMapSize(light);
+    } else if (light instanceof THREE.RectAreaLight) {
+      light.width = data.width;
+      light.height = data.height;
+    }
+
+    if (rt.lightIcon) {
+      (rt.lightIcon.material as THREE.MeshBasicMaterial).color.set(colorHex);
+      rt.lightIcon.userData.objectId = obj.id;
+    }
+    if (rt.lightPickSphere) {
+      rt.lightPickSphere.userData.objectId = obj.id;
+    }
+    this.syncLightGizmo(rt, obj, data);
+    this.reflectionDirty = true;
   }
 
   private updateCamera(rt: Runtime, obj: SceneObject, data: CameraData) {
@@ -1268,9 +1740,9 @@ export class SceneRuntime {
       if (!eligibleKinds.has(obj.kind)) continue;
       const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
       const isStatic = obj.physics?.isStatic ?? isFloor;
-      const useGravity = isStatic ? false : (obj.physics?.gravity ?? true);
-      const enabled = isStatic ? true : (obj.physics?.enabled ?? true);
-      if (!enabled && !isStatic && !useGravity) continue;
+      const enabled = isStatic ? true : Boolean(obj.physics?.enabled);
+      const useGravity = isStatic ? false : Boolean(obj.physics?.gravity && enabled);
+      if (!enabled && !isStatic) continue;
       const rt = this.runtimes.get(obj.id);
       const boundsInfo = rt
         ? this.measureBodyBounds(rt, obj)
@@ -1315,6 +1787,16 @@ export class SceneRuntime {
       if (rt.light && rt.baseLightColor) {
         rt.light.color.copy(rt.baseLightColor);
         rt.light.intensity = rt.baseLightIntensity ?? rt.light.intensity;
+        if (rt.lightIcon) (rt.lightIcon.material as THREE.MeshBasicMaterial).color.copy(rt.baseLightColor);
+        if (rt.lightData) {
+          if (rt.light instanceof THREE.PointLight || rt.light instanceof THREE.SpotLight) {
+            rt.light.distance = rt.lightData.distance;
+          }
+          if (rt.light instanceof THREE.SpotLight) {
+            rt.light.angle = rt.lightData.angle;
+            rt.light.penumbra = rt.lightData.penumbra;
+          }
+        }
       }
       if (rt.camera && obj.camera) {
         const camData = resolveCamera(obj.camera);
@@ -1349,6 +1831,7 @@ export class SceneRuntime {
     if (!action) { this.updateSkeleton(); return; }
     const globalStep = Math.max(1, Math.round(this.project?.style?.frameStep ?? 1));
     this.boneOverrides.clear();
+    let lightAnimated = false;
     for (const track of action.tracks) {
       const targetId = track.targetId;
       const rt = this.runtimes.get(targetId);
@@ -1364,15 +1847,36 @@ export class SceneRuntime {
       if (path === 'position') {
         rt.group.position.set(value[0], value[1], value[2]);
         this.animatedTransformIds.add(targetId);
+        if (rt.kind === 'light') lightAnimated = true;
       } else if (path === 'rotation') {
         rt.group.rotation.set(value[0], value[1], value[2], 'XYZ');
         this.animatedTransformIds.add(targetId);
+        if (rt.kind === 'light') lightAnimated = true;
       } else if (path === 'scale') rt.group.scale.set(value[0], value[1], value[2]);
       else if (path === 'material.color' && rt.material) rt.material.color.setRGB(value[0], value[1], value[2], THREE.SRGBColorSpace);
       else if (path === 'material.roughness' && rt.material) rt.material.roughness = value[0];
       else if (path === 'material.metallic' && rt.material) rt.material.metalness = value[0];
-      else if (path === 'light.intensity' && rt.light) rt.light.intensity = value[0];
-      else if (path === 'light.color' && rt.light) rt.light.color.setRGB(value[0], value[1], value[2], THREE.SRGBColorSpace);
+      else if (path === 'light.intensity' && rt.light) {
+        rt.light.intensity = Math.max(0, value[0]);
+        lightAnimated = true;
+      } else if (path === 'light.color' && rt.light) {
+        rt.light.color.setRGB(value[0], value[1], value[2], THREE.SRGBColorSpace);
+        if (rt.lightIcon) (rt.lightIcon.material as THREE.MeshBasicMaterial).color.copy(rt.light.color);
+        lightAnimated = true;
+      } else if (path === 'light.distance' && (rt.light instanceof THREE.PointLight || rt.light instanceof THREE.SpotLight)) {
+        rt.light.distance = Math.max(0, value[0]);
+        lightAnimated = true;
+      } else if (path === 'light.angle' && rt.light instanceof THREE.SpotLight) {
+        rt.light.angle = Math.max(0.05, Math.min(Math.PI / 2 - 0.02, value[0]));
+        lightAnimated = true;
+      } else if (path === 'light.penumbra' && rt.light instanceof THREE.SpotLight) {
+        rt.light.penumbra = Math.max(0, Math.min(1, value[0]));
+        lightAnimated = true;
+      } else if (path === 'light.temperature' && rt.light) {
+        rt.light.color.set(kelvinToHex(value[0]));
+        if (rt.lightIcon) (rt.lightIcon.material as THREE.MeshBasicMaterial).color.copy(rt.light.color);
+        lightAnimated = true;
+      }
       else if (path === 'camera.fov' && rt.camera instanceof THREE.PerspectiveCamera) {
         rt.camera.fov = value[0];
         rt.camera.userData.animatedFov = value[0];
@@ -1411,7 +1915,110 @@ export class SceneRuntime {
         }
       }
     }
+    if (this.project?.systemGraph?.enabled && this.project.systemGraph.targetObjectId) {
+      const targetId = this.project.systemGraph.targetObjectId;
+      const rt = this.runtimes.get(targetId);
+      if (rt && targetId !== skipId) {
+        const res = evaluateSystemGraph(this.project.systemGraph, frame, fps);
+        if (res.px !== undefined) rt.group.position.x = res.px;
+        if (res.py !== undefined) rt.group.position.y = res.py;
+        if (res.pz !== undefined) rt.group.position.z = res.pz;
+        if (res.rx !== undefined) rt.group.rotation.x = res.rx;
+        if (res.ry !== undefined) rt.group.rotation.y = res.ry;
+        if (res.rz !== undefined) rt.group.rotation.z = res.rz;
+        if (res.sc !== undefined) rt.group.scale.setScalar(Math.max(0.01, res.sc));
+        if (res.px !== undefined || res.py !== undefined || res.pz !== undefined || res.rx !== undefined || res.ry !== undefined || res.rz !== undefined) {
+          this.animatedTransformIds.add(targetId);
+        }
+      }
+    }
+    if (lightAnimated) this.reflectionDirty = true;
     this.updateSkeleton();
+  }
+
+  setLiveTransform(id: string, patch: Partial<Transform>): boolean {
+    const rt = this.runtimes.get(id);
+    if (!rt) return false;
+    if (patch.position) {
+      rt.group.position.set(patch.position[0], patch.position[1], patch.position[2]);
+      this.physics.setBodyPosition(id, patch.position[0], patch.position[1], patch.position[2]);
+    }
+    if (patch.rotation) {
+      rt.group.rotation.set(patch.rotation[0], patch.rotation[1], patch.rotation[2], 'XYZ');
+      this.physics.setBodyRotation(id, patch.rotation[0], patch.rotation[1], patch.rotation[2]);
+    }
+    if (patch.scale) {
+      rt.group.scale.set(patch.scale[0], patch.scale[1], patch.scale[2]);
+    }
+    this.reflectionDirty = true;
+    return true;
+  }
+
+  setLiveVisible(id: string, visible: boolean): boolean {
+    const rt = this.runtimes.get(id);
+    if (!rt) return false;
+    rt.group.visible = visible;
+    this.reflectionDirty = true;
+    return true;
+  }
+
+  setLiveLight(id: string, patch: { color?: string; intensity?: number; distance?: number; angle?: number; penumbra?: number; temperature?: number }): boolean {
+    const rt = this.runtimes.get(id);
+    if (!rt?.light) return false;
+    if (patch.intensity !== undefined) rt.light.intensity = Math.max(0, patch.intensity);
+    if (patch.color !== undefined) rt.light.color.set(patch.color);
+    if (patch.temperature !== undefined) rt.light.color.set(kelvinToHex(patch.temperature));
+    if (patch.distance !== undefined && (rt.light instanceof THREE.PointLight || rt.light instanceof THREE.SpotLight)) {
+      rt.light.distance = Math.max(0, patch.distance);
+    }
+    if (patch.angle !== undefined && rt.light instanceof THREE.SpotLight) {
+      rt.light.angle = Math.max(0.05, Math.min(Math.PI / 2 - 0.02, patch.angle));
+    }
+    if (patch.penumbra !== undefined && rt.light instanceof THREE.SpotLight) {
+      rt.light.penumbra = Math.max(0, Math.min(1, patch.penumbra));
+    }
+    this.reflectionDirty = true;
+    return true;
+  }
+
+  setLiveMaterial(objId: string, patch: { color?: string; roughness?: number; metallic?: number; emissive?: string; emissiveIntensity?: number; opacity?: number }): boolean {
+    const rt = this.runtimes.get(objId);
+    if (!rt?.material) return false;
+    if (patch.color !== undefined) rt.material.color.set(patch.color);
+    if (patch.roughness !== undefined) rt.material.roughness = Math.max(0, Math.min(1, patch.roughness));
+    if (patch.metallic !== undefined) rt.material.metalness = Math.max(0, Math.min(1, patch.metallic));
+    if (patch.emissive !== undefined) rt.material.emissive.set(patch.emissive);
+    if (patch.emissiveIntensity !== undefined) rt.material.emissiveIntensity = Math.max(0, patch.emissiveIntensity);
+    if (patch.opacity !== undefined) {
+      rt.material.opacity = Math.max(0, Math.min(1, patch.opacity));
+      rt.material.transparent = rt.material.opacity < 0.995;
+    }
+    this.reflectionDirty = true;
+    return true;
+  }
+
+  setLiveMaterialByMatId(matId: string, patch: { color?: string; roughness?: number; metallic?: number; emissive?: string; emissiveIntensity?: number; opacity?: number }): boolean {
+    const entry = this.materials.get(matId);
+    if (!entry) return false;
+    if (patch.color !== undefined) entry.mat.color.set(patch.color);
+    if (patch.roughness !== undefined) entry.mat.roughness = Math.max(0, Math.min(1, patch.roughness));
+    if (patch.metallic !== undefined) entry.mat.metalness = Math.max(0, Math.min(1, patch.metallic));
+    if (patch.emissive !== undefined) entry.mat.emissive.set(patch.emissive);
+    if (patch.emissiveIntensity !== undefined) entry.mat.emissiveIntensity = Math.max(0, patch.emissiveIntensity);
+    if (patch.opacity !== undefined) {
+      entry.mat.opacity = Math.max(0, Math.min(1, patch.opacity));
+      entry.mat.transparent = entry.mat.opacity < 0.995;
+    }
+    this.reflectionDirty = true;
+    return true;
+  }
+
+  setLiveExpression(objId: string, key: keyof ExpressionWeights, value: number): boolean {
+    const rt = this.runtimes.get(objId);
+    if (!rt) return false;
+    rt.exprOverride = { ...(rt.exprOverride ?? {}), [key]: value };
+    this.updateSkeleton();
+    return true;
   }
 
   updateSkeleton() {
@@ -1426,6 +2033,7 @@ export class SceneRuntime {
       rt.armature.updateVisuals();
       relCache.set(obj.id, rt.armature.relativeMatrices());
     }
+    const armInv = new THREE.Matrix4();
     for (const obj of this.project.objects) {
       if (!obj.skin) continue;
       const rt = this.runtimes.get(obj.id);
@@ -1433,11 +2041,33 @@ export class SceneRuntime {
       if (!rt?.skin || !armRt?.armature || !rt.mesh) continue;
       const rel = relCache.get(obj.skin.armatureId);
       if (!rel) continue;
+      armRt.group.updateWorldMatrix(true, false);
+      rt.group.updateWorldMatrix(true, false);
+      const meshToArm = armInv.copy(armRt.group.matrixWorld).invert().multiply(rt.group.matrixWorld);
+      const e = meshToArm.elements;
+      const isIdentity =
+        Math.abs(e[0] - 1) < 1e-5 && Math.abs(e[5] - 1) < 1e-5 && Math.abs(e[10] - 1) < 1e-5 &&
+        Math.abs(e[12]) < 1e-5 && Math.abs(e[13]) < 1e-5 && Math.abs(e[14]) < 1e-5 &&
+        Math.abs(e[1]) < 1e-5 && Math.abs(e[2]) < 1e-5 && Math.abs(e[4]) < 1e-5 &&
+        Math.abs(e[6]) < 1e-5 && Math.abs(e[8]) < 1e-5 && Math.abs(e[9]) < 1e-5;
       const attr = rt.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
       const overrides = this.boneOverrides.get(obj.skin.armatureId);
       const armData = this.project.objects.find((o) => o.id === obj.skin!.armatureId)?.armature;
-      const poseSig = JSON.stringify({ base: armData?.pose ?? {}, over: overrides ? [...overrides.entries()] : [], expr: rt.exprOverride ?? obj.expressions ?? {} });
-      const changed = deformSkin(rt.skin, armRt.armature, rt.exprOverride ?? obj.expressions, rel, attr, poseSig);
+      const poseSig = JSON.stringify({
+        base: armData?.pose ?? {},
+        over: overrides ? [...overrides.entries()] : [],
+        expr: rt.exprOverride ?? obj.expressions ?? {},
+        m2a: isIdentity ? 0 : Array.from(e, (v) => Math.round(v * 1000)),
+      });
+      const changed = deformSkin(
+        rt.skin,
+        armRt.armature,
+        rt.exprOverride ?? obj.expressions,
+        rel,
+        attr,
+        poseSig,
+        isIdentity ? null : meshToArm,
+      );
       if (changed) {
         rt.mesh.geometry.computeVertexNormals();
         rt.mesh.geometry.computeBoundingSphere();
@@ -1571,6 +2201,9 @@ export class SceneRuntime {
         if (highest === null || y > highest) highest = y;
       }
     }
+    if (highest === null && this.project?.environment.groundVisible) {
+      return this.project.physics.groundY ?? 0;
+    }
     return highest;
   }
 
@@ -1636,132 +2269,8 @@ export class SceneRuntime {
     return true;
   }
 
-  stepPlayControls(dt: number, targetId: string | null, keys: Set<string>, camera: THREE.Camera) {
-    if (!this.project) return;
-    const gravity = this.project.physics.gravity || 9.81;
-
-    // Ensure non-keyframed root characters without a physics body still obey real gravity.
-    for (const obj of this.project.objects) {
-      if (!obj.visible || obj.parentId) continue;
-      if (this.animatedTransformIds.has(obj.id)) continue;
-      const isStatic = obj.physics?.isStatic ?? false;
-      const gravityOn = obj.physics?.gravity ?? !isStatic;
-      if (!gravityOn || isStatic) continue;
-      if ((obj.kind === 'armature' || (obj.kind === 'mesh' && obj.skin)) && !this.physics.getBody(obj.id)) {
-        this.ensurePlayState(obj.id);
-      }
-    }
-
-    // Update target input-driven velocity.
-    if (targetId && this.runtimes.has(targetId) && !this.animatedTransformIds.has(targetId)) {
-      if (!this.physics.getBody(targetId)) {
-        const obj = this.project.objects.find((o) => o.id === targetId);
-        const isStatic = obj?.physics?.isStatic ?? false;
-        if (!isStatic) this.ensurePlayState(targetId);
-      }
-      let fwdInput = 0;
-      let sideInput = 0;
-      if (keys.has('KeyW') || keys.has('ArrowUp')) fwdInput += 1;
-      if (keys.has('KeyS') || keys.has('ArrowDown')) fwdInput -= 1;
-      if (keys.has('KeyD') || keys.has('ArrowRight')) sideInput += 1;
-      if (keys.has('KeyA') || keys.has('ArrowLeft')) sideInput -= 1;
-
-      const sprint = keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1.85 : 1;
-      const moveSpeed = 3.4 * sprint;
-
-      this.playMove.set(0, 0, 0);
-      if (fwdInput !== 0 || sideInput !== 0) {
-        camera.getWorldDirection(this.playForward);
-        this.playForward.y = 0;
-        if (this.playForward.lengthSq() < 1e-6) this.playForward.set(0, 0, -1);
-        this.playForward.normalize();
-        this.playRight.set(-this.playForward.z, 0, this.playForward.x).normalize();
-        this.playMove.addScaledVector(this.playForward, fwdInput);
-        this.playMove.addScaledVector(this.playRight, sideInput);
-        if (this.playMove.lengthSq() > 1e-6) this.playMove.normalize();
-      }
-
-      const body = this.physics.getBody(targetId);
-      if (body && !body.isStatic && (fwdInput !== 0 || sideInput !== 0)) {
-        body.vel[0] += this.playMove.x * moveSpeed * dt * 6;
-        body.vel[2] += this.playMove.z * moveSpeed * dt * 6;
-        const maxV = moveSpeed * 1.35;
-        const h = Math.hypot(body.vel[0], body.vel[2]);
-        if (h > maxV) {
-          body.vel[0] = (body.vel[0] / h) * maxV;
-          body.vel[2] = (body.vel[2] / h) * maxV;
-        }
-        const desiredYaw = Math.atan2(this.playMove.x, this.playMove.z);
-        let diff = desiredYaw - body.rot[1];
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        body.rot[1] += diff * Math.min(1, dt * 10);
-      } else if (!body && (fwdInput !== 0 || sideInput !== 0)) {
-        const ps = this.playState.get(targetId);
-        if (ps) {
-          ps.dx += this.playMove.x * moveSpeed * dt;
-          ps.dz += this.playMove.z * moveSpeed * dt;
-          const desiredYaw = Math.atan2(this.playMove.x, this.playMove.z);
-          let diff = desiredYaw - ps.rotY;
-          while (diff > Math.PI) diff -= Math.PI * 2;
-          while (diff < -Math.PI) diff += Math.PI * 2;
-          ps.rotY += diff * Math.min(1, dt * 10);
-          ps.hasOffset = true;
-        }
-      }
-    }
-
-    // Integrate fallback offsets for objects not registered in PhysicsSim (no fake animation injected).
-    for (const [id, ps] of this.playState.entries()) {
-      const rt = this.runtimes.get(id);
-      if (!rt) continue;
-      if (this.physics.getBody(id) || this.animatedTransformIds.has(id)) continue;
-
-      if (Math.abs(ps.velX) > 0.005 || Math.abs(ps.velZ) > 0.005) {
-        ps.dx += ps.velX * dt;
-        ps.dz += ps.velZ * dt;
-        const damp = Math.max(0, 1 - dt * 3.8);
-        ps.velX *= damp;
-        ps.velZ *= damp;
-        ps.hasOffset = true;
-      } else {
-        ps.velX = 0;
-        ps.velZ = 0;
-      }
-
-      const curX = rt.group.position.x + ps.dx;
-      const curY = rt.group.position.y + ps.dy;
-      const curZ = rt.group.position.z + ps.dz;
-      const supportY = this.sampleSupportY(curX, curY, curZ, id, 0.65);
-
-      if (supportY !== null && ps.velY <= 0 && curY <= supportY + 0.1 && curY >= supportY - 1.2) {
-        const snapDelta = supportY - curY;
-        if (Math.abs(snapDelta) > 1e-4) {
-          ps.dy += snapDelta;
-          ps.hasOffset = true;
-        }
-        ps.velY = 0;
-        ps.grounded = true;
-      } else {
-        ps.grounded = false;
-        ps.velY -= gravity * dt;
-        ps.dy += ps.velY * dt;
-        if (rt.group.position.y + ps.dy < -500) {
-          ps.dy = -500 - rt.group.position.y;
-          ps.velY = 0;
-        }
-        ps.hasOffset = true;
-      }
-
-      if (ps.hasOffset) {
-        rt.group.position.x += ps.dx;
-        rt.group.position.y += ps.dy;
-        rt.group.position.z += ps.dz;
-        if (Math.abs(ps.rotY) > 1e-4) {
-          rt.group.rotation.y += ps.rotY;
-        }
-      }
-    }
+  stepPlayControls(_dt: number, _targetId: string | null, _keys: Set<string>, _camera: THREE.Camera) {
+    // Scene stays fixed/stationary during Play unless driven by explicit keyframes, physics, or scripts.
   }
 
   resetPlayState() {
@@ -1776,25 +2285,50 @@ export class SceneRuntime {
   setPlayHelpersHidden(hidden: boolean, showGrid: boolean) {
     if (hidden) {
       this.helperGroup.visible = false;
-      this.grid.visible = showGrid && (this.project?.environment.gridVisible ?? true) || (this.project?.environment.groundVisible ?? true);
-      this.gridMaterial.uniforms.uGridAlpha.value = showGrid && (this.project?.environment.gridVisible ?? true) ? 1 : 0;
+      this.grid.visible = false;
+      this.gridMaterial.uniforms.uGridAlpha.value = 0;
+      this.ground.visible = this.project?.environment.groundVisible ?? true;
       for (const rt of this.runtimes.values()) {
         if (rt.lightHelper) rt.lightHelper.visible = false;
         if (rt.cameraIcon) rt.cameraIcon.visible = false;
         if (rt.lightIcon) rt.lightIcon.visible = false;
+        if (rt.lightPickSphere) rt.lightPickSphere.visible = false;
+        if (rt.lightGizmo) rt.lightGizmo.visible = false;
         if (rt.armature) {
           rt.armature.lines.visible = false;
           rt.armature.joints.visible = false;
           rt.armature.selectedLine.visible = false;
         }
+        for (const child of rt.group.children) {
+          if (child.userData?.helper && child !== rt.outlineMesh) {
+            child.visible = false;
+          }
+        }
       }
     } else {
+      this.helperGroup.visible = true;
       this.gridMaterial.uniforms.uGridAlpha.value = (showGrid && (this.project?.environment.gridVisible ?? true)) ? 1 : 0;
       this.grid.visible = (showGrid && (this.project?.environment.gridVisible ?? true)) || (this.project?.environment.groundVisible ?? true);
       for (const rt of this.runtimes.values()) {
+        const objVis = this.isVisibleInHierarchy(rt.group);
+        if (rt.lightIcon) rt.lightIcon.visible = objVis;
+        if (rt.lightPickSphere) rt.lightPickSphere.visible = objVis;
+        if (rt.lightGizmo) rt.lightGizmo.visible = objVis;
         if (rt.armature) {
           rt.armature.lines.visible = true;
           rt.armature.joints.visible = true;
+        }
+        for (const child of rt.group.children) {
+          if (
+            child.userData?.helper &&
+            child !== rt.outlineMesh &&
+            child !== rt.lightIcon &&
+            child !== rt.lightPickSphere &&
+            child !== rt.lightGizmo &&
+            child !== rt.cameraIcon
+          ) {
+            child.visible = objVis;
+          }
         }
       }
     }
@@ -1803,10 +2337,14 @@ export class SceneRuntime {
   updateHelpers() {
     const show = this.helperGroup.visible;
     for (const rt of this.runtimes.values()) {
+      const vis = show && this.isVisibleInHierarchy(rt.group);
       if (rt.lightHelper) {
-        rt.lightHelper.visible = show && this.isVisibleInHierarchy(rt.group);
+        rt.lightHelper.visible = vis;
         (rt.lightHelper as any).update?.();
       }
+      if (rt.lightIcon) rt.lightIcon.visible = vis;
+      if (rt.lightPickSphere) rt.lightPickSphere.visible = vis;
+      if (rt.lightGizmo) rt.lightGizmo.visible = vis;
     }
   }
 
@@ -1841,6 +2379,8 @@ export class SceneRuntime {
       if (rt.lightHelper) rt.lightHelper.visible = false;
       if (rt.cameraIcon) rt.cameraIcon.visible = false;
       if (rt.lightIcon) rt.lightIcon.visible = false;
+      if (rt.lightPickSphere) rt.lightPickSphere.visible = false;
+      if (rt.lightGizmo) rt.lightGizmo.visible = false;
       if (rt.armature) {
         rt.armature.lines.visible = false;
         rt.armature.joints.visible = false;
@@ -1866,9 +2406,14 @@ export class SceneRuntime {
     rt.stylizedMat?.dispose();
     rt.outlineMat?.dispose();
     rt.clothMesh?.geometry.dispose();
+    (rt.clothMesh?.material as THREE.Material | undefined)?.dispose?.();
     rt.hairLines?.geometry.dispose();
+    (rt.hairLines?.material as THREE.Material | undefined)?.dispose?.();
     rt.particlePoints?.geometry.dispose();
+    (rt.particlePoints?.material as THREE.Material | undefined)?.dispose?.();
     rt.armature?.dispose();
+    if (rt.light && 'target' in rt.light) (rt.light as THREE.DirectionalLight | THREE.SpotLight).target?.removeFromParent();
+    (rt.light as any)?.shadow?.map?.dispose?.();
     rt.lightHelper?.removeFromParent();
     rt.group.removeFromParent();
     const disposedGeos = new Set<THREE.BufferGeometry>();
@@ -1878,6 +2423,11 @@ export class SceneRuntime {
       if (geo && !disposedGeos.has(geo)) {
         disposedGeos.add(geo);
         geo.dispose();
+      }
+      if (o.userData?.helper && o !== rt.outlineMesh) {
+        const mat = (o as THREE.Mesh).material;
+        if (Array.isArray(mat)) mat.forEach((m) => m?.dispose?.());
+        else mat?.dispose?.();
       }
     });
   }
@@ -1892,6 +2442,8 @@ export class SceneRuntime {
       if (!this.isVisibleInHierarchy(rt.group)) continue;
       if (rt.mesh && rt.mesh.visible) list.push(rt.mesh);
       if (rt.cameraIcon && rt.cameraIcon.visible) list.push(rt.cameraIcon);
+      if (rt.lightPickSphere && rt.lightPickSphere.visible && this.helperGroup.visible) list.push(rt.lightPickSphere);
+      if (rt.lightIcon && rt.lightIcon.visible && this.helperGroup.visible) list.push(rt.lightIcon);
       if (rt.clothMesh && rt.clothMesh.visible) list.push(rt.clothMesh);
       if (rt.particlePoints && rt.particlePoints.visible) list.push(rt.particlePoints);
       if (rt.hairLines && rt.hairLines.visible) list.push(rt.hairLines);
@@ -1917,6 +2469,9 @@ export class SceneRuntime {
     for (const m of this.materials.values()) { m.mat.dispose(); m.textures.forEach((t) => t.dispose()); }
     this.clearSkyboxModel();
     this.clearSkyboxTextures();
+    this.cubeTarget?.dispose();
+    this.realtimeEnvTex?.dispose();
+    this.pmremGen?.dispose();
     this.defaultMaterial.dispose();
     this.clayMaterial.dispose();
     this.backgroundTex?.dispose();

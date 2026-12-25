@@ -63,7 +63,9 @@ export function TransitionLayer({ mode, stage, rect, label, sublabel }: Props) {
       )}
 
       <div className="ct-content">
-        <div className="ct-mark" aria-hidden="true"><span /></div>
+        <div className="ct-mark" aria-hidden="true">
+          <img src="/assets/orvia-crest.png" alt="" draggable={false} />
+        </div>
         <div className="ct-kicker">{kicker}</div>
         <h2>{label}</h2>
         <p>{detail}</p>

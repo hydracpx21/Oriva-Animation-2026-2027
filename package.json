@@ -4,8 +4,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite --port 3000 --host 0.0.0.0",
+    "dev": "tsx server.ts",
     "build": "tsc -b && vite build",
+    "start": "node server.ts",
     "preview": "vite preview --port 3000 --host 0.0.0.0",
     "publish:github": "node scripts/publish-github.mjs"
   },
@@ -13,11 +14,15 @@
     "@fontsource/noto-sans-jp": "^5.3.2",
     "@fontsource/noto-sans-kr": "^5.3.2",
     "@fontsource/noto-sans-sc": "^5.3.2",
+    "@types/express": "^5.0.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
     "lucide-react": "^0.469.0",
     "mp4-muxer": "^5.2.2",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.171.0",
+    "tsx": "^4.23.16",
     "zustand": "^5.0.2"
   },
   "devDependencies": {

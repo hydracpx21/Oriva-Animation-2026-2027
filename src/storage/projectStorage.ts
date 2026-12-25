@@ -1,6 +1,7 @@
 import type { Project, ProjectMeta } from '../types';
 import { safeFileName } from '../lib/utils';
 import { resolveCamera } from '../engine/camera/cinematic';
+import { normalizeLightData } from '../engine/render/lightingUtils';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
 
 const DB_NAME = 'over-studio-animation';
@@ -257,10 +258,18 @@ export function normalizeProject(raw: any): Project {
         fogNear: 12,
         fogFar: 60,
         ambientColor: '#f0f2f5',
-        ambientIntensity: 0.78,
+        ambientIntensity: 0.72,
         groundVisible: true,
         groundColor: '#484b52',
         gridVisible: true,
+        studioLightMode: 'auto' as const,
+        giEnabled: true,
+        giIntensity: 0.65,
+        giGroundColor: '#3d414a',
+        reflectionIntensity: 0.75,
+        realtimeReflections: true,
+        shadowsEnabled: true,
+        exposure: 1.05,
         ...(raw.environment ?? {}),
       };
       const legacyTop = new Set(['#10141d', '#161d29']);
@@ -276,7 +285,7 @@ export function normalizeProject(raw: any): Project {
       if (env.ambientIntensity <= 0.56) env.ambientIntensity = 0.78;
       return env;
     })(),
-    physics: { enabled: true, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6, ...(raw.physics ?? {}) },
+    physics: { enabled: false, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6, ...(raw.physics ?? {}) },
     render: {
       width: 1920, height: 1080, fps: 30, frameStart: 0, frameEnd: 120,
       transparent: false, quality: 'boa', ...(raw.render ?? {}),
@@ -297,6 +306,7 @@ export function normalizeProject(raw: any): Project {
     if (!o.modifiers) o.modifiers = [];
     if (!p.collections.find((c) => c.id === o.collectionId)) o.collectionId = p.collections[0].id;
     if (o.kind === 'camera') o.camera = resolveCamera(o.camera);
+    if (o.kind === 'light') o.light = normalizeLightData(o.light);
     if (o.motionStyle) o.motionStyle = normalizeObjectMotionStyle(o.motionStyle);
   }
   if (!p.objects.find((o) => o.id === p.activeCameraId && o.kind === 'camera')) {

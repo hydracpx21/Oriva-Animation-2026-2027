@@ -25,6 +25,7 @@ export function NodeEditor() {
   const [pending, setPending] = useState<{ nodeId: string; port: string; x: number; y: number } | null>(null);
   const [mouse, setMouse] = useState({ x: 0, y: 0 });
   const dragRef = useRef<any>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
 
   const material = useMemo(
     () => project?.materials.find((m) => m.id === activeMaterialId) ?? project?.materials[0] ?? null,
@@ -173,8 +174,12 @@ export function NodeEditor() {
 
   return (
     <div className="node-editor" onPointerMove={(e) => {
-      const rect = e.currentTarget.getBoundingClientRect();
-      setMouse({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+      const canvas = canvasRef.current;
+      const rect = (canvas ?? e.currentTarget).getBoundingClientRect();
+      setMouse({
+        x: e.clientX - rect.left + (canvas?.scrollLeft ?? 0),
+        y: e.clientY - rect.top + (canvas?.scrollTop ?? 0),
+      });
       const d = dragRef.current;
       if (d) {
         const dx = e.clientX - d.sx, dy = e.clientY - d.sy;
@@ -205,7 +210,7 @@ export function NodeEditor() {
         />
         <button className="btn small" onClick={() => material && setWorkspace('shading')}><Palette size={12} /> Materiais</button>
       </div>
-      <div className="node-canvas">
+      <div ref={canvasRef} className="node-canvas">
         <div style={{ position: 'absolute', width: CANVAS_W, height: CANVAS_H }}>
           <svg viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`} style={{ width: CANVAS_W, height: CANVAS_H }}>
             {links.map((l) => {

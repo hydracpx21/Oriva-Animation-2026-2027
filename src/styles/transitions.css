@@ -48,18 +48,14 @@
 }
 .ct-mark {
   width: 58px; height: 58px; border-radius: 16px; display: grid; place-items: center;
-  border: 1px solid rgba(139,124,255,0.4); background: radial-gradient(circle at 30% 25%, #241f4a, #080b12 72%);
+  border: 1px solid rgba(139,124,255,0.36); background: radial-gradient(circle at 30% 25%, #241f4a, #080b12 72%);
   box-shadow: 0 0 34px rgba(139,124,255,0.24), 0 0 0 1px rgba(255,255,255,0.03) inset;
   margin-bottom: 22px; animation: ctMark 1.4s ease-in-out infinite;
 }
-.ct-mark span {
-  width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--accent);
-  box-shadow: 0 0 16px rgba(139,124,255,0.6); position: relative;
-}
-.ct-mark span::after {
-  content: ""; position: absolute; width: 6px; height: 6px; border-radius: 50%;
-  background: var(--accent-2); left: 50%; top: 50%; transform: translate(-50%,-50%);
-  box-shadow: 0 0 10px var(--accent-2);
+.ct-mark img {
+  width: 30px; height: 30px; object-fit: contain; pointer-events: none; user-select: none;
+  filter: drop-shadow(0 0 12px rgba(139,124,255,0.5));
+  animation: ctCrestSpin 9s linear infinite;
 }
 .ct-kicker { color: var(--accent-2); font-size: 8.5px; font-weight: 800; letter-spacing: 0.3em; margin-bottom: 11px; }
 .ct-content h2 { margin: 0; font-size: clamp(26px, 3.6vw, 46px); letter-spacing: -0.04em; line-height: 1.05; font-weight: 650; max-width: 90vw; }
@@ -80,6 +76,7 @@
 @keyframes shutterBottom { from { transform: translateY(101%); } to { transform: translateY(0); } }
 @keyframes ctFade { to { opacity: 1; } }
 @keyframes ctMark { 0%, 100% { box-shadow: 0 0 24px rgba(139,124,255,0.18), 0 0 0 1px rgba(255,255,255,0.03) inset; } 50% { box-shadow: 0 0 46px rgba(139,124,255,0.38), 0 0 0 1px rgba(255,255,255,0.05) inset; } }
+@keyframes ctCrestSpin { to { transform: rotate(360deg); } }
 @keyframes ctSweep { from { left: -2px; opacity: 0; } 15% { opacity: 0.8; } to { left: 100%; opacity: 0; } }
 @keyframes ctLine { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 
@@ -89,7 +86,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ct-mark, .ct-line span, .cine-sweep { animation: none !important; }
+  .ct-mark, .ct-mark img, .ct-line span, .cine-sweep { animation: none !important; }
   .cine-iris { animation-duration: 0.2s !important; }
   .cine-shutter.top, .cine-shutter.bottom { animation-duration: 0.2s !important; }
   .cine-transition.stage-reveal .cine-shutter { transition-duration: 0.2s !important; }

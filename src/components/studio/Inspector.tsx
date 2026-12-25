@@ -1,15 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bone, Box, Camera, ChevronDown, ChevronUp, Circle, Diamond, Eye, EyeOff,
-  Film, Globe, Image as ImageIcon, Layers, Lock, Palette, Plus, RotateCcw,
-  Shirt, Sparkles, Sun, Trash2, Unlock, Video, Wind,
+  Bone, Box, Camera, Check, ChevronDown, ChevronUp, Circle, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
+  Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Lock, Package, Palette, Plus, Replace,
+  RotateCcw, Scissors, Shirt, SlidersHorizontal, Sun, Trash2, Unlink, Unlock, Upload, Video, Wind,
 } from 'lucide-react';
 import type { ExpressionWeights, ModifierData, ObjectKind, SceneObject } from '../../types';
 import { useStudio } from '../../store/studioStore';
+import { notify } from '../../store/toastStore';
 import { clock } from '../../store/clock';
 import { deg, rad } from '../../lib/utils';
 import { applyHandPose, boneLabel, HAND_POSES } from '../../engine/rig/humanoid';
 import { MODIFIER_LABELS } from '../../engine/modifiers/modifiers';
+import { computeMeshBounds } from '../../engine/edit/meshOps';
+import { SUPPORTED_SKYBOX_ACCEPT, importSkyboxFile } from '../../engine/io/modelIO';
+import {
+  LIGHT_PRESETS,
+  TEMPERATURE_PRESETS,
+  kelvinToHex,
+  normalizeLightData,
+} from '../../engine/render/lightingUtils';
 import {
   normalizeMaterialStyle,
   normalizeObjectMotionStyle,
@@ -51,7 +60,7 @@ function ObjectGlyph({ kind, size = 15 }: { kind: ObjectKind; size?: number }) {
     case 'light': return <Sun size={size} />;
     case 'camera': return <Camera size={size} />;
     case 'armature': return <Bone size={size} />;
-    case 'particles': return <Sparkles size={size} />;
+    case 'particles': return <Flame size={size} />;
     case 'cloth': return <Shirt size={size} />;
     case 'hair': return <Wind size={size} />;
     case 'group': return <Layers size={size} />;
@@ -66,6 +75,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const setWorkspace = useStudio((s) => s.setWorkspace);
   const updateObject = useStudio((s) => s.updateObject);
   const setTransform = useStudio((s) => s.setTransform);
+  const aimLightAt = useStudio((s) => s.aimLightAt);
   const keyframeObject = useStudio((s) => s.keyframeObject);
   const keyframeBone = useStudio((s) => s.keyframeBone);
   const setBonePose = useStudio((s) => s.setBonePose);
@@ -96,8 +106,28 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const updateObjectMotionStyle = useStudio((s) => s.updateObjectMotionStyle);
   const cameraView = useStudio((s) => s.cameraView);
   const setCameraView = useStudio((s) => s.setCameraView);
+  const setMode = useStudio((s) => s.setMode);
+  const setSelection = useStudio((s) => s.setSelection);
+  const cursor3d = useStudio((s) => s.cursor3d);
+  const setCursor3d = useStudio((s) => s.setCursor3d);
+  const snapCursorToSelection = useStudio((s) => s.snapCursorToSelection);
+  const attachToBone = useStudio((s) => s.attachToBone);
+  const detachFromBone = useStudio((s) => s.detachFromBone);
+  const deleteObjectKeepChildren = useStudio((s) => s.deleteObjectKeepChildren);
+  const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
+  const setObjectOrigin = useStudio((s) => s.setObjectOrigin);
+  const applyObjectTransform = useStudio((s) => s.applyObjectTransform);
+  const recalculateObjectNormals = useStudio((s) => s.recalculateObjectNormals);
+  const generateObjectUvs = useStudio((s) => s.generateObjectUvs);
+  const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
+  const applyModifier = useStudio((s) => s.applyModifier);
+  const applyAllModifiers = useStudio((s) => s.applyAllModifiers);
+  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const addTexture = useStudio((s) => s.addTexture);
   const [tab, setTab] = useState<Tab>('object');
   const [handSide, setHandSide] = useState<'L' | 'R'>('L');
+  const texFileRef = useRef<HTMLInputElement>(null);
+  const texSlotRef = useRef<'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'emissiveTextureId'>('textureId');
 
   const obj = useMemo(
     () => project?.objects.find((o) => o.id === selection.objectIds[0]) ?? null,
@@ -135,7 +165,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const addMod = (type: ModifierData['type']) => { if (obj) addModifier(obj.id, type); };
 
   const modifierOptions = Object.entries(MODIFIER_LABELS)
-    .filter(([k]) => k !== 'bevel')
     .map(([value, label]) => ({ value, label }));
 
   const modifierParams = (mod: ModifierData) => {
@@ -173,6 +202,11 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
         return (<>
           <Field label="Fator"><NumberField value={Number(p.factor)} step={0.05} min={0} max={1} onChange={(v) => set({ factor: v })} /></Field>
           <Field label="Iterações"><NumberField value={Number(p.iterations)} step={1} min={1} max={10} precision={0} onChange={(v) => set({ iterations: v })} /></Field>
+        </>);
+      case 'bevel':
+        return (<>
+          <Field label="Largura"><NumberField value={Number(p.width ?? 0.04)} step={0.005} min={0.001} max={0.45} onChange={(v) => set({ width: v })} /></Field>
+          <Field label="Segmentos"><NumberField value={Number(p.segments ?? 1)} step={1} min={1} max={3} precision={0} onChange={(v) => set({ segments: v })} /></Field>
         </>);
       default: return null;
     }
@@ -218,7 +252,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
           { value: 'object', label: 'Objeto', icon: <Box size={12} /> },
           { value: 'camera', label: 'Câmera', icon: <Camera size={12} /> },
           { value: 'material', label: 'Material', icon: <Palette size={12} /> },
-          { value: 'style', label: 'Estilo', icon: <Sparkles size={12} /> },
+          { value: 'style', label: 'Estilo', icon: <SlidersHorizontal size={12} /> },
           { value: 'scene', label: 'Cena', icon: <Globe size={12} /> },
           { value: 'render', label: 'Render', icon: <Film size={12} /> },
         ]}
@@ -296,7 +330,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </div>
             </div>
 
-            <Section title="Relação">
+            <Section title="Relação & Hierarquia">
               <Field label="Coleção">
                 <SelectField
                   value={obj.collectionId}
@@ -316,6 +350,74 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   ]}
                 />
               </Field>
+              {obj.kind !== 'armature' && (() => {
+                const armList = project.objects.filter((o) => o.kind === 'armature' && o.armature?.bones.length);
+                if (!armList.length) return null;
+                const boundArm = armList.find((a) => a.id === obj.boneAttachment?.armatureId) ?? armList[0];
+                const armBones = boundArm?.armature?.bones ?? [];
+                return (
+                  <>
+                    <Field label="Osso (Socket)">
+                      <SelectField
+                        value={obj.boneAttachment ? `${obj.boneAttachment.armatureId}:${obj.boneAttachment.boneId}` : ''}
+                        onChange={(v) => {
+                          if (!v) {
+                            detachFromBone(obj.id);
+                          } else {
+                            const [aId, bId] = v.split(':');
+                            attachToBone(obj.id, aId, bId);
+                          }
+                        }}
+                        options={[
+                          { value: '', label: 'Desacoplado' },
+                          ...armList.flatMap((arm) =>
+                            (arm.armature?.bones ?? []).map((b) => ({
+                              value: `${arm.id}:${b.id}`,
+                              label: armList.length > 1 ? `${arm.name} › ${boneLabel(b.name)}` : boneLabel(b.name),
+                            })),
+                          ),
+                        ]}
+                      />
+                    </Field>
+                    {obj.boneAttachment && (
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn small"
+                          style={{ flex: 1 }}
+                          onClick={() => detachFromBone(obj.id)}
+                        >
+                          <Unlink size={11} /> Desacoplar do osso
+                        </button>
+                      </div>
+                    )}
+                    {!obj.boneAttachment && armBones.length > 0 && (
+                      <div className="inspector-subtle-note">
+                        Vincule este item a um osso para que acompanhe animações e poses sem desmontar o modelo.
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+              <div className="row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn small"
+                  style={{ flex: 1 }}
+                  title="Duplica este objeto e toda a hierarquia filha/acessórios"
+                  onClick={() => duplicateHierarchy([obj.id])}
+                >
+                  <CopyPlus size={11} /> Duplicar Hierarquia
+                </button>
+                <button
+                  type="button"
+                  className="btn small danger"
+                  title="Remove apenas este nó e promove os filhos"
+                  onClick={() => deleteObjectKeepChildren(obj.id)}
+                >
+                  <Trash2 size={11} /> Só este
+                </button>
+              </div>
             </Section>
 
             <Section title="Transformação" right={<KeyBtn path="position" />}>
@@ -324,11 +426,137 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               <Field label="Escala"><Vec3Field value={obj.transform.scale} step={0.01} onChange={(v) => setT({ scale: v })} /></Field>
             </Section>
 
+            <Section title="Pivô, Origem & Cursor 3D" defaultOpen={false}>
+              <Field label="Cursor 3D">
+                <Vec3Field value={cursor3d} step={0.05} onChange={(v) => setCursor3d(v)} />
+              </Field>
+              <div className="row" style={{ gap: 6 }}>
+                <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => snapCursorToSelection()}>
+                  <Crosshair size={11} /> Trazer p/ Seleção
+                </button>
+                <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => setCursor3d([0, 0, 0])}>
+                  Zerar Cursor
+                </button>
+              </div>
+              {obj.kind === 'mesh' && obj.mesh && (
+                <>
+                  <div className="inspector-subtle-note">Definir origem da malha (preserva posição no mundo):</div>
+                  <div className="inspector-origin-grid">
+                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'geometryCenter')}>Centro Geom.</button>
+                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'boundsCenter')}>Centro Caixa</button>
+                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'bottom')}>Base / Chão</button>
+                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'cursor')}>Cursor 3D</button>
+                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'world')}>Origem Mundo</button>
+                  </div>
+                  <div className="inspector-subtle-note">Aplicar transformações à geometria:</div>
+                  <div className="row" style={{ gap: 5 }}>
+                    <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { rotation: true })}>Aplicar Rot.</button>
+                    <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { scale: true })}>Aplicar Escala</button>
+                    <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { rotation: true, scale: true })}>Tudo</button>
+                  </div>
+                </>
+              )}
+            </Section>
+
+            {(() => {
+              const armId = obj.kind === 'armature' ? obj.id : obj.skin?.armatureId ?? obj.boneAttachment?.armatureId ?? null;
+              const rootOwner = armId ? project.objects.find((o) => o.id === armId) ?? obj : obj;
+              const related = project.objects.filter(
+                (o) =>
+                  o.id !== rootOwner.id
+                  && (o.parentId === rootOwner.id || o.skin?.armatureId === rootOwner.id || o.boneAttachment?.armatureId === rootOwner.id),
+              );
+              if (obj.kind !== 'armature' && !obj.skin && !obj.boneAttachment && related.length === 0) return null;
+              const rootArm = rootOwner.kind === 'armature' ? rootOwner.armature : null;
+              return (
+                <Section
+                  title="Componentes do Personagem"
+                  right={
+                    <button
+                      type="button"
+                      className="btn tiny"
+                      title="Adicionar acessório ou roupa da biblioteca"
+                      onClick={() => {
+                        setSelection([rootOwner.id]);
+                        setModelBrowserOpen(true);
+                      }}
+                    >
+                      <Plus size={10} /> Acessório
+                    </button>
+                  }
+                >
+                  <div className="inspector-comp-list">
+                    <div
+                      className={`inspector-comp-row${obj.id === rootOwner.id ? ' active' : ''}`}
+                      onClick={() => setSelection([rootOwner.id])}
+                    >
+                      <ObjectGlyph kind={rootOwner.kind} size={12} />
+                      <span className="comp-name">{rootOwner.name}</span>
+                      <span className="comp-tag">Raiz</span>
+                    </div>
+                    {related.map((part) => {
+                      const boneName = part.boneAttachment
+                        ? rootArm?.bones.find((b) => b.id === part.boneAttachment!.boneId)?.name
+                        : null;
+                      return (
+                        <div
+                          key={part.id}
+                          className={`inspector-comp-row${obj.id === part.id ? ' active' : ''}`}
+                          onClick={() => setSelection([part.id])}
+                        >
+                          <ObjectGlyph kind={part.kind} size={12} />
+                          <span className="comp-name" title={part.name}>{part.name}</span>
+                          <span className="comp-tag">
+                            {boneName ? boneLabel(boneName) : part.skin ? 'Skinned' : KIND_LABELS[part.kind]}
+                          </span>
+                          <button
+                            type="button"
+                            className={`mini${!part.visible ? ' is-off' : ''}`}
+                            title={part.visible ? 'Ocultar componente' : 'Mostrar componente'}
+                            onClick={(e) => { e.stopPropagation(); toggleVisible(part.id); }}
+                          >
+                            {part.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                          </button>
+                          {part.kind === 'mesh' && (
+                            <button
+                              type="button"
+                              className="mini"
+                              title="Substituir este componente preservando rig/posição"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelection([part.id]);
+                                setModelBrowserOpen(true);
+                              }}
+                            >
+                              <Replace size={11} />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="mini danger-hover"
+                            title="Remover componente sem desmontar o modelo"
+                            onClick={(e) => { e.stopPropagation(); deleteObjectKeepChildren(part.id); }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                    {related.length === 0 && (
+                      <div className="inspector-subtle-note">
+                        Nenhum componente acoplado ainda. Use “+ Acessório” ou arraste objetos sobre um osso na Hierarquia.
+                      </div>
+                    )}
+                  </div>
+                </Section>
+              );
+            })()}
+
             {!obj.parentId && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
               const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
               const isStatic = Boolean(obj.physics?.isStatic ?? isFloor);
-              const gravityOn = obj.physics?.gravity ?? !isStatic;
-              const rigidOn = Boolean(obj.physics?.enabled ?? !isStatic);
+              const gravityOn = Boolean(obj.physics?.gravity && !isStatic);
+              const rigidOn = Boolean(obj.physics?.enabled && !isStatic);
               const massVal = obj.physics?.mass ?? (isStatic ? 0 : 1);
               return (
                 <Section title="Física & Gravidade">
@@ -364,18 +592,25 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               );
             })()}
 
-            {obj.kind === 'mesh' && obj.mesh && (
+            {obj.kind === 'mesh' && obj.mesh && (() => {
+              const meshBounds = computeMeshBounds(obj.mesh);
+              const triCount = obj.mesh.faces.reduce((acc, f) => acc + Math.max(0, f.length - 2), 0);
+              return (
               <>
-                <Section title="Malha">
+                <Section title="Malha & Geometria">
                   <div className="inspector-stat-pair">
                     <div className="inspector-stat">
                       <span>Vértices</span>
                       <b>{Math.round(obj.mesh.positions.length / 3).toLocaleString('pt-BR')}</b>
                     </div>
                     <div className="inspector-stat">
-                      <span>Faces</span>
-                      <b>{obj.mesh.faces.length.toLocaleString('pt-BR')}</b>
+                      <span>Faces / Triâng.</span>
+                      <b>{obj.mesh.faces.length} / {triCount}</b>
                     </div>
+                  </div>
+                  <div className="row between" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+                    <span>Dimensões: {meshBounds.size.map((n) => n.toFixed(2)).join(' × ')} m</span>
+                    <span>{obj.mesh.uvs?.length ? 'UV OK' : 'Sem UV'}{obj.skin ? ' · Skinned' : ''}</span>
                   </div>
                   <Field label="Material">
                     <SelectField
@@ -385,23 +620,45 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     />
                   </Field>
                   <div className="row" style={{ gap: 6 }}>
-                    <button className="btn small" style={{ flex: 1 }} onClick={() => setWorkspace('model')}>Editar malha</button>
+                    <button className="btn small" style={{ flex: 1 }} onClick={() => { setMode('edit'); setWorkspace('model'); }}>Editar malha</button>
                     <button className="btn small" style={{ flex: 1 }} onClick={() => setWorkspace('sculpt')}>Esculpir</button>
+                    <button className="btn small" style={{ flex: 1 }} title="Substituir geometria pela Biblioteca" onClick={() => setModelBrowserOpen(true)}>
+                      <Replace size={11} /> Trocar
+                    </button>
+                  </div>
+                  <div className="inspector-origin-grid">
+                    <button type="button" className="btn tiny" onClick={() => recalculateObjectNormals(obj.id, false)}>Recalc. Normais</button>
+                    <button type="button" className="btn tiny" onClick={() => recalculateObjectNormals(obj.id, true)}><FlipHorizontal2 size={10} /> Inverter</button>
+                    <button type="button" className="btn tiny" onClick={() => generateObjectUvs(obj.id, 'box')}><Grid3x3 size={10} /> UV Caixa</button>
+                    <button type="button" className="btn tiny" onClick={() => generateObjectUvs(obj.id, 'normalize')}>Normalizar UV</button>
+                    <button type="button" className="btn tiny" onClick={() => separateSelectedGeometry('loose')}><Scissors size={10} /> Separar Partes</button>
                   </div>
                 </Section>
 
                 <Section
-                  title={`Modificadores`}
+                  title="Modificadores"
                   right={
-                    <SelectField
-                      size="xs"
-                      align="right"
-                      style={{ width: 108 }}
-                      value=""
-                      placeholder="Adicionar…"
-                      onChange={(v) => { if (v) addMod(v as ModifierData['type']); }}
-                      options={modifierOptions}
-                    />
+                    <div className="row" style={{ gap: 4 }}>
+                      {(obj.modifiers ?? []).length > 0 && (
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          title="Aplicar todos os modificadores ativos à malha base"
+                          onClick={() => applyAllModifiers(obj.id)}
+                        >
+                          <Check size={10} /> Aplicar Tudo
+                        </button>
+                      )}
+                      <SelectField
+                        size="xs"
+                        align="right"
+                        style={{ width: 102 }}
+                        value=""
+                        placeholder="Adicionar…"
+                        onChange={(v) => { if (v) addMod(v as ModifierData['type']); }}
+                        options={modifierOptions}
+                      />
+                    </div>
                   }
                 >
                   {(obj.modifiers ?? []).length === 0 ? (
@@ -419,6 +676,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               onChange={(v) => updateModifier(obj.id, mod.id, { enabled: v })}
                             />
                             <span className="mod-title">{MODIFIER_LABELS[mod.type]}</span>
+                            <button type="button" className="mini" title="Aplicar modificador na malha" onClick={() => applyModifier(obj.id, mod.id)}><Check size={12} /></button>
                             <button type="button" className="mini" title="Subir" onClick={() => moveModifier(obj.id, mod.id, -1)}><ChevronUp size={12} /></button>
                             <button type="button" className="mini" title="Descer" onClick={() => moveModifier(obj.id, mod.id, 1)}><ChevronDown size={12} /></button>
                             <button type="button" className="mini danger-hover" title="Remover" onClick={() => removeModifier(obj.id, mod.id)}><Trash2 size={12} /></button>
@@ -532,39 +790,274 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   );
                 })()}
               </>
-            )}
+              );
+            })()}
 
-            {obj.kind === 'light' && obj.light && (
-              <Section title="Luz" right={<KeyBtn path="light.intensity" />}>
-                <Field label="Tipo">
-                  <SelectField
-                    value={obj.light.type}
-                    onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, type: v as any } })}
-                    options={[
-                      { value: 'point', label: 'Pontual' },
-                      { value: 'directional', label: 'Direcional' },
-                      { value: 'spot', label: 'Spot' },
-                      { value: 'area', label: 'Área' },
-                      { value: 'ambient', label: 'Ambiente' },
-                    ]}
-                  />
-                </Field>
-                <Field label="Cor"><ColorField value={obj.light.color} onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, color: v } }, true)} /></Field>
-                <SliderField label="Intensidade" value={obj.light.intensity} min={0} max={50} step={0.1}
-                  onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, intensity: v } }, true)} />
-                {obj.light.type !== 'directional' && obj.light.type !== 'ambient' && (
-                  <Field label="Distância"><NumberField value={obj.light.distance} step={0.5} min={0} onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, distance: v } }, true)} /></Field>
-                )}
-                {obj.light.type === 'spot' && (<>
-                  <SliderField label="Ângulo" value={obj.light.angle} min={0.05} max={1.5} step={0.01} onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, angle: v } }, true)} />
-                  <SliderField label="Penumbra" value={obj.light.penumbra} min={0} max={1} step={0.01} onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, penumbra: v } }, true)} />
-                </>)}
-                {obj.light.type === 'area' && (
-                  <Field label="Tamanho"><Vec3Field value={[obj.light.width, obj.light.height, 0]} step={0.1} onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, width: v[0], height: v[1] } }, true)} /></Field>
-                )}
-                <ToggleRow label="Projetar sombras" on={obj.light.castShadow} onChange={(v) => updateObject(obj.id, { light: { ...obj.light!, castShadow: v } })} />
-              </Section>
-            )}
+            {obj.kind === 'light' && obj.light && (() => {
+              const ld = normalizeLightData(obj.light);
+              const patchLight = (patch: Partial<typeof ld>, coalesce = false) => {
+                const merged = normalizeLightData({ ...ld, ...patch });
+                if (patch.useTemperature === true && patch.color === undefined) {
+                  merged.color = kelvinToHex(merged.temperature ?? 5600);
+                }
+                if (patch.temperature !== undefined && merged.useTemperature && patch.color === undefined) {
+                  merged.color = kelvinToHex(patch.temperature);
+                }
+                updateObject(obj.id, { light: merged }, coalesce);
+              };
+              const isAimed = ld.type === 'directional' || ld.type === 'spot' || ld.type === 'area';
+              const activeCam = project.objects.find((o) => o.id === project.activeCameraId && o.kind === 'camera');
+              return (
+                <>
+                  <Section title="Iluminação" right={<KeyBtn path="light.intensity" title="Keyframe intensidade" />}>
+                    <Field label="Tipo">
+                      <SelectField
+                        value={ld.type}
+                        onChange={(v) => {
+                          const nextType = v as typeof ld.type;
+                          patchLight({
+                            type: nextType,
+                            castShadow: nextType !== 'ambient' && nextType !== 'area',
+                            distance: nextType === 'point' || nextType === 'spot' ? Math.max(8, ld.distance || 18) : 0,
+                          });
+                        }}
+                        options={[
+                          { value: 'point', label: 'Pontual (Point)' },
+                          { value: 'directional', label: 'Direcional (Sol)' },
+                          { value: 'spot', label: 'Spot (Foco)' },
+                          { value: 'area', label: 'Área (Softbox)' },
+                          { value: 'ambient', label: 'Ambiente / Rebote' },
+                        ]}
+                      />
+                    </Field>
+
+                    <div className="row between" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      {LIGHT_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="btn tiny"
+                          onClick={() => patchLight(preset.patch)}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="row between" style={{ alignItems: 'center' }}>
+                      <span className="muted" style={{ fontSize: 11 }}>Intensidade</span>
+                      <KeyBtn path="light.intensity" title="Keyframe intensidade" />
+                    </div>
+                    <SliderField
+                      value={ld.intensity}
+                      min={0}
+                      max={ld.type === 'directional' ? 15 : ld.type === 'ambient' ? 5 : 60}
+                      step={0.1}
+                      onChange={(v) => patchLight({ intensity: v }, true)}
+                    />
+
+                    <ToggleRow
+                      label="Usar temperatura (Kelvin)"
+                      on={Boolean(ld.useTemperature)}
+                      onChange={(v) => patchLight({ useTemperature: v })}
+                    />
+
+                    {ld.useTemperature ? (
+                      <>
+                        <div className="row between" style={{ alignItems: 'center' }}>
+                          <span className="muted" style={{ fontSize: 11 }}>Temperatura de cor</span>
+                          <KeyBtn path="light.temperature" title="Keyframe temperatura" />
+                        </div>
+                        <SliderField
+                          value={ld.temperature ?? 5600}
+                          min={1800}
+                          max={12000}
+                          step={50}
+                          format={(v) => `${Math.round(v)} K`}
+                          onChange={(v) => patchLight({ temperature: Math.round(v) }, true)}
+                        />
+                        <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                          {TEMPERATURE_PRESETS.map((tp) => (
+                            <button
+                              key={tp.kelvin}
+                              type="button"
+                              className={`btn tiny${Math.abs((ld.temperature ?? 5600) - tp.kelvin) < 150 ? ' active' : ''}`}
+                              onClick={() => patchLight({ temperature: tp.kelvin, useTemperature: true })}
+                            >
+                              {tp.kelvin}K
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <Field label="Cor">
+                        <div className="row between" style={{ gap: 6, alignItems: 'center' }}>
+                          <ColorField value={ld.color} onChange={(v) => patchLight({ color: v }, true)} />
+                          <KeyBtn path="light.color" title="Keyframe cor" />
+                        </div>
+                      </Field>
+                    )}
+
+                    {ld.type === 'ambient' && (
+                      <Field label="Cor de rebote (solo)">
+                        <ColorField value={ld.groundColor ?? ld.color} onChange={(v) => patchLight({ groundColor: v }, true)} />
+                      </Field>
+                    )}
+
+                    {(ld.type === 'point' || ld.type === 'spot') && (
+                      <>
+                        <div className="row between" style={{ alignItems: 'center' }}>
+                          <span className="muted" style={{ fontSize: 11 }}>Alcance (0 = infinito)</span>
+                          <KeyBtn path="light.distance" title="Keyframe alcance" />
+                        </div>
+                        <SliderField
+                          value={ld.distance}
+                          min={0}
+                          max={60}
+                          step={0.5}
+                          format={(v) => (v <= 0 ? 'Infinito' : `${v.toFixed(1)} m`)}
+                          onChange={(v) => patchLight({ distance: v }, true)}
+                        />
+                        <SliderField
+                          label="Decaimento"
+                          value={ld.decay}
+                          min={0}
+                          max={3}
+                          step={0.1}
+                          onChange={(v) => patchLight({ decay: v }, true)}
+                        />
+                      </>
+                    )}
+
+                    {ld.type === 'spot' && (
+                      <>
+                        <div className="row between" style={{ alignItems: 'center' }}>
+                          <span className="muted" style={{ fontSize: 11 }}>Ângulo do cone</span>
+                          <KeyBtn path="light.angle" title="Keyframe ângulo" />
+                        </div>
+                        <SliderField
+                          value={deg(ld.angle)}
+                          min={5}
+                          max={88}
+                          step={1}
+                          format={(v) => `${Math.round(v)}°`}
+                          onChange={(v) => patchLight({ angle: rad(v) }, true)}
+                        />
+                        <div className="row between" style={{ alignItems: 'center' }}>
+                          <span className="muted" style={{ fontSize: 11 }}>Suavidade (Penumbra)</span>
+                          <KeyBtn path="light.penumbra" title="Keyframe penumbra" />
+                        </div>
+                        <SliderField
+                          value={ld.penumbra}
+                          min={0}
+                          max={1}
+                          step={0.01}
+                          onChange={(v) => patchLight({ penumbra: v }, true)}
+                        />
+                      </>
+                    )}
+
+                    {ld.type === 'area' && (
+                      <>
+                        <SliderField
+                          label="Largura"
+                          value={ld.width}
+                          min={0.2}
+                          max={16}
+                          step={0.1}
+                          format={(v) => `${v.toFixed(1)} m`}
+                          onChange={(v) => patchLight({ width: v }, true)}
+                        />
+                        <SliderField
+                          label="Altura"
+                          value={ld.height}
+                          min={0.2}
+                          max={16}
+                          step={0.1}
+                          format={(v) => `${v.toFixed(1)} m`}
+                          onChange={(v) => patchLight({ height: v }, true)}
+                        />
+                      </>
+                    )}
+
+                    {isAimed && (
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <button type="button" className="btn small" style={{ flex: 1 }} onClick={() => aimLightAt(obj.id, [0, 0.8, 0])}>
+                          Apontar p/ centro
+                        </button>
+                        <button type="button" className="btn small" style={{ flex: 1 }} onClick={() => aimLightAt(obj.id, [obj.transform.position[0], obj.transform.position[1] - 5, obj.transform.position[2]])}>
+                          Apontar p/ baixo
+                        </button>
+                        {activeCam && (
+                          <button type="button" className="btn small" style={{ width: '100%' }} onClick={() => aimLightAt(obj.id, activeCam.transform.position)}>
+                            Apontar p/ câmera ativa
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <ToggleRow
+                      label="Gizmo de alcance e direção"
+                      on={ld.showGizmo !== false}
+                      onChange={(v) => patchLight({ showGizmo: v })}
+                    />
+                  </Section>
+
+                  {ld.type !== 'ambient' && ld.type !== 'area' && (
+                    <Section title="Sombras em tempo real">
+                      <ToggleRow
+                        label="Projetar sombras"
+                        on={ld.castShadow}
+                        onChange={(v) => patchLight({ castShadow: v })}
+                      />
+                      {ld.castShadow && (
+                        <>
+                          <SliderField
+                            label="Suavidade da sombra"
+                            value={ld.shadowRadius ?? 2.5}
+                            min={0}
+                            max={12}
+                            step={0.25}
+                            onChange={(v) => patchLight({ shadowRadius: v }, true)}
+                          />
+                          <Field label="Resolução do mapa">
+                            <SelectField
+                              value={String(ld.shadowMapSize ?? 1024)}
+                              onChange={(v) => patchLight({ shadowMapSize: Number(v) as 512 | 1024 | 2048 })}
+                              options={[
+                                { value: '512', label: '512 px (rápido)' },
+                                { value: '1024', label: '1024 px (padrão)' },
+                                { value: '2048', label: '2048 px (alta precisão)' },
+                              ]}
+                            />
+                          </Field>
+                          {ld.type === 'directional' && (
+                            <SliderField
+                              label="Área de cobertura"
+                              value={ld.shadowRange ?? 16}
+                              min={4}
+                              max={60}
+                              step={1}
+                              format={(v) => `${Math.round(v)} m`}
+                              onChange={(v) => patchLight({ shadowRange: v }, true)}
+                            />
+                          )}
+                          <SliderField
+                            label="Bias anti-artefato"
+                            value={(ld.shadowBias ?? -0.0004) * 10000}
+                            min={-25}
+                            max={0}
+                            step={0.5}
+                            format={(v) => (v / 10000).toFixed(5)}
+                            onChange={(v) => patchLight({ shadowBias: v / 10000 }, true)}
+                          />
+                        </>
+                      )}
+                    </Section>
+                  )}
+                </>
+              );
+            })()}
 
             {obj.kind === 'camera' && obj.camera && (
               <Section title="Câmera cinematográfica">
@@ -620,6 +1113,48 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   <div className="inspector-subtle-note" style={{ marginTop: 4 }}>
                     As poses escrevem rotações nos 15 ossos de cada mão e podem ser keyframadas por osso.
                   </div>
+                </Section>
+
+                <Section
+                  title="Acessórios Acoplados"
+                  right={
+                    <button type="button" className="btn tiny" onClick={() => setModelBrowserOpen(true)}>
+                      <Package size={10} /> Biblioteca
+                    </button>
+                  }
+                >
+                  {(() => {
+                    const attached = project.objects.filter((o) => o.boneAttachment?.armatureId === obj.id);
+                    if (!attached.length) {
+                      return (
+                        <div className="inspector-subtle-note">
+                          Nenhum acessório acoplado aos ossos. Abra a Biblioteca para acoplar capacetes, óculos, mochilas ou armas.
+                        </div>
+                      );
+                    }
+                    return (
+                      <div className="inspector-comp-list">
+                        {attached.map((acc) => {
+                          const bone = bones.find((b) => b.id === acc.boneAttachment?.boneId);
+                          return (
+                            <div key={acc.id} className="inspector-comp-row" onClick={() => setSelection([acc.id])}>
+                              <ObjectGlyph kind={acc.kind} size={12} />
+                              <span className="comp-name">{acc.name}</span>
+                              <span className="comp-tag">{bone ? boneLabel(bone.name) : 'Osso'}</span>
+                              <button
+                                type="button"
+                                className="mini"
+                                title="Desacoplar do osso"
+                                onClick={(e) => { e.stopPropagation(); detachFromBone(acc.id); }}
+                              >
+                                <Unlink size={11} />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })()}
                 </Section>
               </>
             )}
@@ -687,6 +1222,53 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </div>
               </Section>
             )}
+
+            <Section title="Script JavaScript (Play Mode)" defaultOpen={false}>
+              <ToggleRow
+                label="Executar script no Play"
+                on={Boolean(obj.script?.enabled)}
+                onChange={(v) =>
+                  updateObject(obj.id, {
+                    script: {
+                      enabled: v,
+                      code:
+                        obj.script?.code ??
+                        `function onStart(orvia, self) {\n  orvia.log('Iniciado: ' + self.name);\n}\nfunction onUpdate(orvia, self, dt) {\n  self.rotate(0, dt * 1.2, 0);\n}\n`,
+                    },
+                  })
+                }
+              />
+              <textarea
+                className="ext-textarea"
+                style={{ minHeight: 112, fontFamily: 'var(--mono)', fontSize: 10.5 }}
+                value={obj.script?.code ?? ''}
+                placeholder={`function onStart(orvia, self) {\n  orvia.log('Iniciado: ' + self.name);\n}\nfunction onUpdate(orvia, self, dt) {\n  self.rotate(0, dt * 1.2, 0);\n}`}
+                onChange={(e) =>
+                  updateObject(
+                    obj.id,
+                    { script: { enabled: obj.script?.enabled ?? true, code: e.target.value } },
+                    true,
+                  )
+                }
+              />
+              <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn tiny"
+                  onClick={() =>
+                    updateObject(obj.id, {
+                      script: {
+                        enabled: true,
+                        code: `function onStart(orvia, self) {\n  orvia.log('Script ativo em ' + self.name);\n}\nfunction onUpdate(orvia, self, dt) {\n  self.rotate(0, dt * 1.5, 0);\n}\n`,
+                      },
+                    })
+                  }
+                >
+                  Inserir modelo
+                </button>
+                <span className="dim" style={{ fontSize: 9.5 }}>API: orvia, self, dt</span>
+              </div>
+            </Section>
           </>
         ))}
 
@@ -1015,21 +1597,107 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     </>
                   );
                 })()}
-                <Section title="Textura">
-                  <Field label="Imagem">
+                <Section title="Texturas PBR & Mapeamento UV">
+                  <input
+                    ref={texFileRef}
+                    type="file"
+                    accept="image/*"
+                    hidden
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file || !material) return;
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const dataUrl = String(reader.result);
+                        const img = new Image();
+                        img.onload = () => {
+                          const texId = addTexture(file.name, dataUrl, img.naturalWidth || 512, img.naturalHeight || 512);
+                          updateMaterial(material.id, { [texSlotRef.current]: texId });
+                          notify(`Textura “${file.name}” carregada no slot.`, { variant: 'success' });
+                        };
+                        img.src = dataUrl;
+                      };
+                      reader.readAsDataURL(file);
+                      e.target.value = '';
+                    }}
+                  />
+                  {([
+                    { key: 'textureId', label: 'Cor Base (Albedo)' },
+                    { key: 'normalTextureId', label: 'Mapa Normal' },
+                    { key: 'roughnessTextureId', label: 'Mapa Rugosidade' },
+                    { key: 'metalnessTextureId', label: 'Mapa Metalicidade' },
+                    { key: 'emissiveTextureId', label: 'Mapa Emissivo' },
+                  ] as const).map((slot) => (
+                    <Field key={slot.key} label={slot.label}>
+                      <div className="row" style={{ gap: 4 }}>
+                        <SelectField
+                          style={{ flex: 1, minWidth: 0 }}
+                          value={material[slot.key] ?? ''}
+                          onChange={(v) => updateMaterial(material.id, { [slot.key]: v || null })}
+                          options={[{ value: '', label: 'Nenhuma' }, ...project.textures.map((t) => ({ value: t.id, label: t.name }))]}
+                        />
+                        <button
+                          type="button"
+                          className="btn tiny icon"
+                          title={`Enviar imagem para ${slot.label}`}
+                          onClick={() => {
+                            texSlotRef.current = slot.key;
+                            texFileRef.current?.click();
+                          }}
+                        >
+                          <Upload size={11} />
+                        </button>
+                      </div>
+                    </Field>
+                  ))}
+                  {material.normalTextureId && (
+                    <SliderField
+                      label="Intensidade Normal"
+                      value={material.normalScale ?? 1}
+                      min={0}
+                      max={2.5}
+                      step={0.05}
+                      onChange={(v) => updateMaterial(material.id, { normalScale: v }, true)}
+                    />
+                  )}
+                  <Field label="Repetição UV">
+                    <Vec3Field
+                      value={[material.textureRepeat?.[0] ?? material.textureScale, material.textureRepeat?.[1] ?? material.textureScale, 1]}
+                      step={0.1}
+                      suffix={['U', 'V', 'W']}
+                      onChange={(v) => updateMaterial(material.id, { textureRepeat: [Math.max(0.05, v[0]), Math.max(0.05, v[1])], textureScale: Math.max(0.05, v[0]) }, true)}
+                    />
+                  </Field>
+                  <Field label="Deslocamento UV">
+                    <Vec3Field
+                      value={[material.textureOffset?.[0] ?? 0, material.textureOffset?.[1] ?? 0, 0]}
+                      step={0.02}
+                      suffix={['U', 'V', 'W']}
+                      onChange={(v) => updateMaterial(material.id, { textureOffset: [v[0], v[1]] }, true)}
+                    />
+                  </Field>
+                  <SliderField
+                    label="Rotação UV"
+                    value={deg(material.textureRotation ?? 0)}
+                    min={-180}
+                    max={180}
+                    step={1}
+                    format={(v) => `${Math.round(v)}°`}
+                    onChange={(v) => updateMaterial(material.id, { textureRotation: rad(v) }, true)}
+                  />
+                  <Field label="Modo Wrap">
                     <SelectField
-                      value={material.textureId ?? ''}
-                      onChange={(v) => updateMaterial(material.id, { textureId: v || null })}
-                      options={[{ value: '', label: 'Nenhuma' }, ...project.textures.map((t) => ({ value: t.id, label: t.name }))]}
+                      value={material.textureWrap ?? 'repeat'}
+                      onChange={(v) => updateMaterial(material.id, { textureWrap: v as 'repeat' | 'clamp' })}
+                      options={[
+                        { value: 'repeat', label: 'Repetir (Tile)' },
+                        { value: 'clamp', label: 'Limitar bordas (Clamp)' },
+                      ]}
                     />
                   </Field>
                   {material.textureId && (
-                    <>
-                      <SliderField label="Escala" value={material.textureScale} min={0.1} max={8} step={0.1} onChange={(v) => updateMaterial(material.id, { textureScale: v }, true)} />
-                      <img src={project.textures.find((t) => t.id === material.textureId)?.dataUrl} alt="" style={{ width: '100%', borderRadius: 6, border: '1px solid var(--line)' }} />
-                    </>
+                    <img src={project.textures.find((t) => t.id === material.textureId)?.dataUrl} alt="" style={{ width: '100%', maxHeight: 110, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--line)' }} />
                   )}
-                  <div className="inspector-subtle-note">Texturas são importadas em Arquivos.</div>
                 </Section>
                 <Section title="Shader">
                   <div className="row between">
@@ -1072,6 +1740,28 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   ]}
                 />
               </Field>
+              <label className="btn small" style={{ width: '100%', cursor: 'pointer' }}>
+                <Upload size={12} /> {project.environment.skybox ? 'Trocar skybox' : 'Importar skybox'}
+                <input
+                  type="file"
+                  accept={SUPPORTED_SKYBOX_ACCEPT}
+                  hidden
+                  onChange={async (e) => {
+                    const input = e.currentTarget;
+                    const file = input.files?.[0];
+                    if (!file) return;
+                    try {
+                      const skybox = await importSkyboxFile(file);
+                      updateEnvironment({ background: 'skybox', skybox }, false);
+                      notify(`“${skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
+                    } catch (err: any) {
+                      notify(err?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
+                    } finally {
+                      input.value = '';
+                    }
+                  }}
+                />
+              </label>
               {project.environment.skybox && (
                 <div className="inspector-subtle-note" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div className="row between">
@@ -1124,8 +1814,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               )}
               <Field label="Cor superior"><ColorField value={project.environment.colorA} onChange={(v) => updateEnvironment({ colorA: v }, true)} /></Field>
               <Field label="Cor inferior"><ColorField value={project.environment.colorB} onChange={(v) => updateEnvironment({ colorB: v }, true)} /></Field>
-              <Field label="Luz ambiente"><ColorField value={project.environment.ambientColor} onChange={(v) => updateEnvironment({ ambientColor: v }, true)} /></Field>
-              <SliderField label="Intensidade ambiente" value={project.environment.ambientIntensity} min={0} max={2} step={0.01} onChange={(v) => updateEnvironment({ ambientIntensity: v }, true)} />
               <ToggleRow label="Chão" on={project.environment.groundVisible} onChange={(v) => updateEnvironment({ groundVisible: v })} />
               <ToggleRow label="Grade" on={project.environment.gridVisible} onChange={(v) => updateEnvironment({ gridVisible: v })} />
               <Field label="Cor do chão"><ColorField value={project.environment.groundColor} onChange={(v) => updateEnvironment({ groundColor: v }, true)} /></Field>
@@ -1135,6 +1823,33 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 <SliderField label="Início" value={project.environment.fogNear} min={0} max={100} step={0.5} onChange={(v) => updateEnvironment({ fogNear: v }, true)} />
                 <SliderField label="Fim" value={project.environment.fogFar} min={1} max={300} step={1} onChange={(v) => updateEnvironment({ fogFar: v }, true)} />
               </>)}
+            </Section>
+
+            <Section title="Iluminação Global & Reflexos">
+              <Field label="Luz de estúdio padrão">
+                <SelectField
+                  value={project.environment.studioLightMode ?? 'auto'}
+                  onChange={(v) => updateEnvironment({ studioLightMode: v as 'auto' | 'on' | 'off' })}
+                  options={[
+                    { value: 'auto', label: 'Automática (desliga c/ luzes na cena)' },
+                    { value: 'on', label: 'Sempre ligada' },
+                    { value: 'off', label: 'Desligada (somente luzes reais)' },
+                  ]}
+                />
+              </Field>
+              <Field label="Cor ambiente / céu"><ColorField value={project.environment.ambientColor} onChange={(v) => updateEnvironment({ ambientColor: v }, true)} /></Field>
+              <SliderField label="Intensidade ambiente" value={project.environment.ambientIntensity} min={0} max={2} step={0.02} onChange={(v) => updateEnvironment({ ambientIntensity: v }, true)} />
+              <ToggleRow label="Iluminação Global (GI)" hint="Rebote de céu e solo em tempo real" on={project.environment.giEnabled ?? true} onChange={(v) => updateEnvironment({ giEnabled: v })} />
+              {(project.environment.giEnabled ?? true) && (
+                <>
+                  <SliderField label="Intensidade GI" value={project.environment.giIntensity ?? 0.65} min={0} max={2.5} step={0.02} onChange={(v) => updateEnvironment({ giIntensity: v }, true)} />
+                  <Field label="Cor rebote do solo"><ColorField value={project.environment.giGroundColor ?? '#3d414a'} onChange={(v) => updateEnvironment({ giGroundColor: v }, true)} /></Field>
+                </>
+              )}
+              <ToggleRow label="Reflexos dinâmicos em tempo real" hint="Captura cubemap PBR da cena e luzes" on={project.environment.realtimeReflections ?? true} onChange={(v) => updateEnvironment({ realtimeReflections: v })} />
+              <SliderField label="Força dos reflexos" value={project.environment.reflectionIntensity ?? 0.75} min={0} max={2.5} step={0.02} onChange={(v) => updateEnvironment({ reflectionIntensity: v }, true)} />
+              <ToggleRow label="Sombras em tempo real" on={project.environment.shadowsEnabled ?? true} onChange={(v) => updateEnvironment({ shadowsEnabled: v })} />
+              <SliderField label="Exposição global" value={project.environment.exposure ?? 1.05} min={0.2} max={3} step={0.02} onChange={(v) => updateEnvironment({ exposure: v }, true)} />
             </Section>
 
             <Section title="Física">

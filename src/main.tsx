@@ -1,7 +1,6 @@
 import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles.css';
-import './styles/auth.css';
 import './styles/intro.css';
 import './styles/transitions.css';
 import './styles/settings.css';
@@ -14,4 +13,7 @@ import '@fontsource/noto-sans-sc/chinese-simplified-400.css';
 import '@fontsource/noto-sans-sc/chinese-simplified-600.css';
 
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<App />);
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <App />,
+);
+

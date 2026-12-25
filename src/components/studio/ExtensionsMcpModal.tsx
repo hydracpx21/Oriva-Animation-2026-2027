@@ -19,7 +19,14 @@ const DEFAULT_TOOL_ARGS: Record<string, Record<string, any>> = {
   'orvia.get_scene_summary': {},
   'orvia.list_objects': {},
   'orvia.create_primitive': { kind: 'sphere' },
+  'orvia.create_light': { type: 'point' },
+  'orvia.set_light': { objectId: '', patch: { color: '#ffffff', intensity: 2, distance: 18, angle: 0.65, penumbra: 0.35, temperature: 5600, useTemperature: false } },
+  'orvia.create_camera': {},
+  'orvia.delete_object': { objectId: '' },
   'orvia.set_transform': { objectId: '', position: [0, 1, 0], rotation: [0, 0, 0], scale: [1, 1, 1] },
+  'orvia.set_material': { materialId: '', color: '#8b7cff', roughness: 0.4, metallic: 0.1 },
+  'orvia.set_environment': { patch: { ambientIntensity: 0.8, fogEnabled: false } },
+  'orvia.set_physics': { enabled: true, gravity: 9.81, friction: 0.5, restitution: 0.3 },
   'orvia.set_expression': { objectId: '', expression: 'smile', value: 0.8 },
   'orvia.set_frame': { frame: 30 },
   'orvia.play_pause': { action: 'play' },
@@ -89,11 +96,19 @@ export function ExtensionsMcpModal({
   // Auto-seed structured form args when tool changes.
   useEffect(() => {
     const base = structuredClone(DEFAULT_TOOL_ARGS[selectedToolName] ?? {});
-    if ('objectId' in base && !base.objectId && objectOptions[0]) base.objectId = objectOptions[0].value;
+    if ('objectId' in base && !base.objectId) {
+      if (selectedToolName === 'orvia.set_light') {
+        const firstLight = project?.objects.find((o) => o.kind === 'light');
+        if (firstLight) base.objectId = firstLight.id;
+        else if (objectOptions[0]) base.objectId = objectOptions[0].value;
+      } else if (objectOptions[0]) {
+        base.objectId = objectOptions[0].value;
+      }
+    }
     if ('dialogueId' in base && !base.dialogueId && dialogueOptions[0]) base.dialogueId = dialogueOptions[0].value;
     setToolFormArgs(base);
     setToolArgsText(JSON.stringify(base, null, 2));
-  }, [selectedToolName, objectOptions.length, dialogueOptions.length]);
+  }, [selectedToolName, objectOptions.length, dialogueOptions.length, project?.objects]);
 
   const installManifestObj = (raw: any) => {
     const res = extensionManager.install(raw);
@@ -150,6 +165,13 @@ export function ExtensionsMcpModal({
   const activeTools = selectedServerId === 'orvia-local'
     ? ORVIA_MCP_TOOLS
     : mcpManager.getState(selectedServerId).tools;
+
+  // Keep selectedToolName valid when connecting or switching between local/external MCP servers.
+  useEffect(() => {
+    if (activeTools.length && !activeTools.some((t) => t.name === selectedToolName)) {
+      setSelectedToolName(activeTools[0].name);
+    }
+  }, [selectedServerId, activeTools, selectedToolName]);
 
   const updateFormArg = (key: string, value: any) => {
     setToolFormArgs((prev) => {
@@ -245,9 +267,71 @@ export function ExtensionsMcpModal({
 
   const renderToolForm = () => {
     if (selectedServerId !== 'orvia-local') {
+      const toolDef = activeTools.find((t) => t.name === selectedToolName);
+      const props = (toolDef?.inputSchema as any)?.properties as Record<string, any> | undefined;
+      if (!props || !Object.keys(props).length) {
+        return (
+          <div className="mcp-form-hint">
+            {activeTools.length
+              ? 'Esta ferramenta externa não exige parâmetros (ou use o modo JSON).'
+              : 'Conecte o servidor MCP para carregar suas ferramentas reais.'}
+          </div>
+        );
+      }
       return (
-        <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
-          Servidor externo selecionado: use o modo JSON para informar os parâmetros exigidos pela ferramenta.
+        <div className="mcp-form-grid">
+          {Object.entries(props).map(([key, schema]) => {
+            const type = schema?.type;
+            if (type === 'boolean') {
+              return (
+                <div key={key} className="ext-cfg-row">
+                  <span>{key}</span>
+                  <Toggle
+                    on={Boolean(toolFormArgs[key] ?? schema?.default ?? false)}
+                    label={key}
+                    onChange={(v) => updateFormArg(key, v)}
+                  />
+                </div>
+              );
+            }
+            if (type === 'number' || type === 'integer') {
+              return (
+                <label key={key} className="ext-field">
+                  <span>{key}</span>
+                  <input
+                    className="input"
+                    type="number"
+                    value={Number(toolFormArgs[key] ?? schema?.default ?? 0)}
+                    onChange={(e) => updateFormArg(key, Number(e.target.value) || 0)}
+                  />
+                </label>
+              );
+            }
+            if (Array.isArray(schema?.enum)) {
+              return (
+                <label key={key} className="ext-field">
+                  <span>{key}</span>
+                  <SelectField
+                    size="sm"
+                    value={String(toolFormArgs[key] ?? schema.enum[0] ?? '')}
+                    onChange={(v) => updateFormArg(key, v)}
+                    options={schema.enum.map((v: any) => ({ value: String(v), label: String(v) }))}
+                  />
+                </label>
+              );
+            }
+            return (
+              <label key={key} className="ext-field">
+                <span>{key}</span>
+                <input
+                  className="input"
+                  value={String(toolFormArgs[key] ?? schema?.default ?? '')}
+                  placeholder={schema?.description || key}
+                  onChange={(e) => updateFormArg(key, e.target.value)}
+                />
+              </label>
+            );
+          })}
         </div>
       );
     }
@@ -255,7 +339,8 @@ export function ExtensionsMcpModal({
       case 'orvia.get_scene_summary':
       case 'orvia.list_objects':
       case 'orvia.list_audio_clips':
-        return <div className="mcp-form-hint">Esta ferramenta não precisa de parâmetros. Clique em executar para consultar a cena real.</div>;
+      case 'orvia.create_camera':
+        return <div className="mcp-form-hint">Esta ferramenta não precisa de parâmetros. Clique em executar para aplicar na cena real.</div>;
       case 'orvia.create_primitive':
         return (
           <div className="mcp-form-grid">
@@ -276,6 +361,138 @@ export function ExtensionsMcpModal({
                 ]}
               />
             </label>
+          </div>
+        );
+      case 'orvia.create_light':
+        return (
+          <div className="mcp-form-grid">
+            <label className="ext-field">
+              <span>Tipo de luz</span>
+              <SelectField
+                size="sm"
+                value={String(toolFormArgs.type ?? 'point')}
+                onChange={(v) => updateFormArg('type', v)}
+                options={[
+                  { value: 'point', label: 'Pontual' },
+                  { value: 'directional', label: 'Direcional (Sol)' },
+                  { value: 'spot', label: 'Spot' },
+                  { value: 'area', label: 'Área (Softbox)' },
+                  { value: 'ambient', label: 'Ambiente' },
+                ]}
+              />
+            </label>
+          </div>
+        );
+      case 'orvia.set_light': {
+        const patch = (toolFormArgs.patch && typeof toolFormArgs.patch === 'object') ? toolFormArgs.patch : {};
+        const setPatch = (k: string, val: any) => updateFormArg('patch', { ...patch, [k]: val });
+        const lightOptions = (project?.objects ?? [])
+          .filter((o) => o.kind === 'light')
+          .map((o) => ({ value: o.id, label: o.name }));
+        return (
+          <div className="mcp-form-grid">
+            <label className="ext-field">
+              <span>Luz da cena</span>
+              <SelectField
+                size="sm"
+                value={String(toolFormArgs.objectId ?? '')}
+                placeholder={lightOptions.length ? 'Selecione uma luz…' : 'Nenhuma luz na cena'}
+                onChange={(v) => updateFormArg('objectId', v)}
+                options={lightOptions.length ? lightOptions : objectOptions}
+              />
+            </label>
+            <div className="mcp-two-col">
+              <label className="ext-field">
+                <span>Cor</span>
+                <input className="input" type="color" value={String(patch.color ?? '#ffffff')} onChange={(e) => setPatch('color', e.target.value)} />
+              </label>
+              <label className="ext-field">
+                <span>Intensidade</span>
+                <input className="input" type="number" min={0} max={50} step={0.1} value={Number(patch.intensity ?? 2)} onChange={(e) => setPatch('intensity', Number(e.target.value) || 0)} />
+              </label>
+            </div>
+            <div className="mcp-xyz-row">
+              <label className="ext-field">
+                <span>Alcance</span>
+                <input className="input" type="number" min={0} max={200} step={0.5} value={Number(patch.distance ?? 18)} onChange={(e) => setPatch('distance', Number(e.target.value) || 0)} />
+              </label>
+              <label className="ext-field">
+                <span>Ângulo (rad)</span>
+                <input className="input" type="number" min={0.05} max={1.55} step={0.05} value={Number(patch.angle ?? 0.65)} onChange={(e) => setPatch('angle', Number(e.target.value) || 0.05)} />
+              </label>
+              <label className="ext-field">
+                <span>Suavidade</span>
+                <input className="input" type="number" min={0} max={1} step={0.05} value={Number(patch.penumbra ?? 0.35)} onChange={(e) => setPatch('penumbra', Math.max(0, Math.min(1, Number(e.target.value) || 0)))} />
+              </label>
+            </div>
+            <div className="mcp-two-col">
+              <label className="ext-field">
+                <span>Temperatura (K)</span>
+                <input className="input" type="number" min={1500} max={15000} step={100} value={Number(patch.temperature ?? 5600)} onChange={(e) => setPatch('temperature', Number(e.target.value) || 5600)} />
+              </label>
+              <div className="ext-cfg-row" style={{ alignSelf: 'end', height: 32 }}>
+                <span>Usar Kelvin</span>
+                <Toggle on={Boolean(patch.useTemperature)} label="Usar Kelvin" onChange={(v) => setPatch('useTemperature', v)} />
+              </div>
+            </div>
+          </div>
+        );
+      }
+      case 'orvia.delete_object':
+        return (
+          <div className="mcp-form-grid">
+            <label className="ext-field">
+              <span>Objeto</span>
+              <SelectField
+                size="sm"
+                value={String(toolFormArgs.objectId ?? '')}
+                placeholder="Selecione…"
+                onChange={(v) => updateFormArg('objectId', v)}
+                options={objectOptions}
+              />
+            </label>
+          </div>
+        );
+      case 'orvia.set_material':
+        return (
+          <div className="mcp-form-grid">
+            <label className="ext-field">
+              <span>Cor</span>
+              <input className="input" type="color" value={String(toolFormArgs.color ?? '#8b7cff')} onChange={(e) => updateFormArg('color', e.target.value)} />
+            </label>
+            <div className="mcp-two-col">
+              <label className="ext-field">
+                <span>Rugosidade (0–1)</span>
+                <input className="input" type="number" min={0} max={1} step={0.05} value={Number(toolFormArgs.roughness ?? 0.4)} onChange={(e) => updateFormArg('roughness', Number(e.target.value) || 0)} />
+              </label>
+              <label className="ext-field">
+                <span>Metálico (0–1)</span>
+                <input className="input" type="number" min={0} max={1} step={0.05} value={Number(toolFormArgs.metallic ?? 0.1)} onChange={(e) => updateFormArg('metallic', Number(e.target.value) || 0)} />
+              </label>
+            </div>
+          </div>
+        );
+      case 'orvia.set_physics':
+        return (
+          <div className="mcp-form-grid">
+            <div className="ext-cfg-row">
+              <span>Simulação ativa</span>
+              <Toggle on={Boolean(toolFormArgs.enabled ?? true)} label="Ativar física" onChange={(v) => updateFormArg('enabled', v)} />
+            </div>
+            <div className="mcp-xyz-row">
+              <label className="ext-field">
+                <span>Gravidade</span>
+                <input className="input" type="number" step={0.1} value={Number(toolFormArgs.gravity ?? 9.81)} onChange={(e) => updateFormArg('gravity', Number(e.target.value) || 0)} />
+              </label>
+              <label className="ext-field">
+                <span>Atrito</span>
+                <input className="input" type="number" step={0.05} min={0} max={1} value={Number(toolFormArgs.friction ?? 0.5)} onChange={(e) => updateFormArg('friction', Number(e.target.value) || 0)} />
+              </label>
+              <label className="ext-field">
+                <span>Restituição</span>
+                <input className="input" type="number" step={0.05} min={0} max={1} value={Number(toolFormArgs.restitution ?? 0.3)} onChange={(e) => updateFormArg('restitution', Number(e.target.value) || 0)} />
+              </label>
+            </div>
           </div>
         );
       case 'orvia.set_transform': {
@@ -797,6 +1014,7 @@ export function ExtensionsMcpModal({
                         enabled: true,
                         autoConnect: false,
                       });
+                      setSelectedServerId(created.id);
                       setSrvName('');
                       setSrvUrl('');
                       setSrvToken('');

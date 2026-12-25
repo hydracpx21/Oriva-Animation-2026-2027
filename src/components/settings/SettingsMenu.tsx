@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import {
-  Check, ChevronRight, Languages, LogOut, MonitorCog, Palette, Power,
+  Check, ChevronRight, Languages, MonitorCog, Palette, Power,
   RotateCcw, Settings, SlidersHorizontal, Volume2,
 } from 'lucide-react';
 import { Modal } from '../ui/controls';
@@ -22,7 +22,7 @@ const THEME_SWATCH: Record<ThemeId, [string, string, string]> = {
   system: ['#07090d', '#eef2f8', '#8b7cff'],
 };
 
-export function SettingsMenu({ onLogout, onCloseApp }: { onLogout: () => void; onCloseApp: () => void }) {
+export function SettingsMenu({ onCloseApp }: { onCloseApp: () => void }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<SettingsTab>('appearance');
@@ -95,7 +95,7 @@ export function SettingsMenu({ onLogout, onCloseApp }: { onLogout: () => void; o
               <p>{t('settingsSubtitle')}</p>
               <span className="settings-status"><i /> {saved ? '✓' : '●'} {languageName(language)}</span>
             </div>
-            <div className="settings-head-badge"><SlidersHorizontal size={14} /> OVER STUDIO</div>
+            <div className="settings-head-badge"><SlidersHorizontal size={14} /> ORVIA STUDIO</div>
           </div>
 
           <div className="settings-shell">
@@ -208,8 +208,11 @@ export function SettingsMenu({ onLogout, onCloseApp }: { onLogout: () => void; o
                         className={`language-card${language === item.code ? ' active' : ''}`}
                         onClick={() => choose(() => setLanguage(item.code))}
                       >
-                        <span className="language-native">{item.native}</span>
-                        <span className="language-region">{item.region}</span>
+                        <span className="language-flag" aria-hidden="true">{item.flag}</span>
+                        <span className="language-meta">
+                          <span className="language-native">{item.native}</span>
+                          <span className="language-region">{item.region}</span>
+                        </span>
                         <span className="language-code">{item.code}</span>
                         {language === item.code && <Check size={13} className="language-check" />}
                       </button>
@@ -263,13 +266,6 @@ export function SettingsMenu({ onLogout, onCloseApp }: { onLogout: () => void; o
                       <p>{t('sessionDesc')}</p>
                     </div>
                     <div className="settings-actions">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={() => { close(); onLogout(); }}
-                      >
-                        <LogOut size={13} /> {t('logout')}
-                      </button>
                       <button
                         type="button"
                         className="btn danger"

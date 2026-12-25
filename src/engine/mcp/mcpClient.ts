@@ -60,6 +60,22 @@ export function validateMcpUrl(url: string, transport: McpServerConfig['transpor
   }
 }
 
+function resolveObject(objectIdOrName?: string) {
+  const st = useStudio.getState();
+  const objs = st.project?.objects ?? [];
+  const raw = String(objectIdOrName || '').trim();
+  if (raw) {
+    const exact = objs.find((o) => o.id === raw || o.name === raw);
+    if (exact) return exact;
+    const lower = raw.toLowerCase();
+    const byName = objs.find((o) => o.name.toLowerCase() === lower);
+    if (byName) return byName;
+    return null;
+  }
+  const selId = st.selection.objectIds[0];
+  return (selId ? objs.find((o) => o.id === selId) : null) ?? objs[0] ?? null;
+}
+
 export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, any>) => any }> = [
   {
     name: 'orvia.get_scene_summary',
@@ -81,6 +97,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
         dialogueCount: p.dialogues?.length ?? 0,
         activeActionId: p.activeActionId,
         selectedIds: st.selection.objectIds,
+        environmentBackground: p.environment.background,
       };
     },
   },
@@ -121,6 +138,65 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
     },
   },
   {
+    name: 'orvia.create_light',
+    description: 'Cria uma luz real na cena (point, directional, spot, area, ambient).',
+    inputSchema: {
+      type: 'object',
+      properties: { type: { type: 'string', enum: ['point', 'directional', 'spot', 'area', 'ambient'], default: 'point' } },
+    },
+    run: (args) => {
+      const type = (['point', 'directional', 'spot', 'area', 'ambient'].includes(args.type) ? args.type : 'point') as any;
+      useStudio.getState().addLight(type);
+      const sel = useStudio.getState().selection.objectIds[0] ?? null;
+      return { created: true, type, objectId: sel };
+    },
+  },
+  {
+    name: 'orvia.set_light',
+    description: 'Ajusta propriedades de uma luz (intensity, color, temperature, useTemperature, distance, angle, penumbra, width, height, castShadow, shadowRadius).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        objectId: { type: 'string' },
+        patch: { type: 'object' },
+      },
+      required: ['patch'],
+    },
+    run: (args) => {
+      const obj = resolveObject(args.objectId);
+      if (!obj || obj.kind !== 'light' || !obj.light) return { error: 'Luz não encontrada.' };
+      const patch = args.patch && typeof args.patch === 'object' ? args.patch : {};
+      useStudio.getState().updateObject(obj.id, { light: { ...obj.light, ...patch } }, false);
+      return { ok: true, objectId: obj.id };
+    },
+  },
+  {
+    name: 'orvia.create_camera',
+    description: 'Cria uma câmera cinematográfica na cena.',
+    inputSchema: { type: 'object', properties: {} },
+    run: () => {
+      useStudio.getState().addCamera();
+      const sel = useStudio.getState().selection.objectIds[0] ?? null;
+      return { created: true, objectId: sel };
+    },
+  },
+  {
+    name: 'orvia.delete_object',
+    description: 'Exclui um objeto da cena pelo ID, nome ou seleção atual.',
+    inputSchema: {
+      type: 'object',
+      properties: { objectId: { type: 'string' } },
+    },
+    run: (args) => {
+      const obj = resolveObject(args.objectId);
+      if (!obj) return { error: 'Objeto não encontrado.' };
+      const st = useStudio.getState();
+      st.setSelection([obj.id]);
+      st.deleteSelected();
+      return { deleted: true, objectId: obj.id, name: obj.name };
+    },
+  },
+  {
     name: 'orvia.set_transform',
     description: 'Define posição, rotação (radianos) ou escala de um objeto.',
     inputSchema: {
@@ -135,7 +211,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
     },
     run: (args) => {
       const st = useStudio.getState();
-      const obj = st.project?.objects.find((o) => o.id === args.objectId);
+      const obj = resolveObject(args.objectId);
       if (!obj) return { error: 'Objeto não encontrado.' };
       const next = {
         position: (Array.isArray(args.position) && args.position.length === 3 ? args.position : obj.transform.position) as [number, number, number],
@@ -144,6 +220,72 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
       };
       st.setTransform(obj.id, next, false);
       return { ok: true, objectId: obj.id, transform: next };
+    },
+  },
+  {
+    name: 'orvia.set_material',
+    description: 'Ajusta propriedades PBR de um material (cor, roughness, metallic, emission).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        materialId: { type: 'string' },
+        color: { type: 'string' },
+        roughness: { type: 'number' },
+        metallic: { type: 'number' },
+        emissive: { type: 'string' },
+        emissiveIntensity: { type: 'number' },
+      },
+    },
+    run: (args) => {
+      const st = useStudio.getState();
+      const mat = st.project?.materials.find((m) => m.id === args.materialId || m.name === args.materialId)
+        ?? st.project?.materials.find((m) => m.id === st.activeMaterialId)
+        ?? st.project?.materials[0];
+      if (!mat) return { error: 'Nenhum material encontrado.' };
+      const patch: Record<string, any> = {};
+      if (typeof args.color === 'string') patch.color = args.color;
+      if (typeof args.roughness === 'number') patch.roughness = args.roughness;
+      if (typeof args.metallic === 'number') patch.metallic = args.metallic;
+      if (typeof args.emissive === 'string') patch.emissive = args.emissive;
+      if (typeof args.emissiveIntensity === 'number') patch.emissiveIntensity = args.emissiveIntensity;
+      st.updateMaterial(mat.id, patch, false);
+      return { ok: true, materialId: mat.id, patch };
+    },
+  },
+  {
+    name: 'orvia.set_environment',
+    description: 'Configura ambiente e iluminação global (fundo, nevoeiro, luz ambiente).',
+    inputSchema: {
+      type: 'object',
+      properties: { patch: { type: 'object' } },
+      required: ['patch'],
+    },
+    run: (args) => {
+      if (!args.patch || typeof args.patch !== 'object') return { error: 'Objeto patch inválido.' };
+      useStudio.getState().updateEnvironment(args.patch, false);
+      return { ok: true };
+    },
+  },
+  {
+    name: 'orvia.set_physics',
+    description: 'Ativa/desativa simulação física ou ajusta gravidade, atrito e restituição da cena.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        enabled: { type: 'boolean' },
+        gravity: { type: 'number' },
+        friction: { type: 'number' },
+        restitution: { type: 'number' },
+      },
+    },
+    run: (args) => {
+      const patch: Record<string, any> = {};
+      if (typeof args.enabled === 'boolean') patch.enabled = args.enabled;
+      if (typeof args.gravity === 'number') patch.gravity = args.gravity;
+      if (typeof args.friction === 'number') patch.friction = args.friction;
+      if (typeof args.restitution === 'number') patch.restitution = args.restitution;
+      useStudio.getState().updatePhysics(patch, false);
+      return { ok: true, physics: useStudio.getState().project?.physics };
     },
   },
   {
@@ -161,8 +303,10 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
     run: (args) => {
       const valid = ['smile', 'frown', 'blink', 'jawOpen', 'browRaise', 'squint'];
       if (!valid.includes(args.expression)) return { error: 'Expressão inválida.' };
-      useStudio.getState().setExpression(String(args.objectId), args.expression as any, Number(args.value) || 0, false);
-      return { ok: true };
+      const obj = resolveObject(args.objectId);
+      if (!obj) return { error: 'Objeto não encontrado.' };
+      useStudio.getState().setExpression(obj.id, args.expression as any, Number(args.value) || 0, false);
+      return { ok: true, objectId: obj.id };
     },
   },
   {
@@ -210,9 +354,11 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
       required: ['objectId'],
     },
     run: (args) => {
+      const obj = resolveObject(args.objectId);
+      if (!obj) return { error: 'Objeto não encontrado.' };
       const paths = Array.isArray(args.paths) && args.paths.length ? args.paths : ['position', 'rotation', 'scale'];
-      useStudio.getState().keyframeObject(String(args.objectId), paths);
-      return { ok: true, frame: Math.round(clock.frame), paths };
+      useStudio.getState().keyframeObject(obj.id, paths);
+      return { ok: true, objectId: obj.id, frame: Math.round(clock.frame), paths };
     },
   },
   {
@@ -382,7 +528,35 @@ class McpClientManager {
     this.emit();
   }
 
-  private async sendHttp(server: McpServerConfig, body: JsonRpcRequest): Promise<JsonRpcResponse> {
+  private parseSseResponses(text: string): JsonRpcResponse[] {
+    const responses: JsonRpcResponse[] = [];
+    const normalized = text.replace(/\r\n/g, '\n');
+    const blocks = normalized.split('\n\n');
+    for (const block of blocks) {
+      const dataLines = block
+        .split('\n')
+        .filter((l) => l.startsWith('data:'))
+        .map((l) => l.slice(5).trimStart());
+      if (!dataLines.length) continue;
+      const joined = dataLines.join('\n').trim();
+      if (!joined) continue;
+      try {
+        const parsed = JSON.parse(joined);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (item && typeof item === 'object') responses.push(item as JsonRpcResponse);
+          }
+        } else if (parsed && typeof parsed === 'object') {
+          responses.push(parsed as JsonRpcResponse);
+        }
+      } catch {
+        // Ignore non-JSON SSE control/endpoint lines
+      }
+    }
+    return responses;
+  }
+
+  private async sendHttp(server: McpServerConfig, body: JsonRpcRequest | { jsonrpc: '2.0'; method: string; params?: Record<string, any> }, expectReply = true): Promise<JsonRpcResponse> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/event-stream',
@@ -402,14 +576,22 @@ class McpClientManager {
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}: ${res.statusText}`);
     }
+    if (!expectReply || res.status === 202 || res.status === 204) {
+      return { jsonrpc: '2.0', result: {} };
+    }
     const ct = res.headers.get('content-type') || '';
     if (ct.includes('text/event-stream')) {
       const text = await res.text();
-      const dataLine = text.split('\n').find((l) => l.startsWith('data:'));
-      if (!dataLine) throw new Error('Resposta SSE sem dados JSON-RPC.');
-      return JSON.parse(dataLine.slice(5).trim()) as JsonRpcResponse;
+      const responses = this.parseSseResponses(text);
+      const reqId = 'id' in body ? body.id : undefined;
+      const exact = reqId !== undefined ? responses.find((r) => r.id === reqId) : undefined;
+      const picked = exact ?? responses.find((r) => r.result !== undefined || r.error !== undefined) ?? responses[0];
+      if (!picked) throw new Error('Resposta SSE sem dados JSON-RPC válidos.');
+      return picked;
     }
-    return (await res.json()) as JsonRpcResponse;
+    const text = await res.text();
+    if (!text.trim()) return { jsonrpc: '2.0', result: {} };
+    return JSON.parse(text) as JsonRpcResponse;
   }
 
   private sendWs(server: McpServerConfig, body: JsonRpcRequest): Promise<JsonRpcResponse> {
@@ -427,12 +609,26 @@ class McpClientManager {
     });
   }
 
+  private async notifyServer(server: McpServerConfig, method: string, params?: Record<string, any>): Promise<void> {
+    const payload = { jsonrpc: '2.0' as const, method, params };
+    if (server.transport === 'websocket') {
+      const ws = this.sockets.get(server.id);
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
+      return;
+    }
+    try {
+      await this.sendHttp(server, payload, false);
+    } catch {
+      // Optional notification
+    }
+  }
+
   private async rpc(server: McpServerConfig, method: string, params?: Record<string, any>): Promise<any> {
     const req: JsonRpcRequest = { jsonrpc: '2.0', id: this.rpcId++, method, params };
     this.pushLog(server.name, 'out', method, params ?? {});
     const res = server.transport === 'websocket'
       ? await this.sendWs(server, req)
-      : await this.sendHttp(server, req);
+      : await this.sendHttp(server, req, true);
     if (res.error) {
       this.pushLog(server.name, 'err', method, res.error);
       throw new Error(res.error.message || `Erro MCP (${res.error.code})`);
@@ -457,17 +653,24 @@ class McpClientManager {
     try {
       if (server.transport === 'websocket') {
         await new Promise<void>((resolve, reject) => {
+          let settled = false;
           const ws = new WebSocket(server.url);
           const timeout = window.setTimeout(() => {
+            if (settled) return;
+            settled = true;
             ws.close();
             reject(new Error('Tempo limite ao conectar WebSocket.'));
           }, 10000);
           ws.onopen = () => {
+            if (settled) return;
+            settled = true;
             window.clearTimeout(timeout);
             this.sockets.set(id, ws);
             resolve();
           };
           ws.onerror = () => {
+            if (settled) return;
+            settled = true;
             window.clearTimeout(timeout);
             reject(new Error('Falha ao conectar via WebSocket.'));
           };
@@ -484,6 +687,12 @@ class McpClientManager {
           };
           ws.onclose = () => {
             this.sockets.delete(id);
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timeout);
+              reject(new Error('Conexão WebSocket encerrada durante o handshake.'));
+              return;
+            }
             const cur = this.states.get(id);
             if (cur?.status === 'connected') {
               this.states.set(id, { status: 'disconnected', tools: [] });
@@ -498,6 +707,7 @@ class McpClientManager {
         capabilities: { tools: {} },
         clientInfo: { name: 'Orvia Animation', version: '1.0.0' },
       });
+      await this.notifyServer(server, 'notifications/initialized');
       const listRes = await this.rpc(server, 'tools/list', {});
       const tools = Array.isArray(listRes?.tools) ? (listRes.tools as McpToolInfo[]) : [];
 

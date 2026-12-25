@@ -96,9 +96,111 @@ export function arrayMesh(m: MeshData, count: number, offset: Vec3): MeshData {
   return mergeMeshes(parts);
 }
 
+export function bevelMesh(m: MeshData, width = 0.04, segments = 1): MeshData {
+  const safeW = Math.max(0.001, Math.min(0.45, width));
+  const steps = Math.max(1, Math.min(3, Math.round(segments)));
+  const norms = vertexNormals(m);
+  const positions: number[] = [];
+  const faces: number[][] = [];
+  const uvs: number[] | undefined = m.uvs ? [] : undefined;
+  const colors: number[] | undefined = m.colors ? [] : undefined;
+  const skinBoneIds = m.skinBoneIds ? [...m.skinBoneIds] : undefined;
+  const skinIndices: number[] | undefined = m.skinIndices ? [] : undefined;
+  const skinWeights: number[] | undefined = m.skinWeights ? [] : undefined;
+
+  const pushVert = (srcV: number, p: Vec3): number => {
+    const idx = positions.length / 3;
+    positions.push(p[0], p[1], p[2]);
+    if (uvs && m.uvs) uvs.push(m.uvs[srcV * 2] ?? 0, m.uvs[srcV * 2 + 1] ?? 0);
+    if (colors && m.colors) colors.push(m.colors[srcV * 3] ?? 1, m.colors[srcV * 3 + 1] ?? 1, m.colors[srcV * 3 + 2] ?? 1);
+    if (skinIndices && m.skinIndices) {
+      skinIndices.push(
+        m.skinIndices[srcV * 4] ?? 0,
+        m.skinIndices[srcV * 4 + 1] ?? 0,
+        m.skinIndices[srcV * 4 + 2] ?? 0,
+        m.skinIndices[srcV * 4 + 3] ?? 0,
+      );
+    }
+    if (skinWeights && m.skinWeights) {
+      skinWeights.push(
+        m.skinWeights[srcV * 4] ?? 0,
+        m.skinWeights[srcV * 4 + 1] ?? 0,
+        m.skinWeights[srcV * 4 + 2] ?? 0,
+        m.skinWeights[srcV * 4 + 3] ?? 0,
+      );
+    }
+    return idx;
+  };
+
+  for (const f of m.faces) {
+    if (f.length < 3) continue;
+    const fn = faceNormal(m, f);
+    let cx = 0; let cy = 0; let cz = 0;
+    for (const vi of f) {
+      cx += m.positions[vi * 3];
+      cy += m.positions[vi * 3 + 1];
+      cz += m.positions[vi * 3 + 2];
+    }
+    cx /= f.length; cy /= f.length; cz /= f.length;
+
+    const rings: number[][] = [];
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const frac = Math.min(0.45, safeW * (0.25 + 0.75 * t));
+      const lift = (1 - t) * safeW * 0.45;
+      const ring: number[] = [];
+      for (const vi of f) {
+        const vx = m.positions[vi * 3];
+        const vy = m.positions[vi * 3 + 1];
+        const vz = m.positions[vi * 3 + 2];
+        const nx = vx + (cx - vx) * frac;
+        const ny = vy + (cy - vy) * frac;
+        const nz = vz + (cz - vz) * frac;
+        // Blend between smooth vertex normal and face normal for chamfer profile
+        const vn = norms[vi] ?? fn;
+        const bx = (nx - vn[0] * lift * 0.4) + fn[0] * (t * safeW * 0.15);
+        const by = (ny - vn[1] * lift * 0.4) + fn[1] * (t * safeW * 0.15);
+        const bz = (nz - vn[2] * lift * 0.4) + fn[2] * (t * safeW * 0.15);
+        ring.push(pushVert(vi, [bx, by, bz]));
+      }
+      rings.push(ring);
+    }
+
+    // Outer edge bridge rings
+    for (let s = 0; s < steps; s++) {
+      const r0 = rings[s];
+      const r1 = rings[s + 1];
+      for (let i = 0; i < f.length; i++) {
+        const j = (i + 1) % f.length;
+        faces.push([r0[i], r0[j], r1[j], r1[i]]);
+      }
+    }
+    // Inner face cap
+    faces.push(rings[steps]);
+  }
+
+  const out: MeshData = { positions, faces };
+  if (uvs) out.uvs = uvs;
+  if (colors) out.colors = colors;
+  if (skinBoneIds && skinIndices && skinWeights) {
+    out.skinBoneIds = skinBoneIds;
+    out.skinIndices = skinIndices;
+    out.skinWeights = skinWeights;
+  }
+  return out;
+}
+
 export function displaceMesh(m: MeshData, strength: number, scale: number, seed: number, octaves = 3): MeshData {
   const normals = vertexNormals(m);
-  const out: MeshData = { positions: [...m.positions], faces: m.faces };
+  const out: MeshData = {
+    positions: [...m.positions],
+    faces: m.faces,
+    ...(m.uvs ? { uvs: [...m.uvs] } : {}),
+    ...(m.colors ? { colors: [...m.colors] } : {}),
+    ...(m.skinBoneIds ? { skinBoneIds: [...m.skinBoneIds] } : {}),
+    ...(m.skinIndices ? { skinIndices: [...m.skinIndices] } : {}),
+    ...(m.skinWeights ? { skinWeights: [...m.skinWeights] } : {}),
+  };
   const s = Math.max(0.0001, scale);
   for (let i = 0; i < out.positions.length / 3; i++) {
     const x = out.positions[i * 3] / s + seed;
@@ -140,6 +242,9 @@ export function evaluateModifiers(base: MeshData, modifiers: ModifierData[]): Me
       case 'smooth':
         m = smoothMesh(m, Number(p.factor ?? 0.5), Number(p.iterations ?? 2));
         break;
+      case 'bevel':
+        m = bevelMesh(m, Number(p.width ?? 0.05), Number(p.segments ?? 1));
+        break;
       default:
         break;
     }
@@ -156,6 +261,7 @@ export function defaultModifier(type: ModifierData['type'], id: string): Modifie
     case 'solidify': params.thickness = 0.08; params.offset = 0; break;
     case 'displace': params.strength = 0.2; params.scale = 0.6; params.seed = 1; params.octaves = 3; break;
     case 'smooth': params.factor = 0.5; params.iterations = 2; break;
+    case 'bevel': params.width = 0.05; params.segments = 1; break;
   }
   return { id, type, enabled: true, params };
 }

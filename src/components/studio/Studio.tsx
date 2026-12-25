@@ -13,17 +13,16 @@ import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
+import { ModelBrowserModal } from './ModelBrowserModal';
 import { ProToolsModal, type ProToolTab } from './tools/ProToolsModal';
-import { audioEngine } from '../../engine/audio/audioEngine';
-import { mcpManager } from '../../engine/mcp/mcpClient';
+import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
-import { renderFarm } from '../../engine/render/renderFarm';
 import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
 import {
   SUPPORTED_MODEL_ACCEPT,
   SUPPORTED_SKYBOX_ACCEPT,
   downloadScene,
-  importModelFile,
+  importModelOrDetectSkybox,
   importSkyboxFile,
 } from '../../engine/io/modelIO';
 import { exportProjectFile, saveProject } from '../../storage/projectStorage';
@@ -36,9 +35,11 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   const mode = useStudio((s) => s.mode);
   const selection = useStudio((s) => s.selection);
   const autoKey = useStudio((s) => s.autoKey);
-  const { frame, fps } = useClock();
+  const modelBrowserOpen = useStudio((s) => s.modelBrowserOpen);
+  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const playStatus = usePlayMode((s) => s.status);
-  const playSpeed = usePlayMode((s) => s.speed);
+  const isPlayingUi = playStatus !== 'stopped';
+  const { frame, fps } = useClock();
   const [showRender, setShowRender] = useState(false);
   const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
   const [proToolTab, setProToolTab] = useState<ProToolTab | null>(null);
@@ -111,16 +112,32 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     }
   };
 
-  const importModel = async (file: File | null) => {
-    if (!file) return;
-    const p = useStudio.getState().project;
+  const importModel = async (fileList: FileList | File[] | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (!files.length) return;
+    const st = useStudio.getState();
+    const p = st.project;
     if (!p) return;
+    const targetColId = st.activeCollectionId ?? p.collections[0].id;
     setImporting(true);
     try {
-      const res = await importModelFile(file, p.collections[0].id);
-      useStudio.getState().importObjects(res.objects, res.materials, res.textures);
-      show(`${res.objects.length} malha(s) importada(s) de “${file.name}”.`, { title: 'Modelo importado', variant: 'success' });
-      useStudio.getState().log(`Modelo importado: ${file.name}`);
+      const res = await importModelOrDetectSkybox(files, targetColId, {
+        autoNormalizeScale: true,
+        placeOnFloor: true,
+      });
+      if (res.kind === 'skybox') {
+        useStudio.getState().mutate('Definir skybox oficial', (proj) => {
+          proj.environment.background = 'skybox';
+          proj.environment.skybox = res.skybox;
+        });
+        show(`Skybox detectado automaticamente: “${res.skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
+        useStudio.getState().log(`Skybox detectado e ativado: ${files[0].name} (${res.skybox.kind})`);
+      } else {
+        useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
+        const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
+        show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
+        useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}`);
+      }
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
@@ -148,128 +165,41 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     }
   };
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      const typing = /INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable;
-      const st = useStudio.getState();
-      const r = getViewportRenderer();
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-        e.preventDefault();
-        void saveRef.current();
-        return;
-      }
-      if (typing) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) st.redo(); else st.undo();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); st.redo(); return; }
-      if (e.key === 'Tab') {
-        e.preventDefault();
-        st.setMode(st.mode === 'edit' ? 'object' : 'edit');
-        return;
-      }
-      if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
-        if (st.mode === 'object') st.deleteSelected();
-        else if (st.mode === 'edit') {
-          const obj = st.project?.objects.find((o) => o.id === st.selection.objectIds[0]);
-          if (obj?.mesh) show('Use as ferramentas de malha para excluir geometria.');
-        }
-        return;
-      }
-      if (e.key === ' ') { e.preventDefault(); usePlayMode.getState().togglePlayPause(); return; }
-      if (e.key === 'Escape') {
-        if (usePlayMode.getState().status !== 'stopped') {
-          usePlayMode.getState().stop();
-        } else {
-          st.setMode('object');
-        }
-        return;
-      }
-      if (usePlayMode.getState().status !== 'stopped') return;
-      if (e.key.toLowerCase() === 'k') { for (const id of st.selection.objectIds) st.keyframeObject(id, ['position', 'rotation', 'scale']); return; }
-      if (e.key.toLowerCase() === 'f') { r?.focusSelection(); return; }
-      if (e.key.toLowerCase() === 'a' && !e.ctrlKey && !e.metaKey) { st.setSelection(st.project?.objects.map((o) => o.id) ?? []); return; }
-      if (e.key === '1' && st.mode === 'edit') { st.setSelectMode('vertex'); return; }
-      if (e.key === '2' && st.mode === 'edit') { st.setSelectMode('edge'); return; }
-      if (e.key === '3' && st.mode === 'edit') { st.setSelectMode('face'); return; }
-      if (e.code === 'Numpad1') { r?.setView('front'); return; }
-      if (e.code === 'Numpad3') { r?.setView('right'); return; }
-      if (e.code === 'Numpad7') { r?.setView('top'); return; }
-      if (e.code === 'Numpad5') { st.setOrthographic(!st.orthographic); return; }
-      if (e.key === '5') { st.setOrthographic(!st.orthographic); return; }
-      if (e.shiftKey && e.key.toLowerCase() === 'd') { st.duplicateSelected(); return; }
-      if (e.key.toLowerCase() === 'g') { st.setTool('move'); return; }
-      if (e.key.toLowerCase() === 'r') { st.setTool('rotate'); return; }
-      if (e.key.toLowerCase() === 's' && !e.ctrlKey) { st.setTool('scale'); return; }
-      if (e.key.toLowerCase() === 'e') { st.setTool('extrude'); if (st.mode !== 'edit') st.setMode('edit'); return; }
-      if (e.key.toLowerCase() === 'i') { st.setTool('inset'); if (st.mode !== 'edit') st.setMode('edit'); return; }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
-  useEffect(() => {
-    mcpManager.bindLocalHost();
-    renderFarm.setLocalRenderer(async (w, h, f) => {
-      const r = getViewportRenderer();
-      if (!r) throw new Error('Viewport indisponível para renderizar frame.');
-      return r.captureImage(w, h, f);
-    });
-    renderFarm.bindWorker();
-    return () => {
-      renderFarm.unbindWorker();
-      renderFarm.setLocalRenderer(null);
-      usePlayMode.getState().stop();
-      audioEngine.stopAll();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (project?.id) {
-      usePlayMode.getState().stop();
-    }
-  }, [project?.id]);
-
-  useEffect(() => {
-    if (project?.audioClips?.length) {
-      audioEngine.preloadClips(project.audioClips);
-    }
-  }, [project?.id, project?.audioClips?.length]);
-
-  useEffect(() => {
-    audioEngine.syncPlayback(project?.audioClips ?? [], frame, fps, playStatus === 'playing', playSpeed);
-  }, [project?.audioClips, frame, fps, playStatus, playSpeed]);
+  useStudioServices({
+    onSave: () => saveRef.current(),
+    onNotify: (msg) => show(msg),
+  });
 
   if (!project) return null;
 
   return (
-    <div className="studio">
-      <TopBar
-        onSave={() => void save()}
-        onBack={back}
-        onImportModel={() => fileRef.current?.click()}
-        onImportSkybox={() => skyboxRef.current?.click()}
-        onExport={exportScene}
-        onRenderImage={renderImageNow}
-        onRenderVideo={() => setShowRender(true)}
-        onRenderSettings={() => useStudio.getState().setWorkspace('render')}
-        onExportProject={exportProject}
-        onOpenExtensions={(tab) => setExtModalTab(tab)}
-        onOpenProTool={(tab) => setProToolTab(tab)}
-      />
+    <div className={`studio${isPlayingUi ? ' is-playing' : ''}`}>
+      {!isPlayingUi && (
+        <TopBar
+          onSave={() => void save()}
+          onBack={back}
+          onImportModel={() => fileRef.current?.click()}
+          onImportSkybox={() => skyboxRef.current?.click()}
+          onExport={exportScene}
+          onRenderImage={renderImageNow}
+          onRenderVideo={() => setShowRender(true)}
+          onRenderSettings={() => useStudio.getState().setWorkspace('render')}
+          onExportProject={exportProject}
+          onOpenExtensions={(tab) => setExtModalTab(tab)}
+          onOpenProTool={(tab) => setProToolTab(tab)}
+        />
+      )}
       <div className="studio-body">
-        <ToolRail />
+        {!isPlayingUi && <ToolRail />}
         <div className="studio-main">
           <div className="studio-viewport-row">
-            <Outliner />
-            {workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
-            <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
+            {!isPlayingUi && <Outliner />}
+            {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
+            {!isPlayingUi && (
+              <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
+            )}
           </div>
-          {workspace !== 'nodes' && (
+          {!isPlayingUi && workspace !== 'nodes' && (
             <BottomDock
               onImportModel={() => fileRef.current?.click()}
               onExport={exportScene}
@@ -279,27 +209,29 @@ export function Studio({ onExit }: { onExit?: () => void }) {
           )}
         </div>
       </div>
-      <div className="statusbar">
-        <span className="dot-status" style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }} />
-        <b>{project.name}</b>
-        <span>{dirty ? 'não salvo' : 'salvo'}</span>
-        <span>·</span>
-        <span>{workspace}</span>
-        <span>·</span>
-        <span>{mode}</span>
-        <span className="right">
-          <span>{project.objects.length} objetos</span>
-          <span>{selection.objectIds.length} sel.</span>
-          <span>frame {Math.round(frame)}</span>
-          <span>{fps} fps</span>
-          {autoKey && <span style={{ color: 'var(--accent-2)' }}>AUTO-KEY</span>}
-          {saving && <span>salvando…</span>}
-          {importing && <span>importando…</span>}
-        </span>
-      </div>
+      {!isPlayingUi && (
+        <div className="statusbar">
+          <span className="dot-status" style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }} />
+          <b>{project.name}</b>
+          <span>{dirty ? 'não salvo' : 'salvo'}</span>
+          <span>·</span>
+          <span>{workspace}</span>
+          <span>·</span>
+          <span>{mode}</span>
+          <span className="right">
+            <span>{project.objects.length} objetos</span>
+            <span>{selection.objectIds.length} sel.</span>
+            <span>frame {Math.round(frame)}</span>
+            <span>{fps} fps</span>
+            {autoKey && <span style={{ color: 'var(--accent-2)' }}>AUTO-KEY</span>}
+            {saving && <span>salvando…</span>}
+            {importing && <span>importando…</span>}
+          </span>
+        </div>
+      )}
 
-      <input ref={fileRef} type="file" accept={SUPPORTED_MODEL_ACCEPT} hidden
-        onChange={(e) => importModel(e.target.files?.[0] ?? null)} />
+      <input ref={fileRef} type="file" multiple accept={SUPPORTED_MODEL_ACCEPT} hidden
+        onChange={(e) => importModel(e.target.files)} />
       <input ref={skyboxRef} type="file" accept={SUPPORTED_SKYBOX_ACCEPT} hidden
         onChange={(e) => importSkybox(e.target.files?.[0] ?? null)} />
 
@@ -316,6 +248,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       {proToolTab && <ProToolsModal initialTab={proToolTab} onClose={() => setProToolTab(null)} />}
+      <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
 
       {showExit && (
         <Modal

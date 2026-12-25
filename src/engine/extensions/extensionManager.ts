@@ -27,7 +27,7 @@ export const STARTER_EXTENSIONS: ExtensionManifest[] = [
   {
     id: 'orvia.bpm-pulse',
     name: 'Sincronizador de Batida (BPM)',
-    version: '1.0.0',
+    version: '1.1.0',
     author: 'Orvia SDK',
     description: 'Gera keyframes de escala rítmica no objeto selecionado sincronizados com o BPM escolhido.',
     kind: 'plugin',
@@ -45,8 +45,10 @@ export const STARTER_EXTENSIONS: ExtensionManifest[] = [
       const amp = Number(config.amplitude) || 0.25;
       const beats = Math.min(64, Math.max(1, Math.round(Number(config.beats) || 8)));
       const scene = await orvia.getSceneSummary();
-      const targetId = scene.selectedIds && scene.selectedIds[0];
-      if (!targetId) throw new Error('Selecione um objeto na cena primeiro.');
+      const objects = await orvia.listObjects();
+      const fallback = objects.find((o) => o.kind !== 'camera' && o.kind !== 'light') || objects[0];
+      const targetId = (scene.selectedIds && scene.selectedIds[0]) || (fallback && fallback.id);
+      if (!targetId) throw new Error('Crie ou selecione um objeto na cena primeiro.');
       const framesPerBeat = Math.max(2, Math.round((scene.fps * 60) / bpm));
       const start = scene.frame;
       for (let i = 0; i < beats; i++) {
@@ -98,7 +100,7 @@ export const STARTER_EXTENSIONS: ExtensionManifest[] = [
   {
     id: 'orvia.turntable-orbit',
     name: 'Animador de Giro 360° (Turntable)',
-    version: '1.0.0',
+    version: '1.1.0',
     author: 'Orvia SDK',
     description: 'Cria uma rotação contínua de 360° (eixo Y) no objeto ou câmera selecionada usando keyframes reais na timeline.',
     kind: 'plugin',
@@ -116,9 +118,10 @@ export const STARTER_EXTENSIONS: ExtensionManifest[] = [
       const turns = Math.max(1, Math.min(10, Math.round(Number(config.turns) || 1)));
       const steps = Math.max(2, Math.min(32, Math.round(Number(config.steps) || 8)));
       const scene = await orvia.getSceneSummary();
-      const targetId = scene.selectedIds && scene.selectedIds[0];
-      if (!targetId) throw new Error('Selecione um objeto ou câmera na cena primeiro.');
       const objects = await orvia.listObjects();
+      const fallback = objects.find((o) => o.kind !== 'camera' && o.kind !== 'light') || objects[0];
+      const targetId = (scene.selectedIds && scene.selectedIds[0]) || (fallback && fallback.id);
+      if (!targetId) throw new Error('Crie ou selecione um objeto ou câmera na cena primeiro.');
       const obj = objects.find((o) => o.id === targetId);
       const baseRot = obj && obj.rotation ? obj.rotation : [0, 0, 0];
       const start = scene.frame;
@@ -199,7 +202,19 @@ function loadInstalled(): InstalledExtension[] {
       return defaults;
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return buildDefaultInstalled();
+    const startersById = new Map(STARTER_EXTENSIONS.map((s) => [s.id, s]));
+    let changed = false;
+    const upgraded = parsed.map((item: InstalledExtension) => {
+      const starter = startersById.get(item?.manifest?.id);
+      if (starter && item.manifest.version === '1.0.0' && starter.version !== '1.0.0') {
+        changed = true;
+        return { ...item, manifest: starter };
+      }
+      return item;
+    });
+    if (changed) saveInstalled(upgraded);
+    return upgraded;
   } catch {
     return buildDefaultInstalled();
   }
@@ -362,10 +377,34 @@ class ExtensionManager {
           rotation: o.transform.rotation,
           scale: o.transform.scale,
         }));
+      case 'getSelection':
+        requirePerm('scene:read');
+        return st.selection.objectIds;
+      case 'selectObject':
+        requirePerm('scene:read');
+        st.setSelection(Array.isArray(args[0]) ? args[0] : (args[0] ? [String(args[0])] : []));
+        return true;
       case 'createPrimitive':
         requirePerm('scene:write');
         st.addPrimitive(String(args[0] || 'cube'));
         return useStudio.getState().selection.objectIds[0] ?? null;
+      case 'createLight':
+        requirePerm('scene:write');
+        st.addLight((args[0] as any) || 'point');
+        return useStudio.getState().selection.objectIds[0] ?? null;
+      case 'createCamera':
+        requirePerm('scene:write');
+        st.addCamera();
+        return useStudio.getState().selection.objectIds[0] ?? null;
+      case 'duplicateSelected':
+        requirePerm('scene:write');
+        st.duplicateSelected();
+        return useStudio.getState().selection.objectIds;
+      case 'deleteObject':
+        requirePerm('scene:write');
+        if (args[0]) st.setSelection([String(args[0])]);
+        st.deleteSelected();
+        return true;
       case 'setTransform': {
         requirePerm('scene:write');
         const id = String(args[0]);
@@ -379,10 +418,47 @@ class ExtensionManager {
         }, false);
         return true;
       }
+      case 'setMaterial': {
+        requirePerm('scene:write');
+        const matId = String(args[0] || st.activeMaterialId || '');
+        if (!matId) throw new Error('Material não especificado.');
+        st.updateMaterial(matId, args[1] || {}, false);
+        return true;
+      }
+      case 'setEnvironment':
+        requirePerm('scene:write');
+        st.updateEnvironment(args[0] || {}, false);
+        return true;
+      case 'setPhysics':
+        requirePerm('scene:write');
+        st.updatePhysics(args[0] || {}, false);
+        return true;
       case 'setExpression':
         requirePerm('scene:write');
         st.setExpression(String(args[0]), args[1], Number(args[2]) || 0, false);
         return true;
+      case 'setLight': {
+        requirePerm('scene:write');
+        const id = String(args[0]);
+        const patch = args[1] || {};
+        const obj = p?.objects.find((o) => o.id === id && o.kind === 'light');
+        if (!obj?.light) throw new Error('Luz não encontrada.');
+        st.updateObject(id, { light: { ...obj.light, ...patch } }, false);
+        return true;
+      }
+      case 'applyImpulse': {
+        requirePerm('scene:write');
+        const id = String(args[0]);
+        const vx = Number(args[1]) || 0;
+        const vy = Number(args[2]) || 0;
+        const vz = Number(args[3]) || 0;
+        const rt = (await import('../render/bridge')).getViewportRenderer()?.runtime;
+        if (!rt) return false;
+        const { Vector3 } = await import('three');
+        const v = new Vector3(vx, vy, vz);
+        const len = Math.max(0.1, v.length());
+        return rt.applyPlayImpulse(id, v, len);
+      }
       case 'setFrame':
         requirePerm('timeline:control');
         clock.setFrame(Number(args[0]) || 0);
@@ -438,9 +514,20 @@ class ExtensionManager {
           const orvia = {
             getSceneSummary: () => call('getSceneSummary'),
             listObjects: () => call('listObjects'),
+            getSelection: () => call('getSelection'),
+            selectObject: (id) => call('selectObject', id),
             createPrimitive: (kind) => call('createPrimitive', kind),
+            createLight: (type) => call('createLight', type),
+            createCamera: () => call('createCamera'),
+            duplicateSelected: () => call('duplicateSelected'),
+            deleteObject: (id) => call('deleteObject', id),
             setTransform: (id, patch) => call('setTransform', id, patch),
+            setMaterial: (id, patch) => call('setMaterial', id, patch),
+            setEnvironment: (patch) => call('setEnvironment', patch),
+            setPhysics: (patch) => call('setPhysics', patch),
             setExpression: (id, expr, val) => call('setExpression', id, expr, val),
+            setLight: (id, patch) => call('setLight', id, patch),
+            applyImpulse: (id, vx, vy, vz) => call('applyImpulse', id, vx, vy, vz),
             setFrame: (f) => call('setFrame', f),
             addKeyframe: (id, paths) => call('addKeyframe', id, paths),
             playPause: (action) => call('playPause', action),
@@ -450,8 +537,8 @@ class ExtensionManager {
           };
           try {
             const fn = new Function('orvia', 'config', 'commandId', 'return (async () => { ' + msg.code + ' })();');
-            await fn(orvia, msg.config, msg.commandId);
-            self.postMessage({ type: 'done' });
+            const out = await fn(orvia, msg.config, msg.commandId);
+            self.postMessage({ type: 'done', out: out === undefined ? null : out });
           } catch (err) {
             self.postMessage({ type: 'error', error: err && err.message ? err.message : String(err) });
           }
@@ -486,6 +573,9 @@ class ExtensionManager {
           }
         } else if (msg.type === 'done') {
           cleanup();
+          if (msg.out !== null && msg.out !== undefined) {
+            this.log(ext.manifest.name, `Resultado: ${typeof msg.out === 'string' ? msg.out : JSON.stringify(msg.out)}`);
+          }
           resolve();
         } else if (msg.type === 'error') {
           cleanup();

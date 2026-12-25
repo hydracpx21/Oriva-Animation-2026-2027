@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AudioLines, Download, FileAudio, KeyRound, MessageSquareText, Mic, Plus,
-  Square, Trash2, Upload, Volume2, VolumeX, Wand2, Play,
+  Square, Trash2, Upload, Volume2, VolumeX, Play,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
@@ -59,6 +59,15 @@ function WaveformCanvas({
   onSeek: (frame: number) => void;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [sizeTick, setSizeTick] = useState(0);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setSizeTick((t) => t + 1));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const canvas = ref.current;
@@ -106,7 +115,7 @@ function WaveformCanvas({
     ctx.moveTo(headX, 0);
     ctx.lineTo(headX, h);
     ctx.stroke();
-  }, [clip, fps, frameStart, frameEnd, playheadFrame]);
+  }, [clip, fps, frameStart, frameEnd, playheadFrame, sizeTick]);
 
   return (
     <canvas
@@ -264,14 +273,17 @@ export function AudioLipSyncPanel() {
   };
 
   const generateFromAudio = (dlg: DialogueLine) => {
-    const clip = clips.find((c) => c.id === dlg.audioClipId);
+    const clip = clips.find((c) => c.id === dlg.audioClipId)
+      ?? clips.find((c) => c.category === 'dialogue')
+      ?? clips[0];
     if (!clip) {
-      flash('Vincule um clipe de áudio ao diálogo primeiro.');
+      flash('Importe ou vincule um clipe de áudio primeiro.');
       return;
     }
     const durFrames = Math.max(4, clip.duration * Math.max(1, fps));
     const cues = generateLipSyncFromPeaks(clip.peaks, clip.startFrame, durFrames, peakThreshold);
     updateDialogue(dlg.id, {
+      audioClipId: clip.id,
       cues,
       startFrame: clip.startFrame,
       endFrame: Math.ceil(clip.startFrame + durFrames),
@@ -313,7 +325,7 @@ export function AudioLipSyncPanel() {
             <MessageSquareText size={12} /> Diálogos ({dialogues.length})
           </button>
           <button type="button" className={subTab === 'lipsync' ? 'active' : ''} onClick={() => setSubTab('lipsync')}>
-            <Wand2 size={12} /> Lip Sync
+            <AudioLines size={12} /> Lip Sync
           </button>
         </div>
 
@@ -577,7 +589,7 @@ export function AudioLipSyncPanel() {
                       title="Abrir no Lip Sync"
                       onClick={(e) => { e.stopPropagation(); setSelectedDlgId(d.id); setSubTab('lipsync'); }}
                     >
-                      <Wand2 size={11} />
+                      <AudioLines size={11} />
                     </button>
                     <button
                       type="button"
@@ -608,7 +620,7 @@ export function AudioLipSyncPanel() {
                   options={dialogues.map((d) => ({ value: d.id, label: `${d.speaker}: ${d.text.slice(0, 26)}` }))}
                 />
                 <button type="button" className="btn small" onClick={() => generateFromText(activeDlg)}>
-                  <Wand2 size={11} /> Gerar do texto
+                  <MessageSquareText size={11} /> Gerar do texto
                 </button>
                 <button type="button" className="btn small" onClick={() => generateFromAudio(activeDlg)}>
                   <AudioLines size={11} /> Detectar do áudio

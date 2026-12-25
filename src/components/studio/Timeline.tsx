@@ -47,6 +47,13 @@ export function Timeline({ mode }: { mode: Mode }) {
     clock.loop = loop;
   }, [loop]);
 
+  const ticks = useMemo(() => {
+    const step = ppf >= 16 ? 5 : ppf >= 10 ? 10 : ppf >= 6 ? 20 : ppf >= 3 ? 30 : ppf >= 1 ? 120 : 240;
+    const out: number[] = [];
+    for (let f = Math.ceil(start / step) * step; f <= end; f += step) out.push(f);
+    return out;
+  }, [ppf, start, end]);
+
   if (!project || !action) return null;
 
   const objectsWithTracks = project.objects.filter((o) => action.tracks.some((t) => t.targetId === o.id));
@@ -74,13 +81,6 @@ export function Timeline({ mode }: { mode: Mode }) {
     const f = start + (clientX - rect.left) / ppf;
     clock.setFrame(Math.round(f));
   };
-
-  const ticks = useMemo(() => {
-    const step = ppf >= 16 ? 5 : ppf >= 10 ? 10 : ppf >= 6 ? 20 : ppf >= 3 ? 30 : ppf >= 1 ? 120 : 240;
-    const out: number[] = [];
-    for (let f = Math.ceil(start / step) * step; f <= end; f += step) out.push(f);
-    return out;
-  }, [ppf, start, end]);
 
   const deleteSelected = () => {
     for (const code of selectedKeys) {

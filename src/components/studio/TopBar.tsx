@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity, ArrowUpFromLine, AudioLines, Bone, Box, Brush, Camera, Check, ChevronLeft, ChevronRight, Circle,
-  Clapperboard, Component, Copy, Crosshair, Eye, EyeOff, Film, FlipHorizontal2, Focus,
+  Clapperboard, Component, Copy, CopyPlus, Crosshair, Eye, EyeOff, Film, FlipHorizontal2, Focus,
   FolderOpen, Grid2x2, HelpCircle, Image as ImageIcon, Info, KeyRound, Keyboard, Layers,
-  LayoutDashboard, Lock, Maximize2, Minimize2, MousePointer2, Move3d, PaintBucket,
+  LayoutDashboard, Lock, Maximize2, Minimize2, MousePointer2, Move3d, Package, PaintBucket,
   Palette, Pause, Play, Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scissors, Server,
   SkipBack, SkipForward, Smile, Square, SquareDashed, Sun, Terminal, Trash2, Undo2, Unlock,
   Upload, UserRound, Users, Video, Wind, Workflow,
@@ -39,9 +39,12 @@ const SHORTCUTS: Array<{ keys: string; desc: string }> = [
   { keys: 'G / R / S', desc: 'Mover / Girar / Escalar' },
   { keys: 'E / I', desc: 'Extrudar / Inserir face (modo Edição)' },
   { keys: '1 / 2 / 3', desc: 'Selecionar vértice / aresta / face' },
-  { keys: 'A', desc: 'Selecionar todos os objetos' },
+  { keys: 'L', desc: 'Selecionar parte conectada / ilha (modo Edição)' },
+  { keys: 'H / Shift+H / Alt+H', desc: 'Ocultar / Isolar / Revelar ocultos' },
+  { keys: 'P', desc: 'Separar parte selecionada (modo Edição)' },
+  { keys: 'A / Alt+A', desc: 'Selecionar tudo / Limpar seleção' },
   { keys: 'Shift+D', desc: 'Duplicar seleção' },
-  { keys: 'Delete', desc: 'Excluir seleção' },
+  { keys: 'Delete', desc: 'Excluir seleção (objeto ou geometria)' },
   { keys: 'F', desc: 'Focar câmera na seleção' },
   { keys: 'K', desc: 'Inserir keyframe (posição, rotação, escala)' },
   { keys: 'Espaço', desc: 'Reproduzir / pausar animação' },
@@ -95,6 +98,8 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
+  const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
+  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const deleteSelected = useStudio((s) => s.deleteSelected);
   const setSelection = useStudio((s) => s.setSelection);
   const setTransform = useStudio((s) => s.setTransform);
@@ -111,6 +116,13 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
   const mode = useStudio((s) => s.mode);
   const setTool = useStudio((s) => s.setTool);
   const applyMeshTool = useStudio((s) => s.applyMeshTool);
+  const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
+  const hideSelected = useStudio((s) => s.hideSelected);
+  const hideUnselected = useStudio((s) => s.hideUnselected);
+  const revealHidden = useStudio((s) => s.revealHidden);
+  const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
+  const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
+  const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const bottomTab = useStudio((s) => s.bottomTab);
   const setBottomTab = useStudio((s) => s.setBottomTab);
   const { frame, fps } = useClock();
@@ -273,6 +285,7 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
         <Menu id="file" label="File">
           <Row label="Salvar projeto" kbd="Ctrl+S" icon={Save} onClick={() => run(onSave)} />
           <div className="menu-sep" />
+          <Row label="Navegador de Modelos & Assets" icon={Package} onClick={() => run(() => setModelBrowserOpen(true))} />
           <Row label="Importar modelos" icon={Upload} onClick={() => run(onImportModel)} />
           <Row label="Importar skybox" icon={Sun} onClick={() => run(onImportSkybox)} />
           <div className="menu-sep" />
@@ -286,10 +299,22 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
           <Row label="Refazer" kbd="Ctrl+Shift+Z" icon={Redo2} disabled={!future} onClick={() => run(redo)} />
           <div className="menu-sep" />
           <Row label="Duplicar seleção" kbd="Shift+D" icon={Copy} disabled={!selection.objectIds.length} onClick={() => run(duplicateSelected)} />
-          <Row label="Excluir seleção" kbd="Del" icon={Trash2} disabled={!selection.objectIds.length} onClick={() => run(deleteSelected)} danger />
+          <Row label="Duplicar hierarquia" icon={CopyPlus} disabled={!selection.objectIds.length} onClick={() => run(() => duplicateHierarchy())} />
+          <Row
+            label={mode === 'edit' ? 'Excluir geometria selecionada' : 'Excluir seleção'}
+            kbd="Del"
+            icon={Trash2}
+            disabled={!selection.objectIds.length}
+            onClick={() => run(mode === 'edit' ? deleteGeometrySelection : deleteSelected)}
+            danger
+          />
           <div className="menu-sep" />
-          <Row label="Selecionar todos" kbd="A" icon={MousePointer2} onClick={() => run(() => setSelection(project?.objects.map((o) => o.id) ?? []))} />
-          <Row label="Limpar seleção" icon={Circle} disabled={!selection.objectIds.length} onClick={() => run(() => setSelection([]))} />
+          <Row label="Selecionar tudo" kbd="A" icon={MousePointer2} onClick={() => run(mode === 'edit' ? selectAllGeometry : () => setSelection(project?.objects.map((o) => o.id) ?? []))} />
+          <Row label="Selecionar parte conectada (Ilha)" kbd="L" icon={Box} disabled={mode !== 'edit'} onClick={() => run(() => selectLinkedGeometry())} />
+          <Row label="Ocultar selecionado" kbd="H" icon={EyeOff} disabled={!selection.objectIds.length} onClick={() => run(hideSelected)} />
+          <Row label="Isolar selecionado" kbd="Shift+H" icon={Eye} disabled={!selection.objectIds.length} onClick={() => run(hideUnselected)} />
+          <Row label="Mostrar ocultos" kbd="Alt+H" icon={Eye} onClick={() => run(revealHidden)} />
+          <Row label="Limpar seleção" kbd="Alt+A" icon={Circle} disabled={!selection.objectIds.length} onClick={() => run(() => setSelection([]))} />
           <div className="menu-sep" />
           <Row label={`Auto-key: ${autoKey ? 'ligado' : 'desligado'}`} icon={autoKey ? Check : Circle} onClick={() => run(() => setAutoKey(!autoKey))} />
           <Row label={`Encaixe (Snap): ${snap ? 'ligado' : 'desligado'}`} icon={snap ? Check : Circle} onClick={() => run(() => setSnap(!snap))} />
@@ -311,7 +336,9 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
           <div className="menu-title">Cena</div>
           <Row label="Luz pontual" icon={Sun} onClick={() => run(() => addLight('point'))} />
           <Row label="Luz direcional" icon={Sun} onClick={() => run(() => addLight('directional'))} />
-          <Row label="Spot" icon={Sun} onClick={() => run(() => addLight('spot'))} />
+          <Row label="Luz spot" icon={Sun} onClick={() => run(() => addLight('spot'))} />
+          <Row label="Luz de área" icon={Sun} onClick={() => run(() => addLight('area'))} />
+          <Row label="Luz ambiente" icon={Sun} onClick={() => run(() => addLight('ambient'))} />
           <Row label="Câmera" icon={Camera} onClick={() => run(addCamera)} />
           <Row label="Vazio" icon={Plus} onClick={() => run(addEmpty)} />
           <div className="menu-sep" />
@@ -338,7 +365,7 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
           <Row label="Alternar visibilidade" icon={selectedObjects[0]?.visible === false ? Eye : EyeOff} disabled={!selection.objectIds.length} onClick={() => run(() => selection.objectIds.forEach(toggleVisible))} />
           <Row label="Alternar bloqueio" icon={selectedObjects[0]?.locked ? Unlock : Lock} disabled={!selection.objectIds.length} onClick={() => run(() => selection.objectIds.forEach(toggleLock))} />
           <div className="menu-sep" />
-          <div className="menu-title">Malha</div>
+          <div className="menu-title">Malha & Partes</div>
           <Row label="Extrudar" kbd="E" icon={ArrowUpFromLine} onClick={() => run(() => runMesh('extrude'))} />
           <Row label="Inserir face" kbd="I" icon={SquareDashed} onClick={() => run(() => runMesh('inset'))} />
           <Row label="Subdividir" icon={Grid2x2} onClick={() => run(() => runMesh('subdivide'))} />
@@ -346,6 +373,9 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
           <Row label="Mesclar" icon={Component} onClick={() => run(() => runMesh('merge'))} />
           <Row label="Inverter normais" icon={FlipHorizontal2} onClick={() => run(() => runMesh('flip'))} />
           <Row label="Preencher furo" icon={PaintBucket} onClick={() => run(() => runMesh('fill'))} />
+          <div className="menu-sep" />
+          <Row label="Separar seleção em parte" kbd="P" icon={Layers} disabled={mode !== 'edit'} onClick={() => run(() => separateSelectedGeometry('selection'))} />
+          <Row label="Separar todas as partes soltas" icon={Layers} disabled={!selection.objectIds.length} onClick={() => run(() => separateSelectedGeometry('loose'))} />
         </Menu>
 
         <Menu id="animation" label="Animation">
@@ -463,6 +493,15 @@ export function TopBar({ onSave, onBack, onImportModel, onImportSkybox, onRender
       <span className="topbar-strip-spacer" />
 
       <div className="topbar-strip-actions">
+        <button
+          type="button"
+          className="topbar-lib-btn"
+          title="Abrir Navegador de Modelos, Importador Avançado & Biblioteca de Assets"
+          onClick={() => setModelBrowserOpen(true)}
+        >
+          <Package size={12} />
+          <span>Modelos 3D</span>
+        </button>
         <button
           type="button"
           className={`topbar-play-btn${isPlaying ? ' is-active' : ''}`}

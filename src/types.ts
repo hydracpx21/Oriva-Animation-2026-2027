@@ -16,6 +16,14 @@ export interface MeshData {
   normals?: number[];
   /** Optional imported vertex colours, three floats per vertex. */
   colors?: number[];
+  /** Ordered armature bone IDs referenced by vertex skinIndices. */
+  skinBoneIds?: ID[];
+  /** Optional imported skin bone indices, four floats/ints per vertex. */
+  skinIndices?: number[];
+  /** Optional imported skin weights, four floats per vertex. */
+  skinWeights?: number[];
+  /** Optional face indices hidden non-destructively in Edit mode / Viewport. */
+  hiddenFaces?: number[];
 }
 
 export type PrimitiveKind =
@@ -24,7 +32,7 @@ export type PrimitiveKind =
 
 export interface ModifierData {
   id: ID;
-  type: 'subdivision' | 'mirror' | 'array' | 'solidify' | 'displace' | 'smooth';
+  type: 'subdivision' | 'mirror' | 'array' | 'solidify' | 'displace' | 'smooth' | 'bevel';
   enabled: boolean;
   params: Record<string, number | boolean | string>;
 }
@@ -54,6 +62,14 @@ export interface LightData {
   castShadow: boolean;
   width: number;
   height: number;
+  temperature?: number;
+  useTemperature?: boolean;
+  shadowRadius?: number;
+  shadowBias?: number;
+  shadowRange?: number;
+  shadowMapSize?: 512 | 1024 | 2048;
+  groundColor?: string;
+  showGizmo?: boolean;
 }
 
 export type CameraAspect = 'auto' | '16:9' | '2.39:1' | '4:3' | '1:1' | '9:16' | '4:5';
@@ -97,6 +113,12 @@ export interface BoneData {
   tail: Vec3;
   /** Rest euler offset applied after the rest orientation. */
   rest: Vec3;
+  /** Optional exact imported local rest position relative to parent bone/armature. */
+  restLocalPos?: Vec3;
+  /** Optional exact imported local rest quaternion [x, y, z, w]. */
+  restLocalQuat?: [number, number, number, number];
+  /** Optional exact inverse bind matrix (16 floats, column-major). */
+  restWorldInv?: number[];
 }
 
 export interface ArmatureData {
@@ -186,9 +208,24 @@ export interface SceneObject {
   cloth?: ClothData;
   hair?: HairData;
   skin?: SkinBinding;
+  /** Optional socket attachment to a specific bone inside an armature. */
+  boneAttachment?: { armatureId: ID; boneId: ID };
   expressions?: ExpressionWeights;
   physics?: { enabled: boolean; mass: number; gravity?: boolean; isStatic?: boolean };
   motionStyle?: ObjectMotionStyle;
+  script?: ObjectScript;
+}
+
+export interface ObjectScript {
+  enabled: boolean;
+  code: string;
+}
+
+export interface ProjectScript {
+  id: ID;
+  name: string;
+  enabled: boolean;
+  code: string;
 }
 
 export interface ObjectMotionStyle {
@@ -384,6 +421,14 @@ export interface EnvironmentData {
   groundColor: string;
   gridVisible: boolean;
   skybox?: SkyboxData | null;
+  studioLightMode?: 'auto' | 'on' | 'off';
+  giEnabled?: boolean;
+  giIntensity?: number;
+  giGroundColor?: string;
+  reflectionIntensity?: number;
+  realtimeReflections?: boolean;
+  shadowsEnabled?: boolean;
+  exposure?: number;
 }
 
 export interface PhysicsSettings {
@@ -430,6 +475,7 @@ export interface Project {
   expressionSlots?: ExpressionSlot[];
   compositor?: CompositorState;
   systemGraph?: SystemNodeGraph;
+  scripts?: ProjectScript[];
 }
 
 /* ------------------------------------------------------------------ */
@@ -649,6 +695,7 @@ export interface SystemLink {
 }
 
 export interface SystemNodeGraph {
+  enabled?: boolean;
   targetObjectId: ID | null;
   nodes: SystemNode[];
   links: SystemLink[];
@@ -722,6 +769,32 @@ export type ToolId =
 export type EditMode = 'object' | 'edit' | 'sculpt' | 'pose';
 export type SelectMode = 'vertex' | 'edge' | 'face';
 export type TransformSpace = 'world' | 'local';
+export type PivotMode = 'median' | 'active' | 'cursor' | 'origin';
+
+export type AssetCategory = 'characters' | 'accessories' | 'clothing' | 'props' | 'primitives' | 'imported';
+
+export interface AssetLibraryItem {
+  id: ID;
+  name: string;
+  category: AssetCategory;
+  description?: string;
+  tags: string[];
+  builtin?: boolean;
+  suggestedBone?: ID;
+  thumbnail?: string;
+  objects: SceneObject[];
+  materials: MaterialData[];
+  textures: TextureAsset[];
+  actions: ActionData[];
+  stats: {
+    objects: number;
+    verts: number;
+    faces: number;
+    bones: number;
+    clips: number;
+  };
+  createdAt: number;
+}
 
 export interface SelectionState {
   objectIds: ID[];

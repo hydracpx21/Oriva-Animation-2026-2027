@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Copy, Download, FolderOpen, HardDrive, Pencil, Plus, Search, Trash2, Upload, X,
-  AlertTriangle, Film, Box, Check, Layers,
+  AlertTriangle, Film, Box, Check, Heart, Layers,
 } from 'lucide-react';
 import type { Project, ProjectMeta, RenderSettings } from '../types';
 import { createEmptyProject, formatTime } from '../lib/utils';
@@ -12,6 +12,7 @@ import {
 } from '../storage/projectStorage';
 import { Brand } from './ui/Brand';
 import { SettingsMenu } from './settings/SettingsMenu';
+import { SupportOrviaPage } from './SupportOrviaPage';
 import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
 
@@ -27,7 +28,6 @@ const PRESETS = [
 
 interface ProjectManagerProps {
   onOpenProject: (project: Project, origin?: DOMRect | null) => void;
-  onLogout: () => void;
   onCloseApp: () => void;
 }
 
@@ -35,13 +35,14 @@ function cardRect(element?: HTMLElement | null): DOMRect | null {
   return element?.closest('.pm-card')?.getBoundingClientRect() ?? null;
 }
 
-export function ProjectManager({ onOpenProject, onLogout, onCloseApp }: ProjectManagerProps) {
+export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProps) {
   const t = useT();
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'recent' | 'name'>('recent');
   const [showNew, setShowNew] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
   const [confirmDel, setConfirmDel] = useState<ProjectMeta | null>(null);
   const [renaming, setRenaming] = useState<ProjectMeta | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -184,10 +185,24 @@ export function ProjectManager({ onOpenProject, onLogout, onCloseApp }: ProjectM
         <input ref={fileRef} type="file" accept=".json,.over.json,application/json" hidden
           onChange={(e) => onImport(e.target.files?.[0] ?? null)} />
         <button className="btn pm-import" title={t('import')} aria-label={t('import')} onClick={() => fileRef.current?.click()}><Upload size={14} /> <span>{t('import')}</span></button>
+        <button
+          type="button"
+          className={`btn pm-support-btn${showSupport ? ' active' : ''}`}
+          title={t('supportOrvia')}
+          onClick={() => setShowSupport((v) => !v)}
+        >
+          <Heart size={13} />
+          <span>{t('supportOrvia')}</span>
+        </button>
         <button className="btn primary" onClick={() => setShowNew(true)}><Plus size={14} /> {t('newProject')}</button>
-        <SettingsMenu onLogout={onLogout} onCloseApp={onCloseApp} />
+        <SettingsMenu onCloseApp={onCloseApp} />
       </div>
 
+      {showSupport ? (
+        <div className="pm-body">
+          <SupportOrviaPage onBack={() => setShowSupport(false)} />
+        </div>
+      ) : (
       <div className="pm-body">
         <div className="pm-hero">
           <div>
@@ -260,6 +275,7 @@ export function ProjectManager({ onOpenProject, onLogout, onCloseApp }: ProjectM
           </div>
         )}
       </div>
+      )}
 
       {showNew && (
         <Modal

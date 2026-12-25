@@ -1,25 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  BoxSelect, Camera, Crosshair, Eye, Focus, Grid2x2, Magnet, MousePointer2, Move3d,
-  Rotate3d, Scaling, Square, Video, Scan, Brush, Bone, ArrowUpFromLine, SquareDashed,
-  Scissors, Component, PaintBucket, FlipHorizontal2, CircleDashed, Plus,
-  Play, Pause, RotateCcw, ArrowUp, Zap,
+  Camera, Crosshair, Eye, Focus, Grid2x2, Lock, Magnet, MoreVertical, MousePointer2, Move3d,
+  Rotate3d, Scaling, Square, SquareDashedMousePointer, Scan, Brush, Bone, ArrowUpFromLine,
+  Play, Pause, Unlock, Upload,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportRenderer } from '../../engine/render/bridge';
 import { CameraGuides } from './CameraGuides';
+import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
-import type { MeshData, SelectionState, ToolId } from '../../types';
-import { cloneObjectDeep } from '../../lib/utils';
+import type { MeshData, PivotMode, SelectionState, ToolId, Vec3 } from '../../types';
+import { cloneMeshData } from '../../engine/geometry/meshData';
 import {
-  bevelFaces, extrudeFaces, fillHoles, flipFaces, insetFaces, loopCut, mergeSelected,
-  selectedVertsForEdges, selectedVertsForFaces, subdivideFaces, transformVertices,
+  selectedVertsForEdges, selectedVertsForFaces, transformVertices,
 } from '../../engine/edit/meshOps';
 import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
+import { SUPPORTED_MODEL_ACCEPT, importModelOrDetectSkybox } from '../../engine/io/modelIO';
 import { SelectField, Toast, useToast } from '../ui/controls';
 
 const VIEW_OPTIONS = [
@@ -47,6 +47,8 @@ export function Viewport() {
   const cameraView = useStudio((s) => s.cameraView);
   const orthographic = useStudio((s) => s.orthographic);
   const transformSpace = useStudio((s) => s.transformSpace);
+  const pivotMode = useStudio((s) => s.pivotMode);
+  const cursor3d = useStudio((s) => s.cursor3d);
   const snap = useStudio((s) => s.snap);
   const sculpt = useStudio((s) => s.sculpt);
   const setMode = useStudio((s) => s.setMode);
@@ -58,11 +60,19 @@ export function Viewport() {
   const setCameraView = useStudio((s) => s.setCameraView);
   const setOrthographic = useStudio((s) => s.setOrthographic);
   const setTransformSpace = useStudio((s) => s.setTransformSpace);
+  const setPivotMode = useStudio((s) => s.setPivotMode);
+  const snapCursorToSelection = useStudio((s) => s.snapCursorToSelection);
   const setSnap = useStudio((s) => s.setSnap);
   const setSculpt = useStudio((s) => s.setSculpt);
+  const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
+  const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
+  const hideSelected = useStudio((s) => s.hideSelected);
+  const hideUnselected = useStudio((s) => s.hideUnselected);
+  const revealHidden = useStudio((s) => s.revealHidden);
+  const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
+  const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
   const { frame, playing, fps } = useClock();
   const playStatus = usePlayMode((s) => s.status);
-  const playSpeed = usePlayMode((s) => s.speed);
   const playTargetId = usePlayMode((s) => s.targetId);
   const playUseActiveCam = usePlayMode((s) => s.useActiveCamera);
   const playClean = usePlayMode((s) => s.cleanViewport);
@@ -70,18 +80,31 @@ export function Viewport() {
   const startPlay = usePlayMode((s) => s.play);
   const pausePlay = usePlayMode((s) => s.pause);
   const stopPlay = usePlayMode((s) => s.stop);
-  const restartPlay = usePlayMode((s) => s.restart);
-  const setPlaySpeed = usePlayMode((s) => s.setSpeed);
-  const setPlayTargetId = usePlayMode((s) => s.setTargetId);
   const setPlayUseActiveCam = usePlayMode((s) => s.setUseActiveCamera);
-  const setPlayClean = usePlayMode((s) => s.setCleanViewport);
   const [showGrid, setShowGrid] = useState(true);
   const [stats, setStats] = useState({ tris: 0, verts: 0, objects: 0 });
   const [amount, setAmount] = useState(0.22);
+  const [orbitLocked, setOrbitLocked] = useState(false);
+  const [boxSelectMode, setBoxSelectMode] = useState(false);
+  const [dragOverScene, setDragOverScene] = useState(false);
+  const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    worldPoint: Vec3;
+    hitObjectId: string | null;
+  } | null>(null);
   const { message, show } = useToast();
   const dragRef = useRef<any>(null);
   const lastPointer = useRef({ x: 0, y: 0 });
+  const rightDownRef = useRef<{ x: number; y: number; time: number; hadMenuOpen: boolean } | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const touchDownRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
+  const activeTouchesRef = useRef<Set<number>>(new Set());
+  const importInputRef = useRef<HTMLInputElement>(null);
   const playKeysRef = useRef<Set<string>>(new Set());
+  const ctxMenuOpenRef = useRef(false);
+  ctxMenuOpenRef.current = Boolean(ctxMenu);
 
   const selectedObj = useMemo(
     () => project?.objects.find((o) => o.id === selection.objectIds[0]) ?? null,
@@ -101,6 +124,7 @@ export function Viewport() {
     const r = new EditorRenderer(canvasRef.current, {
       onSelect: (ids, additive) => useStudio.getState().setSelection(ids, additive),
       onTransformCommit: (id, t) => useStudio.getState().setTransform(id, t, false),
+      onMultiTransformCommit: (updates) => useStudio.getState().setMultiTransforms(updates),
       onTransformStart: () => useStudio.getState().pushHistory(),
       onBoneSelect: (objectId, boneId) => {
         useStudio.getState().setSelection([objectId]);
@@ -108,6 +132,9 @@ export function Viewport() {
       },
       onPlayInteract: (_id, name) => {
         show(`Impulso aplicado em "${name}"`);
+      },
+      onEditTransformCommit: (objectId, mesh) => {
+        useStudio.getState().replaceMesh(objectId, mesh, false);
       },
     });
     rendererRef.current = r;
@@ -133,9 +160,16 @@ export function Viewport() {
   useEffect(() => {
     const r = rendererRef.current;
     if (!r) return;
-    const transformMode = mode === 'object' && selection.objectIds.length > 0
-      ? (tool === 'rotate' ? 'rotate' : tool === 'scale' ? 'scale' : 'translate')
-      : 'none';
+    const transformMode =
+      selection.objectIds.length > 0 && (mode === 'object' || mode === 'edit')
+        ? (mode === 'edit' && tool === 'select'
+            ? 'none'
+            : tool === 'rotate'
+              ? 'rotate'
+              : tool === 'scale'
+                ? 'scale'
+                : 'translate')
+        : 'none';
     r.setState({
       mode,
       tool,
@@ -149,10 +183,12 @@ export function Viewport() {
       editSelection: selection,
       transformMode,
       transformSpace,
+      pivotMode,
+      cursor3d,
       snap,
     });
     if (mode !== 'sculpt') r.setBrushCursor(null, null, sculpt.radius);
-  }, [mode, tool, shading, showOverlays, showGrid, cameraView, orthographic, activeCameraId, selection, transformSpace, snap, sculpt.radius]);
+  }, [mode, tool, shading, showOverlays, showGrid, cameraView, orthographic, activeCameraId, selection, transformSpace, pivotMode, cursor3d, snap, sculpt.radius]);
 
   const playableTargets = useMemo(() => {
     return (project?.objects ?? []).filter(
@@ -180,47 +216,95 @@ export function Viewport() {
   }, [playStatus, playClean, playUseActiveCam, resolvedPlayTargetId]);
 
   useEffect(() => {
-    if (playStatus === 'stopped') {
-      playKeysRef.current.clear();
-      rendererRef.current?.setPlayKeys([]);
-      return;
+    playKeysRef.current.clear();
+    rendererRef.current?.setPlayKeys([]);
+  }, [playStatus]);
+
+  useEffect(() => {
+    rendererRef.current?.setOrbitLocked(orbitLocked);
+  }, [orbitLocked]);
+
+  useEffect(() => {
+    rendererRef.current?.setBoxSelectActive(boxSelectMode);
+  }, [boxSelectMode]);
+
+  const openContextMenuAt = (clientX: number, clientY: number) => {
+    const r = rendererRef.current;
+    if (!r || usePlayMode.getState().status !== 'stopped') return;
+    const hit = r.raycastScene(clientX, clientY);
+    const worldPoint = r.pickGroundOrSurface(clientX, clientY);
+    setCtxMenu({
+      x: clientX,
+      y: clientY,
+      worldPoint,
+      hitObjectId: hit?.objectId ?? null,
+    });
+  };
+
+  // Shift+A opens Blender-style Add/Context menu at viewport center
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (usePlayMode.getState().status !== 'stopped') return;
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.shiftKey && (e.key === 'A' || e.key === 'a') && !e.ctrlKey && !e.metaKey) {
+        const rect = containerRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        e.preventDefault();
+        openContextMenuAt(rect.left + rect.width / 2, rect.top + rect.height / 2);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
     }
-    const tracked = new Set([
-      'KeyW', 'KeyA', 'KeyS', 'KeyD',
-      'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-      'ShiftLeft', 'ShiftRight',
-    ]);
-    const onDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable)) return;
-      if (tracked.has(e.code)) {
-        if (e.code.startsWith('Arrow')) e.preventDefault();
-        playKeysRef.current.add(e.code);
-        rendererRef.current?.setPlayKeys(playKeysRef.current);
-      } else if (e.code === 'KeyJ' && playStatus === 'playing') {
-        rendererRef.current?.triggerPlayJump();
-      } else if (e.code === 'KeyC' && activeCameraId) {
-        setPlayUseActiveCam(!usePlayMode.getState().useActiveCamera);
+    touchDownRef.current = null;
+  };
+
+  const handleImportFilesAt = async (files: FileList | File[], dropWorldPoint?: Vec3) => {
+    const arr = Array.from(files);
+    if (!arr.length) return;
+    const st = useStudio.getState();
+    const p = st.project;
+    if (!p) return;
+    try {
+      const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
+      const result = await importModelOrDetectSkybox(arr, colId, {
+        autoNormalizeScale: true,
+        centerOrigin: true,
+        placeOnFloor: true,
+      });
+      if (result.kind === 'skybox') {
+        st.mutate('Definir skybox oficial', (proj) => {
+          proj.environment.background = 'skybox';
+          proj.environment.skybox = result.skybox;
+        });
+        show(`Skybox “${result.skybox.name}” aplicado na cena.`, { title: 'Ambiente atualizado', variant: 'success' });
+        return;
       }
-    };
-    const onUp = (e: KeyboardEvent) => {
-      if (playKeysRef.current.delete(e.code)) {
-        rendererRef.current?.setPlayKeys(playKeysRef.current);
+      if (dropWorldPoint) {
+        const importedIds = new Set(result.objects.map((o) => o.id));
+        const roots = result.objects.filter((o) => !o.parentId || !importedIds.has(o.parentId));
+        for (const root of roots) {
+          root.transform.position = [
+            root.transform.position[0] + dropWorldPoint[0],
+            root.transform.position[1],
+            root.transform.position[2] + dropWorldPoint[2],
+          ];
+        }
       }
-    };
-    const onBlur = () => {
-      playKeysRef.current.clear();
-      rendererRef.current?.setPlayKeys([]);
-    };
-    window.addEventListener('keydown', onDown);
-    window.addEventListener('keyup', onUp);
-    window.addEventListener('blur', onBlur);
-    return () => {
-      window.removeEventListener('keydown', onDown);
-      window.removeEventListener('keyup', onUp);
-      window.removeEventListener('blur', onBlur);
-    };
-  }, [playStatus, activeCameraId, setPlayUseActiveCam]);
+      st.importIntoTarget(result, { mode: 'root', collectionId: colId });
+      show(`${result.objects.length} objeto(s) adicionado(s) à cena.`, { title: 'Importação concluída', variant: 'success' });
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : 'Falha ao importar arquivo 3D.';
+      show(msg, { title: 'Erro na importação', variant: 'error' });
+    }
+  };
 
   const localDelta = (dx: number, dy: number, point: THREE.Vector3, objectId: string) => {
     const r = rendererRef.current!;
@@ -251,81 +335,95 @@ export function Viewport() {
   };
 
   const applyEditOperation = (op?: ToolId) => {
-    const st = useStudio.getState();
-    const obj = getMesh();
-    if (!obj?.mesh) { show('Selecione um objeto de malha.'); return; }
-    const mesh: MeshData = obj.mesh;
-    const sel = st.selection;
     const activeTool = op ?? tool;
-    let res = null;
-    const allFaces = mesh.faces.map((_, i) => i);
-    try {
-      switch (activeTool) {
-        case 'extrude':
-          if (!sel.faces.length) { show('Selecione faces para extrudar.'); return; }
-          res = extrudeFaces(mesh, sel.faces, amount);
-          break;
-        case 'inset':
-          if (!sel.faces.length) { show('Selecione faces para inserir.'); return; }
-          res = insetFaces(mesh, sel.faces, amount);
-          break;
-        case 'bevel':
-          if (!sel.faces.length) { show('Selecione faces para chanfrar.'); return; }
-          res = bevelFaces(mesh, sel.faces, amount * 0.6);
-          break;
-        case 'subdivide':
-          res = subdivideFaces(mesh, sel.faces.length ? sel.faces : allFaces);
-          break;
-        case 'loopcut': {
-          if (!sel.edges.length) { show('Selecione uma aresta para cortar o laço.'); return; }
-          const [a, b] = sel.edges[0].split('_').map(Number);
-          res = loopCut(mesh, [a, b]);
-          if (!res) { show('Não foi possível encontrar um laço de quadriláteros nesta aresta.'); return; }
-          break;
-        }
-        case 'merge':
-          if (sel.vertices.length < 2) { show('Selecione ao menos dois vértices.'); return; }
-          res = mergeSelected(mesh, sel.vertices);
-          break;
-        case 'fill':
-          if (!sel.edges.length) { show('Selecione as arestas do furo.'); return; }
-          res = fillHoles(mesh, sel.edges);
-          break;
-        case 'flip':
-          res = flipFaces(mesh, sel.faces.length ? sel.faces : allFaces);
-          break;
-        default:
-          show('Selecione uma ferramenta de malha.');
-          return;
-      }
-    } catch {
-      show('A operação não pôde ser aplicada a esta seleção.');
+    const ok = useStudio.getState().applyMeshTool(activeTool, amount);
+    if (!ok) {
+      show('Selecione geometria válida para aplicar a operação.');
       return;
     }
-    if (!res) return;
-    st.pushHistory();
-    st.replaceMesh(obj.id, res.mesh, false);
-    useStudio.setState({
-      selection: {
-        ...st.selection,
-        vertices: res.verts,
-        edges: res.edges,
-        faces: res.faces,
-      },
-    });
-    show(`Operação aplicada · ${Math.round(res.mesh.positions.length / 3)} vértices.`);
+    const obj = getMesh();
+    if (obj?.mesh) {
+      show(`Operação aplicada · ${Math.round(obj.mesh.positions.length / 3)} vértices.`);
+    }
   };
 
   const startPointer = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    if (usePlayMode.getState().status !== 'stopped') return;
     const r = rendererRef.current;
     if (!r) return;
+
+    const menuWasOpen = ctxMenuOpenRef.current;
+
+    // Track right-click for Blender-style context menu (only opens on a single clean click, not drag/pan or while closing menu)
+    if (e.button === 2) {
+      clearLongPress();
+      rightDownRef.current = {
+        x: e.clientX,
+        y: e.clientY,
+        time: performance.now(),
+        hadMenuOpen: menuWasOpen,
+      };
+      return;
+    }
+
+    // Track touch pointers for accidental-move guard and single deliberate long-press
+    if (e.pointerType === 'touch') {
+      activeTouchesRef.current.add(e.pointerId);
+      if (activeTouchesRef.current.size >= 2 || menuWasOpen) {
+        clearLongPress();
+        setMarquee(null);
+        dragRef.current = null;
+        return;
+      }
+      if (!r.isGizmoHovered() && !r.isGizmoDragging() && !boxSelectMode) {
+        touchDownRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId };
+        if (longPressTimerRef.current !== null) {
+          window.clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        const cx = e.clientX;
+        const cy = e.clientY;
+        const pid = e.pointerId;
+        longPressTimerRef.current = window.setTimeout(() => {
+          longPressTimerRef.current = null;
+          if (
+            touchDownRef.current?.pointerId === pid
+            && !r.isGizmoDragging()
+            && !r.isGizmoHovered()
+            && activeTouchesRef.current.size === 1
+            && !ctxMenuOpenRef.current
+          ) {
+            touchDownRef.current = null;
+            try { navigator.vibrate?.(15); } catch { /* ignore */ }
+            openContextMenuAt(cx, cy);
+          }
+        }, 550);
+      }
+    }
+
+    if (e.button !== 0) return;
     const st = useStudio.getState();
     lastPointer.current = { x: e.clientX, y: e.clientY };
+
+    // Box / marquee selection mode (works on PC and mobile!)
+    if ((boxSelectMode || (e.ctrlKey && !e.shiftKey && st.mode === 'object')) && !r.isGizmoHovered()) {
+      clearLongPress();
+      (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+      dragRef.current = {
+        kind: 'marquee',
+        startX: e.clientX,
+        startY: e.clientY,
+        additive: e.shiftKey,
+      };
+      setMarquee({ x1: e.clientX, y1: e.clientY, x2: e.clientX, y2: e.clientY });
+      return;
+    }
+
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
 
     if (st.mode === 'edit') {
-      let obj = getMesh();
+      if ((r.gizmo as any).axis) return;
+      const obj = getMesh();
       if (!obj) {
         const hit = r.raycastScene(e.clientX, e.clientY);
         if (hit) st.setSelection([hit.objectId]);
@@ -333,36 +431,73 @@ export function Viewport() {
       }
       if (st.selectMode === 'vertex') {
         const v = r.pickVertex(obj.id, e.clientX, e.clientY);
-        if (v === null) { if (!e.shiftKey) setEditSel({ vertices: [], edges: [], faces: [] }); return; }
+        if (v === null) {
+          if (!e.shiftKey) {
+            const hit = r.raycastScene(e.clientX, e.clientY);
+            const hitMesh = hit ? st.project?.objects.find((o) => o.id === hit.objectId && o.kind === 'mesh') : null;
+            if (hitMesh && hitMesh.id !== obj.id) st.setSelection([hitMesh.id]);
+            else setEditSel({ vertices: [], edges: [], faces: [] });
+          }
+          return;
+        }
         let verts = st.selection.vertices;
         if (e.shiftKey) verts = verts.includes(v) ? verts.filter((x) => x !== v) : [...verts, v];
         else verts = verts.includes(v) ? verts : [v];
         setEditSel({ vertices: verts, edges: [], faces: [] });
-        if (verts.length) {
+        if (verts.length && tool === 'select') {
           st.pushHistory();
           dragRef.current = {
             kind: 'edit', objectId: obj.id, startX: e.clientX, startY: e.clientY,
-            snapshot: cloneObjectDeep({ positions: obj.mesh!.positions, faces: obj.mesh!.faces }) as MeshData,
+            snapshot: cloneMeshData(obj.mesh!),
             verts,
           };
         }
       } else if (st.selectMode === 'edge') {
         const k = r.pickEdge(obj.id, e.clientX, e.clientY);
-        if (!k) { if (!e.shiftKey) setEditSel({ vertices: [], edges: [], faces: [] }); return; }
+        if (!k) {
+          if (!e.shiftKey) {
+            const hit = r.raycastScene(e.clientX, e.clientY);
+            const hitMesh = hit ? st.project?.objects.find((o) => o.id === hit.objectId && o.kind === 'mesh') : null;
+            if (hitMesh && hitMesh.id !== obj.id) st.setSelection([hitMesh.id]);
+            else setEditSel({ vertices: [], edges: [], faces: [] });
+          }
+          return;
+        }
         let edges = st.selection.edges;
         if (e.shiftKey) edges = edges.includes(k) ? edges.filter((x) => x !== k) : [...edges, k];
         else edges = [k];
         const verts = selectedVertsForEdges(obj.mesh!, edges);
         setEditSel({ edges, vertices: verts, faces: [] });
-        st.pushHistory();
-        dragRef.current = {
-          kind: 'edit', objectId: obj.id, startX: e.clientX, startY: e.clientY,
-          snapshot: cloneObjectDeep({ positions: obj.mesh!.positions, faces: obj.mesh!.faces }) as MeshData,
-          verts,
-        };
+        if (tool === 'select') {
+          st.pushHistory();
+          dragRef.current = {
+            kind: 'edit', objectId: obj.id, startX: e.clientX, startY: e.clientY,
+            snapshot: cloneMeshData(obj.mesh!),
+            verts,
+          };
+        }
       } else {
         const hit = r.raycastScene(e.clientX, e.clientY);
-        if (!hit || hit.objectId !== obj.id) { if (!e.shiftKey) setEditSel({ vertices: [], edges: [], faces: [] }); return; }
+        if (!hit) {
+          if (!e.shiftKey) setEditSel({ vertices: [], edges: [], faces: [] });
+          return;
+        }
+        if (hit.objectId !== obj.id) {
+          const hitMesh = st.project?.objects.find((o) => o.id === hit.objectId && o.kind === 'mesh');
+          if (!e.shiftKey && hitMesh?.mesh) {
+            st.setSelection([hitMesh.id]);
+            const tri = r.runtime.triFaceMap(hitMesh.id)?.[hit.faceIndex] ?? -1;
+            if (tri >= 0) {
+              const verts = selectedVertsForFaces(hitMesh.mesh, [tri]);
+              useStudio.setState({
+                selection: { objectIds: [hitMesh.id], faces: [tri], vertices: verts, edges: [], boneId: null },
+              });
+            }
+          } else if (!e.shiftKey) {
+            setEditSel({ vertices: [], edges: [], faces: [] });
+          }
+          return;
+        }
         const tri = r.runtime.triFaceMap(obj.id)?.[hit.faceIndex] ?? -1;
         if (tri < 0) return;
         let faces = st.selection.faces;
@@ -370,12 +505,14 @@ export function Viewport() {
         else faces = [tri];
         const verts = selectedVertsForFaces(obj.mesh!, faces);
         setEditSel({ faces, vertices: verts, edges: [] });
-        st.pushHistory();
-        dragRef.current = {
-          kind: 'edit', objectId: obj.id, startX: e.clientX, startY: e.clientY,
-          snapshot: cloneObjectDeep({ positions: obj.mesh!.positions, faces: obj.mesh!.faces }) as MeshData,
-          verts,
-        };
+        if (tool === 'select') {
+          st.pushHistory();
+          dragRef.current = {
+            kind: 'edit', objectId: obj.id, startX: e.clientX, startY: e.clientY,
+            snapshot: cloneMeshData(obj.mesh!),
+            verts,
+          };
+        }
       }
       return;
     }
@@ -423,6 +560,15 @@ export function Viewport() {
   };
 
   const movePointer = (e: React.PointerEvent) => {
+    if (usePlayMode.getState().status !== 'stopped') return;
+    if (rightDownRef.current && Math.hypot(e.clientX - rightDownRef.current.x, e.clientY - rightDownRef.current.y) > 4) {
+      rightDownRef.current = null;
+    }
+    if (touchDownRef.current && touchDownRef.current.pointerId === e.pointerId) {
+      if (Math.hypot(e.clientX - touchDownRef.current.x, e.clientY - touchDownRef.current.y) > 6) {
+        clearLongPress();
+      }
+    }
     const r = rendererRef.current;
     if (!r) return;
     const st = useStudio.getState();
@@ -436,6 +582,10 @@ export function Viewport() {
     }
     const drag = dragRef.current;
     if (!drag) return;
+    if (drag.kind === 'marquee') {
+      setMarquee({ x1: drag.startX, y1: drag.startY, x2: e.clientX, y2: e.clientY });
+      return;
+    }
     const dx = e.clientX - lastPointer.current.x;
     const dy = e.clientY - lastPointer.current.y;
     if (drag.kind === 'edit' && drag.snapshot) {
@@ -469,7 +619,60 @@ export function Viewport() {
     lastPointer.current = { x: e.clientX, y: e.clientY };
   };
 
-  const endPointer = () => { dragRef.current = null; };
+  const endPointer = (e?: React.PointerEvent) => {
+    if (e) {
+      activeTouchesRef.current.delete(e.pointerId);
+      clearLongPress();
+      if (e.button === 2 && rightDownRef.current) {
+        const rd = rightDownRef.current;
+        rightDownRef.current = null;
+        const dist = Math.hypot(e.clientX - rd.x, e.clientY - rd.y);
+        const heldMs = performance.now() - rd.time;
+        if (
+          e.type === 'pointerup'
+          && !rd.hadMenuOpen
+          && dist <= 4
+          && heldMs < 600
+          && !rendererRef.current?.isGizmoDragging()
+        ) {
+          openContextMenuAt(e.clientX, e.clientY);
+        }
+      }
+    } else {
+      activeTouchesRef.current.clear();
+      clearLongPress();
+      rightDownRef.current = null;
+    }
+
+    const drag = dragRef.current;
+    if (drag?.kind === 'marquee' && e && rendererRef.current) {
+      const moved = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+      setMarquee(null);
+      if (moved > 8) {
+        const st = useStudio.getState();
+        if (st.mode === 'edit') {
+          const obj = getMesh();
+          if (obj) {
+            const verts = rendererRef.current.selectVerticesInScreenRect(obj.id, drag.startX, drag.startY, e.clientX, e.clientY);
+            const nextVerts = drag.additive ? [...new Set([...st.selection.vertices, ...verts])] : verts;
+            setEditSel({ vertices: nextVerts, edges: [], faces: [] });
+          }
+        } else {
+          const ids = rendererRef.current.selectObjectsInScreenRect(drag.startX, drag.startY, e.clientX, e.clientY);
+          if (drag.additive) {
+            const merged = [...new Set([...st.selection.objectIds, ...ids])];
+            st.setSelection(merged, false);
+          } else {
+            st.setSelection(ids, false);
+          }
+          if (ids.length > 0) {
+            show(`${ids.length} objeto(s) selecionado(s).`, { variant: 'info' });
+          }
+        }
+      }
+    }
+    dragRef.current = null;
+  };
 
   const modeBtn = (m: 'object' | 'edit' | 'sculpt' | 'pose', label: string, Icon: any) => (
     <button className={mode === m ? 'active' : ''} onClick={() => {
@@ -479,16 +682,85 @@ export function Viewport() {
     }}><Icon size={12} /> {label}</button>
   );
 
+  const rectBounds = containerRef.current?.getBoundingClientRect();
+  const marqueeStyle = marquee && rectBounds
+    ? {
+        left: Math.min(marquee.x1, marquee.x2) - rectBounds.left,
+        top: Math.min(marquee.y1, marquee.y2) - rectBounds.top,
+        width: Math.abs(marquee.x2 - marquee.x1),
+        height: Math.abs(marquee.y2 - marquee.y1),
+      }
+    : null;
+
+  const ctxHitObj = ctxMenu?.hitObjectId
+    ? (project?.objects.find((o) => o.id === ctxMenu.hitObjectId) ?? null)
+    : null;
+
   return (
-    <div className="viewport" ref={containerRef}>
+    <div
+      className={`viewport${dragOverScene ? ' is-drag-over' : ''}${orbitLocked ? ' is-orbit-locked' : ''}`}
+      ref={containerRef}
+      onContextMenu={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        if (
+          e.dataTransfer.types.includes('Files')
+          || e.dataTransfer.types.includes(ORVIA_DRAG_PRIMITIVE_MIME)
+        ) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!dragOverScene) setDragOverScene(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragOverScene(false);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOverScene(false);
+        const r = rendererRef.current;
+        if (!r) return;
+        const worldPoint = r.pickGroundOrSurface(e.clientX, e.clientY);
+        const primitive = e.dataTransfer.getData(ORVIA_DRAG_PRIMITIVE_MIME);
+        if (primitive) {
+          useStudio.getState().addPrimitive(primitive, worldPoint);
+          return;
+        }
+        if (e.dataTransfer.files?.length) {
+          void handleImportFilesAt(e.dataTransfer.files, worldPoint);
+        }
+      }}
+    >
       <canvas
         ref={canvasRef}
         onPointerDown={startPointer}
         onPointerMove={movePointer}
         onPointerUp={endPointer}
+        onPointerCancel={endPointer}
         onPointerLeave={() => { endPointer(); rendererRef.current?.setBrushCursor(null, null, 0); }}
       />
-      {(cameraView || (playStatus !== 'stopped' && playUseActiveCam)) && project && <CameraGuides project={project} />}
+      <input
+        ref={importInputRef}
+        type="file"
+        multiple
+        accept={SUPPORTED_MODEL_ACCEPT}
+        hidden
+        onChange={(e) => {
+          if (e.target.files?.length) void handleImportFilesAt(e.target.files);
+          e.target.value = '';
+        }}
+      />
+      {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
+      {dragOverScene && (
+        <div className="vp-drop-overlay" aria-hidden="true">
+          <Upload size={22} />
+          <span>Solte para adicionar na cena</span>
+        </div>
+      )}
+      {(cameraView || (playStatus !== 'stopped' && (playUseActiveCam || Boolean(activeCameraId)))) && project && (
+        <CameraGuides project={project} framingOnly={playStatus !== 'stopped'} />
+      )}
       <div className="viewport-overlay">
         {playStatus === 'stopped' && (
         <div className="vp-toolbar">
@@ -505,6 +777,26 @@ export function Viewport() {
           <button className={`iconbtn${tool === 'scale' ? ' active' : ''}`} title="Escalar (S)" onClick={() => setTool('scale')}><Scaling size={14} /></button>
           <button className="iconbtn space-btn" title="Espaço de transformação" onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}>
             <span style={{ fontSize: 8.5, fontWeight: 800 }}>{transformSpace === 'world' ? 'W' : 'L'}</span>
+          </button>
+          <SelectField
+            size="sm"
+            style={{ width: 92 }}
+            value={pivotMode}
+            title="Ponto de pivô de edição"
+            onChange={(v) => setPivotMode(v as PivotMode)}
+            options={[
+              { value: 'median', label: 'Pivô Médio' },
+              { value: 'active', label: 'Ativo' },
+              { value: 'cursor', label: 'Cursor 3D' },
+              { value: 'origin', label: 'Origem' },
+            ]}
+          />
+          <button
+            className="iconbtn"
+            title="Levar Cursor 3D para seleção (ou origem [0,0,0] se vazio)"
+            onClick={() => snapCursorToSelection()}
+          >
+            <Crosshair size={14} />
           </button>
           <button className={`iconbtn snap-btn${snap ? ' active' : ''}`} title="Encaixe" onClick={() => setSnap(!snap)}><Magnet size={14} /></button>
           <div className="vsep" />
@@ -536,6 +828,31 @@ export function Viewport() {
             options={VIEW_OPTIONS}
           />
           <button className="iconbtn" title="Focar seleção (F)" onClick={() => rendererRef.current?.focusSelection()}><Focus size={14} /></button>
+          <div className="vsep" />
+          <button
+            className={`iconbtn${boxSelectMode ? ' active' : ''}`}
+            title="Seleção por caixa (arraste para selecionar múltiplos)"
+            onClick={() => setBoxSelectMode((v) => !v)}
+          >
+            <SquareDashedMousePointer size={14} />
+          </button>
+          <button
+            className={`iconbtn${orbitLocked ? ' active' : ''}`}
+            title={orbitLocked ? 'Destravar câmera' : 'Travar câmera (evita movimento acidental)'}
+            onClick={() => setOrbitLocked((v) => !v)}
+          >
+            {orbitLocked ? <Lock size={14} /> : <Unlock size={14} />}
+          </button>
+          <button
+            className="iconbtn"
+            title="Menu rápido da cena (Shift+A ou botão direito)"
+            onClick={(e) => {
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+              openContextMenuAt(rect.left, rect.bottom + 6);
+            }}
+          >
+            <MoreVertical size={14} />
+          </button>
         </div>
         )}
 
@@ -553,17 +870,19 @@ export function Viewport() {
               <button className={selectMode === 'edge' ? 'active' : ''} onClick={() => setSelectMode('edge')}>Aresta</button>
               <button className={selectMode === 'face' ? 'active' : ''} onClick={() => setSelectMode('face')}>Face</button>
             </div>
-            <div className="row" style={{ marginBottom: 7 }}>
-              <button className="btn small" onClick={() => {
-                const obj = getMesh();
-                if (!obj?.mesh) return;
-                const all = obj.mesh.faces.map((_, i) => i);
-                if (selectMode === 'face') setEditSel({ faces: all, vertices: selectedVertsForFaces(obj.mesh, all), edges: [] });
-                else if (selectMode === 'vertex') setEditSel({ vertices: obj.mesh.positions.map((_, i) => Math.floor(i / 3)), faces: [], edges: [] });
-                else setEditSel({ edges: [], vertices: [], faces: [] });
-              }}>Tudo</button>
+            <div className="row" style={{ marginBottom: 7, flexWrap: 'wrap' }}>
+              <button className="btn small" title="Selecionar toda a parte conectada (L)" onClick={() => selectLinkedGeometry()}>Ilha (L)</button>
+              <button className="btn small" title="Selecionar tudo visível (A)" onClick={() => selectAllGeometry()}>Tudo</button>
               <button className="btn small" onClick={() => setEditSel({ vertices: [], edges: [], faces: [] })}>Limpar</button>
               <span className="muted" style={{ marginLeft: 'auto' }}>{selection.faces.length}F · {selection.edges.length}A · {selection.vertices.length}V</span>
+            </div>
+            <div className="row" style={{ marginBottom: 7, flexWrap: 'wrap' }}>
+              <button className="btn small" title="Ocultar seleção (H)" onClick={() => hideSelected()}>Ocultar (H)</button>
+              <button className="btn small" title="Ocultar restante (Shift+H)" onClick={() => hideUnselected()}>Isolar</button>
+              <button className="btn small" title="Mostrar ocultos (Alt+H)" onClick={() => revealHidden()}>Mostrar</button>
+              <button className="btn small" title="Separar seleção como novo objeto (P)" onClick={() => separateSelectedGeometry('selection')}>Separar (P)</button>
+              <button className="btn small" title="Separar todas as partes soltas em objetos" onClick={() => separateSelectedGeometry('loose')}>Soltas</button>
+              <button className="btn small" title="Excluir vértices, arestas ou faces selecionados (Del)" onClick={() => deleteGeometrySelection()} style={{ color: 'var(--danger)' }}>Excluir</button>
             </div>
             {['extrude', 'inset', 'bevel'].includes(tool) && (
               <div className="slider-row" style={{ marginBottom: 7 }}>
@@ -577,6 +896,8 @@ export function Viewport() {
               <button className="btn small" onClick={() => applyEditOperation('bevel')}>Chanfro</button>
               <button className="btn small" onClick={() => applyEditOperation('subdivide')}>Subdividir</button>
               <button className="btn small" onClick={() => applyEditOperation('merge')}>Mesclar</button>
+              <button className="btn small" onClick={() => applyEditOperation('fill')}>Furo</button>
+              <button className="btn small" onClick={() => applyEditOperation('flip')}>Inverter</button>
             </div>
             <button className="btn primary" style={{ width: '100%' }} onClick={() => applyEditOperation()} disabled={!selectedObj || selectedObj.kind !== 'mesh'}>
               <ArrowUpFromLine size={13} /> Aplicar {tool === 'extrude' ? 'extrusão' : tool === 'inset' ? 'inserção'
@@ -584,7 +905,7 @@ export function Viewport() {
                   : tool === 'merge' ? 'mescla' : tool === 'fill' ? 'preenchimento'
                     : tool === 'flip' ? 'inversão' : 'chanfro'}
             </button>
-            <div className="hint">Clique para selecionar. Shift adiciona à seleção. Arraste para mover os vértices.</div>
+            <div className="hint">1/2/3 vértice/aresta/face · L ilha · H oculta · P separa · Del apaga · G/R/S gizmo.</div>
           </div>
         )}
 
@@ -620,133 +941,70 @@ export function Viewport() {
         )}
 
         {playStatus !== 'stopped' && (
-          <div className="play-hud" role="toolbar" aria-label="Controles do Play Mode">
-            <span className={`play-hud-badge${playStatus === 'paused' ? ' is-paused' : ''}`}>
-              <span className="play-hud-dot" />
-              {playStatus === 'playing' ? 'AO VIVO' : 'PAUSADO'}
-            </span>
-            <div className="play-hud-sep" />
+          <div className="play-exit-pill" role="toolbar" aria-label="Controle mínimo de reprodução">
             <button
               type="button"
-              className={`play-hud-btn play${playStatus === 'playing' ? ' active' : ''}`}
-              title="Executar / Retomar (Espaço)"
-              onClick={startPlay}
+              className="play-exit-btn"
+              title={playStatus === 'playing' ? 'Pausar (Espaço)' : 'Retomar (Espaço)'}
+              onClick={playStatus === 'playing' ? pausePlay : startPlay}
             >
-              <Play size={12} fill="currentColor" />
+              {playStatus === 'playing' ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
             </button>
             <button
               type="button"
-              className={`play-hud-btn pause${playStatus === 'paused' ? ' active' : ''}`}
-              title="Pausar cena mantendo física e partículas (Espaço)"
-              disabled={playStatus !== 'playing'}
-              onClick={pausePlay}
-            >
-              <Pause size={12} fill="currentColor" />
-            </button>
-            <button
-              type="button"
-              className="play-hud-btn stop"
-              title="Parar e restaurar cena (Esc)"
+              className="play-exit-btn stop"
+              title="Parar e voltar ao editor (Esc)"
               onClick={stopPlay}
             >
               <Square size={10} fill="currentColor" />
+              <span>Stop</span>
             </button>
-            <button
-              type="button"
-              className="play-hud-btn"
-              title="Reiniciar cena do início"
-              onClick={restartPlay}
-            >
-              <RotateCcw size={12} />
-            </button>
-            <div className="play-hud-sep" />
-            <SelectField
-              size="sm"
-              style={{ width: 68 }}
-              value={String(playSpeed)}
-              title="Velocidade de execução"
-              onChange={(v) => setPlaySpeed(Number(v) || 1)}
-              options={[
-                { value: '0.25', label: '0.25×' },
-                { value: '0.5', label: '0.5×' },
-                { value: '1', label: '1×' },
-                { value: '1.5', label: '1.5×' },
-                { value: '2', label: '2×' },
-              ]}
-            />
-            {playableTargets.length > 0 && (
-              <SelectField
-                size="sm"
-                style={{ width: 126 }}
-                value={resolvedPlayTargetId ?? ''}
-                title="Objeto/personagem controlado por WASD"
-                onChange={(v) => setPlayTargetId(v || null)}
-                options={playableTargets.map((o) => ({ value: o.id, label: o.name }))}
-              />
-            )}
-            <button
-              type="button"
-              className="play-hud-action"
-              title="Pular (tecla J)"
-              disabled={playStatus !== 'playing' || !resolvedPlayTargetId}
-              onClick={() => rendererRef.current?.triggerPlayJump()}
-            >
-              <ArrowUp size={12} /> Pular
-            </button>
-            <button
-              type="button"
-              className="play-hud-action"
-              title="Aplicar impulso físico no alvo (ou clique em qualquer objeto na cena)"
-              disabled={playStatus !== 'playing' || !resolvedPlayTargetId}
-              onClick={() => {
-                if (rendererRef.current?.triggerPlayImpulse(resolvedPlayTargetId)) {
-                  const name = playableTargets.find((o) => o.id === resolvedPlayTargetId)?.name ?? 'alvo';
-                  show(`Impulso aplicado em "${name}"`);
-                }
-              }}
-            >
-              <Zap size={12} /> Impulso
-            </button>
-            <button
-              type="button"
-              className={`play-hud-action${playUseActiveCam ? ' active' : ''}`}
-              title="Alternar entre Câmera Ativa e Câmera Livre (C)"
-              disabled={!activeCameraId}
-              onClick={() => setPlayUseActiveCam(!playUseActiveCam)}
-            >
-              <Camera size={12} /> {playUseActiveCam ? 'Câm. ativa' : 'Câm. livre'}
-            </button>
-            <button
-              type="button"
-              className={`play-hud-action${!playClean ? ' active' : ''}`}
-              title="Mostrar/ocultar guias e gizmos durante o Play Mode"
-              onClick={() => setPlayClean(!playClean)}
-            >
-              <Eye size={12} /> Guias
-            </button>
-            <div className="play-hud-sep" />
-            <span className="play-hud-metric">
-              <b>{Math.round(frame)}</b>/{project?.render.frameEnd ?? 120} · {(frame / Math.max(1, fps)).toFixed(2)}s · {liveFps || fps}fps
-            </span>
           </div>
         )}
 
-        <div className="vp-stats">
-          <span><b>{stats.objects}</b> objetos</span>
-          <span><b>{stats.verts.toLocaleString('pt-BR')}</b> vértices</span>
-          <span><b>{stats.tris.toLocaleString('pt-BR')}</b> tris</span>
-          <span><b>{Math.round(frame)}</b>/{project?.render.frameEnd ?? 120}</span>
-          {(playing || playStatus === 'playing') && <span style={{ color: 'var(--accent-2)' }}>▶ {liveFps || project?.render.fps || 30}fps</span>}
-        </div>
-        <div className="vp-hint">
-          {playStatus !== 'stopped' ? <><b>WASD</b> move · <b>Shift</b> corre · <b>J</b> pula · <b>Clique</b> impulso · <b>C</b> câmera · <b>Espaço</b> pausa · <b>Esc</b> sai</>
-            : mode === 'object' ? <>Botão do meio orbita · direito move · roda aproxima · <b>F</b> foca</>
-              : mode === 'edit' ? <>Edição de malha · <b>Tab</b> alterna modo</>
-                : mode === 'sculpt' ? <>Pincel ativo · ajuste raio e força à esquerda</>
-                  : <>Pose · clique no osso · arraste para girar</>}
-        </div>
+        {playStatus === 'stopped' && (
+          <>
+            <div className="vp-stats">
+              <span><b>{stats.objects}</b> objetos</span>
+              <span><b>{stats.verts.toLocaleString('pt-BR')}</b> vértices</span>
+              <span><b>{stats.tris.toLocaleString('pt-BR')}</b> tris</span>
+              <span><b>{Math.round(frame)}</b>/{project?.render.frameEnd ?? 120}</span>
+              {playing && <span style={{ color: 'var(--accent-2)' }}>▶ {liveFps || project?.render.fps || 30}fps</span>}
+            </div>
+            <div className="vp-hint">
+              {mode === 'object' ? (
+                <>Botão direito: menu (Shift+A) · meio orbita · roda zoom · Alt+clique conjunto · <b>F</b> foca{orbitLocked ? ' · 🔒 câmera travada' : ''}</>
+              ) : mode === 'edit' ? (
+                <>Edição de malha · Botão direito: opções · <b>Tab</b> alterna modo</>
+              ) : mode === 'sculpt' ? (
+                <>Pincel ativo · ajuste raio e força à esquerda</>
+              ) : (
+                <>Pose · clique no osso · arraste para girar</>
+              )}
+            </div>
+          </>
+        )}
       </div>
-      <Toast message={message} />
+      {ctxMenu && playStatus === 'stopped' && (
+        <ViewportContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          worldPoint={ctxMenu.worldPoint}
+          hitObject={ctxHitObj}
+          mode={mode}
+          selectMode={selectMode}
+          orbitLocked={orbitLocked}
+          boxSelectMode={boxSelectMode}
+          onClose={() => setCtxMenu(null)}
+          onFocusSelection={() => rendererRef.current?.focusSelection()}
+          onImportModelFile={() => importInputRef.current?.click()}
+          onToggleOrbitLock={() => setOrbitLocked((v) => !v)}
+          onToggleBoxSelect={() => setBoxSelectMode((v) => !v)}
+          onApplyEditOp={applyEditOperation}
+          onDragPrimitiveStart={() => setDragOverScene(true)}
+        />
+      )}
+      {playStatus === 'stopped' && <Toast message={message} />}
     </div>
   );
 }

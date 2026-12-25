@@ -4,6 +4,7 @@ import { useStudio } from '../../../store/studioStore';
 import { clock } from '../../../store/clock';
 import { notify } from '../../../store/toastStore';
 import { getViewportRenderer } from '../../../engine/render/bridge';
+import { composeFrameToCanvas, preloadCompositorImages } from '../../../engine/render/compositorRender';
 import { ColorField, Field, NumberField, SelectField, SliderField, TextField } from '../../ui/controls';
 import { uid } from '../../../lib/utils';
 import type { CompositorBlend, CompositorGrade, CompositorLayer, CompositorState } from '../../../types';
@@ -55,17 +56,6 @@ export function CompositorPanel() {
     void capture3D();
   }, []);
 
-  const loadImage = (url: string): Promise<HTMLImageElement> => {
-    const cached = imgCache.current.get(url);
-    if (cached && cached.complete) return Promise.resolve(cached);
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => { imgCache.current.set(url, img); resolve(img); };
-      img.onerror = reject;
-      img.src = url;
-    });
-  };
-
   useEffect(() => {
     let cancelled = false;
     const render = async () => {
@@ -73,58 +63,22 @@ export function CompositorPanel() {
       if (!c) return;
       const ctx = c.getContext('2d');
       if (!ctx) return;
-      const w = c.width;
-      const h = c.height;
-      ctx.clearRect(0, 0, w, h);
-      ctx.save();
-      ctx.filter = `brightness(${comp.grade.exposure}) contrast(${comp.grade.contrast}) saturate(${comp.grade.saturation}) hue-rotate(${comp.grade.hue}deg)`;
-
-      for (const layer of comp.layers) {
-        if (!layer.visible) continue;
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, layer.opacity));
-        ctx.globalCompositeOperation = layer.blend;
-        ctx.translate(w / 2 + layer.x, h / 2 + layer.y);
-        ctx.rotate((layer.rotation * Math.PI) / 180);
-        ctx.scale(layer.scale, layer.scale);
-
-        if (layer.kind === 'solid') {
-          const grad = ctx.createLinearGradient(0, -h / 2, 0, h / 2);
-          grad.addColorStop(0, layer.color ?? '#0b1020');
-          grad.addColorStop(1, layer.colorB ?? layer.color ?? '#0b1020');
-          ctx.fillStyle = grad;
-          ctx.fillRect(-w / 2, -h / 2, w, h);
-        } else if (layer.kind === 'viewport' && vpDataUrl) {
-          try {
-            const img = await loadImage(vpDataUrl);
-            if (!cancelled) ctx.drawImage(img, -w / 2, -h / 2, w, h);
-          } catch { /* ignore */ }
-        } else if (layer.kind === 'image' && layer.imageUrl) {
-          try {
-            const img = await loadImage(layer.imageUrl);
-            if (!cancelled) {
-              const s = Math.min(w / img.width, h / img.height);
-              ctx.drawImage(img, (-img.width * s) / 2, (-img.height * s) / 2, img.width * s, img.height * s);
-            }
-          } catch { /* ignore */ }
-        } else if (layer.kind === 'text') {
-          ctx.fillStyle = layer.color ?? '#ffffff';
-          ctx.font = `700 ${layer.fontSize ?? 42}px Inter, sans-serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(layer.text ?? 'Texto 2D', 0, 0);
+      let vpImg: HTMLImageElement | null = null;
+      if (vpDataUrl) {
+        try {
+          vpImg = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = reject;
+            img.src = vpDataUrl;
+          });
+        } catch {
+          vpImg = null;
         }
-        ctx.restore();
       }
-      ctx.restore();
-
-      if (comp.grade.vignette > 0.01) {
-        const g = ctx.createRadialGradient(w / 2, h / 2, w * 0.2, w / 2, h / 2, w * 0.72);
-        g.addColorStop(0, 'rgba(0,0,0,0)');
-        g.addColorStop(1, `rgba(0,0,0,${Math.min(0.9, comp.grade.vignette)})`);
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, w, h);
-      }
+      await preloadCompositorImages(comp, imgCache.current);
+      if (cancelled) return;
+      composeFrameToCanvas(ctx, c.width, c.height, vpImg, comp, imgCache.current);
     };
     void render();
     return () => { cancelled = true; };

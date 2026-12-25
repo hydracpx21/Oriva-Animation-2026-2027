@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CameraGuide, Project } from '../../types';
 import { aspectValue, resolveCamera, shutterLabel } from '../../engine/camera/cinematic';
 
-export function CameraGuides({ project }: { project: Project }) {
+export function CameraGuides({ project, framingOnly = false }: { project: Project; framingOnly?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 0, h: 0 });
 
@@ -39,9 +39,9 @@ export function CameraGuides({ project }: { project: Project }) {
   }
 
   const guide = data.guides ?? 'thirds';
-  const showThirds = guide === 'thirds' || guide === 'all';
-  const showCenter = guide === 'center' || guide === 'all';
-  const showSafe = guide === 'safe' || guide === 'all';
+  const showThirds = !framingOnly && (guide === 'thirds' || guide === 'all');
+  const showCenter = !framingOnly && (guide === 'center' || guide === 'all');
+  const showSafe = !framingOnly && (guide === 'safe' || guide === 'all');
   const guideStyle: CameraGuide = guide;
   const line = (style: React.CSSProperties, key: string) => <div key={key} className="cine-guide-line" style={style} />;
 
@@ -66,18 +66,20 @@ export function CameraGuides({ project }: { project: Project }) {
         <div className="cine-safe inner" style={{ left: left + width * 0.1, top: top + height * 0.1, width: width * 0.8, height: height * 0.8 }} />
       </>}
 
-      <div className="cine-hud" style={{ left: left + 12, top: top + 46 }}>
-        <span className="cine-rec">CAM</span>
-        <b>{camera.name}</b>
-        <span>{data.focalLength?.toFixed(0)}mm</span>
-        <span>f/{data.aperture?.toFixed(1)}</span>
-        <span>{shutterLabel(data.shutter ?? 1 / 48)}</span>
-        <span>ISO {data.iso}</span>
-        <span className={data.dofEnabled ? 'on' : ''}>{data.dofEnabled ? 'DOF' : 'DOF OFF'}</span>
-        <span>{data.aspect === 'auto' ? 'AUTO' : data.aspect}</span>
-        <span>{data.focusMode === 'auto' ? 'AF' : `Foco ${data.focusDistance?.toFixed(2)}m`}</span>
-        <span className="dim">{guideStyle === 'none' ? '' : guideStyle === 'all' ? 'GUIAS' : guideStyle.toUpperCase()}</span>
-      </div>
+      {!framingOnly && (
+        <div className="cine-hud" style={{ left: left + 12, top: top + 46 }}>
+          <span className="cine-rec">CAM</span>
+          <b>{camera.name}</b>
+          <span>{data.focalLength?.toFixed(0)}mm</span>
+          <span>f/{data.aperture?.toFixed(1)}</span>
+          <span>{shutterLabel(data.shutter ?? 1 / 48)}</span>
+          <span>ISO {data.iso}</span>
+          <span className={data.dofEnabled ? 'on' : ''}>{data.dofEnabled ? 'DOF' : 'DOF OFF'}</span>
+          <span>{data.aspect === 'auto' ? 'AUTO' : data.aspect}</span>
+          <span>{data.focusMode === 'auto' ? 'AF' : `Foco ${data.focusDistance?.toFixed(2)}m`}</span>
+          <span className="dim">{guideStyle === 'none' ? '' : guideStyle === 'all' ? 'GUIAS' : guideStyle.toUpperCase()}</span>
+        </div>
+      )}
     </div>
   );
 }

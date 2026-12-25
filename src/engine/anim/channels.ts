@@ -16,6 +16,10 @@ export function objectChannelValue(p: Project, obj: SceneObject, path: string): 
   }
   if (path === 'light.intensity') return obj.light ? [obj.light.intensity] : null;
   if (path === 'light.color') return obj.light ? hexToRgb(obj.light.color) : null;
+  if (path === 'light.distance') return obj.light ? [obj.light.distance] : null;
+  if (path === 'light.angle') return obj.light ? [obj.light.angle] : null;
+  if (path === 'light.penumbra') return obj.light ? [obj.light.penumbra] : null;
+  if (path === 'light.temperature') return obj.light ? [obj.light.temperature ?? 5600] : null;
   if (path === 'camera.fov') return obj.camera ? [obj.camera.fov] : null;
   if (path === 'camera.focusDistance') return obj.camera ? [resolveCamera(obj.camera).focusDistance ?? 5] : null;
   if (path === 'camera.aperture') return obj.camera ? [resolveCamera(obj.camera).aperture ?? 2.8] : null;

@@ -72,8 +72,8 @@ export function ClothHairPanel() {
                   <Field label="Altura"><NumberField value={clothObj.cloth.height} step={0.1} onChange={(v) => updateCloth({ height: Math.max(0.2, v) })} /></Field>
                 </div>
                 <SliderField label="Rigidez" value={clothObj.cloth.stiffness} min={0.1} max={1} step={0.02} onChange={(v) => updateCloth({ stiffness: v })} />
-                <SliderField label="Amortecimento" value={clothObj.cloth.damping} min={0.85} max={0.999} step={0.002} onChange={(v) => updateCloth({ damping: v })} format={(v) => v.toFixed(3)} />
-                <SliderField label="Gravidade" value={clothObj.cloth.gravity} min={-20} max={5} step={0.2} onChange={(v) => updateCloth({ gravity: v })} />
+                <SliderField label="Amortecimento" value={clothObj.cloth.damping} min={0} max={2} step={0.05} onChange={(v) => updateCloth({ damping: v })} format={(v) => v.toFixed(2)} />
+                <SliderField label="Gravidade" value={clothObj.cloth.gravity} min={-5} max={25} step={0.1} onChange={(v) => updateCloth({ gravity: v })} />
                 <SliderField label="Vento" value={clothObj.cloth.wind} min={-10} max={10} step={0.1} onChange={(v) => updateCloth({ wind: v })} />
                 <ToggleRow label="Prender topo" on={clothObj.cloth.pinTop} onChange={(v) => updateCloth({ pinTop: v })} />
                 <ToggleRow label="Prender cantos superiores" on={clothObj.cloth.pinCorners} onChange={(v) => updateCloth({ pinCorners: v })} />
@@ -112,7 +112,7 @@ export function ClothHairPanel() {
                 <SliderField label="Comprimento" value={hairObj.hair.length} min={0.1} max={3} step={0.05} onChange={(v) => updateHair({ length: v })} />
                 <SliderField label="Raio de implantação" value={hairObj.hair.radius} min={0.05} max={2} step={0.02} onChange={(v) => updateHair({ radius: v })} />
                 <SliderField label="Rigidez" value={hairObj.hair.stiffness} min={0.05} max={1} step={0.02} onChange={(v) => updateHair({ stiffness: v })} />
-                <SliderField label="Gravidade" value={hairObj.hair.gravity} min={-20} max={5} step={0.2} onChange={(v) => updateHair({ gravity: v })} />
+                <SliderField label="Gravidade" value={hairObj.hair.gravity} min={-5} max={10} step={0.05} onChange={(v) => updateHair({ gravity: v })} />
                 <SliderField label="Vento" value={hairObj.hair.wind} min={-10} max={10} step={0.1} onChange={(v) => updateHair({ wind: v })} />
                 <div className="pro-two-col">
                   <Field label="Cor"><ColorField value={hairObj.hair.color} onChange={(v) => updateHair({ color: v })} /></Field>

@@ -431,6 +431,30 @@ export class PhysicsSim {
     return this.bodies.find((b) => b.id === id);
   }
 
+  setBodyPosition(id: string, x: number, y: number, z: number) {
+    const b = this.getBody(id);
+    if (!b) return false;
+    b.pos[0] = x;
+    b.pos[1] = y;
+    b.pos[2] = z;
+    b.vel[0] = 0;
+    b.vel[1] = 0;
+    b.vel[2] = 0;
+    return true;
+  }
+
+  setBodyRotation(id: string, rx: number, ry: number, rz: number) {
+    const b = this.getBody(id);
+    if (!b) return false;
+    b.rot[0] = rx;
+    b.rot[1] = ry;
+    b.rot[2] = rz;
+    b.spin[0] = 0;
+    b.spin[1] = 0;
+    b.spin[2] = 0;
+    return true;
+  }
+
   applyImpulse(id: string, vx: number, vy: number, vz: number, spinX = 0, spinZ = 0) {
     const b = this.getBody(id);
     if (!b || b.isStatic) return false;
@@ -507,42 +531,65 @@ export class PhysicsSim {
         }
       }
 
-      // Dynamic-to-dynamic collision resolution (mass-weighted)
+      // Real AABB + mass-weighted pairwise collision resolution (supports stacking & horizontal walls)
       for (let i = 0; i < this.bodies.length; i++) {
         for (let j = i + 1; j < this.bodies.length; j++) {
           const a = this.bodies[i];
           const b = this.bodies[j];
           if (a.isStatic && b.isStatic) continue;
-          const dx = b.pos[0] - a.pos[0];
-          const dy = b.pos[1] - a.pos[1];
-          const dz = b.pos[2] - a.pos[2];
-          const dist = Math.hypot(dx, dy, dz);
-          const min = (a.radius + b.radius) * 0.85;
-          if (dist > 0.0001 && dist < min) {
-            const nx = dx / dist;
-            const ny = dy / dist;
-            const nz = dz / dist;
-            const overlap = min - dist;
-            const invA = a.isStatic ? 0 : 1 / a.mass;
-            const invB = b.isStatic ? 0 : 1 / b.mass;
-            const invSum = invA + invB || 1;
-            a.pos[0] -= nx * overlap * (invA / invSum);
-            a.pos[1] -= ny * overlap * (invA / invSum);
-            a.pos[2] -= nz * overlap * (invA / invSum);
-            b.pos[0] += nx * overlap * (invB / invSum);
-            b.pos[1] += ny * overlap * (invB / invSum);
-            b.pos[2] += nz * overlap * (invB / invSum);
+          // Flat thin planes/grids are handled by surface raycast so bodies fall cleanly past their edges
+          const aIsFloorPlane = a.isStatic && a.bottomOffset < 0.08 && (a.halfX > 1.5 || a.halfZ > 1.5);
+          const bIsFloorPlane = b.isStatic && b.bottomOffset < 0.08 && (b.halfX > 1.5 || b.halfZ > 1.5);
+          if (aIsFloorPlane || bIsFloorPlane) continue;
 
-            const rel = (b.vel[0] - a.vel[0]) * nx + (b.vel[1] - a.vel[1]) * ny + (b.vel[2] - a.vel[2]) * nz;
-            if (rel < 0) {
-              const imp = (-(1 + restitution) * rel) / invSum;
-              a.vel[0] -= nx * imp * invA;
-              a.vel[1] -= ny * imp * invA;
-              a.vel[2] -= nz * imp * invA;
-              b.vel[0] += nx * imp * invB;
-              b.vel[1] += ny * imp * invB;
-              b.vel[2] += nz * imp * invB;
-            }
+          const aBottom = a.pos[1] - a.bottomOffset;
+          const aTop = a.pos[1] + Math.max(a.bottomOffset, a.radius * 0.7);
+          const bBottom = b.pos[1] - b.bottomOffset;
+          const bTop = b.pos[1] + Math.max(b.bottomOffset, b.radius * 0.7);
+
+          const ox = (a.halfX + b.halfX) - Math.abs(b.pos[0] - a.pos[0]);
+          const oz = (a.halfZ + b.halfZ) - Math.abs(b.pos[2] - a.pos[2]);
+          const oy = Math.min(aTop, bTop) - Math.max(aBottom, bBottom);
+
+          if (ox <= 0 || oy <= 0 || oz <= 0) continue;
+
+          const aCenterY = (aBottom + aTop) * 0.5;
+          const bCenterY = (bBottom + bTop) * 0.5;
+          let nx = 0, ny = 0, nz = 0, overlap = 0;
+          if (oy <= ox && oy <= oz) {
+            ny = bCenterY >= aCenterY ? 1 : -1;
+            overlap = oy;
+          } else if (ox <= oz) {
+            nx = b.pos[0] >= a.pos[0] ? 1 : -1;
+            overlap = ox;
+          } else {
+            nz = b.pos[2] >= a.pos[2] ? 1 : -1;
+            overlap = oz;
+          }
+
+          const invA = a.isStatic ? 0 : 1 / a.mass;
+          const invB = b.isStatic ? 0 : 1 / b.mass;
+          const invSum = invA + invB || 1;
+          a.pos[0] -= nx * overlap * (invA / invSum);
+          a.pos[1] -= ny * overlap * (invA / invSum);
+          a.pos[2] -= nz * overlap * (invA / invSum);
+          b.pos[0] += nx * overlap * (invB / invSum);
+          b.pos[1] += ny * overlap * (invB / invSum);
+          b.pos[2] += nz * overlap * (invB / invSum);
+
+          if (ny > 0.5 && !b.isStatic && b.vel[1] <= 0.15) b.grounded = true;
+          if (ny < -0.5 && !a.isStatic && a.vel[1] <= 0.15) a.grounded = true;
+
+          const rel = (b.vel[0] - a.vel[0]) * nx + (b.vel[1] - a.vel[1]) * ny + (b.vel[2] - a.vel[2]) * nz;
+          if (rel < 0) {
+            const e = ny !== 0 && Math.abs(rel) < 0.7 ? 0 : restitution;
+            const imp = (-(1 + e) * rel) / invSum;
+            a.vel[0] -= nx * imp * invA;
+            a.vel[1] -= ny * imp * invA;
+            a.vel[2] -= nz * imp * invA;
+            b.vel[0] += nx * imp * invB;
+            b.vel[1] += ny * imp * invB;
+            b.vel[2] += nz * imp * invB;
           }
         }
       }

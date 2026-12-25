@@ -33,7 +33,9 @@ export function CameraTrackingPanel() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!targetCamId && cameras[0]?.id) setTargetCamId(cameras[0].id);
+    if ((!targetCamId || !cameras.some((c) => c.id === targetCamId)) && cameras[0]?.id) {
+      setTargetCamId(cameras[0].id);
+    }
   }, [cameras, targetCamId]);
 
   useEffect(() => {

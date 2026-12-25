@@ -1,7 +1,7 @@
 import {
-  ArrowUpFromLine, Bone, Box, Brush, CircleDashed, Component, Expand, FlipHorizontal2,
-  Grid2x2, Hand, Layers, Minimize2, MousePointer2, Move3d, PaintBucket, PenLine, Rotate3d,
-  Scaling, Scan, Scissors, SquareDashed, Waves,
+  ArrowUpFromLine, Bone, Box, Brush, CircleDashed, Component, Expand, Eye, EyeOff,
+  FlipHorizontal2, Grid2x2, Hand, Layers, Link2, Minimize2, MousePointer2, Move3d,
+  PaintBucket, PenLine, Rotate3d, Scaling, Scan, Scissors, SquareDashed, Trash2, Ungroup, Waves,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import type { ToolId } from '../../types';
@@ -20,6 +20,11 @@ export function ToolRail() {
   const mode = useStudio((s) => s.mode);
   const setMode = useStudio((s) => s.setMode);
   const setWorkspace = useStudio((s) => s.setWorkspace);
+  const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
+  const hideSelected = useStudio((s) => s.hideSelected);
+  const revealHidden = useStudio((s) => s.revealHidden);
+  const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
+  const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
 
   const btn = (id: ToolId, Icon: any, label: string) => (
     <button key={id} className={`toolbtn${tool === id ? ' active' : ''}`} title={label}
@@ -33,10 +38,10 @@ export function ToolRail() {
 
   return (
     <div className="toolrail">
-      <button className={`toolbtn${mode === 'object' ? ' active' : ''}`} title="Modo objeto" onClick={() => { setMode('object'); setTool('select'); }}>
+      <button className={`toolbtn${mode === 'object' ? ' active' : ''}`} title="Modo objeto (Tab)" onClick={() => { setMode('object'); setTool('select'); }}>
         <MousePointer2 size={17} />
       </button>
-      <button className={`toolbtn${mode === 'edit' ? ' active' : ''}`} title="Modo edição de malha" onClick={() => setMode('edit')}>
+      <button className={`toolbtn${mode === 'edit' ? ' active' : ''}`} title="Modo edição de malha (Tab)" onClick={() => setMode('edit')}>
         <Scan size={17} />
       </button>
       <button className={`toolbtn${mode === 'sculpt' ? ' active' : ''}`} title="Modo escultura" onClick={() => setWorkspace('sculpt')}>
@@ -48,6 +53,7 @@ export function ToolRail() {
 
       <div className="divider" />
       <div className="group-label">Transformar</div>
+      {btn('select', MousePointer2, TOOL_LABELS.select)}
       {btn('move', Move3d, TOOL_LABELS.move)}
       {btn('rotate', Rotate3d, TOOL_LABELS.rotate)}
       {btn('scale', Scaling, TOOL_LABELS.scale)}
@@ -64,6 +70,23 @@ export function ToolRail() {
           {btn('merge', Component, TOOL_LABELS.merge)}
           {btn('fill', PaintBucket, TOOL_LABELS.fill)}
           {btn('flip', FlipHorizontal2, TOOL_LABELS.flip)}
+          <div className="divider" />
+          <div className="group-label">Partes</div>
+          <button className="toolbtn" title="Selecionar ilha ligada (L)" onClick={() => selectLinkedGeometry()}>
+            <Link2 size={16} />
+          </button>
+          <button className="toolbtn" title="Ocultar seleção (H)" onClick={() => hideSelected()}>
+            <EyeOff size={16} />
+          </button>
+          <button className="toolbtn" title="Revelar ocultos (Alt+H)" onClick={() => revealHidden()}>
+            <Eye size={16} />
+          </button>
+          <button className="toolbtn" title="Separar seleção como objeto (P)" onClick={() => separateSelectedGeometry('selection')}>
+            <Ungroup size={16} />
+          </button>
+          <button className="toolbtn" title="Excluir vértices/arestas/faces (Del)" onClick={() => deleteGeometrySelection()}>
+            <Trash2 size={16} />
+          </button>
         </>
       )}
 

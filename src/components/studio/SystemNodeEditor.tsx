@@ -10,7 +10,7 @@ import {
   createSystemNode,
   evaluateSystemGraph,
 } from '../../engine/nodes/systemGraph';
-import { NumberField, SelectField } from '../ui/controls';
+import { NumberField, SelectField, Toggle } from '../ui/controls';
 import { uid } from '../../lib/utils';
 import type { SystemNode, SystemNodeGraph, Vec3 } from '../../types';
 
@@ -30,13 +30,15 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
   const [bakeEnd, setBakeEnd] = useState(project?.render.frameEnd ?? 120);
   const [bakeStep, setBakeStep] = useState(2);
   const dragRef = useRef<{ id: string; sx: number; sy: number; x: number; y: number } | null>(null);
-
-  if (!project) return null;
+  const canvasRef = useRef<HTMLDivElement>(null);
 
   const graph: SystemNodeGraph = useMemo(
-    () => project.systemGraph ?? createDefaultSystemGraph(project.objects[0]?.id ?? null),
-    [project.systemGraph, project.objects],
+    () => project?.systemGraph ?? createDefaultSystemGraph(project?.objects[0]?.id ?? null),
+    [project?.systemGraph, project?.objects],
   );
+  const evalNow = useMemo(() => evaluateSystemGraph(graph, frame, fps), [graph, frame, fps]);
+
+  if (!project) return null;
 
   const commit = (next: SystemNodeGraph, coalesce = true) => {
     useStudio.getState().mutate('Editar grafo de sistemas', (p) => {
@@ -44,7 +46,6 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
     }, coalesce);
   };
 
-  const evalNow = useMemo(() => evaluateSystemGraph(graph, frame, fps), [graph, frame, fps]);
   const targetObj = project.objects.find((o) => o.id === graph.targetObjectId) ?? project.objects[0] ?? null;
 
   const updateNode = (id: string, patch: Partial<SystemNode>) => {
@@ -200,8 +201,12 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
     <div
       className="node-editor"
       onPointerMove={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        setMouse({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+        const canvas = canvasRef.current;
+        const rect = (canvas ?? e.currentTarget).getBoundingClientRect();
+        setMouse({
+          x: e.clientX - rect.left + (canvas?.scrollLeft ?? 0),
+          y: e.clientY - rect.top + (canvas?.scrollTop ?? 0),
+        });
         const d = dragRef.current;
         if (d) {
           updateNode(d.id, { x: Math.max(0, d.x + (e.clientX - d.sx)), y: Math.max(0, d.y + (e.clientY - d.sy)) });
@@ -231,9 +236,13 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
             .filter(([k]) => k !== 'output_transform')
             .map(([k, d]) => ({ value: k, label: d.title }))}
         />
+        <div className="row" style={{ gap: 6, padding: '0 8px', height: 28, borderRadius: 7, background: 'rgba(13,17,24,.9)', border: '1px solid var(--line)', fontSize: 11, color: 'var(--text-2)' }}>
+          <Toggle on={Boolean(graph.enabled)} label="Ao vivo na cena" onChange={(v) => commit({ ...graph, enabled: v }, false)} />
+          <span>Ao vivo na cena</span>
+        </div>
       </div>
 
-      <div className="node-canvas">
+      <div ref={canvasRef} className="node-canvas">
         <div style={{ position: 'absolute', width: CANVAS_W, height: CANVAS_H }}>
           <svg viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`} style={{ width: CANVAS_W, height: CANVAS_H }}>
             {graph.links.map((l) => {

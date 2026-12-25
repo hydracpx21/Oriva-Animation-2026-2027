@@ -39,7 +39,10 @@ export function ProceduralAnimPanel() {
   const project = useStudio((s) => s.project);
   const objects = project?.objects ?? [];
   const selectedId = useStudio((s) => s.selection.objectIds[0] ?? '');
-  const [targetId, setTargetId] = useState(selectedId || objects[0]?.id || '');
+  const [rawTargetId, setTargetId] = useState(selectedId || objects[0]?.id || '');
+  const targetId = objects.some((o) => o.id === rawTargetId)
+    ? rawTargetId
+    : (objects.some((o) => o.id === selectedId) ? selectedId : (objects[0]?.id ?? ''));
   const [rule, setRule] = useState<ProceduralRule>({
     kind: 'wave',
     channel: 'position.y',

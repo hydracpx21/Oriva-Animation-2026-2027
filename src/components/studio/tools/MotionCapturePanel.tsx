@@ -44,11 +44,13 @@ export function MotionCapturePanel() {
   const bones = selectedArm?.armature?.bones ?? [];
 
   useEffect(() => {
-    if (!targetId && armatures[0]?.id) setTargetId(armatures[0].id);
+    if ((!targetId || !armatures.some((a) => a.id === targetId)) && armatures[0]?.id) {
+      setTargetId(armatures[0].id);
+    }
   }, [armatures, targetId]);
 
   useEffect(() => {
-    if (!camBone && bones[0]?.id) {
+    if ((!camBone || !bones.some((b) => b.id === camBone)) && bones[0]?.id) {
       const headOrSpine = bones.find((b) => /head|spine|chest|hips/i.test(b.name)) ?? bones[0];
       setCamBone(headOrSpine.id);
     }

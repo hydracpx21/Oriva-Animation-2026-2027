@@ -46,42 +46,42 @@ export const NODE_DEFS: Record<string, NodeDef> = {
   },
   image: {
     title: 'Textura de imagem',
-    inputs: [],
+    inputs: [{ key: 'uv', label: 'UV', type: 'vector' }],
     outputs: [{ key: 'color', label: 'Cor', type: 'color' }, { key: 'alpha', label: 'Alfa', type: 'scalar' }],
     defaults: { assetId: '', scale: 1 },
     width: 200,
   },
   noise: {
     title: 'Textura de ruído',
-    inputs: [],
+    inputs: [{ key: 'uv', label: 'UV', type: 'vector' }],
     outputs: [{ key: 'color', label: 'Cor', type: 'color' }, { key: 'fac', label: 'Fator', type: 'scalar' }],
     defaults: { scale: 5, detail: 3, distortion: 0.2, colorA: '#000000', colorB: '#ffffff' },
     width: 200,
   },
   checker: {
     title: 'Textura xadrez',
-    inputs: [],
+    inputs: [{ key: 'uv', label: 'UV', type: 'vector' }],
     outputs: [{ key: 'color', label: 'Cor', type: 'color' }, { key: 'fac', label: 'Fator', type: 'scalar' }],
     defaults: { scale: 8, colorA: '#111111', colorB: '#dddddd' },
     width: 200,
   },
   gradient: {
     title: 'Gradiente',
-    inputs: [],
+    inputs: [{ key: 'uv', label: 'UV', type: 'vector' }],
     outputs: [{ key: 'color', label: 'Cor', type: 'color' }, { key: 'fac', label: 'Fator', type: 'scalar' }],
     defaults: { colorA: '#0b1020', colorB: '#7c5cff', angle: 0 },
     width: 200,
   },
   voronoi: {
     title: 'Voronoi',
-    inputs: [],
+    inputs: [{ key: 'uv', label: 'UV', type: 'vector' }],
     outputs: [{ key: 'color', label: 'Cor', type: 'color' }, { key: 'fac', label: 'Fator', type: 'scalar' }],
     defaults: { scale: 6, jitter: 0.5, colorA: '#000000', colorB: '#ffffff' },
     width: 200,
   },
   brick: {
     title: 'Tijolos',
-    inputs: [],
+    inputs: [{ key: 'uv', label: 'UV', type: 'vector' }],
     outputs: [{ key: 'color', label: 'Cor', type: 'color' }, { key: 'fac', label: 'Fator', type: 'scalar' }],
     defaults: { scaleX: 6, scaleY: 12, mortar: 0.06, colorA: '#8a3b2e', colorB: '#5c241b', mortarColor: '#d8d2c4' },
     width: 210,
@@ -222,6 +222,8 @@ type EvalValue = {
   color?: [number, number, number];
   scalar?: number;
   alpha?: number;
+  uvScale?: [number, number];
+  uvOffset?: [number, number];
 };
 
 interface EvalCtx {
@@ -284,13 +286,40 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
   ctx.depth++;
   try {
     const p = node.params;
+    const readUv = (): { scale: [number, number]; offset: [number, number] } => {
+      const link = incoming(ctx, node.id, 'uv');
+      if (!link) return { scale: [1, 1], offset: [0, 0] };
+      const uvVal = sourceValue(ctx, link);
+      return {
+        scale: uvVal.uvScale ?? [1, 1],
+        offset: uvVal.uvOffset ?? [0, 0],
+      };
+    };
+    const applyUv = (tex: THREE.Texture, uv: { scale: [number, number]; offset: [number, number] }, mul = 1) => {
+      tex.repeat.set(uv.scale[0] * mul, uv.scale[1] * mul);
+      tex.offset.set(uv.offset[0], uv.offset[1]);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.needsUpdate = true;
+      return tex;
+    };
+
     switch (node.type) {
       case 'value':
         return { scalar: Number(p.value ?? 1) };
       case 'uv':
-        return { color: [1, 1, 1] };
-      case 'mapping':
-        return { color: [1, 1, 1] };
+        return { color: [1, 1, 1], uvScale: [1, 1], uvOffset: [0, 0] };
+      case 'mapping': {
+        const base = readUv();
+        const sx = Number(p.scaleX ?? 1);
+        const sy = Number(p.scaleY ?? 1);
+        const ox = Number(p.offsetX ?? 0);
+        const oy = Number(p.offsetY ?? 0);
+        return {
+          color: [1, 1, 1],
+          uvScale: [base.scale[0] * sx, base.scale[1] * sy],
+          uvOffset: [base.offset[0] + ox, base.offset[1] + oy],
+        };
+      }
       case 'noise': {
         const scale = Math.max(0.5, Number(p.scale ?? 5));
         const detail = Math.max(1, Number(p.detail ?? 3));
@@ -312,6 +341,7 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
           }
           g.putImageData(img, 0, 0);
         }, true);
+        applyUv(tex, readUv());
         return { texture: tex, color: cb };
       }
       case 'checker': {
@@ -328,6 +358,7 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
             }
           }
         }, true);
+        applyUv(tex, readUv());
         return { texture: tex, color: cb };
       }
       case 'gradient': {
@@ -343,6 +374,7 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
           g.fillStyle = grad;
           g.fillRect(0, 0, SIZE, SIZE);
         }, true);
+        applyUv(tex, readUv());
         return { texture: tex, color: cb };
       }
       case 'voronoi': {
@@ -372,6 +404,7 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
           }
           g.putImageData(img, 0, 0);
         }, true);
+        applyUv(tex, readUv());
         return { texture: tex, color: cb };
       }
       case 'brick': {
@@ -400,6 +433,7 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
           }
           g.putImageData(img, 0, 0);
         }, true);
+        applyUv(tex, readUv());
         return { texture: tex, color: ca };
       }
       case 'image': {
@@ -415,9 +449,7 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
           ctx.imageCache.set(key, tex);
         }
         const clone = tex.clone();
-        clone.needsUpdate = true;
-        clone.repeat.set(Number(p.scale ?? 1), Number(p.scale ?? 1));
-        clone.wrapS = clone.wrapT = THREE.RepeatWrapping;
+        applyUv(clone, readUv(), Number(p.scale ?? 1));
         return { texture: clone, color: [1, 1, 1] };
       }
       case 'colorRamp': {

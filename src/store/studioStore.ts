@@ -1,7 +1,8 @@
+import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
   ActionData, AudioClip, CollectionData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
-  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, Project, ProjectStyleSettings,
+  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, Project, ProjectStyleSettings,
   SceneObject, SculptSettings, SelectMode, SelectionState, TextureAsset, ToolId, Transform,
   Vec3, Workspace,
 } from '../types';
@@ -9,16 +10,22 @@ import {
   baseObject, clamp, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
 } from '../lib/utils';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
-import { bounds, createPrimitive, getVertex } from '../engine/geometry/meshData';
+import { bounds, cloneMeshData, createPrimitive, getVertex, visibleVertices } from '../engine/geometry/meshData';
 import {
-  bevelFaces, extrudeFaces, fillHoles, flipFaces, insetFaces, loopCut, mergeSelected, subdivideFaces,
+  bakeMatrixIntoMesh, bevelFaces, computeMeshBounds, deleteEdges, deleteFaces, deleteVertices, edgesForFaces,
+  extrudeFaces, facesTouchingEdges, facesTouchingVertices, fillHoles, flipFaces, generateBoxUvs, hideFaces,
+  hideUnselectedFaces, insetFaces, loopCut, mergeSelected, normalizeUvs, recalculateNormalsOutward,
+  revealAllFaces, selectLinkedFaces, selectedVertsForEdges, selectedVertsForFaces, separateFaces,
+  shiftMeshVertices, splitLooseIslands, subdivideFaces,
 } from '../engine/edit/meshOps';
 import { createHumanoidArmature, createMannequinMesh, defaultExpressions, skinBinding } from '../engine/rig/humanoid';
-import { defaultModifier } from '../engine/modifiers/modifiers';
+import { defaultModifier, evaluateModifiers } from '../engine/modifiers/modifiers';
 import { keyframeLabel, objectChannelValue } from '../engine/anim/channels';
 import { ensureTrack, removeKeyframe, removeTrack, setKeyframe } from '../engine/anim/anim';
 import { bakeDialogueToAction } from '../engine/audio/lipSync';
 import { aimRotationAt, computeCameraMove, resolveCamera, type CameraMoveKind } from '../engine/camera/cinematic';
+import { aimDirectionRotation, normalizeLightData } from '../engine/render/lightingUtils';
+import { groundObjectsToFloor } from '../engine/io/modelIO';
 import { clock } from './clock';
 import { notify } from './toastStore';
 
@@ -41,6 +48,10 @@ interface StudioState {
   tool: ToolId;
   workspace: Workspace;
   transformSpace: 'world' | 'local';
+  pivotMode: PivotMode;
+  cursor3d: Vec3;
+  activeCollectionId: string | null;
+  modelBrowserOpen: boolean;
   snap: boolean;
   showOverlays: boolean;
   shading: 'solid' | 'material' | 'wireframe' | 'rendered';
@@ -70,6 +81,11 @@ interface StudioState {
   setTool: (t: ToolId) => void;
   setWorkspace: (w: Workspace) => void;
   setTransformSpace: (s: 'world' | 'local') => void;
+  setPivotMode: (m: PivotMode) => void;
+  setCursor3d: (pos: Vec3) => void;
+  snapCursorToSelection: () => void;
+  setActiveCollection: (id: ID | null) => void;
+  setModelBrowserOpen: (open: boolean) => void;
   setSnap: (v: boolean) => void;
   setShowOverlays: (v: boolean) => void;
   setShading: (s: 'solid' | 'material' | 'wireframe' | 'rendered') => void;
@@ -86,9 +102,11 @@ interface StudioState {
 
   updateObject: (id: ID, patch: Partial<SceneObject>, coalesce?: boolean) => void;
   setTransform: (id: ID, t: Transform, coalesce?: boolean) => void;
+  setMultiTransforms: (updates: Array<{ id: ID; transform: Transform }>) => void;
   addObject: (obj: SceneObject, label?: string) => void;
-  addPrimitive: (kind: string) => void;
+  addPrimitive: (kind: string, atPosition?: Vec3) => void;
   addLight: (type: LightData['type']) => void;
+  aimLightAt: (lightId: ID, targetPos: Vec3) => void;
   addCamera: () => void;
   addArmature: () => void;
   addCharacter: () => void;
@@ -97,16 +115,28 @@ interface StudioState {
   addHair: () => void;
   addEmpty: () => void;
   duplicateSelected: () => void;
+  duplicateHierarchy: (rootIds?: ID[]) => void;
   deleteSelected: () => void;
+  deleteObjectKeepChildren: (id: ID) => void;
   setParent: (id: ID, parentId: ID | null) => void;
+  attachToBone: (objectId: ID, armatureId: ID, boneId: ID) => void;
+  detachFromBone: (objectId: ID) => void;
+  reorderObject: (id: ID, targetId: ID, position?: 'before' | 'after') => void;
+  isolateObjects: (ids: ID[]) => void;
   setCollection: (id: ID, collectionId: ID) => void;
   toggleVisible: (id: ID) => void;
   toggleLock: (id: ID) => void;
   togglePhysics: (id: ID) => void;
   setObjectPhysics: (id: ID, patch: Partial<NonNullable<SceneObject['physics']>>, coalesce?: boolean) => void;
 
+  setObjectOrigin: (id: ID, mode: 'geometryCenter' | 'boundsCenter' | 'bottom' | 'cursor' | 'world') => void;
+  applyObjectTransform: (id: ID, opts: { rotation?: boolean; scale?: boolean }) => void;
+  recalculateObjectNormals: (id: ID, flip?: boolean) => void;
+  generateObjectUvs: (id: ID, mode: 'box' | 'normalize') => void;
+
   addCollection: (name?: string) => void;
   renameCollection: (id: ID, name: string) => void;
+  setCollectionColor: (id: ID, color: string) => void;
   toggleCollection: (id: ID) => void;
   deleteCollection: (id: ID) => void;
 
@@ -114,6 +144,8 @@ interface StudioState {
   updateModifier: (id: ID, modId: ID, patch: Partial<ModifierData>, coalesce?: boolean) => void;
   removeModifier: (id: ID, modId: ID) => void;
   moveModifier: (id: ID, modId: ID, dir: -1 | 1) => void;
+  applyModifier: (id: ID, modId: ID) => void;
+  applyAllModifiers: (id: ID) => void;
 
   addMaterial: () => void;
   updateMaterial: (id: ID, patch: Partial<MaterialData>, coalesce?: boolean) => void;
@@ -122,8 +154,27 @@ interface StudioState {
   addTexture: (name: string, dataUrl: string, width: number, height: number) => ID;
   removeTexture: (id: ID) => void;
 
+  importIntoTarget: (
+    payload: { objects: SceneObject[]; materials: MaterialData[]; textures: TextureAsset[]; actions: ActionData[] },
+    options?: {
+      mode?: 'root' | 'child' | 'bone' | 'replace';
+      targetObjectId?: ID | null;
+      boneId?: ID | null;
+      collectionId?: ID | null;
+      keepTargetMaterial?: boolean;
+    },
+  ) => void;
+
   replaceMesh: (id: ID, mesh: MeshData, history?: boolean) => void;
   applyMeshTool: (tool: ToolId, amount?: number) => boolean;
+  setEditSelection: (patch: Partial<Pick<SelectionState, 'vertices' | 'edges' | 'faces'>>) => void;
+  selectAllGeometry: () => void;
+  selectLinkedGeometry: (seedFace?: number) => boolean;
+  hideSelected: () => boolean;
+  hideUnselected: () => boolean;
+  revealHidden: () => boolean;
+  deleteGeometrySelection: () => boolean;
+  separateSelectedGeometry: (kind?: 'selection' | 'loose') => boolean;
 
   addAction: () => void;
   duplicateAction: () => void;
@@ -142,7 +193,7 @@ interface StudioState {
   deleteTrack: (trackId: ID) => void;
   setMaterialNodes: (materialId: ID, nodes: MaterialData['nodes']) => void;
   setTrackInterpolation: (trackIds: ID[], interp: 'bezier' | 'linear' | 'constant') => void;
-  importObjects: (objects: SceneObject[], materials: MaterialData[], textures?: TextureAsset[]) => void;
+  importObjects: (objects: SceneObject[], materials: MaterialData[], textures?: TextureAsset[], actions?: ActionData[]) => void;
   updateRender: (patch: Partial<Project['render']>, coalesce?: boolean) => void;
   updateEnvironment: (patch: Partial<Project['environment']>, coalesce?: boolean) => void;
   updatePhysics: (patch: Partial<Project['physics']>, coalesce?: boolean) => void;
@@ -193,6 +244,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   tool: 'select',
   workspace: 'layout',
   transformSpace: 'world',
+  pivotMode: 'median',
+  cursor3d: [0, 0, 0],
+  activeCollectionId: null,
+  modelBrowserOpen: false,
   snap: false,
   showOverlays: true,
   shading: 'material',
@@ -214,13 +269,14 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({
       project, revision: get().revision + 1, past: [], future: [], dirty: false,
       selection: emptySelection(), mode: 'object', workspace: 'layout', tool: 'select',
+      activeCollectionId: project.collections[0]?.id ?? null,
       activeMaterialId: project.materials[0]?.id ?? null,
       console: [`Projeto “${project.name}” aberto.`],
     });
   },
   closeProject: () => {
     clock.pause();
-    set({ project: null, selection: emptySelection(), past: [], future: [], dirty: false });
+    set({ project: null, selection: emptySelection(), past: [], future: [], dirty: false, activeCollectionId: null, modelBrowserOpen: false });
   },
   markSaved: () => set({ dirty: false }),
   renameProject: (name) => get().mutate('Renomear projeto', (p) => { p.name = name; }),
@@ -289,6 +345,21 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (workspace === 'animate') clock.pause();
   },
   setTransformSpace: (transformSpace) => set({ transformSpace }),
+  setPivotMode: (pivotMode) => set({ pivotMode }),
+  setCursor3d: (cursor3d) => set({ cursor3d }),
+  snapCursorToSelection: () => {
+    const p = get().project;
+    const id = get().selection.objectIds[0];
+    if (!p || !id) {
+      set({ cursor3d: [0, 0, 0] });
+      return;
+    }
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj) return;
+    set({ cursor3d: [...obj.transform.position] as Vec3 });
+  },
+  setActiveCollection: (activeCollectionId) => set({ activeCollectionId }),
+  setModelBrowserOpen: (modelBrowserOpen) => set({ modelBrowserOpen }),
   setSnap: (snap) => set({ snap }),
   setShowOverlays: (showOverlays) => set({ showOverlays }),
   setShading: (shading) => set({ shading }),
@@ -370,26 +441,51 @@ export const useStudio = create<StudioState>((set, get) => ({
     }, coalesce);
   },
 
+  setMultiTransforms: (updates) => {
+    if (!updates.length) return;
+    get().mutate('Transformar seleção', (p) => {
+      const action = get().autoKey ? activeActionOf(p) : undefined;
+      for (const u of updates) {
+        const obj = p.objects.find((o) => o.id === u.id);
+        if (!obj || obj.locked) continue;
+        obj.transform = u.transform;
+        if (action) {
+          setKeyframe(action, u.id, 'position', clock.frame, u.transform.position);
+          setKeyframe(action, u.id, 'rotation', clock.frame, u.transform.rotation);
+          setKeyframe(action, u.id, 'scale', clock.frame, u.transform.scale);
+        }
+      }
+    }, false);
+  },
+
   addObject: (obj, label = 'Adicionar objeto') => get().mutate(label, (p) => {
     p.objects.push(obj);
     set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
   }),
 
-  addPrimitive: (kind) => {
+  addPrimitive: (kind, atPosition?: Vec3) => {
     const p = get().project;
     if (!p) return;
-    const collectionId = p.collections[0]?.id ?? '';
+    const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+      ? get().activeCollectionId!
+      : p.collections[0]?.id ?? '';
     const label = PRIMITIVE_LABELS[kind] ?? kind;
     get().mutate(`Adicionar ${label}`, (proj) => {
       const mat = ensureDefaultMaterial(proj);
       const mesh = createPrimitive(kind);
       const obj = createMeshObject({ ...mesh, primitive: kind as any }, nextName(proj, PRIMITIVE_LABELS[kind] ?? 'Objeto'), collectionId, mat.id);
       const b = bounds(mesh);
-      if (b.min[1] < -0.0001) obj.transform.position = [0, -b.min[1], 0];
+      const groundY = proj.physics?.groundY ?? 0;
+      const yPos = groundY - b.min[1];
+      obj.transform.position = [
+        atPosition ? atPosition[0] : 0,
+        yPos,
+        atPosition ? atPosition[2] : 0,
+      ];
       const isFloor = kind === 'plane' || kind === 'grid';
       obj.physics = isFloor
         ? { enabled: false, mass: 0, gravity: false, isStatic: true }
-        : { enabled: true, mass: 1, gravity: true, isStatic: false };
+        : { enabled: false, mass: 1, gravity: false, isStatic: false };
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, activeMaterialId: mat.id });
     });
@@ -403,15 +499,33 @@ export const useStudio = create<StudioState>((set, get) => ({
     const lightLabel = type === 'directional' ? 'Sol' : type === 'spot' ? 'Spot' : type === 'area' ? 'Área' : type === 'ambient' ? 'Ambiente' : 'Ponto';
     get().mutate('Adicionar luz', (proj) => {
       const obj = baseObject('light', nextName(proj, lightLabel), p.collections[0]?.id ?? '');
-      obj.transform.position = [2.5, 3.5, 2.5];
-      obj.light = {
-        type, color: '#ffffff', intensity: type === 'ambient' ? 0.4 : 8, distance: 0, decay: 2,
-        angle: 0.6, penumbra: 0.4, castShadow: true, width: 1, height: 1,
-      };
+      const pos: Vec3 = type === 'directional'
+        ? [4.5, 6.5, 4.5]
+        : type === 'spot'
+          ? [2.8, 4.2, 2.8]
+          : type === 'area'
+            ? [2.6, 2.8, 3.0]
+            : type === 'ambient'
+              ? [0, 3.2, 0]
+              : [2.2, 3.0, 2.2];
+      obj.transform.position = pos;
+      if (type === 'directional' || type === 'spot' || type === 'area') {
+        obj.transform.rotation = aimDirectionRotation(pos, [0, 0.8, 0]);
+      }
+      obj.light = normalizeLightData({ type });
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
     notify(`Luz "${lightLabel}" adicionada à cena.`, { title: 'Iluminação atualizada', variant: 'success' });
+  },
+
+  aimLightAt: (lightId, targetPos) => {
+    const p = get().project;
+    if (!p) return;
+    const lightObj = p.objects.find((o) => o.id === lightId && o.kind === 'light');
+    if (!lightObj) return;
+    const rotation = aimDirectionRotation(lightObj.transform.position, targetPos);
+    get().setTransform(lightId, { ...lightObj.transform, rotation }, false);
   },
 
   addCamera: () => {
@@ -437,7 +551,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().mutate('Adicionar esqueleto', (proj) => {
       const obj = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       obj.armature = createHumanoidArmature();
-      obj.physics = { enabled: true, mass: 1, gravity: true, isStatic: false };
+      obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, mode: 'pose', workspace: 'rig' });
     });
@@ -451,12 +565,13 @@ export const useStudio = create<StudioState>((set, get) => ({
       const mat = ensureDefaultMaterial(proj);
       const armature = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       armature.armature = createHumanoidArmature();
-      armature.physics = { enabled: true, mass: 1, gravity: true, isStatic: false };
+      armature.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
       const mesh = createMannequinMesh();
       const body = createMeshObject({ ...mesh, primitive: 'mannequin' }, nextName(proj, 'Personagem'), p.collections[0]?.id ?? '', mat.id);
       body.skin = skinBinding(armature.id);
       body.expressions = defaultExpressions();
       body.parentId = armature.id;
+      groundObjectsToFloor([armature, body], proj.physics?.groundY ?? 0);
       proj.objects.push(armature, body);
       set({ selection: { ...emptySelection(), objectIds: [armature.id] }, mode: 'pose', workspace: 'rig' });
     });
@@ -550,6 +665,56 @@ export const useStudio = create<StudioState>((set, get) => ({
     notify(`${count} objeto(s) duplicado(s).`, { title: 'Seleção duplicada', variant: 'info' });
   },
 
+  duplicateHierarchy: (rootIds) => {
+    const p = get().project;
+    const seeds = rootIds?.length ? rootIds : get().selection.objectIds;
+    if (!p || !seeds.length) return;
+    let total = 0;
+    get().mutate('Duplicar hierarquia', (proj) => {
+      const include = new Set<ID>(seeds);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const o of proj.objects) {
+          if (include.has(o.id)) continue;
+          if ((o.parentId && include.has(o.parentId)) || (o.boneAttachment && include.has(o.boneAttachment.armatureId))) {
+            include.add(o.id);
+            added = true;
+          }
+        }
+      }
+      const list = proj.objects.filter((o) => include.has(o.id));
+      total = list.length;
+      const idMap = new Map<ID, ID>();
+      for (const o of list) idMap.set(o.id, uid('obj_'));
+      const newRoots: ID[] = [];
+      const copies = list.map((obj) => {
+        const c = structuredClone(obj);
+        c.id = idMap.get(obj.id)!;
+        c.name = nextName(proj, `${obj.name}`);
+        const isRoot = !obj.parentId || !include.has(obj.parentId);
+        if (isRoot) {
+          newRoots.push(c.id);
+          c.transform.position = [c.transform.position[0] + 0.85, c.transform.position[1], c.transform.position[2]];
+        } else {
+          c.parentId = idMap.get(obj.parentId!)!;
+        }
+        if (c.skin) c.skin.armatureId = idMap.get(c.skin.armatureId) ?? c.skin.armatureId;
+        if (c.boneAttachment) {
+          c.boneAttachment = {
+            armatureId: idMap.get(c.boneAttachment.armatureId) ?? c.boneAttachment.armatureId,
+            boneId: c.boneAttachment.boneId,
+          };
+        }
+        if (c.mesh) c.meshRev = (c.meshRev ?? 0) + 1;
+        return c;
+      });
+      proj.objects.push(...copies);
+      set({ selection: { ...emptySelection(), objectIds: newRoots.length ? newRoots : copies.map((c) => c.id) } });
+    });
+    notify(`Hierarquia completa duplicada (${total} parte(s)).`, { title: 'Hierarquia duplicada', variant: 'success' });
+  },
+
   deleteSelected: () => {
     const p = get().project;
     const ids = new Set(get().selection.objectIds);
@@ -568,12 +733,34 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects = proj.objects.filter((o) => !remove.has(o.id));
       for (const o of proj.objects) {
         if (o.skin && remove.has(o.skin.armatureId)) o.skin = undefined;
+        if (o.boneAttachment && remove.has(o.boneAttachment.armatureId)) o.boneAttachment = undefined;
       }
       for (const action of proj.actions) action.tracks = action.tracks.filter((t) => !remove.has(t.targetId));
       set({ selection: emptySelection() });
     });
     get().log('Objetos excluídos.');
     notify(`${removedCount} objeto(s) removido(s) da cena.`, { title: 'Objeto removido', variant: 'warning' });
+  },
+
+  deleteObjectKeepChildren: (id) => {
+    const p = get().project;
+    if (!p) return;
+    const target = p.objects.find((o) => o.id === id);
+    if (!target) return;
+    get().mutate('Remover componente preservando hierarquia', (proj) => {
+      const t = proj.objects.find((o) => o.id === id);
+      if (!t) return;
+      for (const o of proj.objects) {
+        if (o.parentId === t.id) o.parentId = t.parentId;
+        if (o.skin?.armatureId === t.id) o.skin = undefined;
+        if (o.boneAttachment?.armatureId === t.id) o.boneAttachment = undefined;
+      }
+      proj.objects = proj.objects.filter((o) => o.id !== id);
+      for (const action of proj.actions) action.tracks = action.tracks.filter((tr) => tr.targetId !== id);
+      const sel = get().selection.objectIds.filter((x) => x !== id);
+      set({ selection: { ...emptySelection(), objectIds: sel } });
+    });
+    notify(`Componente "${target.name}" removido sem desmontar filhos.`, { title: 'Componente removido', variant: 'info' });
   },
 
   setParent: (id, parentId) => get().mutate('Reagrupar', (p) => {
@@ -584,7 +771,77 @@ export const useStudio = create<StudioState>((set, get) => ({
       cur = p.objects.find((o) => o.id === cur)?.parentId ?? null;
     }
     const obj = p.objects.find((o) => o.id === id);
-    if (obj) obj.parentId = parentId;
+    if (obj) {
+      obj.parentId = parentId;
+      if (obj.boneAttachment && obj.boneAttachment.armatureId !== parentId) {
+        obj.boneAttachment = undefined;
+      }
+    }
+  }),
+
+  attachToBone: (objectId, armatureId, boneId) => {
+    get().mutate('Acoplar ao osso', (p) => {
+      const obj = p.objects.find((o) => o.id === objectId);
+      const arm = p.objects.find((o) => o.id === armatureId && o.armature);
+      if (!obj || !arm || objectId === armatureId) return;
+      obj.parentId = armatureId;
+      obj.boneAttachment = { armatureId, boneId };
+      obj.collectionId = arm.collectionId;
+    });
+    notify('Componente acoplado ao osso preservando movimento da animação.', { title: 'Acoplado ao osso', variant: 'success' });
+  },
+
+  detachFromBone: (objectId) => get().mutate('Desacoplar do osso', (p) => {
+    const obj = p.objects.find((o) => o.id === objectId);
+    if (obj) obj.boneAttachment = undefined;
+  }),
+
+  reorderObject: (id, targetId, position = 'before') => get().mutate('Reordenar hierarquia', (p) => {
+    if (id === targetId) return;
+    const fromIdx = p.objects.findIndex((o) => o.id === id);
+    if (fromIdx < 0) return;
+    const [item] = p.objects.splice(fromIdx, 1);
+    let toIdx = p.objects.findIndex((o) => o.id === targetId);
+    if (toIdx < 0) {
+      p.objects.push(item);
+      return;
+    }
+    if (position === 'after') toIdx += 1;
+    p.objects.splice(toIdx, 0, item);
+  }),
+
+  isolateObjects: (ids) => get().mutate('Isolar seleção', (p) => {
+    if (!ids.length) {
+      for (const o of p.objects) o.visible = true;
+      return;
+    }
+    const keep = new Set<ID>(ids);
+    // Keep ancestors
+    for (const id of ids) {
+      let cur = p.objects.find((o) => o.id === id);
+      while (cur?.parentId) {
+        keep.add(cur.parentId);
+        cur = p.objects.find((o) => o.id === cur!.parentId);
+      }
+    }
+    // Keep descendants
+    let added = true;
+    while (added) {
+      added = false;
+      for (const o of p.objects) {
+        if (keep.has(o.id)) continue;
+        if ((o.parentId && keep.has(o.parentId)) || (o.boneAttachment && keep.has(o.boneAttachment.armatureId))) {
+          keep.add(o.id);
+          added = true;
+        }
+      }
+    }
+    const othersVisible = p.objects.some((o) => !keep.has(o.id) && o.visible);
+    if (othersVisible) {
+      for (const o of p.objects) o.visible = keep.has(o.id);
+    } else {
+      for (const o of p.objects) o.visible = true;
+    }
   }),
 
   setCollection: (id, collectionId) => get().mutate('Mover para coleção', (p) => {
@@ -603,7 +860,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   togglePhysics: (id) => get().mutate('Corpo rígido', (p) => {
     const obj = p.objects.find((o) => o.id === id);
     if (!obj) return;
-    const prev = obj.physics ?? { enabled: true, mass: 1, gravity: true, isStatic: false };
+    const prev = obj.physics ?? { enabled: false, mass: 1, gravity: false, isStatic: false };
     const nextEnabled = !prev.enabled;
     obj.physics = { ...prev, enabled: nextEnabled, isStatic: nextEnabled ? false : prev.isStatic };
   }),
@@ -612,9 +869,9 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!obj) return;
     const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
     const prev = obj.physics ?? {
-      enabled: !isFloor,
+      enabled: false,
       mass: isFloor ? 0 : 1,
-      gravity: !isFloor,
+      gravity: false,
       isStatic: isFloor,
     };
     const next = { ...prev, ...patch };
@@ -630,13 +887,112 @@ export const useStudio = create<StudioState>((set, get) => ({
     obj.physics = next;
   }, coalesce),
 
+  setObjectOrigin: (id, mode) => {
+    get().mutate('Definir origem do objeto', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.mesh) return;
+      const b = computeMeshBounds(obj.mesh);
+      let localDelta: Vec3 = [0, 0, 0];
+      if (mode === 'geometryCenter') localDelta = b.geometryCenter;
+      else if (mode === 'boundsCenter') localDelta = b.center;
+      else if (mode === 'bottom') localDelta = [b.center[0], b.min[1], b.center[2]];
+      else {
+        const targetWorld = mode === 'cursor' ? get().cursor3d : ([0, 0, 0] as Vec3);
+        const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...obj.transform.rotation, 'XYZ'));
+        const mat = new THREE.Matrix4().compose(
+          new THREE.Vector3(...obj.transform.position),
+          q,
+          new THREE.Vector3(...obj.transform.scale),
+        );
+        const inv = mat.clone().invert();
+        const lp = new THREE.Vector3(...targetWorld).applyMatrix4(inv);
+        localDelta = [lp.x, lp.y, lp.z];
+      }
+      // Shift vertices by -localDelta and compensate transform.position by +rotScale(localDelta)
+      obj.mesh = {
+        ...shiftMeshVertices(obj.mesh, [-localDelta[0], -localDelta[1], -localDelta[2]]),
+        primitive: obj.mesh.primitive,
+        materialId: obj.mesh.materialId,
+      };
+      obj.meshRev = (obj.meshRev ?? 0) + 1;
+
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...obj.transform.rotation, 'XYZ'));
+      const offsetParent = new THREE.Vector3(
+        localDelta[0] * obj.transform.scale[0],
+        localDelta[1] * obj.transform.scale[1],
+        localDelta[2] * obj.transform.scale[2],
+      ).applyQuaternion(q);
+
+      obj.transform.position = [
+        obj.transform.position[0] + offsetParent.x,
+        obj.transform.position[1] + offsetParent.y,
+        obj.transform.position[2] + offsetParent.z,
+      ];
+    });
+    notify('Origem / pivô redefinido mantendo posição visual.', { title: 'Origem atualizada', variant: 'info' });
+  },
+
+  applyObjectTransform: (id, opts) => {
+    get().mutate('Aplicar transformação na malha', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.mesh) return;
+      const rot: Vec3 = opts.rotation ? obj.transform.rotation : [0, 0, 0];
+      const scale: Vec3 = opts.scale ? obj.transform.scale : [1, 1, 1];
+      obj.mesh = {
+        ...bakeMatrixIntoMesh(obj.mesh, rot, scale),
+        primitive: obj.mesh.primitive,
+        materialId: obj.mesh.materialId,
+      };
+      obj.meshRev = (obj.meshRev ?? 0) + 1;
+      if (opts.rotation) obj.transform.rotation = [0, 0, 0];
+      if (opts.scale) obj.transform.scale = [1, 1, 1];
+    });
+    notify('Rotação/Escala aplicadas permanentemente à geometria.', { title: 'Transformação aplicada', variant: 'success' });
+  },
+
+  recalculateObjectNormals: (id, flip = false) => {
+    get().mutate(flip ? 'Inverter normais' : 'Recalcular normais', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.mesh) return;
+      obj.mesh = {
+        ...recalculateNormalsOutward(obj.mesh, flip),
+        primitive: obj.mesh.primitive,
+        materialId: obj.mesh.materialId,
+      };
+      obj.meshRev = (obj.meshRev ?? 0) + 1;
+    });
+    notify(flip ? 'Normais da malha invertidas.' : 'Normais recalculadas para fora.', { title: 'Malha atualizada', variant: 'info' });
+  },
+
+  generateObjectUvs: (id, mode) => {
+    get().mutate(mode === 'box' ? 'Gerar UVs (Caixa)' : 'Normalizar UVs', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.mesh) return;
+      const next = mode === 'box' ? generateBoxUvs(obj.mesh, 1) : normalizeUvs(obj.mesh);
+      obj.mesh = { ...next, primitive: obj.mesh.primitive, materialId: obj.mesh.materialId };
+      obj.meshRev = (obj.meshRev ?? 0) + 1;
+    });
+    notify(mode === 'box' ? 'Mapeamento UV cúbico gerado.' : 'Coordenadas UV normalizadas.', { title: 'UVs atualizadas', variant: 'info' });
+  },
+
   addCollection: (name) => get().mutate('Nova coleção', (p) => {
-    p.collections.push({ id: uid('col_'), name: name ?? `Coleção ${p.collections.length}`, visible: true, color: '#35d6c8' });
+    const col: CollectionData = {
+      id: uid('col_'),
+      name: name ?? `Coleção ${p.collections.length}`,
+      visible: true,
+      color: '#35d6c8',
+    };
+    p.collections.push(col);
+    set({ activeCollectionId: col.id });
   }),
   renameCollection: (id, name) => get().mutate('Renomear coleção', (p) => {
     const c = p.collections.find((x) => x.id === id);
     if (c) c.name = name;
   }, true),
+  setCollectionColor: (id, color) => get().mutate('Cor da coleção', (p) => {
+    const c = p.collections.find((x) => x.id === id);
+    if (c) c.color = color;
+  }),
   toggleCollection: (id) => get().mutate('Visibilidade da coleção', (p) => {
     const c = p.collections.find((x) => x.id === id);
     if (c) c.visible = !c.visible;
@@ -646,6 +1002,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const fallback = p.collections.find((c) => c.id !== id)!.id;
     for (const o of p.objects) if (o.collectionId === id) o.collectionId = fallback;
     p.collections = p.collections.filter((c) => c.id !== id);
+    if (get().activeCollectionId === id) set({ activeCollectionId: fallback });
   }),
 
   addModifier: (id, type) => get().mutate('Adicionar modificador', (p) => {
@@ -671,6 +1028,39 @@ export const useStudio = create<StudioState>((set, get) => ({
     const [m] = obj.modifiers.splice(i, 1);
     obj.modifiers.splice(j, 0, m);
   }),
+  applyModifier: (id, modId) => {
+    get().mutate('Aplicar modificador na malha', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.mesh || !obj.modifiers?.length) return;
+      const idx = obj.modifiers.findIndex((m) => m.id === modId);
+      if (idx < 0) return;
+      const targetMod = obj.modifiers[idx];
+      if (!targetMod.enabled) {
+        obj.modifiers.splice(idx, 1);
+        return;
+      }
+      const baked = evaluateModifiers(obj.mesh, [targetMod]);
+      obj.mesh = {
+        ...baked,
+        primitive: 'custom',
+        materialId: obj.mesh.materialId,
+      };
+      obj.modifiers.splice(idx, 1);
+      obj.meshRev = (obj.meshRev ?? 0) + 1;
+    });
+    notify('Modificador aplicado permanentemente na malha.', { title: 'Modificador aplicado', variant: 'success' });
+  },
+  applyAllModifiers: (id) => {
+    get().mutate('Aplicar todos os modificadores', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.mesh || !obj.modifiers?.length) return;
+      const baked = evaluateModifiers(obj.mesh, obj.modifiers);
+      obj.mesh = { ...baked, primitive: 'custom', materialId: obj.mesh.materialId };
+      obj.modifiers = [];
+      obj.meshRev = (obj.meshRev ?? 0) + 1;
+    });
+    notify('Pilha de modificadores aplicada na malha.', { title: 'Modificadores aplicados', variant: 'success' });
+  },
 
   addMaterial: () => {
     const p = get().project;
@@ -699,7 +1089,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
   removeTexture: (id) => get().mutate('Excluir textura', (p) => {
     p.textures = p.textures.filter((t) => t.id !== id);
-    for (const m of p.materials) if (m.textureId === id) m.textureId = null;
+    for (const m of p.materials) {
+      if (m.textureId === id) m.textureId = null;
+      if (m.normalTextureId === id) m.normalTextureId = null;
+      if (m.roughnessTextureId === id) m.roughnessTextureId = null;
+      if (m.metalnessTextureId === id) m.metalnessTextureId = null;
+      if (m.emissiveTextureId === id) m.emissiveTextureId = null;
+    }
     for (const m of p.materials) {
       if (!m.nodes) continue;
       for (const n of m.nodes.nodes) if (n.type === 'image' && n.params.assetId === id) n.params.assetId = '';
@@ -712,7 +1108,12 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (history) get().pushHistory();
     const objects = project.objects.map((o) => {
       if (o.id !== id || !o.mesh) return o;
-      return { ...o, mesh: { ...o.mesh, positions: mesh.positions, faces: mesh.faces }, meshRev: (o.meshRev ?? 0) + 1 };
+      const preserved = {
+        ...cloneMeshData(mesh),
+        primitive: o.mesh.primitive,
+        materialId: o.mesh.materialId,
+      };
+      return { ...o, mesh: preserved, meshRev: (o.meshRev ?? 0) + 1 };
     });
     set({ project: { ...project, objects, updatedAt: Date.now() }, revision: get().revision + 1, dirty: true });
   },
@@ -723,22 +1124,24 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!obj?.mesh) { st.log('Selecione um objeto de malha.'); return false; }
     const mesh = obj.mesh;
     const sel = st.selection;
-    const allFaces = mesh.faces.map((_, i) => i);
+    const hidden = new Set(mesh.hiddenFaces ?? []);
+    const allVisibleFaces = mesh.faces.map((_, i) => i).filter((i) => !hidden.has(i));
+    const activeFaces = sel.faces.filter((i) => !hidden.has(i));
     let res: { mesh: MeshData; verts: number[]; edges: string[]; faces: number[] } | null = null;
     let error = '';
     try {
       switch (tool) {
         case 'extrude':
-          res = extrudeFaces(mesh, sel.faces.length ? sel.faces : allFaces, amount);
+          res = extrudeFaces(mesh, activeFaces.length ? activeFaces : allVisibleFaces, amount);
           break;
         case 'inset':
-          res = insetFaces(mesh, sel.faces.length ? sel.faces : allFaces, amount);
+          res = insetFaces(mesh, activeFaces.length ? activeFaces : allVisibleFaces, amount);
           break;
         case 'bevel':
-          res = bevelFaces(mesh, sel.faces.length ? sel.faces : allFaces, amount * 0.6);
+          res = bevelFaces(mesh, activeFaces.length ? activeFaces : allVisibleFaces, amount * 0.6);
           break;
         case 'subdivide':
-          res = subdivideFaces(mesh, sel.faces.length ? sel.faces : allFaces);
+          res = subdivideFaces(mesh, activeFaces.length ? activeFaces : allVisibleFaces);
           break;
         case 'loopcut': {
           if (!sel.edges.length) { error = 'Selecione uma aresta para cortar o laço.'; break; }
@@ -756,7 +1159,7 @@ export const useStudio = create<StudioState>((set, get) => ({
           res = fillHoles(mesh, sel.edges);
           break;
         case 'flip':
-          res = flipFaces(mesh, sel.faces.length ? sel.faces : allFaces);
+          res = flipFaces(mesh, activeFaces.length ? activeFaces : allVisibleFaces);
           break;
         default:
           error = 'Ferramenta de malha não disponível.';
@@ -777,6 +1180,335 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     st.log(`Operação de malha aplicada · ${Math.round(res.mesh.positions.length / 3)} vértices.`);
     return true;
+  },
+
+  setEditSelection: (patch) => {
+    const cur = get().selection;
+    set({ selection: { ...cur, ...patch } });
+  },
+
+  selectAllGeometry: () => {
+    const st = get();
+    const obj = st.project?.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'mesh');
+    if (!obj?.mesh) return;
+    const mesh = obj.mesh;
+    const hidden = new Set(mesh.hiddenFaces ?? []);
+    const visFaces = mesh.faces.map((_, i) => i).filter((i) => !hidden.has(i));
+    const visEdges = edgesForFaces(mesh, visFaces);
+    const visVerts = mesh.faces.length
+      ? [...visibleVertices(mesh)]
+      : Array.from({ length: Math.floor(mesh.positions.length / 3) }, (_, i) => i);
+    set({
+      selection: {
+        ...st.selection,
+        vertices: st.selectMode === 'vertex' ? visVerts : selectedVertsForFaces(mesh, visFaces),
+        edges: st.selectMode === 'edge' ? visEdges : st.selectMode === 'face' ? visEdges : [],
+        faces: st.selectMode === 'face' ? visFaces : [],
+      },
+    });
+  },
+
+  selectLinkedGeometry: (seedFace) => {
+    const st = get();
+    const obj = st.project?.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'mesh');
+    if (!obj?.mesh) return false;
+    const mesh = obj.mesh;
+    const hidden = new Set(mesh.hiddenFaces ?? []);
+    let seeds: number[] = [];
+    if (typeof seedFace === 'number' && seedFace >= 0 && seedFace < mesh.faces.length && !hidden.has(seedFace)) {
+      seeds = [seedFace];
+    } else if (st.selection.faces.length) {
+      seeds = st.selection.faces.filter((fi) => !hidden.has(fi));
+    } else if (st.selection.edges.length) {
+      seeds = facesTouchingEdges(mesh, st.selection.edges);
+    } else if (st.selection.vertices.length) {
+      seeds = facesTouchingVertices(mesh, st.selection.vertices);
+    }
+    if (!seeds.length) {
+      notify('Selecione um vértice, aresta ou face da parte para selecionar toda a ilha.', { title: 'Seleção ligada', variant: 'info' });
+      return false;
+    }
+    const faces = selectLinkedFaces(mesh, seeds);
+    const edges = edgesForFaces(mesh, faces);
+    const vertices = selectedVertsForFaces(mesh, faces);
+    set({ selection: { ...st.selection, faces, edges, vertices } });
+    return true;
+  },
+
+  hideSelected: () => {
+    const st = get();
+    const project = st.project;
+    if (!project) return false;
+    if (st.mode !== 'edit') {
+      const ids = new Set(st.selection.objectIds);
+      if (!ids.size) return false;
+      st.mutate('Ocultar selecionados', (p) => {
+        for (const o of p.objects) if (ids.has(o.id)) o.visible = false;
+      });
+      set({ selection: emptySelection() });
+      notify(`${ids.size} parte(s) ocultada(s). Use Alt+H para revelar.`, { title: 'Ocultado', variant: 'info' });
+      return true;
+    }
+    const obj = project.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'mesh');
+    if (!obj?.mesh) return false;
+    const mesh = obj.mesh;
+    const hidden = new Set(mesh.hiddenFaces ?? []);
+    let targetFaces = st.selection.faces.filter((fi) => !hidden.has(fi));
+    if (!targetFaces.length && st.selection.edges.length) targetFaces = facesTouchingEdges(mesh, st.selection.edges);
+    if (!targetFaces.length && st.selection.vertices.length) targetFaces = facesTouchingVertices(mesh, st.selection.vertices);
+    if (!targetFaces.length) {
+      notify('Selecione faces, arestas ou vértices para ocultar.', { title: 'Nada selecionado', variant: 'info' });
+      return false;
+    }
+    const nextMesh = hideFaces(mesh, targetFaces);
+    st.replaceMesh(obj.id, nextMesh, true);
+    set({ selection: { ...st.selection, vertices: [], edges: [], faces: [] } });
+    notify(`${targetFaces.length} face(s) ocultada(s). Pressione Alt+H para revelar.`, { title: 'Faces ocultadas', variant: 'info' });
+    return true;
+  },
+
+  hideUnselected: () => {
+    const st = get();
+    const project = st.project;
+    if (!project) return false;
+    if (st.mode !== 'edit') {
+      const ids = new Set(st.selection.objectIds);
+      if (!ids.size) return false;
+      const keep = new Set(ids);
+      const byId = new Map(project.objects.map((o) => [o.id, o]));
+      for (const id of ids) {
+        let cur = byId.get(id)?.parentId ?? null;
+        while (cur) {
+          keep.add(cur);
+          cur = byId.get(cur)?.parentId ?? null;
+        }
+      }
+      let hiddenCount = 0;
+      st.mutate('Ocultar não selecionados', (p) => {
+        for (const o of p.objects) {
+          if (!keep.has(o.id) && o.visible) {
+            o.visible = false;
+            hiddenCount++;
+          }
+        }
+      });
+      notify(`${hiddenCount} objeto(s) não selecionado(s) ocultado(s).`, { title: 'Isolamento aplicado', variant: 'info' });
+      return hiddenCount > 0;
+    }
+    const obj = project.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'mesh');
+    if (!obj?.mesh) return false;
+    const mesh = obj.mesh;
+    const hidden = new Set(mesh.hiddenFaces ?? []);
+    let keepFaces = st.selection.faces.filter((fi) => !hidden.has(fi));
+    if (!keepFaces.length && st.selection.edges.length) keepFaces = facesTouchingEdges(mesh, st.selection.edges);
+    if (!keepFaces.length && st.selection.vertices.length) keepFaces = facesTouchingVertices(mesh, st.selection.vertices);
+    if (!keepFaces.length) return false;
+    const nextMesh = hideUnselectedFaces(mesh, keepFaces);
+    st.replaceMesh(obj.id, nextMesh, true);
+    return true;
+  },
+
+  revealHidden: () => {
+    const st = get();
+    const project = st.project;
+    if (!project) return false;
+    if (st.mode === 'edit') {
+      const obj = project.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'mesh');
+      if (obj?.mesh?.hiddenFaces?.length) {
+        const { mesh: nextMesh, revealedFaces } = revealAllFaces(obj.mesh);
+        st.replaceMesh(obj.id, nextMesh, true);
+        set({
+          selection: {
+            ...st.selection,
+            faces: st.selectMode === 'face' ? revealedFaces : [],
+            edges: st.selectMode === 'edge' ? edgesForFaces(nextMesh, revealedFaces) : [],
+            vertices: st.selectMode === 'vertex' ? selectedVertsForFaces(nextMesh, revealedFaces) : [],
+          },
+        });
+        notify(`${revealedFaces.length} face(s) revelada(s).`, { title: 'Geometria revelada', variant: 'success' });
+        return true;
+      }
+    }
+    let revealedCount = 0;
+    st.mutate('Mostrar ocultos', (p) => {
+      for (const o of p.objects) {
+        if (!o.visible) {
+          o.visible = true;
+          revealedCount++;
+        }
+        if (o.mesh?.hiddenFaces?.length) {
+          o.mesh = {
+            ...revealAllFaces(o.mesh).mesh,
+            primitive: o.mesh.primitive,
+            materialId: o.mesh.materialId,
+          };
+          o.meshRev = (o.meshRev ?? 0) + 1;
+          revealedCount++;
+        }
+      }
+    });
+    if (revealedCount > 0) {
+      notify('Todos os elementos ocultos foram exibidos novamente.', { title: 'Objetos revelados', variant: 'success' });
+    }
+    return revealedCount > 0;
+  },
+
+  deleteGeometrySelection: () => {
+    const st = get();
+    const project = st.project;
+    if (!project) return false;
+    const obj = project.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'mesh');
+    if (!obj?.mesh) return false;
+    const mesh = obj.mesh;
+    const sel = st.selection;
+    let res: { mesh: MeshData } | null = null;
+    if (st.selectMode === 'face' && sel.faces.length) {
+      res = deleteFaces(mesh, sel.faces);
+    } else if (st.selectMode === 'edge' && sel.edges.length) {
+      res = deleteEdges(mesh, sel.edges);
+    } else if (st.selectMode === 'vertex' && sel.vertices.length) {
+      res = deleteVertices(mesh, sel.vertices);
+    } else if (sel.faces.length) {
+      res = deleteFaces(mesh, sel.faces);
+    } else if (sel.edges.length) {
+      res = deleteEdges(mesh, sel.edges);
+    } else if (sel.vertices.length) {
+      res = deleteVertices(mesh, sel.vertices);
+    }
+    if (!res) {
+      notify('Selecione vértices, arestas ou faces para apagar.', { title: 'Nada selecionado', variant: 'info' });
+      return false;
+    }
+    const nextMesh = res.mesh;
+    if (nextMesh.faces.length === 0) {
+      st.mutate('Remover geometria vazia', (proj) => {
+        const idx = proj.objects.findIndex((o) => o.id === obj.id);
+        if (idx < 0) return;
+        const removed = proj.objects[idx];
+        proj.objects.splice(idx, 1);
+        for (const o of proj.objects) {
+          if (o.parentId === removed.id) o.parentId = removed.parentId;
+        }
+        for (const action of proj.actions) {
+          action.tracks = action.tracks.filter((t) => t.targetId !== removed.id);
+        }
+      });
+      set({ selection: emptySelection(), mode: 'object' });
+      notify(`"${obj.name}" removido sem afetar o restante do modelo.`, { title: 'Parte removida', variant: 'warning' });
+      return true;
+    }
+    st.replaceMesh(obj.id, nextMesh, true);
+    set({ selection: { ...sel, vertices: [], edges: [], faces: [] } });
+    st.log(`Geometria removida de "${obj.name}" · ${nextMesh.faces.length} faces restantes.`);
+    return true;
+  },
+
+  separateSelectedGeometry: (kind = 'selection') => {
+    const st = get();
+    const project = st.project;
+    if (!project) return false;
+    const obj = project.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'mesh');
+    if (!obj?.mesh) {
+      notify('Selecione uma malha para separar.', { title: 'Separação', variant: 'info' });
+      return false;
+    }
+    const mesh = obj.mesh;
+
+    if (kind === 'loose') {
+      const islands = splitLooseIslands(mesh);
+      if (islands.length <= 1) {
+        notify('Esta malha possui apenas uma parte conectada.', { title: 'Partes soltas', variant: 'info' });
+        return false;
+      }
+      let createdIds: string[] = [];
+      st.mutate('Separar partes soltas', (proj) => {
+        const idx = proj.objects.findIndex((o) => o.id === obj.id);
+        const src = proj.objects[idx];
+        if (!src?.mesh) return;
+        const matId = src.mesh.materialId;
+        src.mesh = { ...islands[0], primitive: src.mesh.primitive, materialId: matId };
+        src.meshRev = (src.meshRev ?? 0) + 1;
+
+        const siblings: SceneObject[] = islands.slice(1).map((islandMesh) => {
+          const sib = structuredClone(src);
+          sib.id = uid('obj_');
+          sib.name = nextName(proj, `${src.name}_parte`);
+          sib.mesh = { ...islandMesh, primitive: src.mesh!.primitive, materialId: matId };
+          sib.meshRev = 1;
+          sib.modifiers = [];
+          proj.objects.push(sib);
+          createdIds.push(sib.id);
+          return sib;
+        });
+        // Re-insert siblings adjacent to source in outliner
+        const addedSet = new Set(siblings.map((s) => s.id));
+        const rest = proj.objects.filter((o) => !addedSet.has(o.id));
+        const srcPos = rest.findIndex((o) => o.id === src.id);
+        rest.splice(srcPos + 1, 0, ...siblings);
+        proj.objects = rest;
+      });
+      set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
+      notify(`${islands.length} partes separadas preservando rig e materiais.`, { title: 'Partes separadas', variant: 'success' });
+      return true;
+    }
+
+    const hidden = new Set(mesh.hiddenFaces ?? []);
+    let targetFaces = st.selection.faces.filter((fi) => !hidden.has(fi));
+    if (!targetFaces.length && st.selection.edges.length) targetFaces = facesTouchingEdges(mesh, st.selection.edges);
+    if (!targetFaces.length && st.selection.vertices.length) targetFaces = facesTouchingVertices(mesh, st.selection.vertices);
+    if (!targetFaces.length) {
+      notify('Selecione faces, arestas, vértices ou use L para selecionar uma parte antes de separar.', { title: 'Nada selecionado', variant: 'info' });
+      return false;
+    }
+    const visibleCount = mesh.faces.filter((_, fi) => !hidden.has(fi)).length;
+    if (targetFaces.length >= visibleCount && hidden.size === 0) {
+      notify('Selecione apenas a parte que deseja separar do restante da malha.', { title: 'Seleção completa', variant: 'info' });
+      return false;
+    }
+
+    const { remaining, separated } = separateFaces(mesh, targetFaces);
+    if (!separated.faces.length) return false;
+
+    let newObjId = '';
+    st.mutate('Separar parte selecionada', (proj) => {
+      const idx = proj.objects.findIndex((o) => o.id === obj.id);
+      const src = proj.objects[idx];
+      if (!src?.mesh) return;
+      const matId = src.mesh.materialId;
+      const sib = structuredClone(src);
+      sib.id = uid('obj_');
+      sib.name = nextName(proj, `${src.name}_parte`);
+      sib.mesh = { ...separated, primitive: src.mesh.primitive, materialId: matId };
+      sib.meshRev = 1;
+      sib.modifiers = [];
+      newObjId = sib.id;
+
+      if (remaining.faces.length > 0) {
+        src.mesh = { ...remaining, primitive: src.mesh.primitive, materialId: matId };
+        src.meshRev = (src.meshRev ?? 0) + 1;
+        proj.objects.splice(idx + 1, 0, sib);
+      } else {
+        // Remaining was completely hidden? Replace cleanly without losing hierarchy
+        for (const o of proj.objects) {
+          if (o.parentId === src.id) o.parentId = src.parentId;
+        }
+        proj.objects.splice(idx, 1, sib);
+      }
+    });
+    if (newObjId) {
+      set({
+        selection: {
+          ...emptySelection(),
+          objectIds: [newObjId],
+          faces: st.mode === 'edit' && st.selectMode === 'face' ? separated.faces.map((_, i) => i) : [],
+          edges: st.mode === 'edit' && st.selectMode === 'edge' ? edgesForFaces(separated, separated.faces.map((_, i) => i)) : [],
+          vertices: st.mode === 'edit' && st.selectMode === 'vertex' ? Array.from({ length: Math.floor(separated.positions.length / 3) }, (_, i) => i) : [],
+        },
+      });
+      notify('Parte separada como objeto independente preservando rig, materiais e animação.', { title: 'Parte separada', variant: 'success' });
+      return true;
+    }
+    return false;
   },
 
   addAction: () => get().mutate('Nova ação', (p) => {
@@ -901,18 +1633,91 @@ export const useStudio = create<StudioState>((set, get) => ({
     const m = p.materials.find((x) => x.id === materialId);
     if (m) m.nodes = nodes;
   }),
-  importObjects: (objects, materials, textures = []) => get().mutate('Importar modelo 3D', (p) => {
-    const importedIds = new Set(objects.map((o) => o.id));
-    for (const o of objects) {
-      const isRoot = !o.parentId || !importedIds.has(o.parentId);
-      if (isRoot && !o.physics && (o.kind === 'mesh' || o.kind === 'empty' || o.kind === 'group' || o.kind === 'armature')) {
-        o.physics = { enabled: true, mass: 1, gravity: true, isStatic: false };
+  importObjects: (objects, materials, textures = [], actions = []) => {
+    get().importIntoTarget({ objects, materials, textures, actions }, { mode: 'root' });
+  },
+
+  importIntoTarget: (payload, options) => get().mutate('Importar / anexar modelo 3D', (p) => {
+    const { objects, materials, textures = [], actions = [] } = payload;
+    const mode = options?.mode ?? 'root';
+    const targetId = options?.targetObjectId ?? null;
+    const colId = options?.collectionId && p.collections.some((c) => c.id === options.collectionId)
+      ? options.collectionId
+      : (get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+        ? get().activeCollectionId!
+        : p.collections[0]?.id ?? '');
+
+    if (mode === 'replace' && targetId) {
+      const target = p.objects.find((o) => o.id === targetId);
+      const sourceMeshObj = objects.find((o) => o.kind === 'mesh' && o.mesh);
+      if (target && sourceMeshObj?.mesh) {
+        p.textures.push(...textures);
+        if (!options?.keepTargetMaterial && materials.length) {
+          p.materials.push(...materials);
+        }
+        const keepMatId = options?.keepTargetMaterial
+          ? (target.mesh?.materialId ?? materials[0]?.id ?? null)
+          : (sourceMeshObj.mesh.materialId ?? target.mesh?.materialId ?? null);
+        const nextMesh: MeshData = {
+          positions: [...sourceMeshObj.mesh.positions],
+          faces: sourceMeshObj.mesh.faces.map((f) => [...f]),
+          ...(sourceMeshObj.mesh.uvs ? { uvs: [...sourceMeshObj.mesh.uvs] } : {}),
+          ...(sourceMeshObj.mesh.normals ? { normals: [...sourceMeshObj.mesh.normals] } : {}),
+          ...(sourceMeshObj.mesh.colors ? { colors: [...sourceMeshObj.mesh.colors] } : {}),
+        };
+        // Preserve target's skin binding if present (runtime auto-computes nearest bone weights cleanly)
+        target.mesh = {
+          ...nextMesh,
+          primitive: 'custom',
+          materialId: keepMatId,
+        };
+        target.meshRev = (target.meshRev ?? 0) + 1;
+        set({
+          selection: { ...emptySelection(), objectIds: [target.id] },
+          activeMaterialId: keepMatId ?? get().activeMaterialId,
+        });
+        return;
       }
+    }
+
+    const importedIds = new Set(objects.map((o) => o.id));
+    const roots: SceneObject[] = [];
+    const targetObj = targetId ? p.objects.find((o) => o.id === targetId) : undefined;
+    const effectiveCol = targetObj?.collectionId ?? colId;
+
+    for (const o of objects) {
+      o.collectionId = effectiveCol;
+      const isRoot = !o.parentId || !importedIds.has(o.parentId);
+      if (isRoot) {
+        roots.push(o);
+        if (mode === 'child' && targetObj) {
+          o.parentId = targetObj.id;
+        } else if (mode === 'bone' && targetObj && targetObj.armature && options?.boneId) {
+          o.parentId = targetObj.id;
+          o.boneAttachment = { armatureId: targetObj.id, boneId: options.boneId };
+        }
+        if (!o.physics && (o.kind === 'mesh' || o.kind === 'empty' || o.kind === 'group' || o.kind === 'armature')) {
+          o.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
+        }
+      }
+    }
+    if (mode === 'root') {
+      groundObjectsToFloor(objects, p.physics?.groundY ?? 0);
     }
     p.materials.push(...materials);
     p.textures.push(...textures);
     p.objects.push(...objects);
-    set({ selection: { ...emptySelection(), objectIds: objects.map((o) => o.id) }, activeMaterialId: materials[0]?.id ?? get().activeMaterialId });
+    if (actions.length) {
+      p.actions.push(...actions);
+      p.activeActionId = actions[0].id;
+      p.render.frameEnd = Math.max(p.render.frameEnd, actions[0].frameEnd);
+      clock.setRange(actions[0].frameStart, actions[0].frameEnd);
+    }
+    const primaryId = roots.find((r) => r.kind === 'armature')?.id ?? roots[0]?.id ?? objects[0]?.id;
+    set({
+      selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
+      activeMaterialId: materials[0]?.id ?? get().activeMaterialId,
+    });
   }),
   setTrackInterpolation: (trackIds, interp) => get().mutate('Interpolação', (p) => {
     const action = activeActionOf(p);

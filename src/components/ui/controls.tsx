@@ -515,9 +515,10 @@ export function IconButton({
 }
 
 export function Modal({
-  title, children, footer, onClose, wide,
+  title, children, footer, onClose, wide, maxWidth, className,
 }: {
   title: string; children: React.ReactNode; footer?: React.ReactNode; onClose: () => void; wide?: boolean;
+  maxWidth?: string; className?: string;
 }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -526,7 +527,12 @@ export function Modal({
   }, [onClose]);
   return (
     <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal>
+      <div
+        className={`modal${wide ? ' wide' : ''}${className ? ` ${className}` : ''}`}
+        style={maxWidth ? { width: maxWidth, maxWidth } : undefined}
+        role="dialog"
+        aria-modal
+      >
         <div className="modal-head">
           <h2>{title}</h2>
           <span className="spacer" />

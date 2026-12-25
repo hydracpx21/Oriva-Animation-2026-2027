@@ -10,6 +10,10 @@ export const CHANNEL_LABELS: Record<string, string> = {
   'material.metallic': 'Metalicidade',
   'light.intensity': 'Intensidade',
   'light.color': 'Cor da luz',
+  'light.distance': 'Alcance da luz',
+  'light.angle': 'Ângulo do spot',
+  'light.penumbra': 'Penumbra do spot',
+  'light.temperature': 'Temperatura (K)',
   'camera.fov': 'Campo de visão / zoom',
   'camera.focusDistance': 'Distância de foco',
   'camera.aperture': 'Abertura (f-stop)',
@@ -38,7 +42,9 @@ export function channelLabel(path: string): string {
 
 export function channelSize(path: string): number {
   if (path === 'visible' || path.endsWith('.intensity') || path.endsWith('.roughness')
-    || path.endsWith('.metallic') || path.endsWith('.fov') || path.startsWith('camera.')
+    || path.endsWith('.metallic') || path.endsWith('.distance') || path.endsWith('.angle')
+    || path.endsWith('.penumbra') || path.endsWith('.temperature')
+    || path.endsWith('.fov') || path.startsWith('camera.')
     || path.startsWith('expression.')) return 1;
   return 3;
 }
@@ -46,7 +52,9 @@ export function channelSize(path: string): number {
 export function objectChannels(obj: SceneObject): string[] {
   const out: string[] = ['position', 'rotation', 'scale'];
   if (obj.kind === 'mesh') out.push('material.color', 'material.roughness', 'material.metallic');
-  if (obj.kind === 'light') out.push('light.intensity', 'light.color');
+  if (obj.kind === 'light') {
+    out.push('light.intensity', 'light.color', 'light.distance', 'light.angle', 'light.penumbra', 'light.temperature');
+  }
   if (obj.kind === 'camera') {
     out.push('camera.fov', 'camera.focusDistance', 'camera.aperture', 'camera.iso', 'camera.shutter', 'camera.exposure');
   }

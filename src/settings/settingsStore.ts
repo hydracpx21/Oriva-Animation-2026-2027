@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { LanguageCode } from '../i18n';
+import { isSupportedLanguage, normalizeLanguage, type LanguageCode } from '../i18n';
 
 export type ThemeId = 'dark' | 'midnight' | 'graphite' | 'light' | 'system';
 export type Density = 'comfortable' | 'compact';
@@ -30,28 +30,41 @@ interface StoredSettings {
   reduceMotion: boolean;
 }
 
+function detectInitialLanguage(): LanguageCode {
+  if (typeof navigator === 'undefined') return 'en';
+  return normalizeLanguage(navigator.language);
+}
+
 const DEFAULT_SETTINGS: StoredSettings = {
   theme: 'dark',
   accent: 'violet',
   density: 'comfortable',
-  language: 'pt-BR',
+  language: 'en',
   reduceMotion: false,
 };
 
 function readSettings(): StoredSettings {
+  const fallbackLang = detectInitialLanguage();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
+    if (!raw) return { ...DEFAULT_SETTINGS, language: fallbackLang };
     const parsed = JSON.parse(raw) as Partial<StoredSettings>;
-    return {
+    const language: LanguageCode = isSupportedLanguage(parsed.language)
+      ? parsed.language
+      : fallbackLang;
+    const next: StoredSettings = {
       theme: parsed.theme && ['dark', 'midnight', 'graphite', 'light', 'system'].includes(parsed.theme) ? parsed.theme : DEFAULT_SETTINGS.theme,
       accent: ACCENTS.some((accent) => accent.id === parsed.accent) ? parsed.accent! : DEFAULT_SETTINGS.accent,
       density: parsed.density === 'compact' ? 'compact' : 'comfortable',
-      language: parsed.language && typeof parsed.language === 'string' ? parsed.language as LanguageCode : DEFAULT_SETTINGS.language,
+      language,
       reduceMotion: parsed.reduceMotion === true,
     };
+    if (!isSupportedLanguage(parsed.language)) {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch { /* ignore */ }
+    }
+    return next;
   } catch {
-    return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, language: fallbackLang };
   }
 }
 

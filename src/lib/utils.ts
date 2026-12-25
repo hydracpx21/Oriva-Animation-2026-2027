@@ -46,10 +46,18 @@ export const DEFAULT_ENVIRONMENT: EnvironmentData = {
   fogNear: 12,
   fogFar: 60,
   ambientColor: '#f0f2f5',
-  ambientIntensity: 0.78,
+  ambientIntensity: 0.72,
   groundVisible: true,
   groundColor: '#484b52',
   gridVisible: true,
+  studioLightMode: 'auto',
+  giEnabled: true,
+  giIntensity: 0.65,
+  giGroundColor: '#3d414a',
+  reflectionIntensity: 0.75,
+  realtimeReflections: true,
+  shadowsEnabled: true,
+  exposure: 1.05,
 };
 
 export const DEFAULT_RENDER: RenderSettings = {
@@ -110,7 +118,7 @@ export function createEmptyProject(name: string, render: Partial<RenderSettings>
     activeActionId: action.id,
     activeCameraId: null,
     environment: { ...DEFAULT_ENVIRONMENT },
-    physics: { enabled: true, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6 },
+    physics: { enabled: false, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6 },
     render: { ...DEFAULT_RENDER, ...render },
     style: defaultProjectStyle(),
     audioClips: [],
@@ -150,12 +158,14 @@ export function cloneObjectDeep<T>(value: T): T {
 
 export function formatDate(ts: number): string {
   const d = new Date(ts);
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short', year: 'numeric' });
+  const locale = (typeof document !== 'undefined' && document.documentElement.lang) || 'en-US';
+  return d.toLocaleDateString(locale, { day: '2-digit', month: 'short', year: 'numeric' });
 }
 
 export function formatTime(ts: number): string {
   const d = new Date(ts);
-  return d.toLocaleString('pt-BR', {
+  const locale = (typeof document !== 'undefined' && document.documentElement.lang) || 'en-US';
+  return d.toLocaleString(locale, {
     day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
   });
 }

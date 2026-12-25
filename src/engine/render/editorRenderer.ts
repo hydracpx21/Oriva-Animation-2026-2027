@@ -8,17 +8,19 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { CameraData, Project, SelectionState, Transform, Vec3 } from '../../types';
+import type { CameraData, MeshData, PivotMode, Project, SelectionState, Transform, Vec3 } from '../../types';
 import {
   aspectValue, dofUniforms, exposureFactor, fitAspect, focalToFov, verticalFov,
 } from '../camera/cinematic';
 import { hasActivePostStyle, normalizeProjectStyle } from '../style/animationStyle';
 import { StylizedPostShader, syncPostStyleUniforms } from '../style/postStylePass';
 import { SceneRuntime } from './sceneRuntime';
-import { edgesOf, getVertex } from '../geometry/meshData';
+import { cloneMeshData, edgesOf, visibleVertices } from '../geometry/meshData';
 import { clock } from '../../store/clock';
 import { usePlayMode, type PlayModeStatus } from '../../store/playMode';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { SceneScriptRunner } from '../scripting/sceneScriptRuntime';
+import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
 
 RectAreaLightUniformsLib.init();
 
@@ -41,9 +43,11 @@ class CinematicOutputPass extends OutputPass {
 export interface RendererCallbacks {
   onSelect: (ids: string[], additive: boolean) => void;
   onTransformCommit: (id: string, transform: Transform) => void;
+  onMultiTransformCommit?: (updates: Array<{ id: string; transform: Transform }>) => void;
   onTransformStart?: () => void;
   onBoneSelect?: (objectId: string, boneId: string | null) => void;
   onPlayInteract?: (objectId: string, name: string) => void;
+  onEditTransformCommit?: (objectId: string, mesh: MeshData) => void;
 }
 
 export interface EditorStateInput {
@@ -59,6 +63,8 @@ export interface EditorStateInput {
   editSelection?: SelectionState;
   transformMode: 'translate' | 'rotate' | 'scale' | 'none';
   transformSpace: 'world' | 'local';
+  pivotMode?: PivotMode;
+  cursor3d?: Vec3;
   snap: boolean;
 }
 
@@ -89,8 +95,35 @@ export class EditorRenderer {
   private boxes = new Map<string, THREE.BoxHelper>();
   private selectionEdges = new Map<string, THREE.LineSegments>();
   private editOverlay = new THREE.Group();
+  private editPivot = new THREE.Group();
+  private multiPivot = new THREE.Group();
+  private multiDrag: {
+    startPivotInv: THREE.Matrix4;
+    items: Array<{
+      id: string;
+      startWorld: THREE.Matrix4;
+      parentInvWorld: THREE.Matrix4;
+    }>;
+  } | null = null;
+  private editDrag: {
+    objectId: string;
+    snapshot: MeshData;
+    latest: MeshData;
+    verts: number[];
+    startWorld: THREE.Matrix4;
+    startInvWorld: THREE.Matrix4;
+    startPivotInv: THREE.Matrix4;
+  } | null = null;
   private brushCursor: THREE.Mesh;
+  private cursor3dMarker: THREE.Group;
+  private pivotMode: PivotMode = 'median';
+  private cursor3d = new THREE.Vector3(0, 0, 0);
   private dragging = false;
+  private orbitLocked = false;
+  private boxSelectActive = false;
+  private activePointerIds = new Set<number>();
+  private multiTouchOccurred = false;
+  private isCoarsePointer = false;
   private draggedId: string | null = null;
   private lastFrame = -999;
   private lastTime = 0;
@@ -112,6 +145,9 @@ export class EditorRenderer {
   private fpsFrames = 0;
   private fpsLastAt = 0;
   private playRayDir = new THREE.Vector3();
+  private scriptRunner = new SceneScriptRunner();
+  private compImageCache = new Map<string, HTMLImageElement>();
+  private compCanvas: HTMLCanvasElement | null = null;
 
   constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks) {
     this.canvas = canvas;
@@ -139,6 +175,14 @@ export class EditorRenderer {
     this.runtime.setRenderer(this.renderer, this.scene.environment);
     this.scene.add(this.editOverlay);
     this.editOverlay.name = 'editOverlay';
+    this.editPivot.name = 'editPivot';
+    this.editPivot.userData.helper = true;
+    this.scene.add(this.editPivot);
+    this.multiPivot.name = 'multiPivot';
+    this.multiPivot.userData.helper = true;
+    this.scene.add(this.multiPivot);
+
+    this.isCoarsePointer = typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window);
 
     this.orbit = new OrbitControls(this.perspCamera, canvas);
     this.configureOrbit();
@@ -146,17 +190,111 @@ export class EditorRenderer {
     this.orbit.update();
 
     this.gizmo = new TransformControls(this.perspCamera, canvas);
-    this.gizmo.setSize(0.85);
+    this.gizmo.setSize(this.isCoarsePointer ? 1.24 : 0.9);
     this.gizmo.setMode('translate');
     this.gizmo.enabled = false;
     this.gizmoHelper = this.gizmo.getHelper();
     this.gizmoHelper.visible = false;
     this.scene.add(this.gizmoHelper);
+    this.gizmo.addEventListener('objectChange', () => {
+      if (this.multiDrag && this.dragging) {
+        this.multiPivot.updateMatrixWorld(true);
+        const deltaWorld = this.multiPivot.matrixWorld.clone().multiply(this.multiDrag.startPivotInv);
+        const p = new THREE.Vector3();
+        const q = new THREE.Quaternion();
+        const s = new THREE.Vector3();
+        for (const item of this.multiDrag.items) {
+          const rt = this.runtime.runtimes.get(item.id);
+          if (!rt) continue;
+          const nextWorld = deltaWorld.clone().multiply(item.startWorld);
+          const nextLocal = item.parentInvWorld.clone().multiply(nextWorld);
+          nextLocal.decompose(p, q, s);
+          rt.group.position.copy(p);
+          rt.group.quaternion.copy(q);
+          rt.group.scale.copy(s);
+          rt.group.updateMatrixWorld(true);
+        }
+        return;
+      }
+      if (!this.editDrag || !this.dragging) return;
+      const rt = this.runtime.runtimes.get(this.editDrag.objectId);
+      if (!rt) return;
+      this.editPivot.updateMatrixWorld(true);
+      const localDelta = this.editDrag.startInvWorld
+        .clone()
+        .multiply(this.editPivot.matrixWorld)
+        .multiply(this.editDrag.startPivotInv)
+        .multiply(this.editDrag.startWorld);
+      const e = localDelta.elements;
+      const next = cloneMeshData(this.editDrag.snapshot);
+      for (const v of this.editDrag.verts) {
+        const px = next.positions[v * 3];
+        const py = next.positions[v * 3 + 1];
+        const pz = next.positions[v * 3 + 2];
+        next.positions[v * 3] = e[0] * px + e[4] * py + e[8] * pz + e[12];
+        next.positions[v * 3 + 1] = e[1] * px + e[5] * py + e[9] * pz + e[13];
+        next.positions[v * 3 + 2] = e[2] * px + e[6] * py + e[10] * pz + e[14];
+      }
+      this.editDrag.latest = next;
+      rt.baseMeshData = next;
+      if (rt.mesh) {
+        const attr = rt.mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+        if (attr && attr.count * 3 === next.positions.length) {
+          (attr.array as Float32Array).set(next.positions);
+          attr.needsUpdate = true;
+          rt.mesh.geometry.computeVertexNormals();
+          rt.mesh.geometry.computeBoundingBox();
+          rt.mesh.geometry.computeBoundingSphere();
+        }
+      }
+      if (rt.skin) {
+        rt.skin.source = next;
+        rt.skin.exprPositions = null;
+        rt.skin.sig = '';
+        this.runtime.updateSkeleton();
+      }
+      this.editOverlay.clear();
+      this.buildEditOverlay(this.editDrag.objectId);
+    });
     this.gizmo.addEventListener('dragging-changed', (e: any) => {
       if (!this.gizmo.enabled && e.value) return;
       this.dragging = Boolean(e.value);
-      this.orbit.enabled = !e.value;
+      this.syncOrbitEnabled();
+      const attached = (this.gizmo as any).object as THREE.Object3D | undefined;
       if (!e.value) {
+        if (this.multiDrag) {
+          const drag = this.multiDrag;
+          this.multiDrag = null;
+          const updates: Array<{ id: string; transform: Transform }> = [];
+          for (const item of drag.items) {
+            const rt = this.runtime.runtimes.get(item.id);
+            if (!rt) continue;
+            const t: Transform = {
+              position: [rt.group.position.x, rt.group.position.y, rt.group.position.z],
+              rotation: [rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z],
+              scale: [rt.group.scale.x, rt.group.scale.y, rt.group.scale.z],
+            };
+            if (this.project) {
+              const obj = this.project.objects.find((o) => o.id === item.id);
+              if (obj) obj.transform = t;
+            }
+            updates.push({ id: item.id, transform: t });
+          }
+          if (updates.length) {
+            if (this.callbacks.onMultiTransformCommit) this.callbacks.onMultiTransformCommit(updates);
+            else updates.forEach((u) => this.callbacks.onTransformCommit(u.id, u.transform));
+          }
+          this.draggedId = null;
+          this.refreshSelectionVisuals();
+          return;
+        }
+        if (this.editDrag) {
+          const drag = this.editDrag;
+          this.editDrag = null;
+          this.callbacks.onEditTransformCommit?.(drag.objectId, drag.latest);
+          this.draggedId = null;
+          return;
+        }
         const id = this.draggedId ?? this.selection.objectIds[0];
         const rt = id ? this.runtime.runtimes.get(id) : null;
         if (id && rt) {
@@ -173,6 +311,53 @@ export class EditorRenderer {
         }
         this.draggedId = null;
       } else {
+        if (attached === this.multiPivot && this.mode === 'object') {
+          const roots = this.getSelectedTransformRoots();
+          if (roots.length >= 2) {
+            this.multiPivot.updateMatrixWorld(true);
+            const items = roots.map((id) => {
+              const rt = this.runtime.runtimes.get(id)!;
+              rt.group.updateMatrixWorld(true);
+              const parentInvWorld = rt.group.parent
+                ? rt.group.parent.matrixWorld.clone().invert()
+                : new THREE.Matrix4();
+              return { id, startWorld: rt.group.matrixWorld.clone(), parentInvWorld };
+            });
+            this.multiDrag = {
+              startPivotInv: this.multiPivot.matrixWorld.clone().invert(),
+              items,
+            };
+            this.draggedId = roots[0];
+            this.callbacks.onTransformStart?.();
+            return;
+          }
+        }
+        if (attached === this.editPivot && this.mode === 'edit') {
+          const id = this.selection.objectIds[0];
+          const obj = id ? this.project?.objects.find((o) => o.id === id) : null;
+          const rt = id ? this.runtime.runtimes.get(id) : null;
+          const mesh = obj?.mesh ?? rt?.baseMeshData;
+          if (id && rt && mesh) {
+            const verts = this.selectedEditVertices(mesh, this.editSelection);
+            if (verts.length) {
+              rt.group.updateWorldMatrix(true, false);
+              this.editPivot.updateMatrixWorld(true);
+              const snap = cloneMeshData(mesh);
+              this.editDrag = {
+                objectId: id,
+                snapshot: snap,
+                latest: cloneMeshData(snap),
+                verts,
+                startWorld: rt.group.matrixWorld.clone(),
+                startInvWorld: rt.group.matrixWorld.clone().invert(),
+                startPivotInv: this.editPivot.matrixWorld.clone().invert(),
+              };
+              this.draggedId = id;
+              this.callbacks.onTransformStart?.();
+              return;
+            }
+          }
+        }
         this.draggedId = this.selection.objectIds[0] ?? null;
         this.callbacks.onTransformStart?.();
       }
@@ -188,11 +373,184 @@ export class EditorRenderer {
     this.brushCursor.userData.helper = true;
     this.scene.add(this.brushCursor);
 
+    this.cursor3dMarker = this.buildCursor3dMarker();
+    this.scene.add(this.cursor3dMarker);
+
     canvas.addEventListener('pointerdown', this.onPointerDown);
     canvas.addEventListener('pointerup', this.onPointerUp);
+    canvas.addEventListener('pointercancel', this.onPointerCancel);
     canvas.addEventListener('dblclick', this.onDoubleClick);
     this.resize();
     this.loop();
+  }
+
+  private syncOrbitEnabled() {
+    this.orbit.enabled =
+      this.playStatus === 'stopped'
+      && !this.dragging
+      && !this.orbitLocked
+      && !this.boxSelectActive;
+  }
+
+  setOrbitLocked(locked: boolean) {
+    this.orbitLocked = locked;
+    this.syncOrbitEnabled();
+  }
+
+  setBoxSelectActive(active: boolean) {
+    this.boxSelectActive = active;
+    this.syncOrbitEnabled();
+  }
+
+  isGizmoDragging(): boolean {
+    return this.dragging || Boolean((this.gizmo as any).dragging);
+  }
+
+  isGizmoHovered(): boolean {
+    return Boolean(this.gizmo.enabled && (this.gizmo as any).axis);
+  }
+
+  private getSelectedTransformRoots(): string[] {
+    if (!this.project) return [];
+    const selectedSet = new Set(this.selection.objectIds);
+    const byId = new Map(this.project.objects.map((o) => [o.id, o]));
+    const roots: string[] = [];
+    for (const id of this.selection.objectIds) {
+      const obj = byId.get(id);
+      if (!obj || obj.locked) continue;
+      const rt = this.runtime.runtimes.get(id);
+      if (!rt?.group?.parent || !this.isVisibleInHierarchy(rt.group)) continue;
+      // Skip child if one of its ancestors is also selected (avoid double transform)
+      let hasSelectedAncestor = false;
+      let parentId = obj.parentId;
+      while (parentId) {
+        if (selectedSet.has(parentId)) {
+          hasSelectedAncestor = true;
+          break;
+        }
+        parentId = byId.get(parentId)?.parentId ?? null;
+      }
+      if (!hasSelectedAncestor) roots.push(id);
+    }
+    return roots;
+  }
+
+  pickGroundOrSurface(clientX: number, clientY: number): Vec3 {
+    const floorY = this.project?.physics?.groundY ?? 0;
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const localX = clientX - canvasRect.left - view.rect.x;
+    const localY = clientY - canvasRect.top - view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+    this.pointer.set((localX / rw) * 2 - 1, -(localY / rh) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, view.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY);
+    const out = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(plane, out)) {
+      return [
+        Math.max(-40, Math.min(40, out.x)),
+        floorY,
+        Math.max(-40, Math.min(40, out.z)),
+      ];
+    }
+    return [this.cursor3d.x, floorY, this.cursor3d.z];
+  }
+
+  selectObjectsInScreenRect(x1: number, y1: number, x2: number, y2: number): string[] {
+    if (!this.project) return [];
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2);
+    const maxY = Math.max(y1, y2);
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const left = canvasRect.left + view.rect.x;
+    const top = canvasRect.top + view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+    const box = new THREE.Box3();
+    const center = new THREE.Vector3();
+    const ndc = new THREE.Vector3();
+    const hits: string[] = [];
+
+    for (const obj of this.project.objects) {
+      if (obj.locked || !obj.visible) continue;
+      const rt = this.runtime.runtimes.get(obj.id);
+      if (!rt || !this.isVisibleInHierarchy(rt.group)) continue;
+      rt.group.updateWorldMatrix(true, false);
+      box.setFromObject(rt.group);
+      if (box.isEmpty()) rt.group.getWorldPosition(center);
+      else box.getCenter(center);
+      ndc.copy(center).project(view.camera);
+      if (ndc.z < -1 || ndc.z > 1) continue;
+      const sx = (ndc.x * 0.5 + 0.5) * rw + left;
+      const sy = (-ndc.y * 0.5 + 0.5) * rh + top;
+      if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) {
+        hits.push(obj.id);
+      }
+    }
+    return hits;
+  }
+
+  selectVerticesInScreenRect(objectId: string, x1: number, y1: number, x2: number, y2: number): number[] {
+    const rt = this.runtime.runtimes.get(objectId);
+    if (!rt?.baseMeshData) return [];
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2);
+    const maxY = Math.max(y1, y2);
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const left = canvasRect.left + view.rect.x;
+    const top = canvasRect.top + view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+    const mesh = rt.baseMeshData;
+    const posArr = this.displayedPositions(rt) ?? mesh.positions;
+    const visVerts = mesh.faces.length ? visibleVertices(mesh) : null;
+    const count = Math.floor(mesh.positions.length / 3);
+    const worldP = new THREE.Vector3();
+    const ndcP = new THREE.Vector3();
+    const found: number[] = [];
+
+    rt.group.updateWorldMatrix(true, false);
+    for (let i = 0; i < count; i++) {
+      if (visVerts && !visVerts.has(i)) continue;
+      worldP.set(posArr[i * 3] ?? 0, posArr[i * 3 + 1] ?? 0, posArr[i * 3 + 2] ?? 0).applyMatrix4(rt.group.matrixWorld);
+      ndcP.copy(worldP).project(view.camera);
+      if (ndcP.z < -1 || ndcP.z > 1) continue;
+      const sx = (ndcP.x * 0.5 + 0.5) * rw + left;
+      const sy = (-ndcP.y * 0.5 + 0.5) * rh + top;
+      if (sx >= minX && sx <= maxX && sy >= minY && sy <= maxY) found.push(i);
+    }
+    return found;
+  }
+
+  private buildCursor3dMarker(): THREE.Group {
+    const g = new THREE.Group();
+    g.name = 'cursor3dMarker';
+    g.userData.helper = true;
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.11, 0.135, 24),
+      new THREE.MeshBasicMaterial({ color: 0xf43f5e, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.9 }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.renderOrder = 19;
+    const ring2 = ring.clone();
+    ring2.rotation.x = 0;
+    const crossGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(-0.2, 0, 0), new THREE.Vector3(0.2, 0, 0),
+      new THREE.Vector3(0, -0.2, 0), new THREE.Vector3(0, 0.2, 0),
+      new THREE.Vector3(0, 0, -0.2), new THREE.Vector3(0, 0, 0.2),
+    ]);
+    const cross = new THREE.LineSegments(
+      crossGeo,
+      new THREE.LineBasicMaterial({ color: 0xf8fafc, depthTest: false, transparent: true, opacity: 0.9 }),
+    );
+    cross.renderOrder = 20;
+    g.add(ring, ring2, cross);
+    return g;
   }
 
   private configureOrbit() {
@@ -243,6 +601,11 @@ export class EditorRenderer {
     if (input.editSelection) this.editSelection = input.editSelection;
     if (input.transformMode !== undefined) this.setTransformMode(input.transformMode);
     if (input.transformSpace !== undefined) this.gizmo.setSpace(input.transformSpace);
+    if (input.pivotMode !== undefined) this.pivotMode = input.pivotMode;
+    if (input.cursor3d !== undefined) {
+      this.cursor3d.set(input.cursor3d[0], input.cursor3d[1], input.cursor3d[2]);
+      this.cursor3dMarker.position.copy(this.cursor3d);
+    }
     if (input.snap !== undefined) {
       this.gizmo.setTranslationSnap(input.snap ? 0.25 : null);
       this.gizmo.setRotationSnap(input.snap ? Math.PI / 12 : null);
@@ -299,16 +662,32 @@ export class EditorRenderer {
     this.playClean = opts.clean;
     this.playUseActiveCam = opts.useActiveCamera;
     this.playTargetId = opts.targetId;
+    if (prevStatus !== opts.status) {
+      const hadDamping = this.orbit.enableDamping;
+      this.orbit.enableDamping = false;
+      this.orbit.update();
+      this.orbit.enableDamping = hadDamping;
+    }
+    this.syncOrbitEnabled();
+
     if (opts.status === 'stopped') {
       this.playKeys.clear();
       this.fpsFrames = 0;
       this.fpsLastAt = 0;
+      this.scriptRunner.reset();
+    } else if (prevStatus === 'stopped') {
+      this.scriptRunner.reset();
+      if (this.project) {
+        this.scriptRunner.compile(this.project.objects, this.project.scripts);
+      }
     }
+
     if (prevStatus !== opts.status || prevClean !== opts.clean) {
-      const hideHelpers = opts.status !== 'stopped' && opts.clean;
+      const hideHelpers = opts.status !== 'stopped';
       this.runtime.setPlayHelpersHidden(hideHelpers, hideHelpers ? false : this.showGrid);
       if (!hideHelpers) {
         this.runtime.setHelpersVisible(this.showOverlays);
+        this.runtime.setGridVisible(this.showGrid);
       }
       if (hideHelpers) {
         this.detachGizmo();
@@ -329,6 +708,7 @@ export class EditorRenderer {
 
   resetPlayRuntime(restoreFrame?: number) {
     const targetFrame = restoreFrame ?? clock.frame;
+    this.scriptRunner.reset();
     this.runtime.resetPlayState();
     if (this.project) {
       this.runtime.applyAnimation(this.activeAction(), targetFrame);
@@ -348,9 +728,65 @@ export class EditorRenderer {
     return this.runtime.applyPlayImpulse(id, this.playRayDir, 7.2);
   }
 
+  private selectedEditVertices(mesh: MeshData, sel: SelectionState): number[] {
+    const out = new Set<number>();
+    const maxV = Math.floor(mesh.positions.length / 3);
+    for (const v of sel.vertices) {
+      if (v >= 0 && v < maxV) out.add(v);
+    }
+    if (sel.edges.length) {
+      const em = edgesOf(mesh);
+      for (const ek of sel.edges) {
+        const pair = em.get(ek);
+        if (pair) {
+          if (pair[0] >= 0 && pair[0] < maxV) out.add(pair[0]);
+          if (pair[1] >= 0 && pair[1] < maxV) out.add(pair[1]);
+        }
+      }
+    }
+    if (sel.faces.length) {
+      const hidden = new Set(mesh.hiddenFaces ?? []);
+      for (const fi of sel.faces) {
+        if (hidden.has(fi)) continue;
+        const f = mesh.faces[fi];
+        if (!f) continue;
+        for (const v of f) {
+          if (v >= 0 && v < maxV) out.add(v);
+        }
+      }
+    }
+    return [...out];
+  }
+
+  private displayedPositions(rt: { baseMeshData?: MeshData; skin?: unknown; mesh?: THREE.Mesh }): ArrayLike<number> | null {
+    if (!rt.baseMeshData) return null;
+    if (rt.skin && rt.mesh) {
+      const attr = rt.mesh.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (attr && attr.count * 3 === rt.baseMeshData.positions.length) {
+        return attr.array as Float32Array;
+      }
+    }
+    return rt.baseMeshData.positions;
+  }
+
+  private visibleEdgeMap(mesh: MeshData): Map<string, [number, number]> {
+    const hidden = new Set(mesh.hiddenFaces ?? []);
+    const map = new Map<string, [number, number]>();
+    mesh.faces.forEach((f, fi) => {
+      if (hidden.has(fi)) return;
+      for (let i = 0; i < f.length; i++) {
+        const a = f[i];
+        const b = f[(i + 1) % f.length];
+        const k = a < b ? `${a}_${b}` : `${b}_${a}`;
+        if (!map.has(k)) map.set(k, [Math.min(a, b), Math.max(a, b)]);
+      }
+    });
+    return map;
+  }
+
   private resolveGizmoTarget(): THREE.Object3D | null {
     if (this.playStatus !== 'stopped') return null;
-    if (!this.showOverlays || this.transformMode === 'none' || this.mode !== 'object') return null;
+    if (!this.showOverlays || this.transformMode === 'none') return null;
     if (!this.project || this.selection.objectIds.length === 0) return null;
     const id = this.selection.objectIds[0];
     const obj = this.project.objects.find((o) => o.id === id);
@@ -358,7 +794,61 @@ export class EditorRenderer {
     const rt = this.runtime.runtimes.get(id);
     if (!rt?.group?.parent) return null;
     if (!this.isVisibleInHierarchy(rt.group)) return null;
-    return rt.group;
+    if (this.mode === 'edit') {
+      if (!rt.baseMeshData) return null;
+      const verts = this.selectedEditVertices(rt.baseMeshData, this.editSelection);
+      if (!verts.length) return null;
+      if (!this.editDrag) {
+        const posArr = this.displayedPositions(rt) ?? rt.baseMeshData.positions;
+        let sx = 0, sy = 0, sz = 0;
+        for (const v of verts) {
+          sx += posArr[v * 3] ?? 0;
+          sy += posArr[v * 3 + 1] ?? 0;
+          sz += posArr[v * 3 + 2] ?? 0;
+        }
+        const n = verts.length || 1;
+        const worldCenter = new THREE.Vector3(sx / n, sy / n, sz / n);
+        rt.group.updateWorldMatrix(true, false);
+        rt.group.localToWorld(worldCenter);
+        if (this.pivotMode === 'cursor') worldCenter.copy(this.cursor3d);
+        else if (this.pivotMode === 'origin') rt.group.getWorldPosition(worldCenter);
+        if (this.editPivot.parent !== this.scene) this.scene.add(this.editPivot);
+        this.editPivot.position.copy(worldCenter);
+        this.editPivot.quaternion.set(0, 0, 0, 1);
+        this.editPivot.scale.set(1, 1, 1);
+      }
+      return this.editPivot;
+    }
+    if (this.mode !== 'object') return null;
+    const roots = this.getSelectedTransformRoots();
+    if (!roots.length) return null;
+    if (roots.length === 1) {
+      return this.runtime.runtimes.get(roots[0])?.group ?? null;
+    }
+    if (!this.multiDrag) {
+      const center = new THREE.Vector3();
+      const tmp = new THREE.Vector3();
+      if (this.pivotMode === 'cursor') {
+        center.copy(this.cursor3d);
+      } else if (this.pivotMode === 'active') {
+        const activeRt = this.runtime.runtimes.get(roots[0]);
+        activeRt?.group.getWorldPosition(center);
+      } else {
+        for (const rid of roots) {
+          const r = this.runtime.runtimes.get(rid);
+          if (!r) continue;
+          r.group.getWorldPosition(tmp);
+          center.add(tmp);
+        }
+        center.divideScalar(roots.length);
+      }
+      if (this.multiPivot.parent !== this.scene) this.scene.add(this.multiPivot);
+      this.multiPivot.position.copy(center);
+      this.multiPivot.quaternion.set(0, 0, 0, 1);
+      this.multiPivot.scale.set(1, 1, 1);
+      this.multiPivot.updateMatrixWorld(true);
+    }
+    return this.multiPivot;
   }
 
   private detachGizmo() {
@@ -400,18 +890,21 @@ export class EditorRenderer {
     this.editOverlay.clear();
     this.editOverlay.removeFromParent();
     this.runtime.setHelpersVisible(this.showOverlays);
+    this.runtime.setSelectedIds(this.selection.objectIds);
 
     for (const id of this.selection.objectIds) {
       const rt = this.runtime.runtimes.get(id);
       if (!rt) continue;
-      const box = new THREE.BoxHelper(rt.group, ACCENT);
-      box.userData.helper = true;
-      box.material.depthTest = false;
-      box.material.transparent = true;
-      box.material.opacity = 0.9;
-      box.renderOrder = 8;
-      this.scene.add(box);
-      this.boxes.set(id, box);
+      if (rt.kind !== 'light') {
+        const box = new THREE.BoxHelper(rt.group, ACCENT);
+        box.userData.helper = true;
+        box.material.depthTest = false;
+        box.material.transparent = true;
+        box.material.opacity = 0.9;
+        box.renderOrder = 8;
+        this.scene.add(box);
+        this.boxes.set(id, box);
+      }
       if (rt.mesh) {
         const triCount = rt.mesh.geometry.index
           ? rt.mesh.geometry.index.count / 3
@@ -446,40 +939,52 @@ export class EditorRenderer {
   setEditSelection(sel: SelectionState) {
     this.editSelection = sel;
     this.selection = sel;
-    if (sel.objectIds[0]) this.buildEditOverlay(sel.objectIds[0]);
+    this.editOverlay.clear();
+    if (sel.objectIds[0] && this.mode === 'edit') this.buildEditOverlay(sel.objectIds[0]);
+    this.attachGizmo();
   }
 
   private buildEditOverlay(objectId: string) {
     const rt = this.runtime.runtimes.get(objectId);
     if (!rt?.baseMeshData) return;
     const mesh = rt.baseMeshData;
+    const posArr = this.displayedPositions(rt) ?? mesh.positions;
     const sel = this.editSelection;
-    const pointGeo = new THREE.BufferGeometry();
-    const pos = new Float32Array(mesh.positions);
-    const col = new Float32Array(mesh.positions.length);
+    const hiddenSet = new Set(mesh.hiddenFaces ?? []);
+    const visVertSet = mesh.faces.length ? visibleVertices(mesh) : new Set(Array.from({ length: Math.floor(mesh.positions.length / 3) }, (_, i) => i));
+    const visVerts = [...visVertSet];
     const selectedVerts = new Set(sel.vertices);
-    for (let i = 0; i < mesh.positions.length / 3; i++) {
-      const c = selectedVerts.has(i) ? [0.545, 0.486, 1] : [0.55, 0.6, 0.7];
-      col[i * 3] = c[0]; col[i * 3 + 1] = c[1]; col[i * 3 + 2] = c[2];
+
+    const pointGeo = new THREE.BufferGeometry();
+    const pos = new Float32Array(visVerts.length * 3);
+    const col = new Float32Array(visVerts.length * 3);
+    for (let idx = 0; idx < visVerts.length; idx++) {
+      const i = visVerts[idx];
+      pos[idx * 3] = posArr[i * 3] ?? 0;
+      pos[idx * 3 + 1] = posArr[i * 3 + 1] ?? 0;
+      pos[idx * 3 + 2] = posArr[i * 3 + 2] ?? 0;
+      const c = selectedVerts.has(i) ? [0.64, 0.56, 1] : [0.55, 0.6, 0.7];
+      col[idx * 3] = c[0]; col[idx * 3 + 1] = c[1]; col[idx * 3 + 2] = c[2];
     }
     pointGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     pointGeo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     const points = new THREE.Points(pointGeo, new THREE.PointsMaterial({
-      size: 0.045, sizeAttenuation: true, vertexColors: true, depthTest: false, transparent: true, opacity: 0.95,
+      size: 0.042, sizeAttenuation: true, vertexColors: true, depthTest: false, transparent: true, opacity: 0.95,
     }));
     points.renderOrder = 9;
     points.userData.helper = true;
     this.editOverlay.add(points);
 
-    const allEdges = edgesOf(mesh);
+    const visEdges = this.visibleEdgeMap(mesh);
     const edgePos: number[] = [];
     const selEdgePos: number[] = [];
     const selectedEdges = new Set(sel.edges);
-    for (const [k, [a, b]] of allEdges) {
-      const pa = getVertex(mesh, a);
-      const pb = getVertex(mesh, b);
+    for (const [k, [a, b]] of visEdges) {
       const target = selectedEdges.has(k) ? selEdgePos : edgePos;
-      target.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2]);
+      target.push(
+        posArr[a * 3] ?? 0, posArr[a * 3 + 1] ?? 0, posArr[a * 3 + 2] ?? 0,
+        posArr[b * 3] ?? 0, posArr[b * 3 + 1] ?? 0, posArr[b * 3 + 2] ?? 0,
+      );
     }
     if (edgePos.length) {
       const g = new THREE.BufferGeometry();
@@ -498,17 +1003,20 @@ export class EditorRenderer {
     if (sel.faces.length) {
       const vp: number[] = [];
       for (const fi of sel.faces) {
+        if (hiddenSet.has(fi)) continue;
         const f = mesh.faces[fi];
         if (!f) continue;
         for (let i = 1; i < f.length - 1; i++) {
-          for (const v of [f[0], f[i], f[i + 1]]) vp.push(...getVertex(mesh, v));
+          for (const v of [f[0], f[i], f[i + 1]]) {
+            vp.push(posArr[v * 3] ?? 0, posArr[v * 3 + 1] ?? 0, posArr[v * 3 + 2] ?? 0);
+          }
         }
       }
       if (vp.length) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(vp, 3));
         const faceMesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({
-          color: ACCENT, transparent: true, opacity: 0.32, depthTest: false, side: THREE.DoubleSide,
+          color: ACCENT, transparent: true, opacity: 0.34, depthTest: false, side: THREE.DoubleSide,
         }));
         faceMesh.userData.helper = true;
         faceMesh.renderOrder = 6;
@@ -561,46 +1069,93 @@ export class EditorRenderer {
     return { objectId, point: hit.point.clone(), localPoint: local, normal, faceIndex: hit.faceIndex ?? -1 };
   }
 
-  pickVertex(objectId: string, clientX: number, clientY: number, threshold = 12): number | null {
+  pickVertex(objectId: string, clientX: number, clientY: number, threshold = 13): number | null {
     const rt = this.runtime.runtimes.get(objectId);
     if (!rt?.baseMeshData) return null;
-    const rect = this.ndc(clientX, clientY);
-    const cam = this.camera;
-    const v = new THREE.Vector3();
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const cam = view.camera;
+    const camWorld = cam.getWorldPosition(new THREE.Vector3());
+    const hit = this.raycastScene(clientX, clientY);
+    const maxCamDist = hit && hit.objectId === objectId ? hit.point.distanceTo(camWorld) + 0.12 : Infinity;
+    const mesh = rt.baseMeshData;
+    const posArr = this.displayedPositions(rt) ?? mesh.positions;
+    const visVerts = mesh.faces.length ? visibleVertices(mesh) : null;
+    const left = canvasRect.left + view.rect.x;
+    const top = canvasRect.top + view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+
+    rt.group.updateWorldMatrix(true, false);
+    const worldP = new THREE.Vector3();
+    const ndcP = new THREE.Vector3();
     let best = -1;
-    let bestD = threshold;
-    for (let i = 0; i < rt.baseMeshData.positions.length / 3; i++) {
-      v.set(rt.baseMeshData.positions[i * 3], rt.baseMeshData.positions[i * 3 + 1], rt.baseMeshData.positions[i * 3 + 2]);
-      v.applyMatrix4(rt.group.matrixWorld).project(cam);
-      if (v.z < -1 || v.z > 1) continue;
-      const sx = (v.x * 0.5 + 0.5) * rect.width + rect.left;
-      const sy = (-v.y * 0.5 + 0.5) * rect.height + rect.top;
+    let bestScore = Infinity;
+    const count = Math.floor(mesh.positions.length / 3);
+    for (let i = 0; i < count; i++) {
+      if (visVerts && !visVerts.has(i)) continue;
+      worldP.set(posArr[i * 3] ?? 0, posArr[i * 3 + 1] ?? 0, posArr[i * 3 + 2] ?? 0).applyMatrix4(rt.group.matrixWorld);
+      const camDist = worldP.distanceTo(camWorld);
+      if (camDist > maxCamDist) continue;
+      ndcP.copy(worldP).project(cam);
+      if (ndcP.z < -1 || ndcP.z > 1) continue;
+      const sx = (ndcP.x * 0.5 + 0.5) * rw + left;
+      const sy = (-ndcP.y * 0.5 + 0.5) * rh + top;
       const d = Math.hypot(sx - clientX, sy - clientY);
-      if (d < bestD) { bestD = d; best = i; }
+      if (d <= threshold) {
+        const score = d + camDist * 0.01;
+        if (score < bestScore) { bestScore = score; best = i; }
+      }
     }
     return best >= 0 ? best : null;
   }
 
-  pickEdge(objectId: string, clientX: number, clientY: number, threshold = 10): string | null {
+  pickEdge(objectId: string, clientX: number, clientY: number, threshold = 11): string | null {
     const rt = this.runtime.runtimes.get(objectId);
     if (!rt?.baseMeshData) return null;
-    const rect = this.ndc(clientX, clientY);
-    const cam = this.camera;
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const cam = view.camera;
+    const camWorld = cam.getWorldPosition(new THREE.Vector3());
+    const hit = this.raycastScene(clientX, clientY);
+    const maxCamDist = hit && hit.objectId === objectId ? hit.point.distanceTo(camWorld) + 0.14 : Infinity;
+    const mesh = rt.baseMeshData;
+    const posArr = this.displayedPositions(rt) ?? mesh.positions;
+    const left = canvasRect.left + view.rect.x;
+    const top = canvasRect.top + view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+
+    rt.group.updateWorldMatrix(true, false);
     const project = (idx: number) => {
-      const v = new THREE.Vector3(
-        rt.baseMeshData!.positions[idx * 3], rt.baseMeshData!.positions[idx * 3 + 1], rt.baseMeshData!.positions[idx * 3 + 2],
-      ).applyMatrix4(rt.group.matrixWorld).project(cam);
-      return { x: (v.x * 0.5 + 0.5) * rect.width + rect.left, y: (-v.y * 0.5 + 0.5) * rect.height + rect.top };
+      const world = new THREE.Vector3(
+        posArr[idx * 3] ?? 0, posArr[idx * 3 + 1] ?? 0, posArr[idx * 3 + 2] ?? 0,
+      ).applyMatrix4(rt.group.matrixWorld);
+      const ndc = world.clone().project(cam);
+      return {
+        x: (ndc.x * 0.5 + 0.5) * rw + left,
+        y: (-ndc.y * 0.5 + 0.5) * rh + top,
+        z: ndc.z,
+        world,
+      };
     };
     let best: string | null = null;
-    let bestD = threshold;
-    for (const [k, [a, b]] of edgesOf(rt.baseMeshData)) {
+    let bestScore = Infinity;
+    const mid = new THREE.Vector3();
+    for (const [k, [a, b]] of this.visibleEdgeMap(mesh)) {
       const pa = project(a), pb = project(b);
+      if (pa.z < -1 || pa.z > 1 || pb.z < -1 || pb.z > 1) continue;
       const dx = pb.x - pa.x, dy = pb.y - pa.y;
       const len2 = dx * dx + dy * dy || 1;
       const t = Math.max(0, Math.min(1, ((clientX - pa.x) * dx + (clientY - pa.y) * dy) / len2));
       const d = Math.hypot(pa.x + dx * t - clientX, pa.y + dy * t - clientY);
-      if (d < bestD) { bestD = d; best = k; }
+      if (d <= threshold) {
+        mid.lerpVectors(pa.world, pb.world, t);
+        const camDist = mid.distanceTo(camWorld);
+        if (camDist > maxCamDist) continue;
+        const score = d + camDist * 0.01;
+        if (score < bestScore) { bestScore = score; best = k; }
+      }
     }
     return best;
   }
@@ -632,39 +1187,56 @@ export class EditorRenderer {
   }
 
   private onPointerDown = (e: PointerEvent) => {
+    this.activePointerIds.add(e.pointerId);
+    if (this.activePointerIds.size >= 2) {
+      this.multiTouchOccurred = true;
+    }
     this.downPos = { x: e.clientX, y: e.clientY };
   };
 
+  private onPointerCancel = (e: PointerEvent) => {
+    this.activePointerIds.delete(e.pointerId);
+    if (this.activePointerIds.size === 0) this.multiTouchOccurred = false;
+  };
+
   private onPointerUp = (e: PointerEvent) => {
-    if (e.button !== 0) return;
+    this.activePointerIds.delete(e.pointerId);
+    const wasMultiTouch = this.multiTouchOccurred;
+    if (this.activePointerIds.size === 0) this.multiTouchOccurred = false;
+
+    if (e.button !== 0 || wasMultiTouch || this.boxSelectActive) return;
+    const tolerance = e.pointerType === 'touch' ? 10 : 6;
     const dist = Math.hypot(e.clientX - this.downPos.x, e.clientY - this.downPos.y);
-    if (dist > 5 || this.dragging) return;
-    if (this.playStatus === 'playing') {
-      const hit = this.raycastScene(e.clientX, e.clientY);
-      if (hit) {
-        const view = this.resolveRenderView(false);
-        this.raycaster.setFromCamera(this.pointer, view.camera);
-        this.playRayDir.copy(this.raycaster.ray.direction);
-        this.runtime.applyPlayImpulse(hit.objectId, this.playRayDir, 6.8);
-        const obj = this.project?.objects.find((o) => o.id === hit.objectId);
-        this.callbacks.onPlayInteract?.(hit.objectId, obj?.name ?? 'Objeto');
-      }
-      return;
-    }
+    if (dist > tolerance || this.dragging) return;
     if (this.playStatus !== 'stopped') return;
     if (this.mode !== 'object') {
       if (this.mode === 'pose') {
-        const bone = this.pickBone(e.clientX, e.clientY);
+        const bone = this.pickBone(e.clientX, e.clientY, e.pointerType === 'touch' ? 22 : 14);
         if (bone) this.callbacks.onBoneSelect?.(bone.objectId, bone.boneId);
       }
       return;
     }
     const hit = this.raycastScene(e.clientX, e.clientY);
-    if (hit) this.callbacks.onSelect([hit.objectId], e.shiftKey);
-    else this.callbacks.onSelect([], e.shiftKey);
+    if (hit) {
+      let targetId = hit.objectId;
+      // Alt+Click selects root hierarchy (whole character/model instead of individual part)
+      if (e.altKey && this.project) {
+        let cur = this.project.objects.find((o) => o.id === targetId);
+        while (cur?.parentId) {
+          const parent = this.project.objects.find((o) => o.id === cur!.parentId);
+          if (!parent) break;
+          cur = parent;
+        }
+        if (cur) targetId = cur.id;
+      }
+      this.callbacks.onSelect([targetId], e.shiftKey);
+    } else {
+      this.callbacks.onSelect([], e.shiftKey);
+    }
   };
 
   private onDoubleClick = () => {
+    if (this.playStatus !== 'stopped' || this.orbitLocked) return;
     this.focusSelection();
   };
 
@@ -841,7 +1413,8 @@ export class EditorRenderer {
     data: CameraData | null,
     timeSec = performance.now() / 1000,
   ) {
-    this.runtime.syncSkyboxCamera(camera.position);
+    const camFar = (camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far || 500;
+    this.runtime.syncSkyboxCamera(camera.position, camFar);
     const output = this.outputMode;
     const fullW = output ? this.outputSize.width : (this.canvas.clientWidth || this.canvas.width || 1);
     const fullH = output ? this.outputSize.height : (this.canvas.clientHeight || this.canvas.height || 1);
@@ -905,7 +1478,7 @@ export class EditorRenderer {
     this.lastTime = now;
 
     const view = this.resolveRenderView(false);
-    const hidePlayHelpers = this.playStatus !== 'stopped' && this.playClean;
+    const hidePlayHelpers = this.playStatus !== 'stopped';
 
     if (this.project) {
       const action = this.activeAction();
@@ -914,6 +1487,8 @@ export class EditorRenderer {
         this.runtime.applyAnimation(action, clock.frame, this.draggedId);
         this.runtime.stepSims(simDt, true, false);
         this.runtime.stepPlayControls(simDt, this.playTargetId, this.playKeys, view.camera);
+        this.scriptRunner.compile(this.project.objects, this.project.scripts);
+        this.scriptRunner.step(this, simDt);
         this.lastFrame = clock.frame;
         this.fpsFrames += 1;
         if (!this.fpsLastAt) this.fpsLastAt = now;
@@ -964,7 +1539,9 @@ export class EditorRenderer {
     if (this.orthographic) {
       this.orthoCamera.updateProjectionMatrix();
     }
-    this.orbit.update();
+    if (this.playStatus === 'stopped') {
+      this.orbit.update();
+    }
     if (!this.outputMode) {
       const target = this.resolveGizmoTarget();
       if (!target || (this.gizmo as any).object !== target) {
@@ -978,12 +1555,25 @@ export class EditorRenderer {
       this.gizmoHelper.visible = !hidePlayHelpers && Boolean(target) && Boolean((this.gizmo as any).object);
       this.editOverlay.visible = !hidePlayHelpers && (this.mode === 'edit' || this.mode === 'sculpt');
       this.brushCursor.visible = !hidePlayHelpers && this.brushCursor.visible && (this.mode === 'sculpt');
+      this.cursor3dMarker.visible = !hidePlayHelpers && !this.outputMode && this.showOverlays;
     }
     const timeSec = now / 1000;
+    if (this.dragging) this.runtime.markReflectionsDirty();
+    this.renderer.shadowMap.enabled = this.runtime.shadowsEnabled;
     this.runtime.updateStylizedMaterials(timeSec);
+    this.runtime.updateRealtimeReflections(false, [
+      this.gizmoHelper,
+      this.editOverlay,
+      this.brushCursor,
+      this.cursor3dMarker,
+      ...this.boxes.values(),
+      ...this.selectionEdges.values(),
+    ]);
     const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && this.playUseActiveCam);
     this.runtime.updateGrid(view.camera, activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target);
-    this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.05;
+    this.renderer.toneMappingExposure = view.data
+      ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
+      : this.runtime.globalExposure;
     this.renderScene(view.camera, view.rect, view.data, timeSec);
   };
 
@@ -1007,6 +1597,7 @@ export class EditorRenderer {
     hide(this.gizmoHelper);
     hide(this.editOverlay);
     hide(this.brushCursor);
+    hide(this.cursor3dMarker);
     for (const b of this.boxes.values()) hide(b);
     for (const e of this.selectionEdges.values()) hide(e);
     for (const rt of this.runtime.runtimes.values()) {
@@ -1028,21 +1619,45 @@ export class EditorRenderer {
     this.resize();
   }
 
+  private applyOutputCompositor(width: number, height: number): HTMLCanvasElement {
+    const glCanvas = this.renderer.domElement;
+    const comp = this.project?.compositor;
+    if (!comp || !hasActiveCompositor(comp)) return glCanvas;
+    if (!this.compCanvas) this.compCanvas = document.createElement('canvas');
+    if (this.compCanvas.width !== width || this.compCanvas.height !== height) {
+      this.compCanvas.width = width;
+      this.compCanvas.height = height;
+    }
+    const ctx = this.compCanvas.getContext('2d');
+    if (!ctx) return glCanvas;
+    composeFrameToCanvas(ctx, width, height, glCanvas, comp, this.compImageCache);
+    return this.compCanvas;
+  }
+
   async captureImage(width: number, height: number, frame: number): Promise<string> {
     const active = this.activeCameraRuntime(true);
     const data = active ? this.cameraDataFor(active.rt, active.obj) : null;
     const size = data ? fitAspect(width, height, aspectValue(data.aspect)) : { width, height };
+    await this.runtime.waitForAssets();
+    if (this.project?.compositor && hasActiveCompositor(this.project.compositor)) {
+      await preloadCompositorImages(this.project.compositor, this.compImageCache);
+    }
     this.beginOutput(size.width, size.height);
     try {
       const action = this.activeAction();
       const timeSec = frame / Math.max(1, this.project?.render.fps ?? 30);
+      this.renderer.shadowMap.enabled = this.runtime.shadowsEnabled;
       this.runtime.applyAnimation(action, frame);
       this.runtime.resetSims();
       this.runtime.updateStylizedMaterials(timeSec);
+      this.runtime.updateRealtimeReflections(true);
       const view = this.resolveRenderView(true);
-      this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.05;
+      this.renderer.toneMappingExposure = view.data
+        ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
+        : this.runtime.globalExposure;
       this.renderScene(view.camera, view.rect, view.data, timeSec);
-      return this.renderer.domElement.toDataURL('image/png');
+      const outCanvas = this.applyOutputCompositor(size.width, size.height);
+      return outCanvas.toDataURL('image/png');
     } finally {
       this.endOutput();
     }
@@ -1060,6 +1675,11 @@ export class EditorRenderer {
       width: Math.max(2, Math.floor(rawSized.width / 2) * 2),
       height: Math.max(2, Math.floor(rawSized.height / 2) * 2),
     };
+    await this.runtime.waitForAssets();
+    const useComp = Boolean(this.project?.compositor && hasActiveCompositor(this.project.compositor));
+    if (useComp && this.project?.compositor) {
+      await preloadCompositorImages(this.project.compositor, this.compImageCache);
+    }
     this.beginOutput(sized.width, sized.height);
     const canvas = this.renderer.domElement;
     this.runtime.resetSims();
@@ -1110,16 +1730,20 @@ export class EditorRenderer {
           if (encodeError) throw encodeError;
           const idx = f - start;
           const timeSec = f / safeFps;
+          this.renderer.shadowMap.enabled = this.runtime.shadowsEnabled;
           this.runtime.applyAnimation(action, f);
           this.runtime.stepSims(1 / safeFps, true);
           this.runtime.updateStylizedMaterials(timeSec);
+          this.runtime.updateRealtimeReflections(idx === 0);
           const view = this.resolveRenderView(true);
-          this.runtime.syncSkyboxCamera(view.camera.position);
-          this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.1;
+          this.renderer.toneMappingExposure = view.data
+            ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
+            : this.runtime.globalExposure;
           this.renderScene(view.camera, view.rect, view.data, timeSec);
+          const outCanvas = useComp ? this.applyOutputCompositor(sized.width, sized.height) : canvas;
           const timestampUs = Math.round((idx / safeFps) * 1_000_000);
           const durationUs = Math.round((1 / safeFps) * 1_000_000);
-          const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: durationUs });
+          const frame = new VideoFrame(outCanvas, { timestamp: timestampUs, duration: durationUs });
           encoder.encode(frame, { keyFrame: idx % Math.max(1, safeFps) === 0 });
           frame.close();
           onProgress((idx + 1) / total);
@@ -1141,7 +1765,8 @@ export class EditorRenderer {
     }
 
     // Path 2: Native MediaRecorder preferring MP4, falling back to WebM only if unsupported
-    const stream = canvas.captureStream(0);
+    const captureTarget = useComp ? this.applyOutputCompositor(sized.width, sized.height) : canvas;
+    const stream = captureTarget.captureStream(0);
     const track = stream.getVideoTracks()[0] as any;
     const mp4Mime = ['video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=avc1', 'video/mp4'].find((m) =>
       typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(m),
@@ -1165,13 +1790,17 @@ export class EditorRenderer {
     try {
       for (let f = start; f <= end; f++) {
         const timeSec = f / safeFps;
+        this.renderer.shadowMap.enabled = this.runtime.shadowsEnabled;
         this.runtime.applyAnimation(action, f);
         this.runtime.stepSims(1 / safeFps, true);
         this.runtime.updateStylizedMaterials(timeSec);
+        this.runtime.updateRealtimeReflections(f === start);
         const view = this.resolveRenderView(true);
-        this.runtime.syncSkyboxCamera(view.camera.position);
-        this.renderer.toneMappingExposure = view.data ? exposureFactor(view.data) : 1.1;
+        this.renderer.toneMappingExposure = view.data
+          ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
+          : this.runtime.globalExposure;
         this.renderScene(view.camera, view.rect, view.data, timeSec);
+        if (useComp) this.applyOutputCompositor(sized.width, sized.height);
         track.requestFrame?.();
         onProgress((f - start + 1) / total);
         await new Promise((r) => setTimeout(r, 1000 / safeFps));
@@ -1205,7 +1834,14 @@ export class EditorRenderer {
     cancelAnimationFrame(this.raf);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
+    this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
     this.canvas.removeEventListener('dblclick', this.onDoubleClick);
+    this.cursor3dMarker.traverse((o) => {
+      const m = o as THREE.Mesh;
+      m.geometry?.dispose();
+      if (Array.isArray(m.material)) m.material.forEach((mat) => mat?.dispose?.());
+      else m.material?.dispose?.();
+    });
     this.gizmo.dispose();
     this.orbit.dispose();
     this.composer?.dispose();

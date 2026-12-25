@@ -3,6 +3,7 @@ import { AlertTriangle, Clapperboard, Download, Layers, Save, SlidersHorizontal,
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
+import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
 import { ToolRail } from './ToolRail';
 import { Outliner } from './Outliner';
@@ -12,13 +13,16 @@ import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
+import { ModelBrowserModal } from './ModelBrowserModal';
 import { ProToolsModal, type ProToolTab } from './tools/ProToolsModal';
+import { useStudioServices } from './useStudioServices';
+import { extensionManager } from '../../engine/extensions/extensionManager';
 import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
 import {
   SUPPORTED_MODEL_ACCEPT,
   SUPPORTED_SKYBOX_ACCEPT,
   downloadScene,
-  importModelFile,
+  importModelOrDetectSkybox,
   importSkyboxFile,
 } from '../../engine/io/modelIO';
 import { exportProjectFile, saveProject } from '../../storage/projectStorage';
@@ -31,6 +35,10 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const mode = useStudio((s) => s.mode);
   const selection = useStudio((s) => s.selection);
   const autoKey = useStudio((s) => s.autoKey);
+  const modelBrowserOpen = useStudio((s) => s.modelBrowserOpen);
+  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const playStatus = usePlayMode((s) => s.status);
+  const isPlayingUi = playStatus !== 'stopped';
   const { frame, fps } = useClock();
   const [compactLeft, setCompactLeft] = useState(false);
   const [compactRight, setCompactRight] = useState(false);
@@ -46,23 +54,34 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const skyboxRef = useRef<HTMLInputElement>(null);
   const { message, show } = useToast();
   const exit = onExit ?? (() => useStudio.getState().closeProject());
-
-  if (!project) return null;
+  const saveRef = useRef<() => Promise<void>>(async () => {});
 
   const save = async (silent = false) => {
+    const st = useStudio.getState();
+    const p = st.project;
+    if (!p) return;
     setSaving(true);
     try {
       const thumb = await captureThumbnail(640, 360);
-      await saveProject(project, thumb);
-      useStudio.getState().markSaved();
-      useStudio.getState().log('Projeto salvo.');
-      if (!silent) show('Projeto salvo.');
+      await saveProject(p, thumb);
+      st.markSaved();
+      st.log('Projeto salvo.');
+      extensionManager.emitEvent('onSave', { projectId: p.id, name: p.name });
+      if (!silent) show(`“${p.name}” salvo localmente com sucesso.`, { title: 'Projeto salvo', variant: 'success' });
     } catch (e: any) {
-      show(e?.message ?? 'Não foi possível salvar o projeto.');
+      show(e?.message ?? 'Não foi possível salvar o projeto.', { title: 'Falha ao salvar', variant: 'error' });
     } finally {
       setSaving(false);
     }
   };
+  saveRef.current = save;
+
+  useStudioServices({
+    onSave: () => saveRef.current(),
+    onNotify: (msg) => show(msg),
+  });
+
+  if (!project) return null;
 
   const back = () => {
     if (useStudio.getState().dirty) setShowExit(true);
@@ -70,41 +89,62 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   };
 
   const exportScene = async (fmt: 'glb' | 'obj') => {
+    const p = useStudio.getState().project;
+    if (!p) return;
     try {
-      await downloadScene(project, fmt);
-      show(`Cena exportada em ${fmt.toUpperCase()}.`);
+      await downloadScene(p, fmt);
+      show(`Cena exportada em ${fmt.toUpperCase()}.`, { title: 'Exportação concluída', variant: 'success' });
     } catch {
-      show('Falha ao exportar a cena.');
+      show('Falha ao exportar a cena.', { title: 'Erro na exportação', variant: 'error' });
     }
   };
 
   const exportProject = () => {
-    exportProjectFile(project);
+    const p = useStudio.getState().project;
+    if (p) exportProjectFile(p);
   };
 
   const renderImageNow = async () => {
     const r = getViewportRenderer();
-    if (!r) return;
+    const p = useStudio.getState().project;
+    if (!r || !p) return;
     try {
-      const data = await r.captureImage(project.render.width, project.render.height, Math.round(clock.frame));
-      const name = `${project.name.replace(/[^\w\-]+/g, '-').toLowerCase()}-frame-${Math.round(clock.frame)}.png`;
+      const data = await r.captureImage(p.render.width, p.render.height, Math.round(clock.frame));
+      const name = `${p.name.replace(/[^\w\-]+/g, '-').toLowerCase()}-frame-${Math.round(clock.frame)}.png`;
       setPreview({ url: data, name });
-      show('Imagem renderizada.');
+      extensionManager.emitEvent('onRender', { frame: Math.round(clock.frame), file: name });
+      show('Imagem renderizada.', { title: 'Render concluído', variant: 'success' });
     } catch {
-      show('Falha ao renderizar imagem.');
+      show('Falha ao renderizar imagem.', { title: 'Erro de render', variant: 'error' });
     }
   };
 
   const importModel = async (file: File | null) => {
     if (!file) return;
+    const p = useStudio.getState().project;
+    if (!p) return;
     setImporting(true);
     try {
-      const res = await importModelFile(file, project.collections[0].id);
-      useStudio.getState().importObjects(res.objects, res.materials, res.textures);
-      show(`${res.objects.length} malha(s) importada(s).`);
-      useStudio.getState().log(`Modelo importado: ${file.name}`);
+      const res = await importModelOrDetectSkybox(file, p.collections[0].id, {
+        autoNormalizeScale: true,
+        centerOrigin: true,
+        placeOnFloor: true,
+      });
+      if (res.kind === 'skybox') {
+        useStudio.getState().mutate('Definir skybox oficial', (proj) => {
+          proj.environment.background = 'skybox';
+          proj.environment.skybox = res.skybox;
+        });
+        show(`Skybox detectado automaticamente: “${res.skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
+        useStudio.getState().log(`Skybox detectado e ativado: ${file.name} (${res.skybox.kind})`);
+      } else {
+        useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
+        const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
+        show(`${res.objects.length} objeto(s) importado(s)${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
+        useStudio.getState().log(`Modelo importado: ${file.name}`);
+      }
     } catch (e: any) {
-      show(e?.message ?? 'Falha ao importar modelo.');
+      show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
       setImporting(false);
       if (fileRef.current) fileRef.current.value = '';
@@ -133,34 +173,36 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const closeCompactPanels = () => { setCompactLeft(false); setCompactRight(false); };
 
   return (
-    <div className="studio compact">
-      <TopBar
-        onSave={() => void save()}
-        onBack={back}
-        onImportModel={() => fileRef.current?.click()}
-        onImportSkybox={() => skyboxRef.current?.click()}
-        onExport={exportScene}
-        onRenderImage={renderImageNow}
-        onRenderVideo={() => setShowRender(true)}
-        onRenderSettings={() => useStudio.getState().setWorkspace('render')}
-        onExportProject={exportProject}
-        onOpenExtensions={(tab) => setExtModalTab(tab)}
-        onOpenProTool={(tab) => setProToolTab(tab)}
-      />
+    <div className={`studio compact${isPlayingUi ? ' is-playing' : ''}`}>
+      {!isPlayingUi && (
+        <TopBar
+          onSave={() => void save()}
+          onBack={back}
+          onImportModel={() => fileRef.current?.click()}
+          onImportSkybox={() => skyboxRef.current?.click()}
+          onExport={exportScene}
+          onRenderImage={renderImageNow}
+          onRenderVideo={() => setShowRender(true)}
+          onRenderSettings={() => useStudio.getState().setWorkspace('render')}
+          onExportProject={exportProject}
+          onOpenExtensions={(tab) => setExtModalTab(tab)}
+          onOpenProTool={(tab) => setProToolTab(tab)}
+        />
+      )}
       <div className="studio-body">
-        <ToolRail />
+        {!isPlayingUi && <ToolRail />}
         <div className="studio-main">
-          {(compactLeft || compactRight) && (
+          {!isPlayingUi && (compactLeft || compactRight) && (
             <div className="compact-backdrop" onClick={closeCompactPanels} />
           )}
           <div className="studio-viewport-row">
-            {compactLeft && <Outliner />}
-            {workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
-            {compactRight && (
+            {!isPlayingUi && compactLeft && <Outliner />}
+            {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
+            {!isPlayingUi && compactRight && (
               <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
             )}
           </div>
-          {workspace !== 'nodes' && compactDock && (
+          {!isPlayingUi && workspace !== 'nodes' && compactDock && (
             <BottomDock
               compact
               onClose={() => setCompactDock(false)}
@@ -170,7 +212,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
               onOpenProTool={(tab) => setProToolTab(tab)}
             />
           )}
-          {!compactDock && (
+          {!isPlayingUi && !compactDock && (
             <div className="compact-bar">
               <button className={compactLeft ? 'active' : ''} title="Hierarquia"
                 onClick={() => { setCompactLeft((v) => !v); setCompactRight(false); }}>
@@ -194,24 +236,26 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
           )}
         </div>
       </div>
-      <div className="statusbar">
-        <span className="dot-status" style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }} />
-        <b>{project.name}</b>
-        <span>{dirty ? 'não salvo' : 'salvo'}</span>
-        <span>·</span>
-        <span>{workspace}</span>
-        <span>·</span>
-        <span>{mode}</span>
-        <span className="right">
-          <span>{project.objects.length} objetos</span>
-          <span>{selection.objectIds.length} sel.</span>
-          <span>frame {Math.round(frame)}</span>
-          <span>{fps} fps</span>
-          {autoKey && <span style={{ color: 'var(--accent-2)' }}>AUTO-KEY</span>}
-          {saving && <span>salvando…</span>}
-          {importing && <span>importando…</span>}
-        </span>
-      </div>
+      {!isPlayingUi && (
+        <div className="statusbar">
+          <span className="dot-status" style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }} />
+          <b>{project.name}</b>
+          <span>{dirty ? 'não salvo' : 'salvo'}</span>
+          <span>·</span>
+          <span>{workspace}</span>
+          <span>·</span>
+          <span>{mode}</span>
+          <span className="right">
+            <span>{project.objects.length} objetos</span>
+            <span>{selection.objectIds.length} sel.</span>
+            <span>frame {Math.round(frame)}</span>
+            <span>{fps} fps</span>
+            {autoKey && <span style={{ color: 'var(--accent-2)' }}>AUTO-KEY</span>}
+            {saving && <span>salvando…</span>}
+            {importing && <span>importando…</span>}
+          </span>
+        </div>
+      )}
 
       <input ref={fileRef} type="file" accept={SUPPORTED_MODEL_ACCEPT} hidden
         onChange={(e) => void importModel(e.target.files?.[0] ?? null)} />
@@ -230,6 +274,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       )}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
+      <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
       {proToolTab && <ProToolsModal initialTab={proToolTab} onClose={() => setProToolTab(null)} />}
 
       {showExit && (
