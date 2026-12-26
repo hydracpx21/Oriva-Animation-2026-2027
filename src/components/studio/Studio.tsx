@@ -7,25 +7,28 @@ import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
 import { ToolRail } from './ToolRail';
 import { Outliner } from './Outliner';
+import { FilesSidePanel } from './FilesSidePanel';
 import { Viewport } from './Viewport';
 import { Inspector } from './Inspector';
 import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
+import { ExportProjectDialog } from './ExportProjectDialog';
+import { ScriptWorkspace } from './ScriptWorkspace';
+import { ModelComponentEditor } from './ModelComponentEditor';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
-import { ProToolsModal, type ProToolTab } from './tools/ProToolsModal';
 import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
 import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
+import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import {
   SUPPORTED_MODEL_ACCEPT,
   SUPPORTED_SKYBOX_ACCEPT,
-  downloadScene,
   importModelOrDetectSkybox,
   importSkyboxFile,
 } from '../../engine/io/modelIO';
-import { exportProjectFile, saveProject } from '../../storage/projectStorage';
+import { saveProject } from '../../storage/projectStorage';
 import { Modal, Toast, useToast } from '../ui/controls';
 
 export function Studio({ onExit }: { onExit?: () => void }) {
@@ -41,14 +44,15 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   const isPlayingUi = playStatus !== 'stopped';
   const { frame, fps } = useClock();
   const [showRender, setShowRender] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
-  const [proToolTab, setProToolTab] = useState<ProToolTab | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const skyboxRef = useRef<HTMLInputElement>(null);
+  const image2dRef = useRef<HTMLInputElement>(null);
   const { message, show } = useToast();
   const exit = onExit ?? (() => useStudio.getState().closeProject());
   const saveRef = useRef<() => Promise<void>>(async () => {});
@@ -76,25 +80,6 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   const back = () => {
     if (useStudio.getState().dirty) setShowExit(true);
     else exit();
-  };
-
-  const exportScene = async (fmt: 'glb' | 'obj') => {
-    const p = useStudio.getState().project;
-    if (!p) return;
-    try {
-      await downloadScene(p, fmt);
-      show(`Cena exportada em ${fmt.toUpperCase()}.`, { title: 'Exportação concluída', variant: 'success' });
-    } catch {
-      show('Falha ao exportar a cena.', { title: 'Erro na exportação', variant: 'error' });
-    }
-  };
-
-  const exportProject = () => {
-    const p = useStudio.getState().project;
-    if (p) {
-      exportProjectFile(p);
-      show(`Arquivo de projeto “${p.name}” baixado.`, { title: 'Backup exportado', variant: 'success' });
-    }
   };
 
   const renderImageNow = async () => {
@@ -165,12 +150,33 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     }
   };
 
+  const addImage2D = (file: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      const img = new Image();
+      img.onload = () => {
+        useStudio.getState().addImageSprite(file.name, dataUrl, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      };
+      img.onerror = () => {
+        useStudio.getState().addImageSprite(file.name, dataUrl, 512, 512);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+    if (image2dRef.current) image2dRef.current.value = '';
+  };
+
   useStudioServices({
     onSave: () => saveRef.current(),
     onNotify: (msg) => show(msg),
   });
 
   if (!project) return null;
+
+  const engineMode = resolveEngineMode(project);
+  const modeObjectCount = filterObjectsForMode(project.objects, engineMode).length;
 
   return (
     <div className={`studio${isPlayingUi ? ' is-playing' : ''}`}>
@@ -180,13 +186,10 @@ export function Studio({ onExit }: { onExit?: () => void }) {
           onBack={back}
           onImportModel={() => fileRef.current?.click()}
           onImportSkybox={() => skyboxRef.current?.click()}
-          onExport={exportScene}
           onRenderImage={renderImageNow}
-          onRenderVideo={() => setShowRender(true)}
-          onRenderSettings={() => useStudio.getState().setWorkspace('render')}
-          onExportProject={exportProject}
+          onOpenExportDialog={() => setShowExport(true)}
+          onAddImage2D={() => image2dRef.current?.click()}
           onOpenExtensions={(tab) => setExtModalTab(tab)}
-          onOpenProTool={(tab) => setProToolTab(tab)}
         />
       )}
       <div className="studio-body">
@@ -194,18 +197,19 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         <div className="studio-main">
           <div className="studio-viewport-row">
             {!isPlayingUi && <Outliner />}
+            {!isPlayingUi && (
+              <FilesSidePanel
+                onImportModel={engineMode === '3d' ? () => fileRef.current?.click() : undefined}
+                onAddImage2D={engineMode === '2d' ? () => image2dRef.current?.click() : undefined}
+              />
+            )}
             {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
             {!isPlayingUi && (
               <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
             )}
           </div>
           {!isPlayingUi && workspace !== 'nodes' && (
-            <BottomDock
-              onImportModel={() => fileRef.current?.click()}
-              onExport={exportScene}
-              onExportProject={exportProject}
-              onOpenProTool={(tab) => setProToolTab(tab)}
-            />
+            <BottomDock />
           )}
         </div>
       </div>
@@ -213,13 +217,15 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         <div className="statusbar">
           <span className="dot-status" style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }} />
           <b>{project.name}</b>
+          <span>·</span>
+          <span>{engineMode === '2d' ? '2D' : '3D'}</span>
           <span>{dirty ? 'não salvo' : 'salvo'}</span>
           <span>·</span>
           <span>{workspace}</span>
           <span>·</span>
           <span>{mode}</span>
           <span className="right">
-            <span>{project.objects.length} objetos</span>
+            <span>{modeObjectCount} objetos</span>
             <span>{selection.objectIds.length} sel.</span>
             <span>frame {Math.round(frame)}</span>
             <span>{fps} fps</span>
@@ -234,6 +240,8 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         onChange={(e) => importModel(e.target.files)} />
       <input ref={skyboxRef} type="file" accept={SUPPORTED_SKYBOX_ACCEPT} hidden
         onChange={(e) => importSkybox(e.target.files?.[0] ?? null)} />
+      <input ref={image2dRef} type="file" accept="image/*" hidden
+        onChange={(e) => addImage2D(e.target.files?.[0] ?? null)} />
 
       {preview && (
         <Modal title="Imagem renderizada" onClose={() => setPreview(null)} wide
@@ -246,8 +254,10 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         </Modal>
       )}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
+      {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
+      <ScriptWorkspace />
+      <ModelComponentEditor />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
-      {proToolTab && <ProToolsModal initialTab={proToolTab} onClose={() => setProToolTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
 
       {showExit && (

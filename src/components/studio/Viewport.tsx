@@ -1,36 +1,25 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  Camera, Crosshair, Eye, Focus, Grid2x2, Lock, Magnet, MoreVertical, MousePointer2, Move3d,
-  Rotate3d, Scaling, Square, SquareDashedMousePointer, Scan, Brush, Bone, ArrowUpFromLine,
-  Play, Pause, Unlock, Upload,
+  ArrowUpFromLine, Brush, Play, Pause, Square, Upload,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
-import { setViewportRenderer } from '../../engine/render/bridge';
+import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
 import { CameraGuides } from './CameraGuides';
 import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
-import type { MeshData, PivotMode, SelectionState, ToolId, Vec3 } from '../../types';
+import type { MeshData, SelectionState, ToolId, Vec3 } from '../../types';
 import { cloneMeshData } from '../../engine/geometry/meshData';
 import {
   selectedVertsForEdges, selectedVertsForFaces, transformVertices,
 } from '../../engine/edit/meshOps';
 import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
 import { SUPPORTED_MODEL_ACCEPT, importModelOrDetectSkybox } from '../../engine/io/modelIO';
-import { SelectField, Toast, useToast } from '../ui/controls';
-
-const VIEW_OPTIONS = [
-  { value: 'perspective', label: 'Perspectiva' },
-  { value: 'front', label: 'Frontal' },
-  { value: 'back', label: 'Traseira' },
-  { value: 'left', label: 'Esquerda' },
-  { value: 'right', label: 'Direita' },
-  { value: 'top', label: 'Superior' },
-  { value: 'bottom', label: 'Inferior' },
-];
+import { isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { Toast, useToast } from '../ui/controls';
 
 export function Viewport() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -51,18 +40,7 @@ export function Viewport() {
   const cursor3d = useStudio((s) => s.cursor3d);
   const snap = useStudio((s) => s.snap);
   const sculpt = useStudio((s) => s.sculpt);
-  const setMode = useStudio((s) => s.setMode);
-  const setWorkspace = useStudio((s) => s.setWorkspace);
-  const setTool = useStudio((s) => s.setTool);
   const setSelectMode = useStudio((s) => s.setSelectMode);
-  const setShading = useStudio((s) => s.setShading);
-  const setShowOverlays = useStudio((s) => s.setShowOverlays);
-  const setCameraView = useStudio((s) => s.setCameraView);
-  const setOrthographic = useStudio((s) => s.setOrthographic);
-  const setTransformSpace = useStudio((s) => s.setTransformSpace);
-  const setPivotMode = useStudio((s) => s.setPivotMode);
-  const snapCursorToSelection = useStudio((s) => s.snapCursorToSelection);
-  const setSnap = useStudio((s) => s.setSnap);
   const setSculpt = useStudio((s) => s.setSculpt);
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
@@ -81,11 +59,13 @@ export function Viewport() {
   const pausePlay = usePlayMode((s) => s.pause);
   const stopPlay = usePlayMode((s) => s.stop);
   const setPlayUseActiveCam = usePlayMode((s) => s.setUseActiveCamera);
-  const [showGrid, setShowGrid] = useState(true);
+  const showGrid = useStudio((s) => s.showGrid);
+  const boxSelectMode = useStudio((s) => s.boxSelectMode);
+  const setBoxSelectMode = useStudio((s) => s.setBoxSelectMode);
+  const orbitLocked = useStudio((s) => s.orbitLocked);
+  const setOrbitLocked = useStudio((s) => s.setOrbitLocked);
   const [stats, setStats] = useState({ tris: 0, verts: 0, objects: 0 });
   const [amount, setAmount] = useState(0.22);
-  const [orbitLocked, setOrbitLocked] = useState(false);
-  const [boxSelectMode, setBoxSelectMode] = useState(false);
   const [dragOverScene, setDragOverScene] = useState(false);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{
@@ -102,13 +82,16 @@ export function Viewport() {
   const touchDownRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const activeTouchesRef = useRef<Set<number>>(new Set());
   const importInputRef = useRef<HTMLInputElement>(null);
+  const image2dInputRef = useRef<HTMLInputElement>(null);
   const playKeysRef = useRef<Set<string>>(new Set());
   const ctxMenuOpenRef = useRef(false);
   ctxMenuOpenRef.current = Boolean(ctxMenu);
+  const engineMode = resolveEngineMode(project);
+  const is2d = engineMode === '2d';
 
   const selectedObj = useMemo(
-    () => project?.objects.find((o) => o.id === selection.objectIds[0]) ?? null,
-    [project, selection.objectIds],
+    () => project?.objects.find((o) => o.id === selection.objectIds[0] && isObjectCompatibleWithMode(o, engineMode, project.objects)) ?? null,
+    [project, selection.objectIds, engineMode],
   );
   const activeCameraId = useMemo(() => {
     const projectActive = project?.activeCameraId
@@ -140,7 +123,10 @@ export function Viewport() {
     rendererRef.current = r;
     setViewportRenderer(r);
     const project0 = useStudio.getState().project;
-    if (project0) r.setProject(project0);
+    if (project0) {
+      r.setProject(project0);
+      if (project0.engineMode === '2d') r.setView('front');
+    }
     const ro = new ResizeObserver(() => r.resize());
     if (containerRef.current) ro.observe(containerRef.current);
     const statsTimer = window.setInterval(() => setStats(r.getStats()), 700);
@@ -191,10 +177,13 @@ export function Viewport() {
   }, [mode, tool, shading, showOverlays, showGrid, cameraView, orthographic, activeCameraId, selection, transformSpace, pivotMode, cursor3d, snap, sculpt.radius]);
 
   const playableTargets = useMemo(() => {
-    return (project?.objects ?? []).filter(
-      (o) => !o.parentId && (o.kind === 'armature' || o.kind === 'mesh' || o.kind === 'empty' || o.kind === 'group'),
+    const all = project?.objects ?? [];
+    return all.filter(
+      (o) => !o.parentId
+        && isObjectCompatibleWithMode(o, engineMode, all)
+        && (o.kind === 'armature' || o.kind === 'mesh' || o.kind === 'empty' || o.kind === 'group'),
     );
-  }, [project?.objects]);
+  }, [project?.objects, engineMode]);
 
   const resolvedPlayTargetId = useMemo(() => {
     if (playTargetId && playableTargets.some((o) => o.id === playTargetId)) return playTargetId;
@@ -241,6 +230,12 @@ export function Viewport() {
     });
   };
 
+  // Register context-menu opener so TopBar quick menu triggers the real viewport menu
+  useEffect(() => {
+    setViewportContextMenuOpener(openContextMenuAt);
+    return () => setViewportContextMenuOpener(null);
+  }, []);
+
   // Shift+A opens Blender-style Add/Context menu at viewport center
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -266,12 +261,38 @@ export function Viewport() {
     touchDownRef.current = null;
   };
 
+  const handleImage2dFilesAt = (files: FileList | File[], dropWorldPoint?: Vec3) => {
+    const arr = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (!arr.length) return;
+    const st = useStudio.getState();
+    for (const file of arr) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result);
+        const img = new Image();
+        img.onload = () => st.addImageSprite(file.name, dataUrl, img.naturalWidth || img.width, img.naturalHeight || img.height, dropWorldPoint);
+        img.onerror = () => st.addImageSprite(file.name, dataUrl, 512, 512, dropWorldPoint);
+        img.src = dataUrl;
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
   const handleImportFilesAt = async (files: FileList | File[], dropWorldPoint?: Vec3) => {
     const arr = Array.from(files);
     if (!arr.length) return;
     const st = useStudio.getState();
     const p = st.project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      const images = arr.filter((f) => f.type.startsWith('image/'));
+      if (images.length) {
+        handleImage2dFilesAt(images, dropWorldPoint);
+      } else {
+        show('Modelos 3D não podem ser soltos na cena 2D. Solte imagens PNG/JPG/WebP ou alterne para o modo 3D.', { title: 'Modo 2D isolado', variant: 'info' });
+      }
+      return;
+    }
     try {
       const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
       const result = await importModelOrDetectSkybox(arr, colId, {
@@ -674,14 +695,6 @@ export function Viewport() {
     dragRef.current = null;
   };
 
-  const modeBtn = (m: 'object' | 'edit' | 'sculpt' | 'pose', label: string, Icon: any) => (
-    <button className={mode === m ? 'active' : ''} onClick={() => {
-      if (m === 'sculpt') setWorkspace('sculpt');
-      else if (m === 'pose') setWorkspace('rig');
-      else setMode(m);
-    }}><Icon size={12} /> {label}</button>
-  );
-
   const rectBounds = containerRef.current?.getBoundingClientRect();
   const marqueeStyle = marquee && rectBounds
     ? {
@@ -724,7 +737,9 @@ export function Viewport() {
         const worldPoint = r.pickGroundOrSurface(e.clientX, e.clientY);
         const primitive = e.dataTransfer.getData(ORVIA_DRAG_PRIMITIVE_MIME);
         if (primitive) {
-          useStudio.getState().addPrimitive(primitive, worldPoint);
+          if (resolveEngineMode(useStudio.getState().project) !== '2d') {
+            useStudio.getState().addPrimitive(primitive, worldPoint);
+          }
           return;
         }
         if (e.dataTransfer.files?.length) {
@@ -751,114 +766,32 @@ export function Viewport() {
           e.target.value = '';
         }}
       />
+      <input
+        ref={image2dInputRef}
+        type="file"
+        multiple
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          if (e.target.files?.length) handleImage2dFilesAt(e.target.files);
+          e.target.value = '';
+        }}
+      />
       {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
       {dragOverScene && (
         <div className="vp-drop-overlay" aria-hidden="true">
           <Upload size={22} />
-          <span>Solte para adicionar na cena</span>
+          <span>{is2d ? 'Solte imagens 2D na cena' : 'Solte para adicionar na cena'}</span>
         </div>
       )}
       {(cameraView || (playStatus !== 'stopped' && (playUseActiveCam || Boolean(activeCameraId)))) && project && (
         <CameraGuides project={project} framingOnly={playStatus !== 'stopped'} />
       )}
       <div className="viewport-overlay">
-        {playStatus === 'stopped' && (
-        <div className="vp-toolbar">
-          <div className="vp-modes">
-            {modeBtn('object', 'Objeto', MousePointer2)}
-            {modeBtn('edit', 'Edição', Scan)}
-            {modeBtn('sculpt', 'Escultura', Brush)}
-            {modeBtn('pose', 'Pose', Bone)}
-          </div>
-          <div className="vsep" />
-          <button className={`iconbtn${tool === 'select' ? ' active' : ''}`} title="Selecionar" onClick={() => setTool('select')}><MousePointer2 size={14} /></button>
-          <button className={`iconbtn${tool === 'move' ? ' active' : ''}`} title="Mover (G)" onClick={() => setTool('move')}><Move3d size={14} /></button>
-          <button className={`iconbtn${tool === 'rotate' ? ' active' : ''}`} title="Girar (R)" onClick={() => setTool('rotate')}><Rotate3d size={14} /></button>
-          <button className={`iconbtn${tool === 'scale' ? ' active' : ''}`} title="Escalar (S)" onClick={() => setTool('scale')}><Scaling size={14} /></button>
-          <button className="iconbtn space-btn" title="Espaço de transformação" onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}>
-            <span style={{ fontSize: 8.5, fontWeight: 800 }}>{transformSpace === 'world' ? 'W' : 'L'}</span>
-          </button>
-          <SelectField
-            size="sm"
-            style={{ width: 92 }}
-            value={pivotMode}
-            title="Ponto de pivô de edição"
-            onChange={(v) => setPivotMode(v as PivotMode)}
-            options={[
-              { value: 'median', label: 'Pivô Médio' },
-              { value: 'active', label: 'Ativo' },
-              { value: 'cursor', label: 'Cursor 3D' },
-              { value: 'origin', label: 'Origem' },
-            ]}
-          />
-          <button
-            className="iconbtn"
-            title="Levar Cursor 3D para seleção (ou origem [0,0,0] se vazio)"
-            onClick={() => snapCursorToSelection()}
-          >
-            <Crosshair size={14} />
-          </button>
-          <button className={`iconbtn snap-btn${snap ? ' active' : ''}`} title="Encaixe" onClick={() => setSnap(!snap)}><Magnet size={14} /></button>
-          <div className="vsep" />
-          <SelectField
-            size="sm"
-            style={{ width: 104 }}
-            value={shading}
-            title="Sombreamento"
-            onChange={(v) => setShading(v as any)}
-            options={[
-              { value: 'material', label: 'Material' },
-              { value: 'solid', label: 'Sólido' },
-              { value: 'wireframe', label: 'Arame' },
-              { value: 'rendered', label: 'Renderizado' },
-            ]}
-          />
-          <button className={`iconbtn overlays-btn${showOverlays ? ' active' : ''}`} title="Sobreposições" onClick={() => setShowOverlays(!showOverlays)}><Eye size={14} /></button>
-          <button className={`iconbtn grid-btn${showGrid ? ' active' : ''}`} title="Grade" onClick={() => setShowGrid(!showGrid)}><Grid2x2 size={14} /></button>
-          <button className={`iconbtn camera-btn${cameraView ? ' active' : ''}`} title="Ver pela câmera ativa" onClick={() => setCameraView(!cameraView)} disabled={!activeCameraId}><Camera size={14} /></button>
-          <button className={`iconbtn ortho-btn${orthographic ? ' active' : ''}`} title="Projeção ortográfica" onClick={() => setOrthographic(!orthographic)}><Square size={14} /></button>
-          <div className="vsep" />
-          <SelectField
-            size="sm"
-            style={{ width: 108 }}
-            value=""
-            placeholder="Vistas"
-            title="Vistas"
-            onChange={(v) => { if (v) rendererRef.current?.setView(v as any); }}
-            options={VIEW_OPTIONS}
-          />
-          <button className="iconbtn" title="Focar seleção (F)" onClick={() => rendererRef.current?.focusSelection()}><Focus size={14} /></button>
-          <div className="vsep" />
-          <button
-            className={`iconbtn${boxSelectMode ? ' active' : ''}`}
-            title="Seleção por caixa (arraste para selecionar múltiplos)"
-            onClick={() => setBoxSelectMode((v) => !v)}
-          >
-            <SquareDashedMousePointer size={14} />
-          </button>
-          <button
-            className={`iconbtn${orbitLocked ? ' active' : ''}`}
-            title={orbitLocked ? 'Destravar câmera' : 'Travar câmera (evita movimento acidental)'}
-            onClick={() => setOrbitLocked((v) => !v)}
-          >
-            {orbitLocked ? <Lock size={14} /> : <Unlock size={14} />}
-          </button>
-          <button
-            className="iconbtn"
-            title="Menu rápido da cena (Shift+A ou botão direito)"
-            onClick={(e) => {
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              openContextMenuAt(rect.left, rect.bottom + 6);
-            }}
-          >
-            <MoreVertical size={14} />
-          </button>
-        </div>
-        )}
 
         {playStatus === 'stopped' && (
         <div className="vp-right">
-          <div className="axis-widget"><span className="y">Y</span><span className="x">X</span><span className="z">Z</span></div>
+          <div className="axis-widget"><span className="y">Y</span><span className="x">X</span>{!is2d && <span className="z">Z</span>}</div>
         </div>
         )}
 
@@ -998,8 +931,9 @@ export function Viewport() {
           onClose={() => setCtxMenu(null)}
           onFocusSelection={() => rendererRef.current?.focusSelection()}
           onImportModelFile={() => importInputRef.current?.click()}
-          onToggleOrbitLock={() => setOrbitLocked((v) => !v)}
-          onToggleBoxSelect={() => setBoxSelectMode((v) => !v)}
+          onAddImage2D={() => image2dInputRef.current?.click()}
+          onToggleOrbitLock={() => setOrbitLocked(!orbitLocked)}
+          onToggleBoxSelect={() => setBoxSelectMode(!boxSelectMode)}
           onApplyEditOp={applyEditOperation}
           onDragPrimitiveStart={() => setDragOverScene(true)}
         />

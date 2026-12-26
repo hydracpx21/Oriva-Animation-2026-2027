@@ -19,3 +19,14 @@ export async function captureThumbnail(width = 640, height = 360): Promise<strin
     return undefined;
   }
 }
+
+let contextMenuOpener: ((x: number, y: number) => void) | null = null;
+
+export function setViewportContextMenuOpener(fn: ((x: number, y: number) => void) | null) {
+  contextMenuOpener = fn;
+}
+
+export function openViewportContextMenu(x: number, y: number) {
+  contextMenuOpener?.(x, y);
+}
+

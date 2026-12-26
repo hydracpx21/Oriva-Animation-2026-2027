@@ -214,9 +214,12 @@ export interface SceneObject {
   physics?: { enabled: boolean; mass: number; gravity?: boolean; isStatic?: boolean };
   motionStyle?: ObjectMotionStyle;
   script?: ObjectScript;
+  isSprite2d?: boolean;
+  tags?: string[];
 }
 
 export interface ObjectScript {
+  name?: string;
   enabled: boolean;
   code: string;
 }
@@ -297,6 +300,9 @@ export interface MaterialData {
   roughnessTextureId?: ID | null;
   metalnessTextureId?: ID | null;
   emissiveTextureId?: ID | null;
+  alphaTextureId?: ID | null;
+  aoTextureId?: ID | null;
+  alphaTest?: number;
   normalScale?: number;
   vertexColors?: boolean;
   /** Optional UV transform preserved from imported materials. */
@@ -456,6 +462,7 @@ export interface RenderSettings {
 export interface Project {
   id: ID;
   name: string;
+  engineMode?: '2d' | '3d';
   createdAt: number;
   updatedAt: number;
   objects: SceneObject[];
@@ -476,6 +483,70 @@ export interface Project {
   compositor?: CompositorState;
   systemGraph?: SystemNodeGraph;
   scripts?: ProjectScript[];
+  exportPresets?: ExportPreset[];
+  vcs?: 'git' | 'none';
+  projectPath?: string;
+  projectFolders?: string[];
+}
+
+export type ExportPlatform = 'windows' | 'android' | 'ios' | 'macos' | 'web';
+
+export interface ExportPreset {
+  id: ID;
+  name: string;
+  platform: ExportPlatform;
+  appName: string;
+  versionName: string;
+  versionCode: number;
+  description: string;
+  author: string;
+  copyright: string;
+  iconDataUrl: string | null;
+  orientation: 'landscape' | 'portrait' | 'any';
+  fullscreen: boolean;
+  windows: {
+    binaryName: string;
+    arch: 'x64' | 'ia32' | 'arm64';
+    packaging: 'nsis' | 'portable';
+    subsystem: 'gui' | 'console';
+  };
+  android: {
+    packageName: string;
+    format: 'apk' | 'aab';
+    minSdk: number;
+    targetSdk: number;
+    permissions: string[];
+    adaptiveIconBg: string;
+    keystorePath: string;
+    keystoreAlias: string;
+  };
+  ios: {
+    bundleId: string;
+    teamId: string;
+    minIosVersion: string;
+    category: string;
+    cameraUsage: string;
+    microphoneUsage: string;
+    requiresFullScreen: boolean;
+  };
+  macos: {
+    bundleId: string;
+    minMacVersion: string;
+    arch: 'universal' | 'arm64' | 'x64';
+    category: string;
+    hardenedRuntime: boolean;
+  };
+  web: {
+    title: string;
+    scaling: 'responsive' | 'fixed';
+    width: number;
+    height: number;
+    backgroundColor: string;
+    pwaManifest: boolean;
+    offlineCache: boolean;
+    fullscreenButton: boolean;
+    touchControls: boolean;
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -752,6 +823,7 @@ export interface ProjectMeta {
   storage: 'local' | 'folder';
   path?: string;
   objectCount: number;
+  engineMode?: '2d' | '3d';
 }
 
 /* ------------------------------------------------------------------ */

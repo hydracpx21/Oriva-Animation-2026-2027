@@ -1,7 +1,5 @@
 import * as THREE from 'three';
-import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { createConfiguredGLTFLoader, isValidGltfBuffer } from './gltfHelpers';
-import { OBJExporter } from 'three/examples/jsm/exporters/OBJExporter.js';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { MTLLoader } from 'three/examples/jsm/loaders/MTLLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
@@ -15,9 +13,7 @@ import type {
   ActionData, BoneData, ID, Keyframe, MaterialData, MeshData, Project,
   SceneObject, SkyboxData, TextureAsset, Track, Transform, Vec3,
 } from '../../types';
-import { evaluateModifiers } from '../modifiers/modifiers';
-import { toBufferGeometry } from '../geometry/meshData';
-import { baseObject, defaultMaterial, downloadBlob, uid } from '../../lib/utils';
+import { baseObject, defaultMaterial, uid } from '../../lib/utils';
 
 export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf,.hdr,.exr,.png,.jpg,.jpeg,.webp';
 export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gltf,.fbx,.obj,.dae,.stl,.ply,.3mf';
@@ -447,90 +443,6 @@ function composeWorld(project: Project, obj: SceneObject): THREE.Matrix4 {
   return m;
 }
 
-export async function exportObjects(
-  project: Project,
-  objectIds: ID[],
-  format: 'glb' | 'obj',
-): Promise<Blob> {
-  const includeIds = new Set<ID>(objectIds);
-  let added = true;
-  while (added) {
-    added = false;
-    for (const o of project.objects) {
-      if (includeIds.has(o.id)) continue;
-      if ((o.parentId && includeIds.has(o.parentId)) || (o.boneAttachment && includeIds.has(o.boneAttachment.armatureId))) {
-        includeIds.add(o.id);
-        added = true;
-      }
-    }
-  }
-  const subset = objectIds.length
-    ? project.objects.filter((o) => includeIds.has(o.id))
-    : project.objects;
-
-  const scene = new THREE.Scene();
-  const matById = new Map<string, THREE.MeshStandardMaterial>();
-  for (const m of project.materials) {
-    matById.set(m.id, new THREE.MeshStandardMaterial({
-      color: m.color, roughness: m.roughness, metalness: m.metallic,
-      emissive: m.emissive, emissiveIntensity: m.emissiveIntensity,
-      opacity: m.opacity, transparent: m.transparent, side: m.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-    }));
-  }
-  for (const obj of subset) {
-    if (obj.kind === 'mesh' && obj.mesh) {
-      const evaluated = evaluateModifiers(
-        { positions: obj.mesh.positions, faces: obj.mesh.faces, uvs: obj.mesh.uvs, normals: obj.mesh.normals },
-        obj.modifiers ?? [],
-      );
-      const geo = toBufferGeometry(evaluated);
-      const mat = (obj.mesh.materialId && matById.get(obj.mesh.materialId)) || new THREE.MeshStandardMaterial({ color: '#b8bfcc' });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.name = obj.name;
-      mesh.applyMatrix4(composeWorld(project, obj));
-      scene.add(mesh);
-    } else if (obj.kind === 'light' && obj.light) {
-      let light: THREE.Light;
-      if (obj.light.type === 'directional') light = new THREE.DirectionalLight(obj.light.color, obj.light.intensity);
-      else if (obj.light.type === 'spot') light = new THREE.SpotLight(obj.light.color, obj.light.intensity, obj.light.distance, obj.light.angle, obj.light.penumbra);
-      else if (obj.light.type === 'ambient') light = new THREE.AmbientLight(obj.light.color, obj.light.intensity);
-      else light = new THREE.PointLight(obj.light.color, obj.light.intensity, obj.light.distance);
-      light.name = obj.name;
-      light.applyMatrix4(composeWorld(project, obj));
-      scene.add(light);
-    } else if (obj.kind === 'camera' && obj.camera) {
-      const cam = obj.camera.projection === 'orthographic'
-        ? new THREE.OrthographicCamera(-obj.camera.orthoSize, obj.camera.orthoSize, obj.camera.orthoSize, -obj.camera.orthoSize, obj.camera.near, obj.camera.far)
-        : new THREE.PerspectiveCamera(obj.camera.fov, 16 / 9, obj.camera.near, obj.camera.far);
-      cam.name = obj.name;
-      cam.applyMatrix4(composeWorld(project, obj));
-      scene.add(cam);
-    }
-  }
-  if (format === 'obj') {
-    const text = new OBJExporter().parse(scene);
-    return new Blob([text], { type: 'text/plain' });
-  }
-  const exporter = new GLTFExporter();
-  const data = await exporter.parseAsync(scene, { binary: true });
-  return new Blob([data as ArrayBuffer], { type: 'model/gltf-binary' });
-}
-
-export async function exportScene(project: Project, format: 'glb' | 'obj'): Promise<Blob> {
-  return exportObjects(project, [], format);
-}
-
-export async function downloadObjects(project: Project, objectIds: ID[], format: 'glb' | 'obj', label?: string) {
-  const blob = await exportObjects(project, objectIds, format);
-  const slug = (label || project.name).replace(/[^\w\-]+/g, '-').toLowerCase();
-  downloadBlob(blob, `${slug}.${format}`);
-}
-
-export async function downloadScene(project: Project, format: 'glb' | 'obj') {
-  const blob = await exportScene(project, format);
-  downloadBlob(blob, `${project.name.replace(/[^\w\-]+/g, '-').toLowerCase()}.${format}`);
-}
-
 function finiteOr(v: number, fallback: number): number {
   return Number.isFinite(v) ? v : fallback;
 }
@@ -599,6 +511,7 @@ function geometryToMeshData(
     return slot;
   };
 
+  let maxColorChannel = 0;
   const vertex = (oldIndex: number): number => {
     const hit = remap.get(oldIndex);
     if (hit !== undefined) return hit;
@@ -607,7 +520,15 @@ function geometryToMeshData(
     positions.push(pos.getX(oldIndex), pos.getY(oldIndex), pos.getZ(oldIndex));
     if (uv) uvs.push(uv.getX(oldIndex), uv.getY(oldIndex));
     if (normal) normals.push(normal.getX(oldIndex), normal.getY(oldIndex), normal.getZ(oldIndex));
-    if (color) colors.push(color.getX(oldIndex), color.getY(oldIndex), color.getZ(oldIndex));
+    if (color) {
+      const cr = color.getX(oldIndex);
+      const cg = color.getY(oldIndex);
+      const cb = color.getZ(oldIndex);
+      if (cr > maxColorChannel) maxColorChannel = cr;
+      if (cg > maxColorChannel) maxColorChannel = cg;
+      if (cb > maxColorChannel) maxColorChannel = cb;
+      colors.push(cr, cg, cb);
+    }
     if (hasSkin && skinIndexAttr && skinWeightAttr) {
       const bi = [
         Math.round(skinIndexAttr.getX(oldIndex)),
@@ -659,7 +580,7 @@ function geometryToMeshData(
   const data: MeshData = { positions, faces };
   if (uvs.length) data.uvs = uvs;
   if (normals.length) data.normals = normals;
-  if (colors.length) data.colors = colors;
+  if (colors.length && maxColorChannel > 0.015) data.colors = colors;
   if (hasSkin && skinBoneIds.length) {
     data.skinBoneIds = skinBoneIds;
     data.skinIndices = skinIndices;
@@ -790,12 +711,16 @@ async function materialFromSource(
     if (std && Number.isFinite(std.metalness)) mat.metallic = std.metalness;
     if (std?.emissive) mat.emissive = `#${std.emissive.getHexString()}`;
     if (std && Number.isFinite(std.emissiveIntensity)) mat.emissiveIntensity = std.emissiveIntensity;
-    if (std && Number.isFinite(std.opacity)) mat.opacity = std.opacity;
+    if (std && Number.isFinite(std.opacity)) {
+      mat.opacity = (!std.transparent && std.opacity <= 0.001) ? 1 : std.opacity;
+    }
     if (std) {
-      mat.transparent = Boolean(std.transparent || std.opacity < 0.995);
-      mat.doubleSided = std.side === THREE.DoubleSide;
+      const alphaTest = Number((std as any).alphaTest ?? 0);
+      mat.transparent = Boolean(std.transparent || mat.opacity < 0.995 || ((std as any).alphaMap && alphaTest <= 0));
+      mat.doubleSided = std.side === THREE.DoubleSide || alphaTest > 0;
       mat.flatShading = Boolean(std.flatShading);
-      mat.wireframe = Boolean(std.wireframe);
+      mat.wireframe = false;
+      if (alphaTest > 0) mat.alphaTest = Math.min(0.95, alphaTest);
     }
     const baseMap = (std as any)?.map as THREE.Texture | undefined;
     mat.textureId = await textureAsset(baseMap, `${meshName} · baseColor`, textures, textureCache);
@@ -809,9 +734,12 @@ async function materialFromSource(
     mat.roughnessTextureId = await textureAsset((std as any)?.roughnessMap, `${meshName} · roughness`, textures, textureCache);
     mat.metalnessTextureId = await textureAsset((std as any)?.metalnessMap, `${meshName} · metalness`, textures, textureCache);
     mat.emissiveTextureId = await textureAsset((std as any)?.emissiveMap, `${meshName} · emissive`, textures, textureCache);
+    mat.alphaTextureId = await textureAsset((std as any)?.alphaMap, `${meshName} · alpha`, textures, textureCache);
+    mat.aoTextureId = await textureAsset((std as any)?.aoMap, `${meshName} · ao`, textures, textureCache);
+    if (mat.alphaTextureId && !(mat.alphaTest && mat.alphaTest > 0)) mat.transparent = true;
     mat.normalScale = Math.min(1.5, Math.max(0, (std as any)?.normalScale?.x ?? 1));
     mat.vertexColors = forceVertexColors;
-    if (mat.vertexColors && mat.textureId) mat.color = '#ffffff';
+    if (mat.textureId && (mat.vertexColors || mat.color === '#000000')) mat.color = '#ffffff';
     return mat;
   })();
   materialCache.set(key, promise);
@@ -1091,8 +1019,24 @@ async function buildImportedModel(
     return obj;
   };
 
-  const walk = async (node: THREE.Object3D, parentId: ID | null, isRoot: boolean) => {
-    if ((node as THREE.Bone).isBone) return; // Bones are managed inside primaryArmature
+  const walk = async (
+    node: THREE.Object3D,
+    parentId: ID | null,
+    isRoot: boolean,
+    boneAttach?: { armatureId: ID; boneId: ID },
+  ) => {
+    // Bones are represented inside primaryArmature, BUT non-bone accessory children
+    // (swords, hats, glasses, shields, backpacks, capes, wings) MUST still be imported!
+    if ((node as THREE.Bone).isBone) {
+      const thisBoneId = boneIdByBone.get(node as THREE.Bone);
+      const nextAttach = thisBoneId && primaryArmature
+        ? { armatureId: primaryArmature.id, boneId: thisBoneId }
+        : boneAttach;
+      for (const child of node.children) {
+        await walk(child, primaryArmature?.id ?? parentId, false, nextAttach);
+      }
+      return;
+    }
     const mesh = node as THREE.Mesh;
     const sm = node as THREE.SkinnedMesh;
     const hasMesh = Boolean(mesh.isMesh && mesh.geometry);
@@ -1139,6 +1083,7 @@ async function buildImportedModel(
             mesh: { ...part.data, primitive: 'custom', materialId: mat.id },
             modifiers: [],
             skin: isSkinned && primaryArmature ? { armatureId: primaryArmature.id, influences: 4 } : undefined,
+            boneAttachment: !isSkinned && boneAttach ? { ...boneAttach } : undefined,
           };
           objects.push(obj);
           nodeId = obj.id;
@@ -1146,11 +1091,14 @@ async function buildImportedModel(
           if (node.name) nodeNameToObjectId.set(node.name, obj.id);
         } else {
           const parent = makeEmpty(node, effectiveParentId, transform);
+          if (!isSkinned && boneAttach) parent.boneAttachment = { ...boneAttach };
           nodeId = parent.id;
+          nodeToObjectId.set(node, parent.id);
+          if (node.name) nodeNameToObjectId.set(node.name, parent.id);
           for (let i = 0; i < parts.length; i++) {
             const part = parts[i];
             const src = sources[part.materialIndex] ?? sources[0];
-            const partName = src?.name ? `${node.name || name} · ${src.name}` : `${node.name || name} · ${i + 1}`;
+            const partName = src?.name ? `${node.name || name} · ${src.name}` : `${node.name || name} · parte ${i + 1}`;
             const mat = await materialFromSource(src, partName, textures, textureCache, materialCache, Boolean(part.data.colors));
             if (!materials.includes(mat)) materials.push(mat);
             const obj: SceneObject = {
@@ -1166,16 +1114,20 @@ async function buildImportedModel(
           }
         }
       }
-    } else if (!isIdentityTransform(transform) || (!isRoot && node.children.length > 0)) {
-      if (primaryArmature && (node.children.some((c) => allBonesSet.has(c as THREE.Bone)))) {
+    } else if (!isIdentityTransform(transform) || node.children.length > 0 || (isRoot && !primaryArmature)) {
+      if (primaryArmature && node.children.some((c) => allBonesSet.has(c as THREE.Bone))) {
         nodeId = primaryArmature.id;
       } else {
         const parent = makeEmpty(node, effectiveParentId, transform);
+        if (isRoot && !parent.name) parent.name = name;
+        if (boneAttach) parent.boneAttachment = { ...boneAttach };
         nodeId = parent.id;
       }
     }
 
-    for (const child of node.children) await walk(child, nodeId, false);
+    for (const child of node.children) {
+      await walk(child, nodeId, false, hasMesh || nodeId !== effectiveParentId ? undefined : boneAttach);
+    }
   };
 
   await walk(rootNode, primaryArmature?.id ?? null, true);

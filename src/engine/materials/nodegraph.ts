@@ -707,6 +707,16 @@ export function compileMaterial(
     if (metalness) out.material.metalnessMap = metalness;
     const emissive = loadAsset(mat.emissiveTextureId, true);
     if (emissive) out.material.emissiveMap = emissive;
+    const alpha = loadAsset(mat.alphaTextureId, false);
+    if (alpha) {
+      out.material.alphaMap = alpha;
+      out.material.transparent = true;
+    }
+    const ao = loadAsset(mat.aoTextureId, false);
+    if (ao) out.material.aoMap = ao;
+  }
+  if (mat.alphaTest && mat.alphaTest > 0) {
+    out.material.alphaTest = mat.alphaTest;
   }
 
   out.material.needsUpdate = true;

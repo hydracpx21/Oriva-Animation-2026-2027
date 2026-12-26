@@ -109,6 +109,7 @@ export async function saveProject(project: Project, thumbnail?: string): Promise
     thumbnail,
     storage: 'local',
     objectCount: project.objects.length,
+    engineMode: project.engineMode === '2d' ? '2d' : '3d',
   };
   const json = JSON.stringify(project);
   const existing = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(project.id));
@@ -190,6 +191,7 @@ export async function syncFolderProjects(): Promise<number> {
       const meta: ProjectMeta = {
         id: project.id, name: project.name, createdAt: project.createdAt, updatedAt: project.updatedAt,
         thumbnail: thumb, storage: 'folder', path: `${dir.name}/${entry.name}`, objectCount: project.objects.length,
+        engineMode: project.engineMode === '2d' ? '2d' : '3d',
       };
       await tx('projects', 'readwrite', (s) => s.put({ id: project.id, meta, json: text, thumb }));
       count++;
@@ -297,6 +299,14 @@ export function normalizeProject(raw: any): Project {
     expressionSlots: Array.isArray(raw.expressionSlots) ? raw.expressionSlots : undefined,
     compositor: raw.compositor ?? undefined,
     systemGraph: raw.systemGraph ?? undefined,
+    engineMode: raw.engineMode === '2d' ? '2d' : '3d',
+    scripts: Array.isArray(raw.scripts) ? raw.scripts : [],
+    exportPresets: Array.isArray(raw.exportPresets) ? raw.exportPresets : undefined,
+    vcs: raw.vcs === 'none' ? 'none' : 'git',
+    projectPath: typeof raw.projectPath === 'string' ? raw.projectPath : undefined,
+    projectFolders: Array.isArray(raw.projectFolders) && raw.projectFolders.length
+      ? raw.projectFolders
+      : ['cenas', 'modelos', 'sprites', 'scripts', 'texturas', 'audio'],
   };
   for (const m of p.materials) {
     m.style = normalizeMaterialStyle(m.style);
@@ -316,30 +326,44 @@ export function normalizeProject(raw: any): Project {
   return p;
 }
 
-export function placeholderThumbnail(name: string): string {
+export function placeholderThumbnail(name: string, engineMode: '2d' | '3d' = '3d'): string {
+  const is2d = engineMode === '2d';
   const c = document.createElement('canvas');
   c.width = 640; c.height = 360;
   const g = c.getContext('2d')!;
   const bg = g.createLinearGradient(0, 0, 640, 360);
-  bg.addColorStop(0, '#141827');
+  bg.addColorStop(0, is2d ? '#101920' : '#141827');
   bg.addColorStop(1, '#080a10');
   g.fillStyle = bg;
   g.fillRect(0, 0, 640, 360);
-  g.strokeStyle = 'rgba(139,124,255,0.16)';
+  g.strokeStyle = is2d ? 'rgba(53,214,200,0.12)' : 'rgba(139,124,255,0.14)';
   g.lineWidth = 1;
-  for (let x = -360; x < 640; x += 32) {
-    g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 360, 360); g.stroke();
+  if (is2d) {
+    for (let x = 0; x <= 640; x += 32) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x, 360); g.stroke();
+    }
+    for (let y = 0; y <= 360; y += 32) {
+      g.beginPath(); g.moveTo(0, y); g.lineTo(640, y); g.stroke();
+    }
+    g.strokeStyle = 'rgba(53,214,200,0.55)';
+    g.lineWidth = 2;
+    g.strokeRect(272, 132, 96, 96);
+  } else {
+    for (let x = -360; x < 640; x += 32) {
+      g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 360, 360); g.stroke();
+    }
+    g.strokeStyle = 'rgba(139,124,255,0.35)';
+    g.lineWidth = 1.5;
+    g.beginPath(); g.arc(320, 180, 68, 0, Math.PI * 2); g.stroke();
+    g.beginPath(); g.arc(320, 180, 42, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = 'rgba(139,124,255,0.85)';
+    g.beginPath(); g.arc(320, 180, 6, 0, Math.PI * 2); g.fill();
   }
-  g.strokeStyle = 'rgba(53,214,200,0.22)';
-  g.beginPath(); g.arc(320, 180, 84, 0, Math.PI * 2); g.stroke();
-  g.beginPath(); g.arc(320, 180, 54, 0, Math.PI * 2); g.stroke();
-  g.fillStyle = 'rgba(53,214,200,0.85)';
-  g.beginPath(); g.arc(320, 180, 8, 0, Math.PI * 2); g.fill();
   g.fillStyle = '#eef1f7';
   g.font = '600 22px ui-sans-serif, system-ui, sans-serif';
   g.fillText(name, 28, 330);
-  g.fillStyle = '#8b93a7';
-  g.font = '500 12px ui-monospace, monospace';
-  g.fillText('OVER STUDIO ANIMATION', 28, 36);
+  g.fillStyle = is2d ? '#5eead4' : '#a5b4fc';
+  g.font = '600 11px ui-monospace, monospace';
+  g.fillText(`ORVIA ENGINE · ${is2d ? '2D' : '3D'}`, 28, 36);
   return c.toDataURL('image/png');
 }

@@ -56,6 +56,22 @@ export function ObjaversePreview3D({
     scene.add(grid);
 
     const root = sceneObject.clone(true);
+    const clonedMats: THREE.Material[] = [];
+    root.traverse((n) => {
+      const m = n as THREE.Mesh;
+      if (!m.isMesh || !m.material) return;
+      if (Array.isArray(m.material)) {
+        m.material = m.material.map((mat) => {
+          const copy = mat.clone();
+          clonedMats.push(copy);
+          return copy;
+        });
+      } else {
+        const copy = m.material.clone();
+        clonedMats.push(copy);
+        m.material = copy;
+      }
+    });
     clonedRef.current = root;
 
     // Fit model cleanly on the preview grid
@@ -118,6 +134,7 @@ export function ObjaversePreview3D({
       mixerRef.current?.stopAllAction();
       mixerRef.current = null;
       clonedRef.current = null;
+      clonedMats.forEach((mat) => mat.dispose());
       renderer.dispose();
       if (host.contains(renderer.domElement)) host.removeChild(renderer.domElement);
     };

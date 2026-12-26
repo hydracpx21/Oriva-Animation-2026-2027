@@ -17,7 +17,7 @@ import type { AssetLibraryItem } from '../../types';
 import { Toast, useToast } from '../ui/controls';
 
 export function AssetsPanel({ onImportModel }: {
-  onImportModel: () => void; onExport: (fmt: 'glb' | 'obj') => void; onExportProject: () => void;
+  onImportModel: () => void; onExportProject: () => void;
 }) {
   const project = useStudio((s) => s.project);
   const activeMaterialId = useStudio((s) => s.activeMaterialId);
@@ -259,7 +259,7 @@ export function AssetsPanel({ onImportModel }: {
               padding: '1px 4px',
               borderRadius: 3,
               background: 'rgba(7,9,13,0.85)',
-              color: needsReview ? '#fcd34d' : '#86efac',
+              color: needsReview ? 'var(--warn)' : 'var(--ok)',
             }}
           >
             {item.license.code === 'UNKNOWN' ? 'Verificar' : item.license.code}

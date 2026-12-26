@@ -2,10 +2,11 @@ import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
   ActionData, AudioClip, CollectionData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
-  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, Project, ProjectStyleSettings,
+  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, Project, ProjectScript, ProjectStyleSettings,
   SceneObject, SculptSettings, SelectMode, SelectionState, TextureAsset, ToolId, Transform,
   Vec3, Workspace,
 } from '../types';
+import { getViewportRenderer } from '../engine/render/bridge';
 import {
   baseObject, clamp, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
 } from '../lib/utils';
@@ -26,6 +27,7 @@ import { bakeDialogueToAction } from '../engine/audio/lipSync';
 import { aimRotationAt, computeCameraMove, resolveCamera, type CameraMoveKind } from '../engine/camera/cinematic';
 import { aimDirectionRotation, normalizeLightData } from '../engine/render/lightingUtils';
 import { groundObjectsToFloor } from '../engine/io/modelIO';
+import { resolveEngineMode } from '../engine/scene/modeIsolation';
 import { clock } from './clock';
 import { notify } from './toastStore';
 
@@ -54,15 +56,21 @@ interface StudioState {
   modelBrowserOpen: boolean;
   snap: boolean;
   showOverlays: boolean;
+  showGrid: boolean;
+  boxSelectMode: boolean;
+  orbitLocked: boolean;
   shading: 'solid' | 'material' | 'wireframe' | 'rendered';
   cameraView: boolean;
   orthographic: boolean;
   autoKey: boolean;
   sculpt: SculptSettings;
   console: string[];
-  bottomTab: 'timeline' | 'dope' | 'graph' | 'audio' | 'assets' | 'console';
+  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console';
   activeMaterialId: string | null;
   historyLabel: string;
+  scriptEditorTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; scriptId: ID } | null;
+  scriptWorkspaceOpen: boolean;
+  modelEditorObjectId: ID | null;
 
   openProject: (project: Project) => void;
   closeProject: () => void;
@@ -88,6 +96,9 @@ interface StudioState {
   setModelBrowserOpen: (open: boolean) => void;
   setSnap: (v: boolean) => void;
   setShowOverlays: (v: boolean) => void;
+  setShowGrid: (v: boolean) => void;
+  setBoxSelectMode: (v: boolean) => void;
+  setOrbitLocked: (v: boolean) => void;
   setShading: (s: 'solid' | 'material' | 'wireframe' | 'rendered') => void;
   setCameraView: (v: boolean) => void;
   setActiveCamera: (id: ID | null) => void;
@@ -96,7 +107,7 @@ interface StudioState {
   setOrthographic: (v: boolean) => void;
   setAutoKey: (v: boolean) => void;
   setSculpt: (s: Partial<SculptSettings>) => void;
-  setBottomTab: (t: 'timeline' | 'dope' | 'graph' | 'audio' | 'assets' | 'console') => void;
+  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console') => void;
   setActiveMaterial: (id: string | null) => void;
   log: (msg: string) => void;
 
@@ -184,7 +195,9 @@ interface StudioState {
   setActionRange: (id: ID, start: number, end: number) => void;
   keyframeObject: (id: ID, paths: string[]) => void;
   keyframeBone: (id: ID, boneId: ID) => void;
+  keyframeAllBones: (id: ID) => void;
   setBonePose: (id: ID, boneId: ID, pose: Vec3, coalesce?: boolean) => void;
+  applyFullBonePose: (id: ID, poseMap: Record<ID, Vec3>, label?: string) => void;
   resetPose: (id: ID) => void;
   setExpression: (id: ID, key: keyof ExpressionWeights, value: number, coalesce?: boolean) => void;
   deleteKeysAtFrame: (id: ID) => void;
@@ -209,6 +222,23 @@ interface StudioState {
   removeDialogue: (dialogueId: ID) => void;
   importDialogues: (lines: DialogueLine[]) => void;
   bakeDialogueLipSync: (dialogueId: ID, intensityScale?: number) => number;
+
+  setEngineMode: (mode: '2d' | '3d') => void;
+  addImageSprite: (name: string, dataUrl: string, width: number, height: number, atPosition?: Vec3) => void;
+  openScriptEditor: (target: { kind: 'object'; objectId: ID } | { kind: 'project'; scriptId: ID } | null) => void;
+  openScriptWorkspace: () => void;
+  closeScriptWorkspace: () => void;
+  addProjectScript: (name?: string, code?: string) => ID;
+  updateProjectScript: (id: ID, patch: Partial<ProjectScript>, coalesce?: boolean) => void;
+  deleteProjectScript: (id: ID) => void;
+  attachScriptToObject: (objectId: ID, name?: string, code?: string) => void;
+  removeObjectScript: (objectId: ID) => void;
+  addProjectFolder: (path: string) => void;
+  removeProjectFolder: (path: string) => void;
+
+  openModelEditor: (objectId: ID | null) => void;
+  addObjectTag: (objectId: ID, tag: string) => void;
+  removeObjectTag: (objectId: ID, tag: string) => void;
 }
 
 let coalesceState = { label: '', time: 0 };
@@ -250,18 +280,25 @@ export const useStudio = create<StudioState>((set, get) => ({
   modelBrowserOpen: false,
   snap: false,
   showOverlays: true,
+  showGrid: true,
+  boxSelectMode: false,
+  orbitLocked: false,
   shading: 'material',
   cameraView: false,
   orthographic: false,
   autoKey: false,
   sculpt: { radius: 0.25, strength: 0.5, symmetryX: false },
   console: [],
-  bottomTab: 'timeline',
+  bottomTab: 'anim',
   activeMaterialId: null,
   historyLabel: '',
+  scriptEditorTarget: null,
+  scriptWorkspaceOpen: false,
+  modelEditorObjectId: null,
 
   openProject: (project) => {
     const action = activeActionOf(project);
+    const is2d = project.engineMode === '2d';
     clock.setRange(action.frameStart, action.frameEnd);
     clock.setFps(project.render.fps);
     clock.setFrame(action.frameStart);
@@ -269,14 +306,37 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({
       project, revision: get().revision + 1, past: [], future: [], dirty: false,
       selection: emptySelection(), mode: 'object', workspace: 'layout', tool: 'select',
+      transformSpace: 'world', pivotMode: 'median', cursor3d: [0, 0, 0],
+      shading: 'material', showOverlays: true, showGrid: true,
+      boxSelectMode: false, orbitLocked: false, snap: false,
+      orthographic: is2d,
+      cameraView: false,
       activeCollectionId: project.collections[0]?.id ?? null,
       activeMaterialId: project.materials[0]?.id ?? null,
-      console: [`Projeto “${project.name}” aberto.`],
+      console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto na Orvia Engine.`],
     });
   },
   closeProject: () => {
     clock.pause();
-    set({ project: null, selection: emptySelection(), past: [], future: [], dirty: false, activeCollectionId: null, modelBrowserOpen: false });
+    set({
+      project: null,
+      selection: emptySelection(),
+      mode: 'object',
+      workspace: 'layout',
+      tool: 'select',
+      transformSpace: 'world',
+      pivotMode: 'median',
+      cursor3d: [0, 0, 0],
+      shading: 'material',
+      boxSelectMode: false,
+      orbitLocked: false,
+      past: [],
+      future: [],
+      dirty: false,
+      activeCollectionId: null,
+      modelBrowserOpen: false,
+      scriptEditorTarget: null,
+    });
   },
   markSaved: () => set({ dirty: false }),
   renameProject: (name) => get().mutate('Renomear projeto', (p) => { p.name = name; }),
@@ -336,13 +396,25 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({ selection: { ...emptySelection(), objectIds } });
   },
   setBone: (boneId) => set({ selection: { ...get().selection, boneId } }),
-  setMode: (mode) => set({ mode, selection: { ...emptySelection(), objectIds: get().selection.objectIds }, tool: mode === 'sculpt' ? 'sculptDraw' : get().tool }),
+  setMode: (mode) => {
+    const is2d = resolveEngineMode(get().project) === '2d';
+    const nextMode: EditMode = is2d ? 'object' : mode;
+    set({
+      mode: nextMode,
+      selection: { ...emptySelection(), objectIds: get().selection.objectIds },
+      tool: nextMode === 'sculpt' ? 'sculptDraw' : get().tool,
+    });
+  },
   setSelectMode: (selectMode) => set({ selectMode, selection: { ...get().selection, vertices: [], edges: [], faces: [] } }),
   setTool: (tool) => set({ tool }),
   setWorkspace: (workspace) => {
-    const mode: EditMode = workspace === 'sculpt' ? 'sculpt' : workspace === 'rig' ? 'pose' : workspace === 'model' ? 'edit' : 'object';
-    set({ workspace, mode, selection: { ...emptySelection(), objectIds: get().selection.objectIds } });
-    if (workspace === 'animate') clock.pause();
+    const is2d = resolveEngineMode(get().project) === '2d';
+    const safeWs: Workspace = is2d && (workspace === 'sculpt' || workspace === 'rig' || workspace === 'model')
+      ? 'layout'
+      : workspace;
+    const mode: EditMode = safeWs === 'sculpt' ? 'sculpt' : safeWs === 'rig' ? 'pose' : safeWs === 'model' ? 'edit' : 'object';
+    set({ workspace: safeWs, mode, selection: { ...emptySelection(), objectIds: get().selection.objectIds } });
+    if (safeWs === 'animate') clock.pause();
   },
   setTransformSpace: (transformSpace) => set({ transformSpace }),
   setPivotMode: (pivotMode) => set({ pivotMode }),
@@ -362,6 +434,9 @@ export const useStudio = create<StudioState>((set, get) => ({
   setModelBrowserOpen: (modelBrowserOpen) => set({ modelBrowserOpen }),
   setSnap: (snap) => set({ snap }),
   setShowOverlays: (showOverlays) => set({ showOverlays }),
+  setShowGrid: (showGrid) => set({ showGrid }),
+  setBoxSelectMode: (boxSelectMode) => set({ boxSelectMode }),
+  setOrbitLocked: (orbitLocked) => set({ orbitLocked }),
   setShading: (shading) => set({ shading }),
   setCameraView: (cameraView) => set({ cameraView }),
   setActiveCamera: (activeCameraId) => {
@@ -466,6 +541,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   addPrimitive: (kind, atPosition?: Vec3) => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Malhas 3D estão bloqueadas no modo 2D. Alterne para o modo 3D se desejar modelos 3D.', { title: 'Modo 2D isolado', variant: 'info' });
+      return;
+    }
     const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -547,7 +626,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addArmature: () => {
     const p = get().project;
-    if (!p) return;
+    if (!p || resolveEngineMode(p) === '2d') return;
     get().mutate('Adicionar esqueleto', (proj) => {
       const obj = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       obj.armature = createHumanoidArmature();
@@ -560,7 +639,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addCharacter: () => {
     const p = get().project;
-    if (!p) return;
+    if (!p || resolveEngineMode(p) === '2d') return;
     get().mutate('Adicionar personagem base', (proj) => {
       const mat = ensureDefaultMaterial(proj);
       const armature = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
@@ -581,7 +660,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addParticles: () => {
     const p = get().project;
-    if (!p) return;
+    if (!p || resolveEngineMode(p) === '2d') return;
     get().mutate('Adicionar partículas', (proj) => {
       const obj = baseObject('particles', nextName(proj, 'Partículas'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.2, 0];
@@ -598,7 +677,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addCloth: () => {
     const p = get().project;
-    if (!p) return;
+    if (!p || resolveEngineMode(p) === '2d') return;
     get().mutate('Adicionar tecido', (proj) => {
       const obj = baseObject('cloth', nextName(proj, 'Tecido'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.9, 0];
@@ -614,7 +693,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addHair: () => {
     const p = get().project;
-    if (!p) return;
+    if (!p || resolveEngineMode(p) === '2d') return;
     get().mutate('Adicionar cabelo', (proj) => {
       const obj = baseObject('hair', nextName(proj, 'Cabelo'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.74, 0];
@@ -1543,10 +1622,15 @@ export const useStudio = create<StudioState>((set, get) => ({
     const a = p.actions.find((x) => x.id === id);
     if (a) a.name = name;
   }, true),
-  setActionRange: (id, start, end) => get().mutate('Intervalo da ação', (p) => {
-    const a = p.actions.find((x) => x.id === id);
-    if (a) { a.frameStart = Math.max(0, Math.round(start)); a.frameEnd = Math.max(a.frameStart + 1, Math.round(end)); }
-  }, true),
+  setActionRange: (id, start, end) => {
+    const s = Math.max(0, Math.round(start));
+    const e = Math.max(s + 1, Math.round(end));
+    get().mutate('Intervalo da ação', (p) => {
+      const a = p.actions.find((x) => x.id === id);
+      if (a) { a.frameStart = s; a.frameEnd = e; }
+    }, true);
+    if (get().project?.activeActionId === id) clock.setRange(s, e);
+  },
 
   keyframeObject: (id, paths) => {
     const project = get().project;
@@ -1575,21 +1659,60 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
   },
 
+  keyframeAllBones: (id) => {
+    const project = get().project;
+    if (!project) return;
+    get().mutate('Keyframe de todo o esqueleto', (p) => {
+      const action = activeActionOf(p);
+      const obj = p.objects.find((o) => o.id === id);
+      if (!action || !obj?.armature) return;
+      for (const b of obj.armature.bones) {
+        const pose = obj.armature.pose[b.id] ?? [0, 0, 0];
+        setKeyframe(action, id, `bone.${b.id}.rotation`, clock.frame, pose);
+      }
+    });
+    get().log(`Pose completa gravada no frame ${Math.round(clock.frame)}.`);
+  },
+
   setBonePose: (id, boneId, pose, coalesce = true) => {
     get().mutate('Posar osso', (p) => {
       const obj = p.objects.find((o) => o.id === id);
       if (!obj?.armature) return;
       obj.armature.pose[boneId] = pose;
-      if (get().autoKey) {
-        const action = activeActionOf(p);
-        if (action) setKeyframe(action, id, `bone.${boneId}.rotation`, clock.frame, pose);
+      const action = activeActionOf(p);
+      if (action && (get().autoKey || action.tracks.some((t) => t.targetId === id && t.path === `bone.${boneId}.rotation`))) {
+        setKeyframe(action, id, `bone.${boneId}.rotation`, clock.frame, pose);
       }
     }, coalesce);
   },
 
+  applyFullBonePose: (id, poseMap, label = 'Aplicar pose') => {
+    get().mutate(label, (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.armature) return;
+      obj.armature.pose = structuredClone(poseMap);
+      const action = activeActionOf(p);
+      if (action && get().autoKey) {
+        for (const b of obj.armature.bones) {
+          const val = obj.armature.pose[b.id] ?? [0, 0, 0];
+          setKeyframe(action, id, `bone.${b.id}.rotation`, clock.frame, val);
+        }
+      }
+    });
+  },
+
   resetPose: (id) => get().mutate('Redefinir pose', (p) => {
     const obj = p.objects.find((o) => o.id === id);
-    if (obj?.armature) obj.armature.pose = {};
+    if (!obj?.armature) return;
+    obj.armature.pose = {};
+    if (get().autoKey) {
+      const action = activeActionOf(p);
+      if (action) {
+        for (const b of obj.armature.bones) {
+          setKeyframe(action, id, `bone.${b.id}.rotation`, clock.frame, [0, 0, 0]);
+        }
+      }
+    }
   }),
 
   setExpression: (id, key, value, coalesce = true) => get().mutate('Expressão facial', (p) => {
@@ -1638,6 +1761,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   importIntoTarget: (payload, options) => get().mutate('Importar / anexar modelo 3D', (p) => {
+    if (resolveEngineMode(p) === '2d') {
+      notify('Modelos 3D não podem ser inseridos no modo 2D. Alterne para 3D para importar modelos.', { title: 'Modo 2D isolado', variant: 'info' });
+      return;
+    }
     const { objects, materials, textures = [], actions = [] } = payload;
     const mode = options?.mode ?? 'root';
     const targetId = options?.targetObjectId ?? null;
@@ -1717,6 +1844,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({
       selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
       activeMaterialId: materials[0]?.id ?? get().activeMaterialId,
+      ...(get().shading === 'wireframe' ? { shading: 'material' } : {}),
     });
   }),
   setTrackInterpolation: (trackIds, interp) => get().mutate('Interpolação', (p) => {
@@ -1795,6 +1923,237 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     return written;
   },
+
+  setEngineMode: (engineMode) => {
+    const p = get().project;
+    if (!p) return;
+    const is2d = engineMode === '2d';
+    get().mutate(is2d ? 'Alternar para 2D' : 'Alternar para 3D', (proj) => {
+      proj.engineMode = engineMode;
+      proj.environment.groundVisible = !is2d;
+      proj.environment.gridVisible = true;
+    });
+    const curWs = get().workspace;
+    const nextWs: Workspace = is2d && (curWs === 'model' || curWs === 'rig' || curWs === 'sculpt') ? 'layout' : curWs;
+    set({
+      orthographic: is2d,
+      cameraView: false,
+      mode: 'object',
+      workspace: nextWs,
+      selection: emptySelection(),
+      modelBrowserOpen: false,
+      modelEditorObjectId: is2d ? null : get().modelEditorObjectId,
+    });
+    getViewportRenderer()?.setView(is2d ? 'front' : 'perspective');
+    get().log(`Modo da Engine alterado para ${is2d ? '2D (Ortográfico XY)' : '3D (Perspectiva XYZ)'}.`);
+  },
+
+  addImageSprite: (name, dataUrl, width, height, atPosition) => {
+    const p = get().project;
+    if (!p) return;
+    if (resolveEngineMode(p) !== '2d') {
+      notify('Sprites 2D pertencem ao modo 2D. No modo 3D, use Texturas nos materiais ou Modelos 3D.', { title: 'Modo 3D isolado', variant: 'info' });
+      return;
+    }
+    const colId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+      ? get().activeCollectionId!
+      : p.collections[0]?.id ?? '';
+    const cleanName = name.replace(/\.[^/.]+$/, '').trim() || 'Imagem';
+    const maxDim = 2.2;
+    const aspect = width > 0 && height > 0 ? width / height : 1;
+    const w = aspect >= 1 ? maxDim : maxDim * aspect;
+    const h = aspect >= 1 ? maxDim / aspect : maxDim;
+    const hw = w / 2;
+    const hh = h / 2;
+    get().mutate(`Adicionar sprite ${cleanName}`, (proj) => {
+      const texId = uid('tex_');
+      proj.textures.push({
+        id: texId,
+        name,
+        dataUrl,
+        width: width || 512,
+        height: height || 512,
+        flipY: true,
+      });
+      const mat: MaterialData = {
+        ...defaultMaterial(`Sprite · ${cleanName}`),
+        color: '#ffffff',
+        roughness: 0.9,
+        metallic: 0,
+        textureId: texId,
+        transparent: true,
+        doubleSided: true,
+        flatShading: false,
+      };
+      proj.materials.push(mat);
+      const mesh: MeshData = {
+        positions: [
+          -hw, -hh, 0,
+          hw, -hh, 0,
+          hw, hh, 0,
+          -hw, hh, 0,
+        ],
+        faces: [[0, 1, 2, 3]],
+        uvs: [0, 0, 1, 0, 1, 1, 0, 1],
+      };
+      const obj = createMeshObject(
+        { ...mesh, primitive: 'plane' },
+        nextName(proj, cleanName),
+        colId,
+        mat.id,
+      );
+      obj.isSprite2d = true;
+      obj.transform.position = atPosition
+        ? [atPosition[0], atPosition[1], 0]
+        : [0, 0, 0];
+      obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
+      proj.objects.push(obj);
+      set({ selection: { ...emptySelection(), objectIds: [obj.id] }, activeMaterialId: mat.id });
+    });
+    get().log(`Imagem/Sprite 2D adicionado: ${cleanName}`);
+    notify(`Imagem “${cleanName}” adicionada à cena.`, { title: 'Sprite 2D', variant: 'success' });
+  },
+
+  openScriptEditor: (scriptEditorTarget) => set((state) => ({
+    scriptEditorTarget,
+    scriptWorkspaceOpen: scriptEditorTarget ? true : state.scriptWorkspaceOpen,
+  })),
+  closeScriptWorkspace: () => set({ scriptWorkspaceOpen: false }),
+
+  openScriptWorkspace: () => {
+    const st = get();
+    const p = st.project;
+    if (!p) return;
+    const selObj = st.selection.objectIds.length
+      ? p.objects.find((o) => o.id === st.selection.objectIds[0] && o.script)
+      : undefined;
+    if (selObj) {
+      set({ scriptEditorTarget: { kind: 'object', objectId: selObj.id }, scriptWorkspaceOpen: true });
+      return;
+    }
+    const curTarget = st.scriptEditorTarget;
+    if (curTarget) {
+      const exists =
+        curTarget.kind === 'project'
+          ? Boolean(p.scripts?.some((s) => s.id === curTarget.scriptId))
+          : Boolean(p.objects.some((o) => o.id === curTarget.objectId && Boolean(o.script)));
+      if (exists) {
+        set({ scriptWorkspaceOpen: true });
+        return;
+      }
+    }
+    const firstProj = p.scripts?.[0];
+    if (firstProj) {
+      set({ scriptEditorTarget: { kind: 'project', scriptId: firstProj.id }, scriptWorkspaceOpen: true });
+      return;
+    }
+    const firstObjWithScript = p.objects.find((o) => Boolean(o.script));
+    if (firstObjWithScript) {
+      set({ scriptEditorTarget: { kind: 'object', objectId: firstObjWithScript.id }, scriptWorkspaceOpen: true });
+      return;
+    }
+    // Create an initial script automatically if none exists so Script screen is immediately usable
+    st.addProjectScript('main');
+  },
+
+  addProjectScript: (name, code) => {
+    const id = uid('scr_');
+    const defaultCode = code ?? `// Script do projeto — Orvia Engine\nfunction onStart(orvia) {\n  orvia.log('Script iniciado!');\n}\n\nfunction onUpdate(orvia, self, dt) {\n  // Executa a cada frame no modo Play\n}\n`;
+    get().mutate('Novo script', (p) => {
+      if (!p.scripts) p.scripts = [];
+      const base = (name ?? 'script').replace(/\.js$/i, '');
+      let finalName = `${base}.js`;
+      let i = 1;
+      const existing = new Set(p.scripts.map((s) => s.name.toLowerCase()));
+      while (existing.has(finalName.toLowerCase())) {
+        finalName = `${base}_${i++}.js`;
+      }
+      p.scripts.push({ id, name: finalName, enabled: true, code: defaultCode });
+    });
+    set({ scriptEditorTarget: { kind: 'project', scriptId: id }, scriptWorkspaceOpen: true });
+    get().log(`Script criado: ${name ?? 'script.js'}`);
+    return id;
+  },
+
+  updateProjectScript: (id, patch, coalesce = true) => get().mutate('Editar script', (p) => {
+    const s = p.scripts?.find((x) => x.id === id);
+    if (s) Object.assign(s, patch);
+  }, coalesce),
+
+  deleteProjectScript: (id) => {
+    get().mutate('Excluir script', (p) => {
+      p.scripts = (p.scripts ?? []).filter((s) => s.id !== id);
+    });
+    const st = get();
+    const cur = st.scriptEditorTarget;
+    if (cur?.kind === 'project' && cur.scriptId === id) {
+      const next = st.project?.scripts?.[0];
+      set({ scriptEditorTarget: next ? { kind: 'project', scriptId: next.id } : null });
+    }
+  },
+
+  attachScriptToObject: (objectId, name, code) => {
+    const obj = get().project?.objects.find((o) => o.id === objectId);
+    if (!obj) return;
+    const defaultName = name ?? `${obj.name.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, '_')}.js`;
+    const defaultCode = code ?? `// Script acoplado a: ${obj.name}\n// Use WASD ou Setas no Play Mode para mover!\nfunction onStart(orvia, self) {\n  orvia.log('Script ativo em ' + self.name);\n}\n\nfunction onUpdate(orvia, self, dt) {\n  const speed = 3.0;\n  if (orvia.isKeyDown('ArrowRight') || orvia.isKeyDown('KeyD')) self.move(speed * dt, 0, 0);\n  if (orvia.isKeyDown('ArrowLeft') || orvia.isKeyDown('KeyA')) self.move(-speed * dt, 0, 0);\n  if (orvia.isKeyDown('ArrowUp') || orvia.isKeyDown('KeyW')) self.move(0, speed * dt, 0);\n  if (orvia.isKeyDown('ArrowDown') || orvia.isKeyDown('KeyS')) self.move(0, -speed * dt, 0);\n}\n`;
+    if (!obj.script) {
+      get().mutate('Adicionar script ao objeto', (p) => {
+        const target = p.objects.find((o) => o.id === objectId);
+        if (target) {
+          target.script = { name: defaultName, enabled: true, code: defaultCode };
+        }
+      });
+    }
+    set({ scriptEditorTarget: { kind: 'object', objectId }, scriptWorkspaceOpen: true });
+    get().log(`Script aberto para “${obj.name}”.`);
+  },
+
+  removeObjectScript: (objectId) => {
+    get().mutate('Remover script do objeto', (p) => {
+      const target = p.objects.find((o) => o.id === objectId);
+      if (target) delete target.script;
+    });
+    const st = get();
+    const cur = st.scriptEditorTarget;
+    if (cur?.kind === 'object' && cur.objectId === objectId) {
+      const nextProj = st.project?.scripts?.[0];
+      set({ scriptEditorTarget: nextProj ? { kind: 'project', scriptId: nextProj.id } : null });
+    }
+  },
+
+  addProjectFolder: (path) => {
+    const clean = path.trim().replace(/^\/+|\/+$/g, '').replace(/[^\p{L}\p{N}\-_ /]/gu, '');
+    if (!clean) return;
+    get().mutate('Nova pasta do projeto', (p) => {
+      if (!p.projectFolders) p.projectFolders = ['cenas', 'modelos', 'sprites', 'scripts', 'texturas', 'audio'];
+      if (!p.projectFolders.includes(clean)) p.projectFolders.push(clean);
+    });
+    get().log(`Pasta criada: res://${clean}/`);
+  },
+
+  removeProjectFolder: (path) => get().mutate('Remover pasta do projeto', (p) => {
+    p.projectFolders = (p.projectFolders ?? []).filter((f) => f !== path && !f.startsWith(`${path}/`));
+  }),
+
+  openModelEditor: (modelEditorObjectId) => set({ modelEditorObjectId }),
+
+  addObjectTag: (objectId, tag) => {
+    const clean = tag.trim();
+    if (!clean) return;
+    get().mutate('Adicionar tag', (p) => {
+      const obj = p.objects.find((o) => o.id === objectId);
+      if (!obj) return;
+      if (!obj.tags) obj.tags = [];
+      if (!obj.tags.includes(clean)) obj.tags.push(clean);
+    });
+  },
+
+  removeObjectTag: (objectId, tag) => get().mutate('Remover tag', (p) => {
+    const obj = p.objects.find((o) => o.id === objectId);
+    if (!obj || !obj.tags) return;
+    obj.tags = obj.tags.filter((t) => t !== tag);
+  }),
 }));
 
 export const activeAction = (p: Project | null) => (p ? activeActionOf(p) : null);

@@ -1,44 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
-import { AudioLines, Boxes, Film, Layers, Pause, Play, RotateCcw, SkipBack, SkipForward, SlidersHorizontal, Square, Terminal, Workflow, X } from 'lucide-react';
-import { useStudio, activeAction } from '../../store/studioStore';
-import type { ProToolTab } from './tools/ProToolsModal';
-import { clock } from '../../store/clock';
-import { useClock } from '../../store/useClock';
-import { usePlayMode } from '../../store/playMode';
+import {
+  AudioLines, Clapperboard, Diamond,
+  Terminal, TrendingUp, X,
+} from 'lucide-react';
+import { useStudio } from '../../store/studioStore';
+import { AnimationEditorPanel } from './AnimationEditorPanel';
 import { Timeline } from './Timeline';
 import { GraphEditor } from './GraphEditor';
 import { AudioLipSyncPanel } from './AudioLipSyncPanel';
-import { AssetsPanel, ConsolePanel } from './AssetsPanel';
+import { ConsolePanel } from './AssetsPanel';
 
 const TABS = [
-  { id: 'timeline', label: 'Linha do tempo', icon: Film },
-  { id: 'dope', label: 'Dope Sheet', icon: Layers },
-  { id: 'graph', label: 'Graph Editor', icon: Workflow },
+  { id: 'anim', label: 'Animation Editor', icon: Clapperboard },
+  { id: 'dope', label: 'Dope Sheet', icon: Diamond },
+  { id: 'graph', label: 'Graph Editor', icon: TrendingUp },
   { id: 'audio', label: 'Áudio & Lip Sync', icon: AudioLines },
-  { id: 'assets', label: 'Arquivos', icon: Boxes },
   { id: 'console', label: 'Console', icon: Terminal },
 ] as const;
 
-export function BottomDock({ onImportModel, onExport, onExportProject, compact, onClose, onOpenProTool }: {
-  onImportModel: () => void; onExport: (fmt: 'glb' | 'obj') => void; onExportProject: () => void;
-  compact?: boolean; onClose?: () => void; onOpenProTool?: (tab: ProToolTab) => void;
+export function BottomDock({ compact, onClose }: {
+  compact?: boolean;
+  onClose?: () => void;
 }) {
   const tab = useStudio((s) => s.bottomTab);
   const setTab = useStudio((s) => s.setBottomTab);
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
-  const [height, setHeight] = useState(compact ? 168 : 248);
-  useEffect(() => { setHeight(compact ? 168 : 248); }, [compact]);
+  const [height, setHeight] = useState(compact ? 214 : 284);
+  useEffect(() => { setHeight(compact ? 214 : 284); }, [compact]);
   const dragRef = useRef<{ y: number; h: number } | null>(null);
-  const { frame } = useClock();
-  const playStatus = usePlayMode((s) => s.status);
-  const startPlay = usePlayMode((s) => s.play);
-  const pausePlay = usePlayMode((s) => s.pause);
-  const stopPlay = usePlayMode((s) => s.stop);
-  const restartPlay = usePlayMode((s) => s.restart);
-  const isPlaying = playStatus === 'playing';
-  const action = activeAction(project);
-  const keys = action?.tracks.reduce((a, t) => a + t.keys.length, 0) ?? 0;
+  const audioCount = project?.audioClips?.length ?? 0;
+  const actionCount = project?.actions?.length ?? 0;
 
   return (
     <div className="dock" style={{ height }}>
@@ -50,7 +42,7 @@ export function BottomDock({ onImportModel, onExport, onExportProject, compact, 
         }}
         onPointerMove={(e) => {
           if (!dragRef.current) return;
-          setHeight(Math.max(120, Math.min(window.innerHeight - 260, dragRef.current.h - (e.clientY - dragRef.current.y))));
+          setHeight(Math.max(150, Math.min(window.innerHeight - 210, dragRef.current.h - (e.clientY - dragRef.current.y))));
         }}
         onPointerUp={() => { dragRef.current = null; }}
       />
@@ -63,54 +55,16 @@ export function BottomDock({ onImportModel, onExport, onExportProject, compact, 
           ))}
         </div>
         <span style={{ flex: 1 }} />
-        <div className="row" style={{ gap: 2, marginRight: 8 }}>
-          <button className="iconbtn" title="Início" onClick={() => clock.setFrame(0)}><SkipBack size={13} /></button>
-          <button
-            className={`iconbtn transport-play${isPlaying ? ' active' : ''}`}
-            title={isPlaying ? 'Pausar Play Mode' : 'Executar cena (Play Mode)'}
-            onClick={() => (isPlaying ? pausePlay() : startPlay())}
-          >
-            {isPlaying ? <Pause size={13} /> : <Play size={13} />}
-          </button>
-          <button
-            className={`iconbtn transport-stop${playStatus !== 'stopped' ? ' ready' : ''}`}
-            title="Parar e restaurar cena"
-            disabled={playStatus === 'stopped'}
-            onClick={stopPlay}
-          >
-            <Square size={11} fill="currentColor" />
-          </button>
-          <button
-            className="iconbtn transport-restart"
-            title="Reiniciar cena em tempo real"
-            onClick={restartPlay}
-          >
-            <RotateCcw size={12} />
-          </button>
-          <button className="iconbtn" title="Fim" onClick={() => clock.setFrame(project?.render.frameEnd ?? 120)}><SkipForward size={13} /></button>
-          <span className="badge mono" style={{ minWidth: 48, justifyContent: 'center' }}>{Math.round(frame)}</span>
-        </div>
-        {onOpenProTool && (
-          <button
-            type="button"
-            className="btn small"
-            title="Abrir Ferramentas Pro (Mocap, Facial, Procedural, Tecido, Cabelo, Multidão, Tracking, Compositor, Render Farm)"
-            onClick={() => onOpenProTool('mocap')}
-          >
-            <SlidersHorizontal size={12} /> Pro Tools
-          </button>
-        )}
-        <span className="badge">{action?.name ?? 'Ação'}</span>
-        <span className="badge">{keys} keyframes</span>
-        <span className="badge">{selection.objectIds.length} selecionado(s)</span>
+        <span className="badge">{actionCount} anim.</span>
+        <span className="badge">{audioCount} áudio(s)</span>
+        <span className="badge">{selection.objectIds.length} sel.</span>
         {onClose && <button className="iconbtn" title="Fechar painel" onClick={onClose}><X size={13} /></button>}
       </div>
       <div className="dock-body">
-        {tab === 'timeline' && <Timeline mode="timeline" />}
+        {tab === 'anim' && <AnimationEditorPanel />}
         {tab === 'dope' && <Timeline mode="dope" />}
         {tab === 'graph' && <GraphEditor />}
         {tab === 'audio' && <AudioLipSyncPanel />}
-        {tab === 'assets' && <AssetsPanel onImportModel={onImportModel} onExport={onExport} onExportProject={onExportProject} />}
         {tab === 'console' && <ConsolePanel />}
       </div>
     </div>

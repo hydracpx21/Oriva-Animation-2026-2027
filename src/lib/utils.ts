@@ -89,12 +89,18 @@ export const defaultMaterial = (name = 'Material'): MaterialData => ({
   style: defaultMaterialStyle(),
 });
 
-export function createEmptyProject(name: string, render: Partial<RenderSettings> = {}): Project {
+export function createEmptyProject(
+  name: string,
+  render: Partial<RenderSettings> = {},
+  engineMode: '2d' | '3d' = '3d',
+  opts?: { vcs?: 'git' | 'none'; projectPath?: string },
+): Project {
+  const is2d = engineMode === '2d';
   const collection: CollectionData = {
     id: uid('col_'),
     name: 'Cena',
     visible: true,
-    color: '#8b7cff',
+    color: is2d ? '#35d6c8' : '#8b7cff',
   };
   const action: ActionData = {
     id: uid('act_'),
@@ -108,6 +114,7 @@ export function createEmptyProject(name: string, render: Partial<RenderSettings>
   return {
     id: uid('prj_'),
     name,
+    engineMode,
     createdAt: now,
     updatedAt: now,
     objects: [],
@@ -117,12 +124,18 @@ export function createEmptyProject(name: string, render: Partial<RenderSettings>
     actions: [action],
     activeActionId: action.id,
     activeCameraId: null,
-    environment: { ...DEFAULT_ENVIRONMENT },
-    physics: { enabled: false, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6 },
+    environment: is2d
+      ? { ...DEFAULT_ENVIRONMENT, groundVisible: false, gridVisible: true, fogEnabled: false }
+      : { ...DEFAULT_ENVIRONMENT },
+    physics: { enabled: true, gravity: 9.81, groundY: 0, restitution: 0.35, friction: 0.6 },
     render: { ...DEFAULT_RENDER, ...render },
     style: defaultProjectStyle(),
     audioClips: [],
     dialogues: [],
+    scripts: [],
+    vcs: opts?.vcs ?? 'git',
+    projectPath: opts?.projectPath,
+    projectFolders: ['cenas', 'modelos', 'sprites', 'scripts', 'texturas', 'audio'],
   };
 }
 

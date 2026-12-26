@@ -6,12 +6,14 @@ import {
 } from 'lucide-react';
 import type { ExpressionWeights, ModifierData, ObjectKind, SceneObject } from '../../types';
 import { useStudio } from '../../store/studioStore';
+import { usePlayMode } from '../../store/playMode';
 import { notify } from '../../store/toastStore';
 import { clock } from '../../store/clock';
 import { deg, rad } from '../../lib/utils';
 import { applyHandPose, boneLabel, HAND_POSES } from '../../engine/rig/humanoid';
 import { MODIFIER_LABELS } from '../../engine/modifiers/modifiers';
 import { computeMeshBounds } from '../../engine/edit/meshOps';
+import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { SUPPORTED_SKYBOX_ACCEPT, importSkyboxFile } from '../../engine/io/modelIO';
 import {
   LIGHT_PRESETS,
@@ -124,14 +126,24 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const applyAllModifiers = useStudio((s) => s.applyAllModifiers);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const addTexture = useStudio((s) => s.addTexture);
+  const playTargetId = usePlayMode((s) => s.targetId);
+  const setPlayTargetId = usePlayMode((s) => s.setTargetId);
+  const playerMovementEnabled = usePlayMode((s) => s.playerMovementEnabled);
+  const setPlayerMovementEnabled = usePlayMode((s) => s.setPlayerMovementEnabled);
   const [tab, setTab] = useState<Tab>('object');
   const [handSide, setHandSide] = useState<'L' | 'R'>('L');
   const texFileRef = useRef<HTMLInputElement>(null);
   const texSlotRef = useRef<'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'emissiveTextureId'>('textureId');
 
+  const engineMode = resolveEngineMode(project);
+  const is2d = engineMode === '2d';
+  const modeObjects = useMemo(
+    () => filterObjectsForMode(project?.objects ?? [], engineMode),
+    [project?.objects, engineMode],
+  );
   const obj = useMemo(
-    () => project?.objects.find((o) => o.id === selection.objectIds[0]) ?? null,
-    [project, selection.objectIds],
+    () => project?.objects.find((o) => o.id === selection.objectIds[0] && isObjectCompatibleWithMode(o, engineMode, project.objects)) ?? null,
+    [project, selection.objectIds, engineMode],
   );
   const material = useMemo(
     () => project?.materials.find((m) => m.id === (activeMaterialId ?? project.materials[0]?.id)) ?? null,
@@ -344,13 +356,13 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   onChange={(v) => useStudio.getState().setParent(obj.id, v || null)}
                   options={[
                     { value: '', label: 'Nenhum' },
-                    ...project.objects
+                    ...modeObjects
                       .filter((o) => o.id !== obj.id)
-                      .map((o) => ({ value: o.id, label: o.name, hint: KIND_LABELS[o.kind] })),
+                      .map((o) => ({ value: o.id, label: o.name, hint: o.isSprite2d ? 'Sprite 2D' : KIND_LABELS[o.kind] })),
                   ]}
                 />
               </Field>
-              {obj.kind !== 'armature' && (() => {
+              {!is2d && obj.kind !== 'armature' && (() => {
                 const armList = project.objects.filter((o) => o.kind === 'armature' && o.armature?.bones.length);
                 if (!armList.length) return null;
                 const boundArm = armList.find((a) => a.id === obj.boneAttachment?.armatureId) ?? armList[0];
@@ -426,39 +438,41 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               <Field label="Escala"><Vec3Field value={obj.transform.scale} step={0.01} onChange={(v) => setT({ scale: v })} /></Field>
             </Section>
 
-            <Section title="Pivô, Origem & Cursor 3D" defaultOpen={false}>
-              <Field label="Cursor 3D">
-                <Vec3Field value={cursor3d} step={0.05} onChange={(v) => setCursor3d(v)} />
-              </Field>
-              <div className="row" style={{ gap: 6 }}>
-                <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => snapCursorToSelection()}>
-                  <Crosshair size={11} /> Trazer p/ Seleção
-                </button>
-                <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => setCursor3d([0, 0, 0])}>
-                  Zerar Cursor
-                </button>
-              </div>
-              {obj.kind === 'mesh' && obj.mesh && (
-                <>
-                  <div className="inspector-subtle-note">Definir origem da malha (preserva posição no mundo):</div>
-                  <div className="inspector-origin-grid">
-                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'geometryCenter')}>Centro Geom.</button>
-                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'boundsCenter')}>Centro Caixa</button>
-                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'bottom')}>Base / Chão</button>
-                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'cursor')}>Cursor 3D</button>
-                    <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'world')}>Origem Mundo</button>
-                  </div>
-                  <div className="inspector-subtle-note">Aplicar transformações à geometria:</div>
-                  <div className="row" style={{ gap: 5 }}>
-                    <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { rotation: true })}>Aplicar Rot.</button>
-                    <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { scale: true })}>Aplicar Escala</button>
-                    <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { rotation: true, scale: true })}>Tudo</button>
-                  </div>
-                </>
-              )}
-            </Section>
+            {!is2d && (
+              <Section title="Pivô, Origem &amp; Cursor 3D" defaultOpen={false}>
+                <Field label="Cursor 3D">
+                  <Vec3Field value={cursor3d} step={0.05} onChange={(v) => setCursor3d(v)} />
+                </Field>
+                <div className="row" style={{ gap: 6 }}>
+                  <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => snapCursorToSelection()}>
+                    <Crosshair size={11} /> Trazer p/ Seleção
+                  </button>
+                  <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => setCursor3d([0, 0, 0])}>
+                    Zerar Cursor
+                  </button>
+                </div>
+                {obj.kind === 'mesh' && obj.mesh && (
+                  <>
+                    <div className="inspector-subtle-note">Definir origem da malha (preserva posição no mundo):</div>
+                    <div className="inspector-origin-grid">
+                      <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'geometryCenter')}>Centro Geom.</button>
+                      <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'boundsCenter')}>Centro Caixa</button>
+                      <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'bottom')}>Base / Chão</button>
+                      <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'cursor')}>Cursor 3D</button>
+                      <button type="button" className="btn tiny" onClick={() => setObjectOrigin(obj.id, 'world')}>Origem Mundo</button>
+                    </div>
+                    <div className="inspector-subtle-note">Aplicar transformações à geometria:</div>
+                    <div className="row" style={{ gap: 5 }}>
+                      <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { rotation: true })}>Aplicar Rot.</button>
+                      <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { scale: true })}>Aplicar Escala</button>
+                      <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => applyObjectTransform(obj.id, { rotation: true, scale: true })}>Tudo</button>
+                    </div>
+                  </>
+                )}
+              </Section>
+            )}
 
-            {(() => {
+            {!is2d && (() => {
               const armId = obj.kind === 'armature' ? obj.id : obj.skin?.armatureId ?? obj.boneAttachment?.armatureId ?? null;
               const rootOwner = armId ? project.objects.find((o) => o.id === armId) ?? obj : obj;
               const related = project.objects.filter(
@@ -552,7 +566,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               );
             })()}
 
-            {!obj.parentId && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
+            {!is2d && !obj.parentId && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
               const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
               const isStatic = Boolean(obj.physics?.isStatic ?? isFloor);
               const gravityOn = Boolean(obj.physics?.gravity && !isStatic);
@@ -592,7 +606,22 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               );
             })()}
 
-            {obj.kind === 'mesh' && obj.mesh && (() => {
+            {obj.kind === 'mesh' && obj.mesh && obj.isSprite2d && (
+              <Section title="Sprite 2D">
+                <Field label="Material">
+                  <SelectField
+                    value={obj.mesh.materialId ?? ''}
+                    onChange={(v) => assignMaterial(obj.id, v)}
+                    options={project.materials.map((m) => ({ value: m.id, label: m.name, swatch: m.color }))}
+                  />
+                </Field>
+                <div className="inspector-subtle-note">
+                  Sprite 2D ativo no plano XY. Edite cor e transparência na aba Material.
+                </div>
+              </Section>
+            )}
+
+            {!is2d && obj.kind === 'mesh' && obj.mesh && !obj.isSprite2d && (() => {
               const meshBounds = computeMeshBounds(obj.mesh);
               const triCount = obj.mesh.faces.reduce((acc, f) => acc + Math.max(0, f.length - 2), 0);
               return (
@@ -621,7 +650,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   </Field>
                   <div className="row" style={{ gap: 6 }}>
                     <button className="btn small" style={{ flex: 1 }} onClick={() => { setMode('edit'); setWorkspace('model'); }}>Editar malha</button>
-                    <button className="btn small" style={{ flex: 1 }} onClick={() => setWorkspace('sculpt')}>Esculpir</button>
+                    <button className="btn small primary" style={{ flex: 1 }} onClick={() => useStudio.getState().openModelEditor(obj.id)}>Peças / Acessórios</button>
                     <button className="btn small" style={{ flex: 1 }} title="Substituir geometria pela Biblioteca" onClick={() => setModelBrowserOpen(true)}>
                       <Replace size={11} /> Trocar
                     </button>
@@ -1223,52 +1252,37 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            <Section title="Script JavaScript (Play Mode)" defaultOpen={false}>
-              <ToggleRow
-                label="Executar script no Play"
-                on={Boolean(obj.script?.enabled)}
-                onChange={(v) =>
-                  updateObject(obj.id, {
-                    script: {
-                      enabled: v,
-                      code:
-                        obj.script?.code ??
-                        `function onStart(orvia, self) {\n  orvia.log('Iniciado: ' + self.name);\n}\nfunction onUpdate(orvia, self, dt) {\n  self.rotate(0, dt * 1.2, 0);\n}\n`,
-                    },
-                  })
-                }
-              />
-              <textarea
-                className="ext-textarea"
-                style={{ minHeight: 112, fontFamily: 'var(--mono)', fontSize: 10.5 }}
-                value={obj.script?.code ?? ''}
-                placeholder={`function onStart(orvia, self) {\n  orvia.log('Iniciado: ' + self.name);\n}\nfunction onUpdate(orvia, self, dt) {\n  self.rotate(0, dt * 1.2, 0);\n}`}
-                onChange={(e) =>
-                  updateObject(
-                    obj.id,
-                    { script: { enabled: obj.script?.enabled ?? true, code: e.target.value } },
-                    true,
-                  )
-                }
-              />
-              <div className="row" style={{ gap: 6, marginTop: 4 }}>
+            {(obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty') && (
+              <Section title="Jogador (Play Mode)" defaultOpen={playTargetId === obj.id || obj.kind === 'armature'}>
+                <ToggleRow
+                  label="Definir como Jogador Principal"
+                  hint={playTargetId === obj.id ? 'Objeto alvo para câmera, pulo e controles' : 'Marque para usar como personagem jogável'}
+                  on={playTargetId === obj.id}
+                  onChange={(v) => setPlayTargetId(v ? obj.id : null)}
+                />
+                {playTargetId === obj.id && (
+                  <ToggleRow
+                    label="Controle integrado (WASD + Espaço)"
+                    hint="Move na cena sem precisar programar"
+                    on={playerMovementEnabled}
+                    onChange={(v) => setPlayerMovementEnabled(v)}
+                  />
+                )}
+              </Section>
+            )}
+
+            {!is2d && (obj.kind === 'armature' || obj.kind === 'group') && (
+              <Section title="Modelo 3D">
                 <button
                   type="button"
-                  className="btn tiny"
-                  onClick={() =>
-                    updateObject(obj.id, {
-                      script: {
-                        enabled: true,
-                        code: `function onStart(orvia, self) {\n  orvia.log('Script ativo em ' + self.name);\n}\nfunction onUpdate(orvia, self, dt) {\n  self.rotate(0, dt * 1.5, 0);\n}\n`,
-                      },
-                    })
-                  }
+                  className="btn small primary"
+                  style={{ width: '100%' }}
+                  onClick={() => useStudio.getState().openModelEditor(obj.id)}
                 >
-                  Inserir modelo
+                  Editar Modelo / Peças
                 </button>
-                <span className="dim" style={{ fontSize: 9.5 }}>API: orvia, self, dt</span>
-              </div>
-            </Section>
+              </Section>
+            )}
           </>
         ))}
 
@@ -1730,39 +1744,49 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             <Section title="Ambiente">
               <Field label="Fundo">
                 <SelectField
-                  value={project.environment.background}
+                  value={is2d && project.environment.background === 'skybox' ? 'solid' : project.environment.background}
                   onChange={(v) => updateEnvironment({ background: v as any })}
-                  options={[
-                    { value: 'gradient', label: 'Gradiente' },
-                    { value: 'solid', label: 'Sólido' },
-                    { value: 'sky', label: 'Céu' },
-                    { value: 'skybox', label: 'Skybox oficial' },
-                  ]}
+                  options={
+                    is2d
+                      ? [
+                          { value: 'gradient', label: 'Gradiente' },
+                          { value: 'solid', label: 'Sólido' },
+                          { value: 'sky', label: 'Céu' },
+                        ]
+                      : [
+                          { value: 'gradient', label: 'Gradiente' },
+                          { value: 'solid', label: 'Sólido' },
+                          { value: 'sky', label: 'Céu' },
+                          { value: 'skybox', label: 'Skybox oficial' },
+                        ]
+                  }
                 />
               </Field>
-              <label className="btn small" style={{ width: '100%', cursor: 'pointer' }}>
-                <Upload size={12} /> {project.environment.skybox ? 'Trocar skybox' : 'Importar skybox'}
-                <input
-                  type="file"
-                  accept={SUPPORTED_SKYBOX_ACCEPT}
-                  hidden
-                  onChange={async (e) => {
-                    const input = e.currentTarget;
-                    const file = input.files?.[0];
-                    if (!file) return;
-                    try {
-                      const skybox = await importSkyboxFile(file);
-                      updateEnvironment({ background: 'skybox', skybox }, false);
-                      notify(`“${skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
-                    } catch (err: any) {
-                      notify(err?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
-                    } finally {
-                      input.value = '';
-                    }
-                  }}
-                />
-              </label>
-              {project.environment.skybox && (
+              {!is2d && (
+                <label className="btn small" style={{ width: '100%', cursor: 'pointer' }}>
+                  <Upload size={12} /> {project.environment.skybox ? 'Trocar skybox' : 'Importar skybox'}
+                  <input
+                    type="file"
+                    accept={SUPPORTED_SKYBOX_ACCEPT}
+                    hidden
+                    onChange={async (e) => {
+                      const input = e.currentTarget;
+                      const file = input.files?.[0];
+                      if (!file) return;
+                      try {
+                        const skybox = await importSkyboxFile(file);
+                        updateEnvironment({ background: 'skybox', skybox }, false);
+                        notify(`“${skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
+                      } catch (err: any) {
+                        notify(err?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
+                      } finally {
+                        input.value = '';
+                      }
+                    }}
+                  />
+                </label>
+              )}
+              {!is2d && project.environment.skybox && (
                 <div className="inspector-subtle-note" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div className="row between">
                     <b style={{ fontSize: 11 }}>{project.environment.skybox.name}</b>
@@ -1814,51 +1838,59 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               )}
               <Field label="Cor superior"><ColorField value={project.environment.colorA} onChange={(v) => updateEnvironment({ colorA: v }, true)} /></Field>
               <Field label="Cor inferior"><ColorField value={project.environment.colorB} onChange={(v) => updateEnvironment({ colorB: v }, true)} /></Field>
-              <ToggleRow label="Chão" on={project.environment.groundVisible} onChange={(v) => updateEnvironment({ groundVisible: v })} />
+              {!is2d && <ToggleRow label="Chão" on={project.environment.groundVisible} onChange={(v) => updateEnvironment({ groundVisible: v })} />}
               <ToggleRow label="Grade" on={project.environment.gridVisible} onChange={(v) => updateEnvironment({ gridVisible: v })} />
-              <Field label="Cor do chão"><ColorField value={project.environment.groundColor} onChange={(v) => updateEnvironment({ groundColor: v }, true)} /></Field>
-              <ToggleRow label="Névoa" on={project.environment.fogEnabled} onChange={(v) => updateEnvironment({ fogEnabled: v })} />
-              {project.environment.fogEnabled && (<>
-                <Field label="Cor da névoa"><ColorField value={project.environment.fogColor} onChange={(v) => updateEnvironment({ fogColor: v }, true)} /></Field>
-                <SliderField label="Início" value={project.environment.fogNear} min={0} max={100} step={0.5} onChange={(v) => updateEnvironment({ fogNear: v }, true)} />
-                <SliderField label="Fim" value={project.environment.fogFar} min={1} max={300} step={1} onChange={(v) => updateEnvironment({ fogFar: v }, true)} />
-              </>)}
-            </Section>
-
-            <Section title="Iluminação Global & Reflexos">
-              <Field label="Luz de estúdio padrão">
-                <SelectField
-                  value={project.environment.studioLightMode ?? 'auto'}
-                  onChange={(v) => updateEnvironment({ studioLightMode: v as 'auto' | 'on' | 'off' })}
-                  options={[
-                    { value: 'auto', label: 'Automática (desliga c/ luzes na cena)' },
-                    { value: 'on', label: 'Sempre ligada' },
-                    { value: 'off', label: 'Desligada (somente luzes reais)' },
-                  ]}
-                />
-              </Field>
-              <Field label="Cor ambiente / céu"><ColorField value={project.environment.ambientColor} onChange={(v) => updateEnvironment({ ambientColor: v }, true)} /></Field>
-              <SliderField label="Intensidade ambiente" value={project.environment.ambientIntensity} min={0} max={2} step={0.02} onChange={(v) => updateEnvironment({ ambientIntensity: v }, true)} />
-              <ToggleRow label="Iluminação Global (GI)" hint="Rebote de céu e solo em tempo real" on={project.environment.giEnabled ?? true} onChange={(v) => updateEnvironment({ giEnabled: v })} />
-              {(project.environment.giEnabled ?? true) && (
+              {!is2d && (
                 <>
-                  <SliderField label="Intensidade GI" value={project.environment.giIntensity ?? 0.65} min={0} max={2.5} step={0.02} onChange={(v) => updateEnvironment({ giIntensity: v }, true)} />
-                  <Field label="Cor rebote do solo"><ColorField value={project.environment.giGroundColor ?? '#3d414a'} onChange={(v) => updateEnvironment({ giGroundColor: v }, true)} /></Field>
+                  <Field label="Cor do chão"><ColorField value={project.environment.groundColor} onChange={(v) => updateEnvironment({ groundColor: v }, true)} /></Field>
+                  <ToggleRow label="Névoa" on={project.environment.fogEnabled} onChange={(v) => updateEnvironment({ fogEnabled: v })} />
+                  {project.environment.fogEnabled && (<>
+                    <Field label="Cor da névoa"><ColorField value={project.environment.fogColor} onChange={(v) => updateEnvironment({ fogColor: v }, true)} /></Field>
+                    <SliderField label="Início" value={project.environment.fogNear} min={0} max={100} step={0.5} onChange={(v) => updateEnvironment({ fogNear: v }, true)} />
+                    <SliderField label="Fim" value={project.environment.fogFar} min={1} max={300} step={1} onChange={(v) => updateEnvironment({ fogFar: v }, true)} />
+                  </>)}
                 </>
               )}
-              <ToggleRow label="Reflexos dinâmicos em tempo real" hint="Captura cubemap PBR da cena e luzes" on={project.environment.realtimeReflections ?? true} onChange={(v) => updateEnvironment({ realtimeReflections: v })} />
-              <SliderField label="Força dos reflexos" value={project.environment.reflectionIntensity ?? 0.75} min={0} max={2.5} step={0.02} onChange={(v) => updateEnvironment({ reflectionIntensity: v }, true)} />
-              <ToggleRow label="Sombras em tempo real" on={project.environment.shadowsEnabled ?? true} onChange={(v) => updateEnvironment({ shadowsEnabled: v })} />
-              <SliderField label="Exposição global" value={project.environment.exposure ?? 1.05} min={0.2} max={3} step={0.02} onChange={(v) => updateEnvironment({ exposure: v }, true)} />
             </Section>
 
-            <Section title="Física">
-              <ToggleRow label="Simulação ativa" on={project.physics.enabled} onChange={(v) => updatePhysics({ enabled: v })} />
-              <SliderField label="Gravidade" value={project.physics.gravity} min={0} max={30} step={0.1} onChange={(v) => updatePhysics({ gravity: v }, true)} />
-              <SliderField label="Restituição" value={project.physics.restitution} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ restitution: v }, true)} />
-              <SliderField label="Atrito" value={project.physics.friction} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ friction: v }, true)} />
-              <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com uma superfície real da cena. Sem superfície abaixo, continuam caindo até sair da área.</div>
-            </Section>
+            {!is2d && (
+              <Section title="Iluminação Global &amp; Reflexos">
+                <Field label="Luz de estúdio padrão">
+                  <SelectField
+                    value={project.environment.studioLightMode ?? 'auto'}
+                    onChange={(v) => updateEnvironment({ studioLightMode: v as 'auto' | 'on' | 'off' })}
+                    options={[
+                      { value: 'auto', label: 'Automática (desliga c/ luzes na cena)' },
+                      { value: 'on', label: 'Sempre ligada' },
+                      { value: 'off', label: 'Desligada (somente luzes reais)' },
+                    ]}
+                  />
+                </Field>
+                <Field label="Cor ambiente / céu"><ColorField value={project.environment.ambientColor} onChange={(v) => updateEnvironment({ ambientColor: v }, true)} /></Field>
+                <SliderField label="Intensidade ambiente" value={project.environment.ambientIntensity} min={0} max={2} step={0.02} onChange={(v) => updateEnvironment({ ambientIntensity: v }, true)} />
+                <ToggleRow label="Iluminação Global (GI)" hint="Rebote de céu e solo em tempo real" on={project.environment.giEnabled ?? true} onChange={(v) => updateEnvironment({ giEnabled: v })} />
+                {(project.environment.giEnabled ?? true) && (
+                  <>
+                    <SliderField label="Intensidade GI" value={project.environment.giIntensity ?? 0.65} min={0} max={2.5} step={0.02} onChange={(v) => updateEnvironment({ giIntensity: v }, true)} />
+                    <Field label="Cor rebote do solo"><ColorField value={project.environment.giGroundColor ?? '#3d414a'} onChange={(v) => updateEnvironment({ giGroundColor: v }, true)} /></Field>
+                  </>
+                )}
+                <ToggleRow label="Reflexos dinâmicos em tempo real" hint="Captura cubemap PBR da cena e luzes" on={project.environment.realtimeReflections ?? true} onChange={(v) => updateEnvironment({ realtimeReflections: v })} />
+                <SliderField label="Força dos reflexos" value={project.environment.reflectionIntensity ?? 0.75} min={0} max={2.5} step={0.02} onChange={(v) => updateEnvironment({ reflectionIntensity: v }, true)} />
+                <ToggleRow label="Sombras em tempo real" on={project.environment.shadowsEnabled ?? true} onChange={(v) => updateEnvironment({ shadowsEnabled: v })} />
+                <SliderField label="Exposição global" value={project.environment.exposure ?? 1.05} min={0.2} max={3} step={0.02} onChange={(v) => updateEnvironment({ exposure: v }, true)} />
+              </Section>
+            )}
+
+            {!is2d && (
+              <Section title="Física">
+                <ToggleRow label="Simulação ativa" on={project.physics.enabled} onChange={(v) => updatePhysics({ enabled: v })} />
+                <SliderField label="Gravidade" value={project.physics.gravity} min={0} max={30} step={0.1} onChange={(v) => updatePhysics({ gravity: v }, true)} />
+                <SliderField label="Restituição" value={project.physics.restitution} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ restitution: v }, true)} />
+                <SliderField label="Atrito" value={project.physics.friction} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ friction: v }, true)} />
+                <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com uma superfície real da cena. Sem superfície abaixo, continuam caindo até sair da área.</div>
+              </Section>
+            )}
 
             <Section title="Coleções" right={<button className="btn tiny" onClick={() => addCollection()}><Plus size={10} /></button>}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
@@ -1936,18 +1968,18 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </div>
             </Section>
             <Section title="Câmeras">
-              {project.objects.filter((o) => o.kind === 'camera').map((c) => (
+              {modeObjects.filter((o) => o.kind === 'camera').map((c) => (
                 <div className="row between" key={c.id}>
                   <span style={{ fontSize: 11.5, color: 'var(--text-2)' }}>{c.name}</span>
                   <button className={`btn tiny${cameraView && selection.objectIds[0] === c.id ? ' active' : ''}`}
                     onClick={() => { useStudio.getState().setSelection([c.id]); setCameraView(true); }}>Ativar</button>
                 </div>
               ))}
-              {!project.objects.some((o) => o.kind === 'camera') && <div className="inspector-subtle-note">Nenhuma câmera. Adicione em Objeto › Câmera.</div>}
+              {!modeObjects.some((o) => o.kind === 'camera') && <div className="inspector-subtle-note">Nenhuma câmera. Adicione em Hierarquia › Câmera.</div>}
             </Section>
             <Section title="Informações">
               <div className="inspector-stat-pair">
-                <div className="inspector-stat"><span>Objetos</span><b>{project.objects.length}</b></div>
+                <div className="inspector-stat"><span>Objetos</span><b>{modeObjects.length}</b></div>
                 <div className="inspector-stat"><span>Materiais</span><b>{project.materials.length}</b></div>
                 <div className="inspector-stat"><span>Ações</span><b>{project.actions.length}</b></div>
                 <div className="inspector-stat"><span>Frame atual</span><b>{Math.round(clock.frame)}</b></div>

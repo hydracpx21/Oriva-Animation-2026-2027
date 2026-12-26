@@ -46,12 +46,13 @@ export function cube(size = 1, segments = 1): MeshData {
 }
 
 export function plane(size = 2, segments = 1): MeshData {
-  const m: MeshData = { positions: [], faces: [] };
+  const m: MeshData = { positions: [], faces: [], uvs: [] };
   const half = size / 2;
   const n = Math.max(1, segments);
   for (let j = 0; j <= n; j++) {
     for (let i = 0; i <= n; i++) {
       push(m, [-half + (i / n) * size, -half + (j / n) * size, 0]);
+      m.uvs!.push(i / n, j / n);
     }
   }
   for (let j = 0; j < n; j++) {

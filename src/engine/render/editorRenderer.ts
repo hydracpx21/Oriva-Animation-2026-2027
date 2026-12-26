@@ -19,7 +19,7 @@ import { cloneMeshData, edgesOf, visibleVertices } from '../geometry/meshData';
 import { clock } from '../../store/clock';
 import { usePlayMode, type PlayModeStatus } from '../../store/playMode';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
-import { SceneScriptRunner } from '../scripting/sceneScriptRuntime';
+import { SceneScriptRunner, getLiveKeys } from '../scripting/sceneScriptRuntime';
 import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
 
 RectAreaLightUniformsLib.init();
@@ -148,6 +148,7 @@ export class EditorRenderer {
   private scriptRunner = new SceneScriptRunner();
   private compImageCache = new Map<string, HTMLImageElement>();
   private compCanvas: HTMLCanvasElement | null = null;
+  private lastEngineMode: '2d' | '3d' | null = null;
 
   constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks) {
     this.canvas = canvas;
@@ -436,6 +437,7 @@ export class EditorRenderer {
   }
 
   pickGroundOrSurface(clientX: number, clientY: number): Vec3 {
+    const is2d = this.project?.engineMode === '2d';
     const floorY = this.project?.physics?.groundY ?? 0;
     const canvasRect = this.canvas.getBoundingClientRect();
     const view = this.resolveRenderView(false);
@@ -445,6 +447,18 @@ export class EditorRenderer {
     const rh = Math.max(1, view.rect.height);
     this.pointer.set((localX / rw) * 2 - 1, -(localY / rh) * 2 + 1);
     this.raycaster.setFromCamera(this.pointer, view.camera);
+    if (is2d) {
+      const plane2d = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+      const out2d = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(plane2d, out2d)) {
+        return [
+          Math.max(-100, Math.min(100, out2d.x)),
+          Math.max(-100, Math.min(100, out2d.y)),
+          0,
+        ];
+      }
+      return [this.cursor3d.x, this.cursor3d.y, 0];
+    }
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -floorY);
     const out = new THREE.Vector3();
     if (this.raycaster.ray.intersectPlane(plane, out)) {
@@ -554,16 +568,22 @@ export class EditorRenderer {
   }
 
   private configureOrbit() {
+    const is2d = this.project?.engineMode === '2d';
     this.orbit.enableDamping = true;
     this.orbit.dampingFactor = 0.09;
     this.orbit.screenSpacePanning = true;
+    this.orbit.enableRotate = !is2d;
     this.orbit.minDistance = 0.01;
     this.orbit.maxDistance = 20000;
     this.orbit.minPolarAngle = 0;
     this.orbit.maxPolarAngle = Math.PI;
     this.orbit.zoomToCursor = true;
-    this.orbit.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN } as any;
-    this.orbit.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+    this.orbit.mouseButtons = is2d
+      ? ({ LEFT: null, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN } as any)
+      : ({ LEFT: null, MIDDLE: THREE.MOUSE.ROTATE, RIGHT: THREE.MOUSE.PAN } as any);
+    this.orbit.touches = is2d
+      ? { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_PAN }
+      : { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   }
 
   get camera(): THREE.Camera {
@@ -572,6 +592,10 @@ export class EditorRenderer {
 
   setProject(project: Project) {
     this.project = project;
+    const nextMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
+    const modeChanged = this.lastEngineMode !== nextMode;
+    this.lastEngineMode = nextMode;
+
     const attached = (this.gizmo as any).object as THREE.Object3D | undefined;
     if (attached) {
       const attachedId = attached.userData?.objectId as string | undefined;
@@ -582,6 +606,18 @@ export class EditorRenderer {
       }
     }
     this.runtime.sync(project);
+    this.configureOrbit();
+    if (modeChanged) {
+      if (nextMode === '2d') {
+        this.mode = 'object';
+        this.orbit.target.set(0, 0, 0);
+        this.setOrthographic(true);
+        this.setView('front');
+      } else {
+        this.setOrthographic(false);
+        this.setView('perspective');
+      }
+    }
     this.setCameraView(this.cameraView, this.activeCameraId);
     this.refreshSelectionVisuals();
   }
@@ -725,7 +761,7 @@ export class EditorRenderer {
     if (!id) return false;
     const view = this.resolveRenderView(false);
     view.camera.getWorldDirection(this.playRayDir);
-    return this.runtime.applyPlayImpulse(id, this.playRayDir, 7.2);
+    return this.runtime.applyPlayImpulse(id, this.playRayDir, 7.2, 2.6);
   }
 
   private selectedEditVertices(mesh: MeshData, sel: SelectionState): number[] {
@@ -857,11 +893,29 @@ export class EditorRenderer {
     this.gizmoHelper.visible = false;
   }
 
+  private syncGizmoAxes() {
+    const is2d = this.project?.engineMode === '2d';
+    if (!is2d) {
+      this.gizmo.showX = true;
+      this.gizmo.showY = true;
+      this.gizmo.showZ = true;
+    } else if (this.transformMode === 'rotate') {
+      this.gizmo.showX = false;
+      this.gizmo.showY = false;
+      this.gizmo.showZ = true;
+    } else {
+      this.gizmo.showX = true;
+      this.gizmo.showY = true;
+      this.gizmo.showZ = false;
+    }
+  }
+
   setTransformMode(mode: 'translate' | 'rotate' | 'scale' | 'none') {
     this.transformMode = mode;
     if (mode === 'none') this.detachGizmo();
     else {
       this.gizmo.setMode(mode);
+      this.syncGizmoAxes();
       this.attachGizmo();
     }
   }
@@ -872,6 +926,7 @@ export class EditorRenderer {
       this.detachGizmo();
       return;
     }
+    this.syncGizmoAxes();
     this.gizmo.enabled = true;
     this.gizmo.attach(target);
     this.gizmoHelper.visible = !this.outputMode;
@@ -1486,7 +1541,13 @@ export class EditorRenderer {
         const simDt = dt * Math.max(0.1, Math.min(4, clock.speed));
         this.runtime.applyAnimation(action, clock.frame, this.draggedId);
         this.runtime.stepSims(simDt, true, false);
-        this.runtime.stepPlayControls(simDt, this.playTargetId, this.playKeys, view.camera);
+        this.runtime.stepPlayControls(
+          simDt,
+          this.playTargetId,
+          getLiveKeys(),
+          view.camera,
+          usePlayMode.getState().playerMovementEnabled,
+        );
         this.scriptRunner.compile(this.project.objects, this.project.scripts);
         this.scriptRunner.step(this, simDt);
         this.lastFrame = clock.frame;
@@ -1555,7 +1616,7 @@ export class EditorRenderer {
       this.gizmoHelper.visible = !hidePlayHelpers && Boolean(target) && Boolean((this.gizmo as any).object);
       this.editOverlay.visible = !hidePlayHelpers && (this.mode === 'edit' || this.mode === 'sculpt');
       this.brushCursor.visible = !hidePlayHelpers && this.brushCursor.visible && (this.mode === 'sculpt');
-      this.cursor3dMarker.visible = !hidePlayHelpers && !this.outputMode && this.showOverlays;
+      this.cursor3dMarker.visible = !hidePlayHelpers && !this.outputMode && this.showOverlays && this.pivotMode === 'cursor';
     }
     const timeSec = now / 1000;
     if (this.dragging) this.runtime.markReflectionsDirty();

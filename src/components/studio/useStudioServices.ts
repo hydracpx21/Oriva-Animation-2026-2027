@@ -39,8 +39,10 @@ export function useStudioServices(options: {
       }
       if (typing) return;
       if (e.key === ' ') {
-        e.preventDefault();
-        usePlayMode.getState().togglePlayPause();
+        if (usePlayMode.getState().status !== 'playing') {
+          e.preventDefault();
+          usePlayMode.getState().play();
+        }
         return;
       }
       if (e.key === 'Escape') {

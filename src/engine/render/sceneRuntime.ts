@@ -29,6 +29,7 @@ import {
   createStylizedMaterial,
   syncStylizedMaterial,
 } from '../style/stylizedShader';
+import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation';
 
 export interface Runtime {
   id: string;
@@ -239,7 +240,7 @@ export class SceneRuntime {
   private imageCache = new Map<string, THREE.Texture>();
   defaultMaterial = DEFAULT_MESH_MAT();
   clayMaterial = new THREE.MeshStandardMaterial({ color: '#c8ccd4', roughness: 0.62, metalness: 0.02 });
-  wireMaterial = new THREE.MeshBasicMaterial({ color: '#23262c', wireframe: true });
+  wireMaterial = new THREE.MeshBasicMaterial({ color: '#94a3b8', wireframe: true });
   private helperGroup = new THREE.Group();
   private grid: THREE.Mesh;
   private gridMaterial: THREE.ShaderMaterial;
@@ -311,10 +312,12 @@ export class SceneRuntime {
         uMinor: { value: new THREE.Color('#61656d') },
         uMajor: { value: new THREE.Color('#818691') },
         uAxisX: { value: new THREE.Color('#c95a63') },
+        uAxisY: { value: new THREE.Color('#5fb878') },
         uAxisZ: { value: new THREE.Color('#5a86c9') },
         uGroundColor: { value: new THREE.Color('#484b52') },
         uGridAlpha: { value: 1 },
         uGroundAlpha: { value: 0.36 },
+        uIs2d: { value: 0 },
         uFade: { value: 320 },
         uCameraPos: { value: new THREE.Vector3() },
         uViewProj: { value: new THREE.Matrix4() },
@@ -334,10 +337,12 @@ export class SceneRuntime {
         uniform vec3 uMinor;
         uniform vec3 uMajor;
         uniform vec3 uAxisX;
+        uniform vec3 uAxisY;
         uniform vec3 uAxisZ;
         uniform vec3 uGroundColor;
         uniform float uGridAlpha;
         uniform float uGroundAlpha;
+        uniform float uIs2d;
         uniform float uFade;
         uniform vec3 uCameraPos;
         uniform mat4 uViewProj;
@@ -358,32 +363,44 @@ export class SceneRuntime {
           vec3 nearP = nearH.xyz / nearH.w;
           vec3 farP = farH.xyz / farH.w;
           vec3 ray = farP - nearP;
-          if (length(ray) < 1e-8 || abs(ray.y) < 1e-8) discard;
-          float t = -nearP.y / ray.y;
-          if (t < 0.0 || t > 1e7) discard;
-          vec3 hit = nearP + ray * t;
-          vec2 p = hit.xz;
+          if (length(ray) < 1e-8) discard;
+
+          vec3 hit;
+          vec2 p;
+          if (uIs2d > 0.5) {
+            if (abs(ray.z) < 1e-8) discard;
+            float t2 = -nearP.z / ray.z;
+            if (t2 < 0.0 || t2 > 1e7) discard;
+            hit = nearP + ray * t2;
+            p = hit.xy;
+          } else {
+            if (abs(ray.y) < 1e-8) discard;
+            float t3 = -nearP.y / ray.y;
+            if (t3 < 0.0 || t3 > 1e7) discard;
+            hit = nearP + ray * t3;
+            p = hit.xz;
+          }
 
           float minor = lineMask(p, 1.0);
           float major = lineMask(p, 10.0);
           float xAxis = 1.0 - min(abs(p.y) / max(fwidth(p.y), 1e-5), 1.0);
-          float zAxis = 1.0 - min(abs(p.x) / max(fwidth(p.x), 1e-5), 1.0);
+          float secondAxis = 1.0 - min(abs(p.x) / max(fwidth(p.x), 1e-5), 1.0);
           float dist = distance(hit, uCameraPos);
-          float fade = 1.0 - smoothstep(uFade * 0.45, uFade, dist);
+          float fade = uIs2d > 0.5 ? 1.0 : (1.0 - smoothstep(uFade * 0.45, uFade, dist));
           float gridA = max(minor * 0.48, major * 0.9) * uGridAlpha * fade;
           vec3 gridColor = mix(uMinor, uMajor, major);
           gridColor = mix(gridColor, uAxisX, xAxis);
-          gridColor = mix(gridColor, uAxisZ, zAxis);
-          gridA = max(gridA, max(xAxis, zAxis) * 0.95 * uGridAlpha * fade);
+          gridColor = mix(gridColor, uIs2d > 0.5 ? uAxisY : uAxisZ, secondAxis);
+          gridA = max(gridA, max(xAxis, secondAxis) * 0.95 * uGridAlpha * fade);
 
-          float groundA = uGroundAlpha * (1.0 - smoothstep(uFade * 0.7, uFade * 1.35, dist));
+          float groundA = uIs2d > 0.5 ? 0.0 : uGroundAlpha * (1.0 - smoothstep(uFade * 0.7, uFade * 1.35, dist));
           float alpha = max(gridA, groundA);
           if (alpha < 0.006) discard;
           vec3 color = mix(uGroundColor, gridColor, gridA / max(alpha, 1e-4));
 
           vec4 clip = uViewProj * vec4(hit, 1.0);
           if (clip.w <= 0.0) discard;
-          gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+          gl_FragDepth = uIs2d > 0.5 ? 0.999 : clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
           fragColor = vec4(color, alpha);
         }
       `,
@@ -463,9 +480,10 @@ export class SceneRuntime {
   }
 
   setHelpersVisible(visible: boolean) {
+    const is2d = resolveEngineMode(this.project) === '2d';
     this.helperGroup.visible = visible;
-    this.grid.visible = visible && ((this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (this.project?.environment.groundVisible ?? true));
-    this.ground.visible = (this.project?.environment.groundVisible ?? true);
+    this.grid.visible = visible && ((this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (!is2d && (this.project?.environment.groundVisible ?? true)));
+    this.ground.visible = !is2d && (this.project?.environment.groundVisible ?? true);
     for (const rt of this.runtimes.values()) {
       const objVis = this.isVisibleInHierarchy(rt.group);
       if (rt.lightHelper) rt.lightHelper.visible = visible && objVis;
@@ -532,10 +550,12 @@ export class SceneRuntime {
 
   sync(project: Project) {
     this.project = project;
+    const engineMode = resolveEngineMode(project);
+    const modeObjects = filterObjectsForMode(project.objects, engineMode);
     this.collectionVisible = new Map(project.collections.map((c) => [c.id, c.visible]));
     this.applyEnvironment(project);
     this.rebuildMaterials(project);
-    const ordered = [...project.objects].sort((a, b) => {
+    const ordered = [...modeObjects].sort((a, b) => {
       if (a.kind === 'armature' && b.kind !== 'armature') return -1;
       if (b.kind === 'armature' && a.kind !== 'armature') return 1;
       return 0;
@@ -554,11 +574,11 @@ export class SceneRuntime {
     for (const [id, rt] of [...this.runtimes]) {
       if (!alive.has(id)) { this.disposeRuntime(rt); this.runtimes.delete(id); }
     }
-    for (const obj of project.objects) {
+    for (const obj of modeObjects) {
       const rt = this.runtimes.get(obj.id);
       if (!rt) continue;
       let parent: THREE.Object3D = this.scene;
-      if (obj.boneAttachment) {
+      if (obj.boneAttachment && engineMode === '3d') {
         const armRt = this.runtimes.get(obj.boneAttachment.armatureId);
         const boneRt = armRt?.armature?.bones.get(obj.boneAttachment.boneId);
         parent = boneRt?.obj ?? (obj.parentId ? this.runtimes.get(obj.parentId)?.group ?? this.scene : this.scene);
@@ -575,7 +595,8 @@ export class SceneRuntime {
   }
 
   private rebuildCrowds(project: Project) {
-    const groups = project.crowdGroups ?? [];
+    const is2d = resolveEngineMode(project) === '2d';
+    const groups = is2d ? [] : (project.crowdGroups ?? []);
     const alive = new Set<string>();
     for (const g of groups) {
       alive.add(g.id);
@@ -723,7 +744,8 @@ export class SceneRuntime {
 
   private applyEnvironment(project: Project) {
     const env = project.environment;
-    const isSkybox = env.background === 'skybox' && Boolean(env.skybox?.dataUrl);
+    const is2d = resolveEngineMode(project) === '2d';
+    const isSkybox = !is2d && env.background === 'skybox' && Boolean(env.skybox?.dataUrl);
     if (isSkybox && env.skybox) {
       const sb = env.skybox;
       const assetSig = `${sb.kind}:${sb.format}:${sb.name}:${sb.dataUrl.length}:${sb.dataUrl.slice(-48)}`;
@@ -837,25 +859,25 @@ export class SceneRuntime {
         }
       }
     }
-    this.scene.fog = env.fogEnabled ? new THREE.Fog(env.fogColor, env.fogNear, env.fogFar) : null;
+    this.scene.fog = !is2d && env.fogEnabled ? new THREE.Fog(env.fogColor, env.fogNear, env.fogFar) : null;
 
     const hasUserLights = project.objects.some(
       (o) => o.kind === 'light' && o.visible && (this.collectionVisible.get(o.collectionId) ?? true),
     );
     const studioMode = env.studioLightMode ?? 'auto';
     const studioActive = studioMode === 'on' || (studioMode === 'auto' && !hasUserLights);
-    this.shadowsEnabled = env.shadowsEnabled ?? true;
+    this.shadowsEnabled = !is2d && (env.shadowsEnabled ?? true);
     this.globalExposure = Math.max(0.1, Math.min(4, env.exposure ?? 1.05));
     this.envReflectionIntensity = Math.max(0, Math.min(3, env.reflectionIntensity ?? 0.75));
-    this.envRealtimeReflections = env.realtimeReflections ?? true;
+    this.envRealtimeReflections = !is2d && (env.realtimeReflections ?? true);
 
-    this.keyLight.intensity = studioActive ? 1.55 : 0;
-    this.keyLight.castShadow = studioActive && this.shadowsEnabled;
-    this.fillLight.intensity = studioActive ? 0.55 : 0;
+    this.keyLight.intensity = is2d ? 0 : (studioActive ? 1.55 : 0);
+    this.keyLight.castShadow = !is2d && studioActive && this.shadowsEnabled;
+    this.fillLight.intensity = is2d ? 0 : (studioActive ? 0.55 : 0);
 
     this.ambient.color.set(env.ambientColor);
-    this.ambient.intensity = env.ambientIntensity;
-    const giOn = env.giEnabled ?? true;
+    this.ambient.intensity = is2d ? Math.max(1.1, env.ambientIntensity) : env.ambientIntensity;
+    const giOn = !is2d && (env.giEnabled ?? true);
     this.hemi.color.set(env.ambientColor);
     this.hemi.groundColor.set(env.giGroundColor ?? '#3d414a');
     this.hemi.intensity = giOn ? (env.giIntensity ?? 0.65) : 0;
@@ -864,14 +886,15 @@ export class SceneRuntime {
     if (!this.envRealtimeReflections && this.scene.environment === this.realtimeEnvTex) {
       this.scene.environment = this.skyboxEnvTex ?? this.defaultEnvTex;
     }
-    this.scene.environmentIntensity = Math.min(3, this.envReflectionIntensity * envMult);
+    this.scene.environmentIntensity = is2d ? 0.35 : Math.min(3, this.envReflectionIntensity * envMult);
 
     const gridOn = this.gridEnabled && env.gridVisible;
+    this.gridMaterial.uniforms.uIs2d.value = is2d ? 1 : 0;
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
-    this.gridMaterial.uniforms.uGroundAlpha.value = env.groundVisible ? 0.36 : 0;
+    this.gridMaterial.uniforms.uGroundAlpha.value = !is2d && env.groundVisible ? 0.36 : 0;
     (this.gridMaterial.uniforms.uGroundColor.value as THREE.Color).set(env.groundColor);
-    this.grid.visible = gridOn || env.groundVisible;
-    this.ground.visible = env.groundVisible;
+    this.grid.visible = gridOn || (!is2d && env.groundVisible);
+    this.ground.visible = !is2d && env.groundVisible;
     this.ground.receiveShadow = this.shadowsEnabled;
     const groundMat = this.ground.material as THREE.ShadowMaterial;
     groundMat.opacity = this.shadowsEnabled ? 0.34 : 0;
@@ -1735,7 +1758,8 @@ export class SceneRuntime {
     this.physics = new PhysicsSim();
     this.physicsIds.clear();
     const eligibleKinds = new Set<SceneObject['kind']>(['mesh', 'armature', 'empty', 'group']);
-    for (const obj of project.objects) {
+    const modeObjects = filterObjectsForMode(project.objects, resolveEngineMode(project));
+    for (const obj of modeObjects) {
       if (obj.parentId) continue;
       if (!eligibleKinds.has(obj.kind)) continue;
       const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
@@ -2248,29 +2272,99 @@ export class SceneRuntime {
     return true;
   }
 
-  applyPlayImpulse(objectId: string, dir: THREE.Vector3, strength = 6.5): boolean {
+  applyPlayImpulse(objectId: string, dir: THREE.Vector3, strength = 6.5, upLift = 0): boolean {
     const rt = this.runtimes.get(objectId);
     if (!rt) return false;
     const d = dir.clone();
     if (d.lengthSq() < 1e-6) d.set(0, 0, -1);
     d.normalize();
     const vx = d.x * strength;
-    const vy = Math.max(2.6, d.y * strength + 2.8);
+    const vy = upLift > 0 ? Math.max(upLift, d.y * strength + upLift) : d.y * strength;
     const vz = d.z * strength;
     if (this.physics.applyImpulse(objectId, vx, vy, vz, d.z * 2.2, -d.x * 2.2)) {
       return true;
     }
     const ps = this.ensurePlayState(objectId);
     ps.velX += vx * 0.55;
-    ps.velY = Math.max(ps.velY, vy * 0.65);
+    ps.velY = vy >= 0 ? Math.max(ps.velY, vy * 0.65) : ps.velY + vy * 0.65;
     ps.velZ += vz * 0.55;
     ps.grounded = false;
     ps.hasOffset = true;
     return true;
   }
 
-  stepPlayControls(_dt: number, _targetId: string | null, _keys: Set<string>, _camera: THREE.Camera) {
-    // Scene stays fixed/stationary during Play unless driven by explicit keyframes, physics, or scripts.
+  stepPlayControls(dt: number, targetId: string | null, keys: Set<string>, camera: THREE.Camera, enabled = false) {
+    if (!enabled || !targetId || dt <= 0) return;
+    const rt = this.runtimes.get(targetId);
+    if (!rt) return;
+
+    const down = (codes: string[]) => codes.some((c) => keys.has(c));
+    const fwd = (down(['KeyW', 'w', 'ArrowUp']) ? 1 : 0) - (down(['KeyS', 's', 'ArrowDown']) ? 1 : 0);
+    const strafe = (down(['KeyD', 'd', 'ArrowRight']) ? 1 : 0) - (down(['KeyA', 'a', 'ArrowLeft']) ? 1 : 0);
+    const wantsJump = down(['Space', ' ']);
+
+    const ps = this.ensurePlayState(targetId);
+    const body = this.physics.getBody(targetId);
+    const is2d = this.project?.engineMode === '2d';
+    const moveSpeed = 4.4;
+
+    if (is2d) {
+      const vx = strafe * moveSpeed;
+      const vy = fwd * moveSpeed;
+      if (Math.abs(vx) > 0.001 || Math.abs(vy) > 0.001) {
+        rt.group.position.x += vx * dt;
+        rt.group.position.y += vy * dt;
+        this.physics.setBodyPosition(targetId, rt.group.position.x, rt.group.position.y, rt.group.position.z);
+      }
+      return;
+    }
+
+    // Compute planar movement vector relative to camera
+    const camFwd = new THREE.Vector3();
+    camera.getWorldDirection(camFwd);
+    camFwd.y = 0;
+    if (camFwd.lengthSq() < 1e-6) camFwd.set(0, 0, -1);
+    camFwd.normalize();
+    const camRight = new THREE.Vector3().crossVectors(camFwd, new THREE.Vector3(0, 1, 0)).normalize();
+
+    const move = new THREE.Vector3()
+      .addScaledVector(camFwd, fwd)
+      .addScaledVector(camRight, strafe);
+    if (move.lengthSq() > 1e-6) {
+      move.normalize();
+      rt.group.position.x += move.x * moveSpeed * dt;
+      rt.group.position.z += move.z * moveSpeed * dt;
+      const targetYaw = Math.atan2(move.x, move.z);
+      let diff = targetYaw - rt.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      rt.group.rotation.y += diff * Math.min(1, dt * 12);
+    }
+
+    if (body && !body.isStatic) {
+      if (wantsJump && body.grounded) {
+        this.physics.applyImpulse(targetId, 0, 5.8, 0, 0, 0);
+      }
+      this.physics.setBodyPosition(targetId, rt.group.position.x, body.pos[1], rt.group.position.z);
+      this.physics.setBodyRotation(targetId, rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z);
+    } else {
+      const groundY = this.sampleSupportY(rt.group.position.x, rt.group.position.y, rt.group.position.z, targetId, 0.5)
+        ?? (this.project?.environment.groundVisible ? (this.project.physics.groundY ?? 0) : 0);
+      if (wantsJump && ps.grounded) {
+        ps.velY = 5.6;
+        ps.grounded = false;
+      }
+      ps.velY -= (this.project?.physics.gravity ?? 9.8) * dt;
+      rt.group.position.y += ps.velY * dt;
+      if (rt.group.position.y <= groundY) {
+        rt.group.position.y = groundY;
+        ps.velY = 0;
+        ps.grounded = true;
+      } else {
+        ps.grounded = false;
+      }
+    }
+    this.reflectionDirty = true;
   }
 
   resetPlayState() {
@@ -2350,9 +2444,10 @@ export class SceneRuntime {
 
   setGridVisible(v: boolean) {
     this.gridEnabled = v;
+    const is2d = resolveEngineMode(this.project) === '2d';
     const gridOn = v && (this.project?.environment.gridVisible ?? true);
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
-    this.grid.visible = gridOn || (this.project?.environment.groundVisible ?? true);
+    this.grid.visible = gridOn || (!is2d && (this.project?.environment.groundVisible ?? true));
   }
 
   updateGrid(camera: THREE.Camera, center: THREE.Vector3) {
@@ -2372,9 +2467,10 @@ export class SceneRuntime {
   }
 
   prepareOutput() {
+    const is2d = resolveEngineMode(this.project) === '2d';
     this.helperGroup.visible = false;
     this.grid.visible = false;
-    this.ground.visible = this.project?.environment.groundVisible ?? true;
+    this.ground.visible = !is2d && (this.project?.environment.groundVisible ?? true);
     for (const rt of this.runtimes.values()) {
       if (rt.lightHelper) rt.lightHelper.visible = false;
       if (rt.cameraIcon) rt.cameraIcon.visible = false;
@@ -2390,8 +2486,9 @@ export class SceneRuntime {
   }
 
   restoreOutput() {
+    const is2d = resolveEngineMode(this.project) === '2d';
     this.helperGroup.visible = true;
-    this.grid.visible = (this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (this.project?.environment.groundVisible ?? true);
+    this.grid.visible = (this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (!is2d && (this.project?.environment.groundVisible ?? true));
     this.setHelpersVisible(true);
     for (const rt of this.runtimes.values()) {
       if (rt.armature) {

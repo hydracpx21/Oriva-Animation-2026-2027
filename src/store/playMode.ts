@@ -16,11 +16,11 @@ interface PlayModeState {
   savedMode: EditMode;
   savedSelection: SelectionState | null;
   targetId: string | null;
+  playerMovementEnabled: boolean;
   useActiveCamera: boolean;
   cleanViewport: boolean;
   speed: number;
   liveFps: number;
-  lastInteraction: string | null;
   play: () => void;
   pause: () => void;
   togglePlayPause: () => void;
@@ -28,10 +28,10 @@ interface PlayModeState {
   restart: () => void;
   setSpeed: (speed: number) => void;
   setTargetId: (id: string | null) => void;
+  setPlayerMovementEnabled: (value: boolean) => void;
   setUseActiveCamera: (value: boolean) => void;
   setCleanViewport: (value: boolean) => void;
   setLiveFps: (fps: number) => void;
-  setLastInteraction: (msg: string | null) => void;
 }
 
 function projectHasCamera(): boolean {
@@ -52,11 +52,11 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
   savedMode: 'object',
   savedSelection: null,
   targetId: null,
+  playerMovementEnabled: false,
   useActiveCamera: false,
   cleanViewport: true,
   speed: 1,
   liveFps: 0,
-  lastInteraction: null,
 
   play: () => {
     const { status, speed } = get();
@@ -98,7 +98,6 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
       savedSelection,
       useActiveCamera,
       cleanViewport: true,
-      lastInteraction: null,
     });
     clock.play();
     const project = useStudio.getState().project;
@@ -156,7 +155,6 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
       savedSelection: null,
       useActiveCamera: false,
       liveFps: 0,
-      lastInteraction: null,
     });
   },
 
@@ -197,7 +195,6 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
       savedSelection,
       useActiveCamera,
       cleanViewport: true,
-      lastInteraction: null,
     });
     clock.play();
     const project = useStudio.getState().project;
@@ -212,13 +209,16 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
     set({ speed: clamped });
   },
 
-  setTargetId: (targetId) => set({ targetId }),
+  setTargetId: (targetId) => set((s) => ({
+    targetId,
+    playerMovementEnabled: targetId ? s.playerMovementEnabled : false,
+  })),
+
+  setPlayerMovementEnabled: (playerMovementEnabled) => set({ playerMovementEnabled }),
 
   setUseActiveCamera: (useActiveCamera) => set({ useActiveCamera }),
 
   setCleanViewport: (cleanViewport) => set({ cleanViewport }),
 
   setLiveFps: (liveFps) => set({ liveFps }),
-
-  setLastInteraction: (lastInteraction) => set({ lastInteraction }),
 }));

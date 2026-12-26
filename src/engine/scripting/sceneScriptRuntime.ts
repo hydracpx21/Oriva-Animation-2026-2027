@@ -8,6 +8,25 @@ import { getViewportRenderer } from '../render/bridge';
 import type { EditorRenderer } from '../render/editorRenderer';
 import type { SceneRuntime } from '../render/sceneRuntime';
 
+const liveKeys = new Set<string>();
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', (e) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    liveKeys.add(e.code);
+    liveKeys.add(e.key.toLowerCase());
+  });
+  window.addEventListener('keyup', (e) => {
+    liveKeys.delete(e.code);
+    liveKeys.delete(e.key.toLowerCase());
+  });
+  window.addEventListener('blur', () => liveKeys.clear());
+}
+
+export function getLiveKeys(): Set<string> {
+  return liveKeys;
+}
+
 export interface ScriptObjectHandle {
   id: string;
   name: string;
@@ -53,6 +72,8 @@ export interface LiveOrviaApi {
   stop: () => void;
   log: (...args: any[]) => void;
   notify: (msg: string) => void;
+  isKeyDown: (key: string) => boolean;
+  readonly keys: string[];
 }
 
 function resolveObjId(runtime: SceneRuntime | null, nameOrId: string): string | null {
@@ -308,6 +329,11 @@ export function createLiveOrviaApi(renderer?: EditorRenderer | null): LiveOrviaA
       notify(String(msg), { title: 'Script JavaScript', variant: 'info' });
       useStudio.getState().log(`[JS] ${String(msg)}`);
     },
+    isKeyDown: (key) => {
+      if (!key) return false;
+      return liveKeys.has(key) || liveKeys.has(key.toLowerCase());
+    },
+    get keys() { return Array.from(liveKeys); },
   };
 
   return api;
@@ -348,8 +374,14 @@ interface CompiledScript {
   name: string;
   objectId: string | null;
   started: boolean;
+  mode: 'pending' | 'hooks' | 'inline';
   onStart?: (orvia: LiveOrviaApi, self: ScriptObjectHandle | null) => void;
   onUpdate?: (orvia: LiveOrviaApi, self: ScriptObjectHandle | null, dt: number) => void;
+  initAndExtract?: (orvia: LiveOrviaApi, self: ScriptObjectHandle | null, dt: number) => {
+    onStart: ((orvia: LiveOrviaApi, self: ScriptObjectHandle | null) => void) | null;
+    onUpdate: ((orvia: LiveOrviaApi, self: ScriptObjectHandle | null, dt: number) => void) | null;
+  };
+  inlineFn?: (orvia: LiveOrviaApi, self: ScriptObjectHandle | null, dt: number, three: typeof THREE) => void;
   errored?: boolean;
 }
 
@@ -374,61 +406,34 @@ export class SceneScriptRunner {
     this.sig = nextSig;
     this.scripts = entries.map((e) => {
       try {
-        const factory = new Function(
-          'orvia',
-          'self',
-          'dt',
+        // Validate JS syntax and compile factories WITHOUT executing user code yet
+        const boundFactory = new Function(
           'THREE',
-          `${e.code}
-          return {
-            hasStart: typeof onStart === 'function',
-            hasUpdate: typeof onUpdate === 'function',
-            onStart: typeof onStart === 'function' ? onStart : null,
-            onUpdate: typeof onUpdate === 'function' ? onUpdate : null,
+          `return function(__orvia, __self, __dt) {
+            const orvia = __orvia;
+            const self = __self;
+            const dt = __dt;
+            ${e.code}
+            return {
+              onStart: typeof onStart === 'function' ? onStart : null,
+              onUpdate: typeof onUpdate === 'function' ? onUpdate : null,
+            };
           };`,
-        );
-        // Probe if onStart/onUpdate hooks exist vs inline per-frame script
-        const dummyOrvia = createLiveOrviaApi(null);
-        const probe = factory(dummyOrvia, null, 0, THREE);
-        if (probe.hasStart || probe.hasUpdate) {
-          const boundFactory = new Function(
-            'THREE',
-            `return function(__orvia, __self, __dt) {
-              const orvia = __orvia;
-              const self = __self;
-              const dt = __dt;
-              ${e.code}
-              return {
-                onStart: typeof onStart === 'function' ? onStart : null,
-                onUpdate: typeof onUpdate === 'function' ? onUpdate : null,
-              };
-            };`,
-          )(THREE);
-          let instance: { onStart?: any; onUpdate?: any } | null = null;
-          return {
-            id: e.id,
-            name: e.name,
-            objectId: e.objectId,
-            started: false,
-            onStart: (orvia, self) => {
-              instance = boundFactory(orvia, self, 0);
-              instance?.onStart?.(orvia, self);
-            },
-            onUpdate: (orvia, self, dt) => {
-              if (!instance) instance = boundFactory(orvia, self, dt);
-              instance?.onUpdate?.(orvia, self, dt);
-            },
-          };
-        }
-        const inlineFn = new Function('orvia', 'self', 'dt', 'THREE', e.code);
+        )(THREE);
+        const inlineFn = new Function('orvia', 'self', 'dt', 'THREE', e.code) as (
+          orvia: LiveOrviaApi,
+          self: ScriptObjectHandle | null,
+          dt: number,
+          three: typeof THREE,
+        ) => void;
         return {
           id: e.id,
           name: e.name,
           objectId: e.objectId,
           started: false,
-          onUpdate: (orvia, self, dt) => {
-            inlineFn(orvia, self, dt, THREE);
-          },
+          mode: 'pending',
+          initAndExtract: boundFactory,
+          inlineFn,
         };
       } catch (err: any) {
         useStudio.getState().log(`[JS:${e.name}] Erro de sintaxe: ${err?.message ?? String(err)}`);
@@ -437,6 +442,7 @@ export class SceneScriptRunner {
           name: e.name,
           objectId: e.objectId,
           started: true,
+          mode: 'inline',
           errored: true,
         };
       }
@@ -445,10 +451,7 @@ export class SceneScriptRunner {
 
   reset() {
     this.sig = '';
-    for (const s of this.scripts) {
-      s.started = false;
-      s.errored = false;
-    }
+    this.scripts = [];
   }
 
   step(renderer: EditorRenderer, dt: number) {
@@ -460,9 +463,24 @@ export class SceneScriptRunner {
       try {
         if (!s.started) {
           s.started = true;
-          s.onStart?.(orvia, self);
+          const extracted = s.initAndExtract?.(orvia, self, dt);
+          if (extracted && (extracted.onStart || extracted.onUpdate)) {
+            s.mode = 'hooks';
+            s.onStart = extracted.onStart ?? undefined;
+            s.onUpdate = extracted.onUpdate ?? undefined;
+            s.onStart?.(orvia, self);
+            s.onUpdate?.(orvia, self, dt);
+          } else {
+            // initAndExtract already executed top-level inline code for this first frame
+            s.mode = 'inline';
+          }
+          continue;
         }
-        s.onUpdate?.(orvia, self, dt);
+        if (s.mode === 'hooks') {
+          s.onUpdate?.(orvia, self, dt);
+        } else if (s.mode === 'inline') {
+          s.inlineFn?.(orvia, self, dt, THREE);
+        }
       } catch (err: any) {
         s.errored = true;
         useStudio.getState().log(`[JS:${s.name}] Erro em execução: ${err?.message ?? String(err)}`);

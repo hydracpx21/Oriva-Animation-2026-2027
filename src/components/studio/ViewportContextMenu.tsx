@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronRight, Circle, Copy, Crosshair, Cylinder,
-  Eye, EyeOff, Focus, Globe, Grid2x2, Layers, Lock, Move3d, Plus, Rotate3d,
+  Eye, EyeOff, Focus, Globe, Grid2x2, Image as ImageIcon, Layers, Lock, Move3d, Plus, Rotate3d,
   Scaling, Scan, Scissors, Shirt, Sun, Trash2, Unlock, Upload, Wind, Flame,
-  SquareDashedMousePointer,
+  SquareDashedMousePointer, Wrench,
 } from 'lucide-react';
 import type { EditMode, LightData, SceneObject, SelectMode, ToolId, Vec3 } from '../../types';
 import { useStudio } from '../../store/studioStore';
+import { getSelectedEditableModel } from '../../engine/scene/modelHierarchy';
+import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 
 export const ORVIA_DRAG_PRIMITIVE_MIME = 'application/x-orvia-primitive';
 
@@ -22,6 +24,7 @@ interface Props {
   onClose: () => void;
   onFocusSelection: () => void;
   onImportModelFile: () => void;
+  onAddImage2D?: () => void;
   onToggleOrbitLock: () => void;
   onToggleBoxSelect: () => void;
   onApplyEditOp: (op: ToolId) => void;
@@ -58,6 +61,7 @@ export function ViewportContextMenu({
   onClose,
   onFocusSelection,
   onImportModelFile,
+  onAddImage2D,
   onToggleOrbitLock,
   onToggleBoxSelect,
   onApplyEditOp,
@@ -93,10 +97,17 @@ export function ViewportContextMenu({
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
   const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
+  const openModelEditor = useStudio((s) => s.openModelEditor);
 
-  const selectedObjs = (project?.objects ?? []).filter((o) => selection.objectIds.includes(o.id));
-  const primary = selectedObjs[0] ?? hitObject ?? null;
+  const engineMode = resolveEngineMode(project);
+  const is2d = engineMode === '2d';
+  const modeObjects = filterObjectsForMode(project?.objects ?? [], engineMode);
+  const selectedObjs = modeObjects.filter((o) => selection.objectIds.includes(o.id));
+  const safeHit = hitObject && isObjectCompatibleWithMode(hitObject, engineMode, project?.objects) ? hitObject : null;
+  const primary = selectedObjs[0] ?? safeHit ?? null;
   const hasSelection = selectedObjs.length > 0;
+  // Strictly show "Editar" ONLY when a 3D model object is selected
+  const selectedModel = is2d ? null : getSelectedEditableModel(project, selection.objectIds);
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -134,13 +145,13 @@ export function ViewportContextMenu({
   };
 
   const selectAllObjects = () => {
-    const ids = (project?.objects ?? []).filter((o) => !o.locked && o.visible).map((o) => o.id);
+    const ids = modeObjects.filter((o) => !o.locked && o.visible).map((o) => o.id);
     setSelection(ids, false);
   };
 
   const invertSelection = () => {
     const cur = new Set(selection.objectIds);
-    const ids = (project?.objects ?? [])
+    const ids = modeObjects
       .filter((o) => !o.locked && o.visible && !cur.has(o.id))
       .map((o) => o.id);
     setSelection(ids, false);
@@ -258,40 +269,72 @@ export function ViewportContextMenu({
 
       {section === 'main' && (
         <>
-          {/* Add / Create Section (Blender Shift+A style) */}
+          {/* Add / Create Section (Mode-isolated) */}
           <div className="vp-ctx-group">
-            <div className="vp-ctx-label">Adicionar no ponto</div>
-            <button type="button" className="vp-ctx-item" onClick={() => setSection('mesh')}>
-              <Box size={13} /> <span>Malha / Primitiva</span> <ChevronRight size={12} className="vp-ctx-arrow" />
-            </button>
-            <button type="button" className="vp-ctx-item" onClick={() => setSection('light')}>
-              <Sun size={13} /> <span>Luz</span> <ChevronRight size={12} className="vp-ctx-arrow" />
-            </button>
-            <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera())}>
-              <Camera size={13} /> <span>Câmera</span>
-            </button>
-            <button type="button" className="vp-ctx-item" onClick={() => run(() => addArmature())}>
-              <Bone size={13} /> <span>Armadura / Rig</span>
-            </button>
-            <button type="button" className="vp-ctx-item" onClick={() => run(() => addEmpty())}>
-              <Layers size={13} /> <span>Objeto Vazio</span>
-            </button>
-            <button type="button" className="vp-ctx-item" onClick={() => setSection('sim')}>
-              <Boxes size={13} /> <span>Simulação</span> <ChevronRight size={12} className="vp-ctx-arrow" />
-            </button>
+            <div className="vp-ctx-label">{is2d ? 'Adicionar na cena 2D' : 'Adicionar no ponto'}</div>
+            {is2d ? (
+              <>
+                {onAddImage2D && (
+                  <button type="button" className="vp-ctx-item" onClick={() => run(onAddImage2D)}>
+                    <ImageIcon size={13} /> <span>Imagem / Sprite 2D…</span>
+                  </button>
+                )}
+                <button type="button" className="vp-ctx-item" onClick={() => setSection('light')}>
+                  <Sun size={13} /> <span>Luz</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera())}>
+                  <Camera size={13} /> <span>Câmera 2D</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addEmpty())}>
+                  <Layers size={13} /> <span>Nó Vazio 2D</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="vp-ctx-item" onClick={() => setSection('mesh')}>
+                  <Box size={13} /> <span>Malha / Primitiva</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => setSection('light')}>
+                  <Sun size={13} /> <span>Luz</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera())}>
+                  <Camera size={13} /> <span>Câmera</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addArmature())}>
+                  <Bone size={13} /> <span>Armadura / Rig</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addEmpty())}>
+                  <Layers size={13} /> <span>Objeto Vazio</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => setSection('sim')}>
+                  <Boxes size={13} /> <span>Simulação</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                </button>
+              </>
+            )}
           </div>
 
-          <div className="vp-ctx-sep" />
-
-          {/* Models & Import */}
-          <div className="vp-ctx-group">
-            <button type="button" className="vp-ctx-item" onClick={() => run(() => setModelBrowserOpen(true))}>
-              <Globe size={13} /> <span>Orvia Model…</span>
-            </button>
-            <button type="button" className="vp-ctx-item" onClick={() => run(onImportModelFile)}>
-              <Upload size={13} /> <span>Importar arquivo 3D…</span>
-            </button>
-          </div>
+          {!is2d && (
+            <>
+              <div className="vp-ctx-sep" />
+              <div className="vp-ctx-group">
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => setModelBrowserOpen(true))}>
+                  <Globe size={13} /> <span>Orvia Model…</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(onImportModelFile)}>
+                  <Upload size={13} /> <span>Importar arquivo 3D…</span>
+                </button>
+                {selectedModel && (
+                  <button
+                    type="button"
+                    className="vp-ctx-item vp-ctx-edit-model"
+                    onClick={() => run(() => openModelEditor(selectedModel.id))}
+                  >
+                    <Wrench size={13} /> <span>Editar ({selectedModel.name})</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
 
           <div className="vp-ctx-sep" />
 
@@ -334,7 +377,7 @@ export function ViewportContextMenu({
               <button type="button" className={`vp-ctx-item${boxSelectMode ? ' active' : ''}`} onClick={() => run(onToggleBoxSelect)}>
                 <SquareDashedMousePointer size={13} /> <span>{boxSelectMode ? 'Desativar seleção por caixa' : 'Seleção por caixa'}</span>
               </button>
-              {primary && (
+              {primary && !is2d && (
                 <>
                   <button type="button" className="vp-ctx-item" onClick={() => run(() => { setSelection([primary.id], false); setMode('edit'); })}>
                     <Scan size={13} /> <span>Editar malha por partes</span> <kbd>Tab</kbd>
@@ -414,7 +457,9 @@ export function ViewportContextMenu({
       )}
 
       <div className="vp-ctx-coords">
-        X {worldPoint[0].toFixed(2)} · Y {worldPoint[1].toFixed(2)} · Z {worldPoint[2].toFixed(2)}
+        {is2d
+          ? `X ${worldPoint[0].toFixed(2)} · Y ${worldPoint[1].toFixed(2)}`
+          : `X ${worldPoint[0].toFixed(2)} · Y ${worldPoint[1].toFixed(2)} · Z ${worldPoint[2].toFixed(2)}`}
       </div>
     </div>
   );

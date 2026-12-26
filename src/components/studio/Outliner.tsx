@@ -1,12 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
-  Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Layers, Lock, Package, Plus, Search, Shirt,
-  Sun, Trash2, Unlock, Wind, X,
+  Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Gamepad2, Image as ImageIcon, Layers, Lock, Package, Plus, Search, Shirt,
+  Sun, Trash2, Unlock, Wind, Wrench, X,
 } from 'lucide-react';
 import type { ObjectKind, SceneObject } from '../../types';
 import { useStudio, PRIMITIVE_LABELS } from '../../store/studioStore';
+import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
+import { getSelectedEditableModel, isEditableModelObject } from '../../engine/scene/modelHierarchy';
+import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { Modal } from '../ui/controls';
 
 type KindFilter = 'all' | 'mesh' | 'light' | 'camera' | 'rig';
@@ -25,12 +28,20 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   empty: 'Vazio',
 };
 
-const FILTER_ITEMS: Array<{ id: KindFilter; label: string; title: string }> = [
-  { id: 'all', label: 'Tudo', title: 'Mostrar todos os objetos' },
-  { id: 'mesh', label: 'Malha', title: 'Filtrar malhas' },
+const FILTER_ITEMS_3D: Array<{ id: KindFilter; label: string; title: string }> = [
+  { id: 'all', label: 'Tudo', title: 'Mostrar todos os objetos 3D' },
+  { id: 'mesh', label: 'Malha', title: 'Filtrar malhas 3D' },
   { id: 'light', label: 'Luz', title: 'Filtrar luzes' },
   { id: 'camera', label: 'Câm', title: 'Filtrar câmeras' },
   { id: 'rig', label: 'Rig', title: 'Filtrar armaduras e simulações' },
+];
+
+const FILTER_ITEMS_2D: Array<{ id: KindFilter; label: string; title: string }> = [
+  { id: 'all', label: 'Tudo', title: 'Mostrar todos os elementos 2D' },
+  { id: 'mesh', label: 'Sprites', title: 'Filtrar sprites 2D' },
+  { id: 'light', label: 'Luz', title: 'Filtrar luzes' },
+  { id: 'camera', label: 'Câm', title: 'Filtrar câmeras' },
+  { id: 'rig', label: 'Nós', title: 'Filtrar nós e grupos 2D' },
 ];
 
 function matchesFilter(kind: ObjectKind, filter: KindFilter): boolean {
@@ -41,7 +52,8 @@ function matchesFilter(kind: ObjectKind, filter: KindFilter): boolean {
   return kind === 'armature' || kind === 'particles' || kind === 'cloth' || kind === 'hair' || kind === 'empty' || kind === 'group';
 }
 
-function KindIcon({ kind, size = 13 }: { kind: ObjectKind; size?: number }) {
+function KindIcon({ kind, isSprite2d, size = 13 }: { kind: ObjectKind; isSprite2d?: boolean; size?: number }) {
+  if (isSprite2d) return <ImageIcon size={size} />;
   switch (kind) {
     case 'mesh': return <Box size={size} />;
     case 'light': return <Sun size={size} />;
@@ -88,6 +100,9 @@ export function Outliner() {
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
+  const addImageSprite = useStudio((s) => s.addImageSprite);
+  const openModelEditor = useStudio((s) => s.openModelEditor);
+  const playTargetId = usePlayMode((s) => s.targetId);
 
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<KindFilter>('all');
@@ -99,9 +114,32 @@ export function Outliner() {
   const [collapsedCols, setCollapsedCols] = useState<Set<string>>(() => new Set());
   const [collapsedObjs, setCollapsedObjs] = useState<Set<string>>(() => new Set());
   const [expandedBonesArm, setExpandedBonesArm] = useState<Set<string>>(() => new Set());
+  const img2dRef = useRef<HTMLInputElement>(null);
 
-  const objects = project?.objects ?? [];
+  const engineMode = resolveEngineMode(project);
+  const is2d = engineMode === '2d';
+  const objects = useMemo(
+    () => filterObjectsForMode(project?.objects ?? [], engineMode),
+    [project?.objects, engineMode],
+  );
+  const selectedModel = getSelectedEditableModel(project, selection.objectIds);
+  const objectIdSet = useMemo(() => new Set(objects.map((o) => o.id)), [objects]);
   const isFiltering = Boolean(search.trim()) || filter !== 'all';
+  const filterItems = is2d ? FILTER_ITEMS_2D : FILTER_ITEMS_3D;
+
+  const handleSpriteFile = (file: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      const img = new Image();
+      img.onload = () => addImageSprite(file.name, dataUrl, img.naturalWidth || img.width, img.naturalHeight || img.height);
+      img.onerror = () => addImageSprite(file.name, dataUrl, 512, 512);
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+    if (img2dRef.current) img2dRef.current.value = '';
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -213,8 +251,8 @@ export function Outliner() {
             {hasChildren && (isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />)}
           </button>
 
-          <span className={`kind-glyph kind-${obj.kind}`} title={KIND_LABELS[obj.kind]}>
-            <KindIcon kind={obj.kind} size={13} />
+          <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}`} title={obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
+            <KindIcon kind={obj.kind} isSprite2d={obj.isSprite2d} size={13} />
           </span>
 
           {editing === obj.id ? (
@@ -241,6 +279,16 @@ export function Outliner() {
             </span>
           )}
 
+          {playTargetId === obj.id && editing !== obj.id && (
+            <span
+              className="mini"
+              title="Jogador Principal no Play Mode"
+              style={{ color: 'var(--ok)', pointerEvents: 'none' }}
+            >
+              <Gamepad2 size={11} />
+            </span>
+          )}
+
           {hasBones && editing !== obj.id && (
             <button
               type="button"
@@ -253,14 +301,27 @@ export function Outliner() {
             </button>
           )}
 
-          {vertCount !== null && editing !== obj.id && (
+          {vertCount !== null && !obj.isSprite2d && editing !== obj.id && (
             <span className="kind-meta" title={`${vertCount} vértices`}>{vertCount}v</span>
+          )}
+          {obj.isSprite2d && editing !== obj.id && (
+            <span className="kind-meta" style={{ color: 'var(--accent-2)' }} title="Imagem / Sprite 2D">2D</span>
           )}
 
           <div
             className={`row-actions${!obj.visible || obj.locked ? ' pinned' : ''}`}
             onClick={(e) => e.stopPropagation()}
           >
+            {isEditableModelObject(objects, obj) && (
+              <button
+                type="button"
+                className="mini"
+                title="Editar modelo, peças, acessórios e componentes"
+                onClick={() => openModelEditor(obj.id)}
+              >
+                <Wrench size={11} />
+              </button>
+            )}
             <button
               type="button"
               className={`mini${!obj.visible ? ' is-off' : ''}`}
@@ -283,288 +344,379 @@ export function Outliner() {
         {!isCollapsed && (children.length > 0 || showBones) && (
           <div className="tree-children">
             {children.map((c) => renderTree(c, depth + 1))}
-            {showBones && obj.armature?.bones.map((bone) => {
-              const boneSelected = selected && selection.boneId === bone.id;
-              const dropKey = `${obj.id}:${bone.id}`;
-              return (
-                <div
-                  key={bone.id}
-                  className={`object-row bone-tree-row${boneSelected ? ' selected' : ''}${dragOver === dropKey ? ' outliner-drop' : ''}`}
-                  style={{ paddingLeft: 6 + (depth + 1) * 14 }}
-                  onDragOver={(e) => { e.preventDefault(); setDragOver(dropKey); }}
-                  onDragLeave={() => setDragOver(null)}
-                  onDrop={(e) => { e.preventDefault(); onDrop(null, undefined, { armatureId: obj.id, boneId: bone.id }); }}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setSelection([obj.id]);
-                    setBone(bone.id);
-                    setMode('pose');
-                  }}
-                  title="Clique para posar ou solte um acessório aqui para acoplar ao osso"
-                >
-                  <span className="tree-caret empty" />
-                  <Bone size={11} style={{ color: '#f59e0b', flex: 'none' }} />
-                  <span className="name" style={{ fontSize: 10.5, color: boneSelected ? 'var(--text)' : 'var(--muted)' }}>
-                    {boneLabel(bone.name)}
-                  </span>
-                </div>
-              );
-            })}
+          {showBones && obj.armature?.bones.map((bone) => {
+            const boneSelected = selected && selection.boneId === bone.id;
+            const dropKey = `${obj.id}:${bone.id}`;
+            return (
+              <div
+                key={bone.id}
+                className={`object-row bone-tree-row${boneSelected ? ' selected' : ''}${dragOver === dropKey ? ' outliner-drop' : ''}`}
+                style={{ paddingLeft: 6 + (depth + 1) * 14 }}
+                onDragOver={(e) => { e.preventDefault(); setDragOver(dropKey); }}
+                onDragLeave={() => setDragOver(null)}
+                onDrop={(e) => { e.preventDefault(); onDrop(null, undefined, { armatureId: obj.id, boneId: bone.id }); }}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelection([obj.id]);
+                  setBone(bone.id);
+                  setMode('pose');
+                }}
+                title="Clique para posar ou solte um acessório aqui para acoplar ao osso"
+              >
+                <span className="tree-caret empty" />
+                <Bone size={11} style={{ color: 'var(--accent)', flex: 'none' }} />
+                <span className="name" style={{ fontSize: 10.5, color: boneSelected ? 'var(--text)' : 'var(--muted)' }}>
+                  {boneLabel(bone.name)}
+                </span>
+              </div>
+            );
+          })}
           </div>
         )}
       </div>
     );
   };
 
+  const colIdSet = new Set(project.collections.map((c) => c.id));
+  const orphanedByCollection = objects.filter(
+    (o) => !colIdSet.has(o.collectionId) && (!o.parentId || !objectIdSet.has(o.parentId)),
+  );
+
   return (
     <div className="panel outliner">
+      {is2d && (
+        <input
+          ref={img2dRef}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => handleSpriteFile(e.target.files?.[0] ?? null)}
+        />
+      )}
+
       <div className="panel-head outliner-head">
         <span className="panel-head-title">Hierarquia</span>
         <span className="spacer" />
-        <button
-          type="button"
-          className="btn tiny"
-          title="Abrir Navegador de Modelos & Biblioteca 3D"
-          onClick={() => setModelBrowserOpen(true)}
-          style={{ marginRight: 6 }}
-        >
-          <Package size={11} /> Biblioteca
-        </button>
+        {!is2d && (
+          <button
+            type="button"
+            className="btn tiny"
+            title="Abrir Navegador de Modelos & Biblioteca 3D"
+            onClick={() => setModelBrowserOpen(true)}
+            style={{ marginRight: 5 }}
+          >
+            <Package size={11} /> Biblioteca
+          </button>
+        )}
         <span className="panel-head-meta">
-          {isFiltering ? `${filtered.length} / ${objects.length}` : `${objects.length}`}
+          {isFiltering ? `${filtered.length}/${objects.length}` : `${objects.length}`}
         </span>
       </div>
 
-      <div className="outliner-controls">
-        <div className="outliner-search-box">
-          <Search size={12} className="outliner-search-icon" />
-          <input
-            className="outliner-search-input"
-            placeholder="Filtrar objetos…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
-            <button
-              type="button"
-              className="outliner-search-clear"
-              aria-label="Limpar filtro"
-              onClick={() => setSearch('')}
-            >
-              <X size={11} />
-            </button>
-          )}
-        </div>
-
-        <div className="outliner-filter-bar" role="group" aria-label="Filtrar por tipo">
-          {FILTER_ITEMS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              title={item.title}
-              className={`outliner-filter-btn${filter === item.id ? ' active' : ''}`}
-              onClick={() => setFilter(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="panel-body outliner-body">
-        {isFiltering ? (
-          filtered.length ? (
-            <div className="outliner-flat-list">
-              {filtered.map((o) => renderTree(o, 0))}
-            </div>
-          ) : (
-            <div className="empty-note outliner-empty">
-              Nenhum objeto encontrado.
-              <button
-                type="button"
-                className="btn tiny"
-                style={{ marginTop: 10 }}
-                onClick={() => { setSearch(''); setFilter('all'); }}
-              >
-                Limpar filtros
-              </button>
-            </div>
-          )
-        ) : (
-          project.collections.map((col) => {
-            const roots = objects.filter((o) => o.collectionId === col.id && !o.parentId);
-            const totalInCol = objects.filter((o) => o.collectionId === col.id).length;
-            const isCollapsed = collapsedCols.has(col.id);
-            const isActiveCol = (activeCollectionId ?? project.collections[0]?.id) === col.id;
-            return (
-              <div className="collection-group" key={col.id}>
-                <div
-                  className={`collection-row${!col.visible ? ' hidden-col' : ''}${isActiveCol ? ' active-col' : ''}${dragOver === col.id ? ' outliner-drop' : ''}`}
-                  onDragOver={(e) => { e.preventDefault(); setDragOver(col.id); }}
-                  onDragLeave={() => setDragOver(null)}
-                  onDrop={(e) => { e.preventDefault(); onDrop(null, col.id); }}
-                  onClick={() => setActiveCollection(col.id)}
-                  onDoubleClick={() => { setEditingCol(col.id); setEditText(col.name); }}
-                  title="Clique para definir como coleção ativa · Duplo clique renomeia · Solte objetos para mover"
+      <div className="outliner-tree-section">
+          <div className="outliner-controls">
+            <div className="outliner-search-box">
+              <Search size={12} className="outliner-search-icon" />
+              <input
+                className="outliner-search-input"
+                placeholder={is2d ? 'Filtrar sprites, câmeras e luzes…' : 'Filtrar objetos e modelos 3D…'}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="outliner-search-clear"
+                  aria-label="Limpar filtro"
+                  onClick={() => setSearch('')}
                 >
-                  <button
-                    type="button"
-                    className="tree-caret"
-                    onClick={(e) => { e.stopPropagation(); toggleColCollapse(col.id); }}
-                    title={isCollapsed ? 'Expandir coleção' : 'Recolher coleção'}
-                  >
-                    {isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-                  </button>
-                  <span
-                    className="col-swatch"
-                    style={{ background: col.color, cursor: 'pointer' }}
-                    title="Clique para alternar cor da coleção"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const next = COL_PALETTE[(COL_PALETTE.indexOf(col.color) + 1) % COL_PALETTE.length];
-                      setCollectionColor(col.id, next);
-                    }}
-                  />
-                  <FolderOpen size={12} className="col-folder-icon" />
-                  {editingCol === col.id ? (
-                    <input
-                      className="outliner-rename"
-                      autoFocus
-                      value={editText}
-                      onChange={(e) => setEditText(e.target.value)}
-                      onBlur={() => commitColName(col.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitColName(col.id);
-                        if (e.key === 'Escape') setEditingCol(null);
-                      }}
-                      onClick={(e) => e.stopPropagation()}
-                    />
-                  ) : (
-                    <span className="col-name">{col.name}</span>
-                  )}
-                  <span className="col-count">{totalInCol}</span>
-                  <button
-                    type="button"
-                    className={`mini col-eye${!col.visible ? ' is-off' : ''}`}
-                    onClick={(e) => { e.stopPropagation(); toggleCollection(col.id); }}
-                    title="Visibilidade da coleção"
-                  >
-                    {col.visible ? <Eye size={11} /> : <EyeOff size={11} />}
-                  </button>
-                  {project.collections.length > 1 && (
-                    <button
-                      type="button"
-                      className="mini col-eye"
-                      onClick={(e) => { e.stopPropagation(); deleteCollection(col.id); }}
-                      title="Excluir coleção (objetos movidos para outra)"
-                    >
-                      <Trash2 size={10} />
-                    </button>
-                  )}
-                </div>
-                {!isCollapsed && (
-                  <div className="collection-items">
-                    {roots.map((o) => renderTree(o, 1))}
-                  </div>
-                )}
-              </div>
-            );
-          })
-        )}
+                  <X size={11} />
+                </button>
+              )}
+            </div>
 
-        {!objects.length && !isFiltering && (
-          <div className="empty-note outliner-empty">
-            Cena vazia.
-            <br />
-            Adicione um objeto para começar a modelar.
-          </div>
-        )}
-      </div>
-
-      {selection.objectIds.length > 0 && (
-        <div className="outliner-selection-bar">
-          <button
-            type="button"
-            className="btn tiny"
-            title="Duplicar objeto com todos os filhos, roupas e acessórios"
-            onClick={() => duplicateHierarchy()}
-          >
-            <CopyPlus size={11} /> Dupl. Hier.
-          </button>
-          <button
-            type="button"
-            className="btn tiny"
-            title="Isolar seleção (alternar visibilidade dos demais)"
-            onClick={() => isolateObjects(selection.objectIds)}
-          >
-            <Focus size={11} /> Isolar
-          </button>
-        </div>
-      )}
-
-      <div className="outliner-footer">
-        <button className="btn small outliner-add-btn" data-add-object onClick={() => setShowAdd(true)}>
-          <Plus size={13} /> Adicionar
-        </button>
-        <div className="outliner-footer-icons">
-          <button
-            className="btn small icon"
-            title="Duplicar seleção"
-            onClick={duplicateSelected}
-            disabled={!selection.objectIds.length}
-          >
-            <Copy size={13} />
-          </button>
-          <button
-            className="btn small icon danger-hover"
-            title="Excluir seleção"
-            onClick={deleteSelected}
-            disabled={!selection.objectIds.length}
-          >
-            <Trash2 size={13} />
-          </button>
-          <button
-            className="btn small icon"
-            title="Nova coleção"
-            onClick={() => addCollection()}
-          >
-            <FolderPlus size={13} />
-          </button>
-        </div>
-      </div>
-
-      {showAdd && (
-        <Modal title="Adicionar ao projeto" onClose={() => setShowAdd(false)} wide>
-          <div className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Boxes size={14} /> Objetos são adicionados na coleção ativa e começam sem transformações.
-          </div>
-          <div>
-            <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Malhas paramétricas</div>
-            <div className="option-cards" style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
-              {Object.keys(PRIMITIVE_LABELS).map((kind) => (
-                <button key={kind} className="option-card" onClick={() => { addPrimitive(kind); setShowAdd(false); }}>
-                  <b>{PRIMITIVE_LABELS[kind]}</b><span>malha</span>
+            <div className="outliner-filter-bar" role="group" aria-label="Filtrar por tipo">
+              {filterItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={item.title}
+                  className={`outliner-filter-btn${filter === item.id ? ' active' : ''}`}
+                  onClick={() => setFilter(item.id)}
+                >
+                  {item.label}
                 </button>
               ))}
             </div>
           </div>
-          <div>
-            <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Cena e personagem</div>
-            <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-              <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
-              <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
-              <button className="option-card" onClick={() => { addLight('spot'); setShowAdd(false); }}><b>Luz spot</b><span>foco</span></button>
-              <button className="option-card" onClick={() => { addLight('area'); setShowAdd(false); }}><b>Luz de área</b><span>softbox</span></button>
-              <button className="option-card" onClick={() => { addLight('ambient'); setShowAdd(false); }}><b>Luz ambiente</b><span>global</span></button>
-              <button className="option-card" onClick={() => { addCamera(); setShowAdd(false); }}><b>Câmera</b><span>cinematográfica</span></button>
-              <button className="option-card" onClick={() => { addArmature(); setShowAdd(false); }}><b>Esqueleto</b><span>48 ossos</span></button>
-              <button className="option-card" onClick={() => { addCharacter(); setShowAdd(false); }}><b>Personagem base</b><span>malha + rig</span></button>
-              <button className="option-card" onClick={() => { addEmpty(); setShowAdd(false); }}><b>Vazio</b><span>controle</span></button>
-              <button className="option-card" onClick={() => { addParticles(); setShowAdd(false); }}><b>Partículas</b><span>simulação</span></button>
-              <button className="option-card" onClick={() => { addCloth(); setShowAdd(false); }}><b>Tecido</b><span>verlet</span></button>
-              <button className="option-card" onClick={() => { addHair(); setShowAdd(false); }}><b>Cabelo</b><span>fios</span></button>
+
+          <div className="panel-body outliner-body">
+            {isFiltering ? (
+              filtered.length ? (
+                <div className="outliner-flat-list">
+                  {filtered.map((o) => renderTree(o, 0))}
+                </div>
+              ) : (
+                <div className="empty-note outliner-empty">
+                  Nenhum objeto encontrado.
+                  <button
+                    type="button"
+                    className="btn tiny"
+                    style={{ marginTop: 10 }}
+                    onClick={() => { setSearch(''); setFilter('all'); }}
+                  >
+                    Limpar filtros
+                  </button>
+                </div>
+              )
+            ) : (
+              <>
+                {project.collections.map((col) => {
+                  // Include roots AND any object whose parentId no longer exists so nothing ever hides
+                  const roots = objects.filter(
+                    (o) => o.collectionId === col.id && (!o.parentId || !objectIdSet.has(o.parentId)),
+                  );
+                  const totalInCol = objects.filter((o) => o.collectionId === col.id).length;
+                  const isCollapsed = collapsedCols.has(col.id);
+                  const isActiveCol = (activeCollectionId ?? project.collections[0]?.id) === col.id;
+                  return (
+                    <div className="collection-group" key={col.id}>
+                      <div
+                        className={`collection-row${!col.visible ? ' hidden-col' : ''}${isActiveCol ? ' active-col' : ''}${dragOver === col.id ? ' outliner-drop' : ''}`}
+                        onDragOver={(e) => { e.preventDefault(); setDragOver(col.id); }}
+                        onDragLeave={() => setDragOver(null)}
+                        onDrop={(e) => { e.preventDefault(); onDrop(null, col.id); }}
+                        onClick={() => setActiveCollection(col.id)}
+                        onDoubleClick={() => { setEditingCol(col.id); setEditText(col.name); }}
+                        title="Clique para definir como coleção ativa · Duplo clique renomeia · Solte objetos para mover"
+                      >
+                        <button
+                          type="button"
+                          className="tree-caret"
+                          onClick={(e) => { e.stopPropagation(); toggleColCollapse(col.id); }}
+                          title={isCollapsed ? 'Expandir coleção' : 'Recolher coleção'}
+                        >
+                          {isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                        </button>
+                        <span
+                          className="col-swatch"
+                          style={{ background: col.color, cursor: 'pointer' }}
+                          title="Clique para alternar cor da coleção"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const next = COL_PALETTE[(COL_PALETTE.indexOf(col.color) + 1) % COL_PALETTE.length];
+                            setCollectionColor(col.id, next);
+                          }}
+                        />
+                        <FolderOpen size={12} className="col-folder-icon" />
+                        {editingCol === col.id ? (
+                          <input
+                            className="outliner-rename"
+                            autoFocus
+                            value={editText}
+                            onChange={(e) => setEditText(e.target.value)}
+                            onBlur={() => commitColName(col.id)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitColName(col.id);
+                              if (e.key === 'Escape') setEditingCol(null);
+                            }}
+                            onClick={(e) => e.stopPropagation()}
+                          />
+                        ) : (
+                          <span className="col-name">{col.name}</span>
+                        )}
+                        <span className="col-count">{totalInCol}</span>
+                        <button
+                          type="button"
+                          className={`mini col-eye${!col.visible ? ' is-off' : ''}`}
+                          onClick={(e) => { e.stopPropagation(); toggleCollection(col.id); }}
+                          title="Visibilidade da coleção"
+                        >
+                          {col.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                        </button>
+                        {project.collections.length > 1 && (
+                          <button
+                            type="button"
+                            className="mini col-eye"
+                            onClick={(e) => { e.stopPropagation(); deleteCollection(col.id); }}
+                            title="Excluir coleção (objetos movidos para outra)"
+                          >
+                            <Trash2 size={10} />
+                          </button>
+                        )}
+                      </div>
+                      {!isCollapsed && (
+                        <div className="collection-items">
+                          {roots.map((o) => renderTree(o, 1))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {orphanedByCollection.length > 0 && (
+                  <div className="collection-group">
+                    <div className="collection-row">
+                      <span className="tree-caret empty" />
+                      <Box size={12} className="col-folder-icon" />
+                      <span className="col-name">Modelos</span>
+                      <span className="col-count">{orphanedByCollection.length}</span>
+                    </div>
+                    <div className="collection-items">
+                      {orphanedByCollection.map((o) => renderTree(o, 1))}
+                    </div>
+                  </div>
+                )}
+
+              </>
+            )}
+
+            {!objects.length && !isFiltering && (
+              <div className="empty-note outliner-empty">
+                Cena {is2d ? '2D' : '3D'} vazia.
+                <br />
+                {is2d ? 'Adicione um sprite 2D, câmera ou luz.' : 'Adicione um objeto, modelo ou personagem 3D.'}
+              </div>
+            )}
+          </div>
+
+          {selection.objectIds.length > 0 && (
+            <div className="outliner-selection-bar">
+              {selectedModel && !is2d && (
+                <button
+                  type="button"
+                  className="btn tiny primary"
+                  title="Abrir tela exclusiva para editar peças, acessórios, materiais e componentes deste modelo"
+                  onClick={() => openModelEditor(selectedModel.id)}
+                >
+                  <Wrench size={11} /> Editar
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn tiny"
+                title="Duplicar objeto com todos os filhos"
+                onClick={() => duplicateHierarchy()}
+              >
+                <CopyPlus size={11} /> Duplicar
+              </button>
+              <button
+                type="button"
+                className="btn tiny"
+                title="Isolar seleção (alternar visibilidade dos demais)"
+                onClick={() => isolateObjects(selection.objectIds)}
+              >
+                <Focus size={11} /> Isolar
+              </button>
+            </div>
+          )}
+
+          <div className="outliner-footer">
+            <button className="btn small outliner-add-btn" data-add-object onClick={() => setShowAdd(true)}>
+              <Plus size={13} /> Adicionar
+            </button>
+            <div className="outliner-footer-icons">
+              {is2d && (
+                <button
+                  type="button"
+                  className="btn small icon"
+                  title="Adicionar imagem / sprite 2D"
+                  onClick={() => img2dRef.current?.click()}
+                >
+                  <ImageIcon size={13} />
+                </button>
+              )}
+              <button
+                className="btn small icon"
+                title="Duplicar seleção"
+                onClick={duplicateSelected}
+                disabled={!selection.objectIds.length}
+              >
+                <Copy size={13} />
+              </button>
+              <button
+                className="btn small icon danger-hover"
+                title="Excluir seleção"
+                onClick={deleteSelected}
+                disabled={!selection.objectIds.length}
+              >
+                <Trash2 size={13} />
+              </button>
+              <button
+                className="btn small icon"
+                title="Nova coleção"
+                onClick={() => addCollection()}
+              >
+                <FolderPlus size={13} />
+              </button>
             </div>
           </div>
+        </div>
+
+      {showAdd && (
+        <Modal title={is2d ? 'Adicionar à cena 2D' : 'Adicionar à cena 3D'} onClose={() => setShowAdd(false)} wide>
+          <div className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <Boxes size={14} />
+            {is2d
+              ? 'Modo 2D ativo: apenas elementos 2D compatíveis são adicionados na Hierarquia.'
+              : 'Modo 3D ativo: modelos, malhas e rigs são adicionados na coleção ativa.'}
+          </div>
+
+          {is2d ? (
+            <div>
+              <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Elementos 2D &amp; Cena</div>
+              <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                <button className="option-card" onClick={() => { setShowAdd(false); img2dRef.current?.click(); }}>
+                  <b>Imagem / Sprite 2D</b><span>PNG, JPG, WebP</span>
+                </button>
+                <button className="option-card" onClick={() => { addCamera(); setShowAdd(false); }}><b>Câmera 2D</b><span>enquadramento</span></button>
+                <button className="option-card" onClick={() => { addEmpty(); setShowAdd(false); }}><b>Nó Vazio 2D</b><span>agrupamento</span></button>
+                <button className="option-card" onClick={() => { addLight('ambient'); setShowAdd(false); }}><b>Luz ambiente</b><span>global</span></button>
+                <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
+                <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div>
+                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Modelos 3D</div>
+                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+                  <button className="option-card" onClick={() => { setShowAdd(false); setModelBrowserOpen(true); }}>
+                    <b>Modelo 3D</b><span>biblioteca / catálogo</span>
+                  </button>
+                  <button className="option-card" onClick={() => { addCharacter(); setShowAdd(false); }}>
+                    <b>Personagem base</b><span>malha + rig</span>
+                  </button>
+                </div>
+              </div>
+              <div>
+                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Malhas paramétricas</div>
+                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
+                  {Object.keys(PRIMITIVE_LABELS).map((kind) => (
+                    <button key={kind} className="option-card" onClick={() => { addPrimitive(kind); setShowAdd(false); }}>
+                      <b>{PRIMITIVE_LABELS[kind]}</b><span>malha</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Cena e personagem</div>
+                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+                  <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
+                  <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
+                  <button className="option-card" onClick={() => { addLight('spot'); setShowAdd(false); }}><b>Luz spot</b><span>foco</span></button>
+                  <button className="option-card" onClick={() => { addLight('area'); setShowAdd(false); }}><b>Luz de área</b><span>softbox</span></button>
+                  <button className="option-card" onClick={() => { addLight('ambient'); setShowAdd(false); }}><b>Luz ambiente</b><span>global</span></button>
+                  <button className="option-card" onClick={() => { addCamera(); setShowAdd(false); }}><b>Câmera</b><span>cinematográfica</span></button>
+                  <button className="option-card" onClick={() => { addArmature(); setShowAdd(false); }}><b>Esqueleto</b><span>48 ossos</span></button>
+                  <button className="option-card" onClick={() => { addEmpty(); setShowAdd(false); }}><b>Vazio</b><span>controle</span></button>
+                  <button className="option-card" onClick={() => { addParticles(); setShowAdd(false); }}><b>Partículas</b><span>simulação</span></button>
+                  <button className="option-card" onClick={() => { addCloth(); setShowAdd(false); }}><b>Tecido</b><span>verlet</span></button>
+                  <button className="option-card" onClick={() => { addHair(); setShowAdd(false); }}><b>Cabelo</b><span>fios</span></button>
+                </div>
+              </div>
+            </>
+          )}
         </Modal>
       )}
     </div>

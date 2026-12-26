@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Copy, Download, FolderOpen, HardDrive, Pencil, Plus, Search, Trash2, Upload, X,
-  AlertTriangle, Film, Box, Check, Heart, Layers,
+  Copy, Download, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, HardDrive, Pencil, Plus, Search, Trash2, Upload, X,
+  AlertTriangle, Box, Check, CheckCircle2, ChevronDown, Heart, Info, Layers,
 } from 'lucide-react';
 import type { Project, ProjectMeta, RenderSettings } from '../types';
-import { createEmptyProject, formatTime } from '../lib/utils';
+import { createEmptyProject, formatTime, safeFileName } from '../lib/utils';
 import {
   chooseStorageFolder, deleteProject, duplicateProject, exportProjectFile, getStorageFolderName,
   importProjectFile, listProjects, loadProject, placeholderThumbnail, saveProject, supportsFolderPicker,
@@ -18,13 +18,6 @@ import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
 
 const KAIROS_PROJECT_ID = 'prj_kairos_eclipse_24m';
 const KAIROS_SEED_KEY = 'orvia:seeded_kairos_v1';
-
-const PRESETS = [
-  { label: 'Full HD', width: 1920, height: 1080 },
-  { label: 'HD', width: 1280, height: 720 },
-  { label: 'Vertical', width: 1080, height: 1920 },
-  { label: 'square', width: 1080, height: 1080 },
-];
 
 interface ProjectManagerProps {
   onOpenProject: (project: Project, origin?: DOMRect | null) => void;
@@ -49,10 +42,15 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [name, setName] = useState('');
-  const [preset, setPreset] = useState(0);
-  const [fps, setFps] = useState(30);
-  const [frameEnd, setFrameEnd] = useState(120);
+  const [rendererQuality, setRendererQuality] = useState<RenderSettings['quality']>('boa');
+  const [createFolderToggle, setCreateFolderToggle] = useState(true);
+  const [vcs, setVcs] = useState<'git' | 'none'>('git');
+  const [showRendererInfo, setShowRendererInfo] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [folderMsg, setFolderMsg] = useState<string | null>(null);
+  const [localFallbackLabel, setLocalFallbackLabel] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const localFolderRef = useRef<HTMLInputElement>(null);
   const { message, show } = useToast();
 
   const refresh = async () => {
@@ -79,12 +77,23 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
 
   useEffect(() => {
     if (showNew) {
-      setName(`Projeto ${String(projects.length + 1).padStart(2, '0')}`);
-      setPreset(0);
-      setFps(30);
-      setFrameEnd(120);
+      setName('Novo Projeto de Jogo');
+      setRendererQuality('boa');
+      setCreateFolderToggle(true);
+      setVcs('git');
+      setShowRendererInfo(false);
+      setFolderMsg(null);
     }
-  }, [showNew, projects.length]);
+  }, [showNew]);
+
+  useEffect(() => {
+    if (!showNew) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowNew(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showNew]);
 
   const open = async (id: string, origin?: HTMLElement | null) => {
     setBusy(id);
@@ -95,30 +104,75 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
   };
 
   const create = async () => {
-    const settings: Partial<RenderSettings> = {
-      width: PRESETS[preset].width,
-      height: PRESETS[preset].height,
-      fps,
-      frameStart: 0,
-      frameEnd,
-    };
-    const project = createEmptyProject(name.trim() || t('untitled'), settings);
-    await saveProject(project, placeholderThumbnail(project.name));
-    setShowNew(false);
-    const origin = document.querySelector<HTMLElement>('.pm-new')?.getBoundingClientRect() ?? null;
-    onOpenProject(project, origin);
+    const trimmed = name.trim();
+    if (!trimmed || creating) return;
+    setCreating(true);
+    try {
+      const slug = safeFileName(trimmed);
+      const basePath = folder || localFallbackLabel || 'Documentos';
+      const resolvedPath = createFolderToggle ? `${basePath}/${slug}` : basePath;
+      const project = createEmptyProject(trimmed, { quality: rendererQuality }, '3d', {
+        vcs,
+        projectPath: resolvedPath,
+      });
+      await saveProject(project, placeholderThumbnail(project.name, '3d'));
+      setShowNew(false);
+      const origin = document.querySelector<HTMLElement>('.pm-new')?.getBoundingClientRect() ?? null;
+      onOpenProject(project, origin);
+    } finally {
+      setCreating(false);
+    }
   };
 
   const chooseFolder = async () => {
+    setFolderMsg(null);
+    if (!supportsFolderPicker()) {
+      localFolderRef.current?.click();
+      return;
+    }
     try {
       const f = await chooseStorageFolder();
       setFolder(f);
+      setLocalFallbackLabel(null);
       await syncFolderProjects();
       await refresh();
-      show(`Pasta de armazenamento: ${f}`);
+      show(`Pasta local conectada: ${f}`);
     } catch (e: any) {
-      show(e?.message ?? 'Não foi possível selecionar a pasta.');
+      if (e?.name === 'AbortError') return;
+      // Fallback to native file/folder input on restricted environments (e.g. iframe / mobile)
+      localFolderRef.current?.click();
     }
+  };
+
+  const onLocalFolderFiles = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const first = files[0] as File & { webkitRelativePath?: string };
+    const rel = first.webkitRelativePath || '';
+    const pickedFolder = rel.includes('/') ? rel.split('/')[0] : '';
+    let importedCount = 0;
+    for (const file of Array.from(files)) {
+      if (file.name.endsWith('.over.json') || file.name.endsWith('.json')) {
+        try {
+          await importProjectFile(file);
+          importedCount++;
+        } catch { /* skip non-project json */ }
+      }
+    }
+    if (pickedFolder) {
+      setLocalFallbackLabel(pickedFolder);
+      setFolderMsg(`Pasta local selecionada: ${pickedFolder}${importedCount ? ` (${importedCount} projeto(s) carregado(s))` : ''}.`);
+    } else if (importedCount > 0) {
+      setFolderMsg(`${importedCount} projeto(s) importado(s) dos arquivos locais.`);
+    } else {
+      setFolderMsg(`${files.length} arquivo(s) lido(s) do dispositivo.`);
+    }
+    if (importedCount > 0) {
+      await refresh();
+      show(`${importedCount} projeto(s) carregado(s) dos arquivos locais.`);
+    } else if (pickedFolder) {
+      show(`Pasta local selecionada: ${pickedFolder}`);
+    }
+    if (localFolderRef.current) localFolderRef.current.value = '';
   };
 
   const remove = async () => {
@@ -177,11 +231,19 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
         <span className="spacer" style={{ flex: 1 }} />
         <div className="pm-storage">
           <HardDrive size={13} />
-          {folder ? <span>{t('storage')}: <b>{folder}</b></span> : <span>{t('storage')}: <b>{t('local')}</b></span>}
-          <button className="btn tiny" onClick={chooseFolder} disabled={!supportsFolderPicker()}>
-            {folder ? t('change') : t('chooseFolder')}
+          {folder || localFallbackLabel ? <span>{t('storage')}: <b>{folder || localFallbackLabel}</b></span> : <span>{t('storage')}: <b>{t('local')}</b></span>}
+          <button className="btn tiny" onClick={() => void chooseFolder()} title="Abrir pasta real no dispositivo">
+            {folder || localFallbackLabel ? t('change') : 'Arquivos Locais'}
           </button>
         </div>
+        <input
+          ref={localFolderRef}
+          type="file"
+          multiple
+          hidden
+          {...({ webkitdirectory: '', directory: '' } as any)}
+          onChange={(e) => void onLocalFolderFiles(e.target.files)}
+        />
         <input ref={fileRef} type="file" accept=".json,.over.json,application/json" hidden
           onChange={(e) => onImport(e.target.files?.[0] ?? null)} />
         <button className="btn pm-import" title={t('import')} aria-label={t('import')} onClick={() => fileRef.current?.click()}><Upload size={14} /> <span>{t('import')}</span></button>
@@ -253,6 +315,7 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
                     <span>{formatTime(p.updatedAt)}</span>
                   </div>
                   <div style={{ marginTop: 7, display: 'flex', gap: 5 }}>
+                    <span className="badge">{p.engineMode === '2d' ? '2D' : '3D'}</span>
                     <span className={`badge${p.storage === 'folder' ? ' accent' : ''}`}>
                       {p.storage === 'folder' ? <><HardDrive size={9} /> {t('file')}</> : <><Layers size={9} /> {t('local')}</>}
                     </span>
@@ -277,60 +340,258 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
       </div>
       )}
 
-      {showNew && (
-        <Modal
-          title={t('newProjectTitle')}
-          onClose={() => setShowNew(false)}
-          footer={<>
-            <button className="btn ghost" onClick={() => setShowNew(false)}>{t('cancel')}</button>
-            <button className="btn primary" onClick={create} disabled={!name.trim()}>{t('create')}</button>
-          </>}
-        >
-          <label className="field"><span>{t('projectName')}</span>
-            <TextField value={name} onChange={setName} autoFocus onEnter={create} />
-          </label>
-          <div className="field col">
-            <span className="muted">{t('renderResolution')}</span>
-            <div className="option-cards">
-              {PRESETS.map((p, i) => (
-                <button key={p.label} className={`option-card${preset === i ? ' active' : ''}`} onClick={() => setPreset(i)}>
-                  <b>{p.label === 'square' ? t('square') : p.label}</b><span>{p.width} × {p.height}</span>
+      {showNew && (() => {
+        const trimmedName = name.trim();
+        const fileSlug = safeFileName(trimmedName || 'novo-projeto-de-jogo');
+        const basePath = folder
+          ? `/${folder}`
+          : localFallbackLabel
+            ? `/${localFallbackLabel}`
+            : '/Documentos/OrviaProjects';
+        const resolvedPath = createFolderToggle ? `${basePath}/${fileSlug}` : basePath;
+        const rendererCards = [
+          {
+            id: 'final' as const,
+            title: 'Avançado+',
+            summary: ['Desktop + Consolas', 'Alta Fidelidade'],
+            bullets: [
+              'Recursos gráficos 3D avançados.',
+              'Sombras, reflexos e pós-processamento.',
+              'Ideal para PC e projetos exigentes.',
+            ],
+          },
+          {
+            id: 'boa' as const,
+            title: 'Mobile',
+            summary: ['Desktop + Mobile', 'Equilibrado'],
+            bullets: [
+              'Suporta desktop + plataformas mobile.',
+              'Gráficos 3D menos avançados.',
+              'Menos escalável para cenas complexas.',
+              'Suporta dispositivos de renderização atuais.',
+              'Renderização rápida de cenas simples.',
+            ],
+          },
+          {
+            id: 'rascunho' as const,
+            title: 'Compatibilidade',
+            summary: ['Hardware Antigo / Web', 'Baixo Desempenho'],
+            bullets: [
+              'Máxima compatibilidade com navegadores.',
+              'Leve e rápido em hardware modesto.',
+              'Ideal para jogos 2D e protótipos.',
+            ],
+          },
+        ];
+        return (
+          <div
+            className="np-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="np-create-title"
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setShowNew(false);
+            }}
+          >
+            <div className="np-dialog">
+              <div className="np-head">
+                <div className="np-head-left">
+                  <span className="np-eyebrow">ORVIA ENGINE // NEW PROJECT</span>
+                  <h2 id="np-create-title">
+                    <FolderPlus size={20} strokeWidth={1.8} />
+                    <span>Criar Novo Projeto</span>
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  className="np-close"
+                  onClick={() => setShowNew(false)}
+                  aria-label="Fechar"
+                >
+                  <X size={16} />
                 </button>
-              ))}
+              </div>
+
+              <form
+                className="np-body"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void create();
+                }}
+              >
+                <div className="np-section">
+                  <span className="np-section-title">IDENTIFICAÇÃO E LOCALIZAÇÃO</span>
+
+                  <div className="np-field">
+                    <label htmlFor="np-project-name" className="np-label">Nome do Projeto:</label>
+                    <input
+                      id="np-project-name"
+                      className="np-input"
+                      type="text"
+                      autoFocus
+                      placeholder="Novo Projeto de Jogo"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="np-field">
+                    <div className="np-label-row">
+                      <label htmlFor="np-project-path" className="np-label">Caminho do Projeto:</label>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={createFolderToggle}
+                        className="np-switch-row"
+                        onClick={() => setCreateFolderToggle((v) => !v)}
+                      >
+                        <span>Criar Pasta</span>
+                        <span className={`np-switch${createFolderToggle ? ' on' : ''}`}>
+                          <span className="np-switch-thumb" />
+                        </span>
+                      </button>
+                    </div>
+                    <div className="np-path-row">
+                      <div className="np-path-wrap">
+                        <input
+                          id="np-project-path"
+                          className="np-input np-path-input"
+                          type="text"
+                          readOnly
+                          value={resolvedPath}
+                          title={resolvedPath}
+                          onClick={() => void chooseFolder()}
+                        />
+                        <Folder size={15} className="np-path-icon" />
+                      </div>
+                      <button
+                        type="button"
+                        className="np-browse-btn"
+                        onClick={() => void chooseFolder()}
+                        title="Acessar arquivos e pastas reais do dispositivo"
+                      >
+                        <FolderOpen size={14} />
+                        <span>Navegar</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className={`np-banner-ok${!trimmedName ? ' warn' : ''}`}>
+                    {trimmedName ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
+                    <span>
+                      {!trimmedName
+                        ? 'Informe um nome válido para o projeto.'
+                        : folderMsg
+                          ? folderMsg
+                          : folder
+                            ? `Arquivos reais serão salvos na pasta conectada “${folder}”.`
+                            : createFolderToggle
+                              ? 'A pasta do projeto será criada automaticamente.'
+                              : 'O projeto será salvo no local selecionado.'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="np-divider" />
+
+                <div className="np-section">
+                  <span className="np-section-title">RENDERIZADOR</span>
+
+                  <div className="np-renderers" role="radiogroup" aria-label="Renderizador">
+                    {rendererCards.map((r) => {
+                      const active = rendererQuality === r.id;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          className={`np-rcard${active ? ' active' : ''}`}
+                          onClick={() => setRendererQuality(r.id)}
+                        >
+                          <div className="np-rcard-head">
+                            <span className={`np-radio-dot${active ? ' active' : ''}`}>
+                              {active && <Check size={11} strokeWidth={3} />}
+                            </span>
+                            <b>{r.title}</b>
+                          </div>
+                          {active ? (
+                            <ul className="np-rcard-bullets">
+                              {r.bullets.map((b) => <li key={b}>{b}</li>)}
+                            </ul>
+                          ) : (
+                            <div className="np-rcard-summary">
+                              {r.summary.map((s) => <span key={s}>{s}</span>)}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    className="np-more-info"
+                    onClick={() => setShowRendererInfo((v) => !v)}
+                  >
+                    <span>Mais informações</span>
+                    <ExternalLink size={12} />
+                  </button>
+                  {showRendererInfo && (
+                    <div className="np-info-expand">
+                      <b>Avançado+</b> ativa qualidade final com sombras completas; <b>Mobile</b> equilibra desempenho para PC e celular; <b>Compatibilidade</b> prioriza leveza em Web e hardware modesto.
+                    </div>
+                  )}
+
+                  <div className="np-banner-info">
+                    <Info size={14} />
+                    <span>O renderizador pode ser alterado posteriormente, mas as cenas podem precisar de ajustes.</span>
+                  </div>
+                </div>
+
+                <div className="np-divider" />
+
+                <div className="np-section">
+                  <span className="np-section-title">CONTROLE DE VERSÃO</span>
+                  <div className="np-vcs-row">
+                    <label htmlFor="np-vcs" className="np-label">Metadados do Controle de Versão:</label>
+                    <div className="np-select-wrap">
+                      <GitBranch size={14} className="np-select-lead" />
+                      <select
+                        id="np-vcs"
+                        className="np-select"
+                        value={vcs}
+                        onChange={(e) => setVcs(e.target.value as 'git' | 'none')}
+                      >
+                        <option value="git">Git</option>
+                        <option value="none">Nenhum</option>
+                      </select>
+                      <ChevronDown size={14} className="np-select-tail" />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="np-footer">
+                  <button
+                    type="button"
+                    className="np-btn-cancel"
+                    onClick={() => setShowNew(false)}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="np-btn-create"
+                    disabled={!trimmedName || creating}
+                  >
+                    {creating ? 'Criando...' : 'Criar'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
-          <div className="form-grid">
-            <label className="field col"><span className="muted">{t('frameRate')}</span>
-              <SelectField
-                value={String(fps)}
-                onChange={(v) => setFps(Number(v))}
-                options={[
-                  { value: '24', label: '24 fps', hint: 'cinema' },
-                  { value: '25', label: '25 fps', hint: 'PAL' },
-                  { value: '30', label: '30 fps' },
-                  { value: '60', label: '60 fps' },
-                ]}
-              />
-            </label>
-            <label className="field col"><span className="muted">{t('animationEnd')}</span>
-              <input className="num" type="number" min={1} max={100000} value={frameEnd}
-                onChange={(e) => setFrameEnd(Math.max(1, Number(e.target.value)))} />
-            </label>
-          </div>
-          <div className="pm-storage" style={{ background: '#0b0f16' }}>
-            <FolderOpen size={13} />
-            <span>{t('destination')}: <b>{folder ?? t('browserStorage')}</b></span>
-            {!folder && supportsFolderPicker() && (
-              <button className="btn tiny" onClick={chooseFolder}>{t('chooseFolder')}</button>
-            )}
-          </div>
-          <div className="muted" style={{ display: 'flex', gap: 7, alignItems: 'flex-start', lineHeight: 1.5 }}>
-            <Film size={14} style={{ flex: 'none', marginTop: 1 }} />
-            O projeto será criado sem objetos, personagens ou cenários. Todas as ferramentas
-            de modelagem, animação, materiais e renderização ficam disponíveis no estúdio.
-          </div>
-        </Modal>
-      )}
+        );
+      })()}
 
       {confirmDel && (
         <Modal

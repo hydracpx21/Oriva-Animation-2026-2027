@@ -1,9 +1,10 @@
 import {
   ArrowUpFromLine, Bone, Box, Brush, CircleDashed, Component, Expand, Eye, EyeOff,
-  FlipHorizontal2, Grid2x2, Hand, Layers, Link2, Minimize2, MousePointer2, Move3d,
+  Film, FlipHorizontal2, Grid2x2, Hand, Image as ImageIcon, Layers, Link2, Minimize2, MousePointer2, Move3d,
   PaintBucket, PenLine, Rotate3d, Scaling, Scan, Scissors, SquareDashed, Trash2, Ungroup, Waves,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
+import { resolveEngineMode } from '../../engine/scene/modeIsolation';
 import type { ToolId } from '../../types';
 
 const TOOL_LABELS: Record<string, string> = {
@@ -15,6 +16,7 @@ const TOOL_LABELS: Record<string, string> = {
 };
 
 export function ToolRail() {
+  const project = useStudio((s) => s.project);
   const tool = useStudio((s) => s.tool);
   const setTool = useStudio((s) => s.setTool);
   const mode = useStudio((s) => s.mode);
@@ -25,12 +27,15 @@ export function ToolRail() {
   const revealHidden = useStudio((s) => s.revealHidden);
   const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
   const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
+  const is2d = resolveEngineMode(project) === '2d';
 
   const btn = (id: ToolId, Icon: any, label: string) => (
     <button key={id} className={`toolbtn${tool === id ? ' active' : ''}`} title={label}
       onClick={() => {
         setTool(id);
-        if (id === 'sculptDraw' || id.startsWith('sculpt')) { if (mode !== 'sculpt') setWorkspace('sculpt'); }
+        if (!is2d && (id === 'sculptDraw' || id.startsWith('sculpt'))) {
+          if (mode !== 'sculpt') setWorkspace('sculpt');
+        }
       }}>
       <Icon size={17} />
     </button>
@@ -41,15 +46,19 @@ export function ToolRail() {
       <button className={`toolbtn${mode === 'object' ? ' active' : ''}`} title="Modo objeto (Tab)" onClick={() => { setMode('object'); setTool('select'); }}>
         <MousePointer2 size={17} />
       </button>
-      <button className={`toolbtn${mode === 'edit' ? ' active' : ''}`} title="Modo edição de malha (Tab)" onClick={() => setMode('edit')}>
-        <Scan size={17} />
+      {!is2d && (
+        <button className={`toolbtn${mode === 'edit' ? ' active' : ''}`} title="Modo edição de malha (Tab)" onClick={() => setMode('edit')}>
+          <Scan size={17} />
+        </button>
+      )}
+      <button className="toolbtn" title="Editor de Animação" onClick={() => useStudio.getState().setBottomTab('anim')}>
+        <Film size={17} />
       </button>
-      <button className={`toolbtn${mode === 'sculpt' ? ' active' : ''}`} title="Modo escultura" onClick={() => setWorkspace('sculpt')}>
-        <Brush size={17} />
-      </button>
-      <button className={`toolbtn${mode === 'pose' ? ' active' : ''}`} title="Modo pose (rigging)" onClick={() => setWorkspace('rig')}>
-        <Bone size={17} />
-      </button>
+      {!is2d && (
+        <button className={`toolbtn${mode === 'pose' ? ' active' : ''}`} title="Modo pose (rigging)" onClick={() => setWorkspace('rig')}>
+          <Bone size={17} />
+        </button>
+      )}
 
       <div className="divider" />
       <div className="group-label">Transformar</div>
@@ -58,7 +67,7 @@ export function ToolRail() {
       {btn('rotate', Rotate3d, TOOL_LABELS.rotate)}
       {btn('scale', Scaling, TOOL_LABELS.scale)}
 
-      {mode === 'edit' && (
+      {!is2d && mode === 'edit' && (
         <>
           <div className="divider" />
           <div className="group-label">Malha</div>
@@ -90,7 +99,7 @@ export function ToolRail() {
         </>
       )}
 
-      {mode === 'sculpt' && (
+      {!is2d && mode === 'sculpt' && (
         <>
           <div className="divider" />
           <div className="group-label">Pincéis</div>
@@ -107,10 +116,16 @@ export function ToolRail() {
         <>
           <div className="divider" />
           <div className="group-label">Adicionar</div>
-          <button className="toolbtn" title="Adicionar objeto pela hierarquia" onClick={() => {
-            const el = document.querySelector('[data-add-object]') as HTMLButtonElement | null;
-            el?.click();
-          }}><Box size={17} /></button>
+          <button
+            className="toolbtn"
+            title={is2d ? 'Adicionar elemento 2D pela hierarquia' : 'Adicionar objeto 3D pela hierarquia'}
+            onClick={() => {
+              const el = document.querySelector('[data-add-object]') as HTMLButtonElement | null;
+              el?.click();
+            }}
+          >
+            {is2d ? <ImageIcon size={17} /> : <Box size={17} />}
+          </button>
         </>
       )}
     </div>
