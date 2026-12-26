@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bone, Box, Camera, Check, ChevronDown, ChevronUp, Circle, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
+  Bone, Box, Camera, Check, ChevronDown, ChevronUp, Circle, Code2, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
   Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Lock, Package, Palette, Plus, Replace,
   RotateCcw, Scissors, Shirt, SlidersHorizontal, Sun, Trash2, Unlink, Unlock, Upload, Video, Wind,
 } from 'lucide-react';
@@ -126,6 +126,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const applyAllModifiers = useStudio((s) => s.applyAllModifiers);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const addTexture = useStudio((s) => s.addTexture);
+  const attachScriptToObject = useStudio((s) => s.attachScriptToObject);
+  const removeObjectScript = useStudio((s) => s.removeObjectScript);
+  const openScriptEditor = useStudio((s) => s.openScriptEditor);
   const playTargetId = usePlayMode((s) => s.targetId);
   const setPlayTargetId = usePlayMode((s) => s.setTargetId);
   const playerMovementEnabled = usePlayMode((s) => s.playerMovementEnabled);
@@ -1270,6 +1273,43 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 )}
               </Section>
             )}
+
+            <Section title="Script do Objeto" defaultOpen={Boolean(obj.script)}>
+              {obj.script ? (
+                <>
+                  <div className="inspector-subtle-note">
+                    {obj.script.name || `${obj.name}.js`} · {obj.script.enabled ? 'ativo' : 'pausado'}
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      style={{ flex: 1 }}
+                      onClick={() => openScriptEditor({ kind: 'object', objectId: obj.id })}
+                    >
+                      <Code2 size={12} /> Editar Script
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small danger"
+                      title="Remover script do objeto"
+                      onClick={() => removeObjectScript(obj.id)}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="btn small primary"
+                  style={{ width: '100%' }}
+                  onClick={() => attachScriptToObject(obj.id)}
+                >
+                  <Code2 size={12} /> Adicionar Script
+                </button>
+              )}
+            </Section>
 
             {!is2d && (obj.kind === 'armature' || obj.kind === 'group') && (
               <Section title="Modelo 3D">

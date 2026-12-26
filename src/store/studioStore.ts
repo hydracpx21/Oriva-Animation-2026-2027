@@ -314,6 +314,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       activeCollectionId: project.collections[0]?.id ?? null,
       activeMaterialId: project.materials[0]?.id ?? null,
       console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto na Orvia Engine.`],
+      scriptEditorTarget: null,
+      scriptWorkspaceOpen: false,
     });
   },
   closeProject: () => {
@@ -336,6 +338,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       activeCollectionId: null,
       modelBrowserOpen: false,
       scriptEditorTarget: null,
+      scriptWorkspaceOpen: false,
     });
   },
   markSaved: () => set({ dirty: false }),
@@ -2052,8 +2055,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       set({ scriptEditorTarget: { kind: 'object', objectId: firstObjWithScript.id }, scriptWorkspaceOpen: true });
       return;
     }
-    // Create an initial script automatically if none exists so Script screen is immediately usable
-    st.addProjectScript('main');
+    set({ scriptEditorTarget: null, scriptWorkspaceOpen: true });
   },
 
   addProjectScript: (name, code) => {

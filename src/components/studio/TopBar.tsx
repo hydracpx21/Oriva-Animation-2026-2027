@@ -7,7 +7,7 @@ import {
   Image as ImageIcon, Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Magnet,
   Maximize2, Minimize2, MoreVertical, MousePointer2, Move3d, Package, PaintBucket, Palette,
   Pause, Play, Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scan, Scissors,
-  SkipBack, SkipForward, SlidersHorizontal, Square, SquareDashed,
+  SlidersHorizontal, Square, SquareDashed,
   SquareDashedMousePointer, Sun, Terminal, Trash2, Undo2, Unlock, Upload, UserRound,
   Wind, Workflow,
 } from 'lucide-react';
@@ -183,7 +183,7 @@ export function TopBar({
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const bottomTab = useStudio((s) => s.bottomTab);
   const setBottomTab = useStudio((s) => s.setBottomTab);
-  const { frame, fps, playing: timelinePlaying } = useClock();
+  const { fps } = useClock();
   const playStatus = usePlayMode((s) => s.status);
   const startPlay = usePlayMode((s) => s.play);
   const pausePlay = usePlayMode((s) => s.pause);
@@ -681,7 +681,7 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Row 2: Brand, Workspaces | Dedicated Play Cluster | History, Timeline, Back & Save */}
+      {/* Row 2: Brand, Workspaces | History, Play Cluster, Back & Save */}
       <div className="topbar-main">
         <div className="topbar-left">
           <Brand compact />
@@ -705,47 +705,7 @@ export function TopBar({
           </nav>
         </div>
 
-        <div className="topbar-play-cluster" role="group" aria-label="Execução do jogo">
-          <button
-            type="button"
-            className={`topbar-play-btn${isPlaying ? ' is-active' : ''}`}
-            title="Play (Espaço)"
-            aria-pressed={isPlaying}
-            onClick={startPlay}
-          >
-            <Play size={11} fill="currentColor" />
-            <span className="tb-hide-sm">Play</span>
-          </button>
-          <button
-            type="button"
-            className={`topbar-pause-btn${isPaused ? ' is-active' : ''}`}
-            title="Pause (Espaço)"
-            aria-pressed={isPaused}
-            disabled={!isPlaying}
-            onClick={pausePlay}
-          >
-            <Pause size={11} fill="currentColor" />
-            <span className="tb-hide-sm">Pause</span>
-          </button>
-          <button
-            type="button"
-            className={`topbar-stop-btn${playStatus !== 'stopped' ? ' is-ready' : ''}`}
-            title="Stop (Esc)"
-            disabled={playStatus === 'stopped'}
-            onClick={stopPlay}
-          >
-            <Square size={10} fill="currentColor" />
-            <span className="tb-hide-sm">Stop</span>
-          </button>
-          <button
-            type="button"
-            className="topbar-restart-btn"
-            title="Restart"
-            onClick={restartPlay}
-          >
-            <RotateCcw size={11} />
-          </button>
-        </div>
+        <span className="topbar-strip-spacer" aria-hidden="true" />
 
         <div className="topbar-right">
           <button type="button" className="iconbtn tb-btn tb-hide-sm" title="Desfazer (Ctrl+Z)" disabled={!past} onClick={undo}>
@@ -755,39 +715,45 @@ export function TopBar({
             <Redo2 size={14} />
           </button>
 
-          <div className="transport" role="group" aria-label="Linha do tempo">
-            <button type="button" className="iconbtn tb-btn" title="Ir para início" onClick={() => clock.setFrame(frameStart)}>
-              <SkipBack size={13} />
+          <div className="topbar-play-cluster" role="group" aria-label="Execução do jogo">
+            <button
+              type="button"
+              className={`topbar-play-btn${isPlaying ? ' is-active' : ''}`}
+              title="Play (Espaço)"
+              aria-pressed={isPlaying}
+              onClick={startPlay}
+            >
+              <Play size={11} fill="currentColor" />
+              <span className="tb-hide-sm">Play</span>
             </button>
             <button
               type="button"
-              className={`iconbtn tb-btn transport-play${timelinePlaying ? ' active' : ''}`}
-              title={timelinePlaying ? 'Pausar timeline' : 'Pré-visualizar animação da timeline'}
-              aria-pressed={timelinePlaying}
-              onClick={() => clock.toggle()}
+              className={`topbar-pause-btn${isPaused ? ' is-active' : ''}`}
+              title="Pause (Espaço)"
+              aria-pressed={isPaused}
+              disabled={!isPlaying}
+              onClick={pausePlay}
             >
-              {timelinePlaying ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+              <Pause size={11} fill="currentColor" />
+              <span className="tb-hide-sm">Pause</span>
             </button>
-            <button type="button" className="iconbtn tb-btn" title="Ir para fim" onClick={() => clock.setFrame(frameEnd)}>
-              <SkipForward size={13} />
-            </button>
-            <div className="frame-box" title={`Quadro atual / Total (${fps} fps)`}>
-              <input
-                className="num"
-                value={Math.round(frame)}
-                onFocus={(e) => e.currentTarget.select()}
-                onChange={(e) => clock.setFrame(Number(e.target.value) || 0)}
-              />
-              <span className="sep">/</span>
-              <span className="end">{frameEnd}</span>
-            </div>
             <button
               type="button"
-              className={`iconbtn tb-btn tb-auto-btn${autoKey ? ' active' : ''}`}
-              title="Auto-key: grava keyframes ao transformar"
-              onClick={() => setAutoKey(!autoKey)}
+              className={`topbar-stop-btn${playStatus !== 'stopped' ? ' is-ready' : ''}`}
+              title="Stop (Esc)"
+              disabled={playStatus === 'stopped'}
+              onClick={stopPlay}
             >
-              <span>AUTO</span>
+              <Square size={10} fill="currentColor" />
+              <span className="tb-hide-sm">Stop</span>
+            </button>
+            <button
+              type="button"
+              className="topbar-restart-btn"
+              title="Restart"
+              onClick={restartPlay}
+            >
+              <RotateCcw size={11} />
             </button>
           </div>
 

@@ -497,7 +497,7 @@ input[type="range"]::-moz-range-thumb {
 
 .topbar-play-cluster {
   display: flex; align-items: center; gap: 5px;
-  margin: 0 auto; padding: 3px 6px; flex: none;
+  padding: 3px 6px; flex: none;
   background: #080b10; border: 1px solid var(--line-soft); border-radius: 8px;
 }
 
