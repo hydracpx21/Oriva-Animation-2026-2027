@@ -14,6 +14,7 @@ import { engineEvents } from '../../engine/core/EventBus';
 import { getBuiltinAssetLibrary, instantiateAssetItem } from '../../engine/assets/assetLibrary';
 import { listCustomAssets, renderAssetThumbnail } from '../../storage/assetLibraryStorage';
 import { usePlayMode } from '../../store/playMode';
+import { uploadDiskImage } from '../../storage/orviaFsClient';
 import type { AssetLibraryItem } from '../../types';
 import { Toast, useToast } from '../ui/controls';
 
@@ -45,6 +46,7 @@ export function AssetsPanel({ onImportModel }: {
   const [obxError, setObxError] = useState<string | null>(null);
   const [obxImportingId, setObxImportingId] = useState<string | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
+  const [texDragOver, setTexDragOver] = useState(false);
   const obxAbortRef = useRef<AbortController | null>(null);
 
   const markThumbBroken = useCallback((url: string) => {
@@ -186,35 +188,52 @@ export function AssetsPanel({ onImportModel }: {
     }
   };
 
-  const importTexture = async (file: File | null) => {
-    if (!file) return;
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    if (ext === 'hdr' || ext === 'exr') {
-      try {
-        const skybox = await importSkyboxFile(file);
-        useStudio.getState().mutate('Definir skybox oficial', (p) => {
-          p.environment.background = 'skybox';
-          p.environment.skybox = skybox;
-        });
-        show(`“${skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
-      } catch (e: any) {
-        show(e?.message ?? 'Falha ao ler arquivo HDR/EXR.', { variant: 'error' });
-      } finally {
-        if (fileRef.current) fileRef.current.value = '';
+  const importTextureFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files);
+    if (!arr.length || !project) return;
+    let importedCount = 0;
+    for (const file of arr) {
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+      if (ext === 'hdr' || ext === 'exr') {
+        try {
+          const skybox = await importSkyboxFile(file);
+          useStudio.getState().mutate('Definir skybox oficial', (p) => {
+            p.environment.background = 'skybox';
+            p.environment.skybox = skybox;
+          });
+          show(`“${skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
+        } catch (e: any) {
+          show(e?.message ?? 'Falha ao ler arquivo HDR/EXR.', { variant: 'error' });
+        }
+        continue;
       }
-      return;
+      if (!file.type.startsWith('image/') && !/^(png|jpe?g|webp|gif|svg)$/i.test(ext)) continue;
+      await new Promise<void>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result);
+          const img = new Image();
+          img.onload = () => {
+            addTexture(file.name, dataUrl, img.naturalWidth || img.width || 512, img.naturalHeight || img.height || 512);
+            void uploadDiskImage(project.id, file.name, dataUrl, 'Textures').catch(() => {});
+            importedCount++;
+            resolve();
+          };
+          img.onerror = () => {
+            addTexture(file.name, dataUrl, 512, 512);
+            void uploadDiskImage(project.id, file.name, dataUrl, 'Textures').catch(() => {});
+            importedCount++;
+            resolve();
+          };
+          img.src = dataUrl;
+        };
+        reader.onerror = () => resolve();
+        reader.readAsDataURL(file);
+      });
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result);
-      const img = new Image();
-      img.onload = () => {
-        addTexture(file.name, dataUrl, img.width, img.height);
-        show('Textura importada.');
-      };
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
+    if (importedCount > 0) {
+      show(`${importedCount} textura(s) importada(s) e salva(s) no projeto.`, { variant: 'success' });
+    }
     if (fileRef.current) fileRef.current.value = '';
   };
 
@@ -322,7 +341,7 @@ export function AssetsPanel({ onImportModel }: {
             {subTab === 'textures' ? (
               <>
                 <button className="btn small" onClick={() => fileRef.current?.click()}><Plus size={12} /> Importar textura</button>
-                <input ref={fileRef} type="file" accept="image/*,.hdr,.exr" hidden onChange={(e) => void importTexture(e.target.files?.[0] ?? null)} />
+                <input ref={fileRef} type="file" multiple accept="image/*,.hdr,.exr" hidden onChange={(e) => { if (e.target.files?.length) void importTextureFiles(e.target.files); }} />
               </>
             ) : (
               <button className="btn small" onClick={onImportModel}><Upload size={12} /> Importar 3D</button>
@@ -451,28 +470,61 @@ export function AssetsPanel({ onImportModel }: {
               </div>
             )}
           </>
-        ) : project.textures.length === 0 ? (
-          <div className="empty-note" style={{ padding: '24px 10px' }}>Nenhuma textura importada.<br />PNG, JPG, WebP, HDR ou EXR.</div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))', gap: 8 }}>
-            {project.textures.map((t) => (
-              <div key={t.id} className="mod-card" style={{ padding: 6 }}>
-                <img src={t.dataUrl} alt={t.name} style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: 4, background: '#080b10' }} />
-                <div style={{ fontSize: 10, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={t.name}>{t.name}</div>
-                <div className="dim mono" style={{ fontSize: 8.5 }}>{t.width}×{t.height}</div>
-                <div className="row" style={{ marginTop: 5, gap: 4, flexWrap: 'wrap' }}>
-                  <button className="btn tiny" disabled={!activeMaterialId}
-                    onClick={() => { if (activeMaterialId) { updateMaterial(activeMaterialId, { textureId: t.id }, false); show('Textura aplicada ao material ativo.'); } }}>
-                    Aplicar
-                  </button>
-                  <button className="btn tiny" title="Definir como skybox oficial da cena"
-                    onClick={() => applyAsSkybox(t.name, t.dataUrl)}>
-                    Skybox
-                  </button>
-                  <button className="btn tiny icon" title="Excluir textura" onClick={() => removeTexture(t.id)}><Trash2 size={10} /></button>
-                </div>
+          <div
+            onDragOver={(e) => {
+              if (e.dataTransfer.types.includes('Files')) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                if (!texDragOver) setTexDragOver(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target || !e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setTexDragOver(false);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setTexDragOver(false);
+              if (e.dataTransfer.files?.length) void importTextureFiles(e.dataTransfer.files);
+            }}
+            style={{
+              minHeight: 160,
+              borderRadius: 8,
+              border: texDragOver ? '1.5px dashed var(--accent-2)' : '1px dashed transparent',
+              background: texDragOver ? 'rgba(99, 102, 241, 0.08)' : 'transparent',
+              padding: texDragOver ? 8 : 0,
+              transition: 'all .14s ease',
+            }}
+          >
+            {project.textures.length === 0 ? (
+              <div className="empty-note" style={{ padding: '28px 10px' }}>
+                Nenhuma textura importada.<br />
+                Arraste e solte imagens aqui (PNG, JPG, WebP, GIF, SVG, HDR ou EXR).
               </div>
-            ))}
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(112px, 1fr))', gap: 8 }}>
+                {project.textures.map((t) => (
+                  <div key={t.id} className="mod-card" style={{ padding: 6 }}>
+                    <img src={t.dataUrl} alt={t.name} style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: 4, background: '#080b10' }} />
+                    <div style={{ fontSize: 10, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={t.name}>{t.name}</div>
+                    <div className="dim mono" style={{ fontSize: 8.5 }}>{t.width}×{t.height}</div>
+                    <div className="row" style={{ marginTop: 5, gap: 4, flexWrap: 'wrap' }}>
+                      <button className="btn tiny" disabled={!activeMaterialId}
+                        onClick={() => { if (activeMaterialId) { updateMaterial(activeMaterialId, { textureId: t.id }, false); show('Textura aplicada ao material ativo.'); } }}>
+                        Aplicar
+                      </button>
+                      <button className="btn tiny" title="Definir como skybox oficial da cena"
+                        onClick={() => applyAsSkybox(t.name, t.dataUrl)}>
+                        Skybox
+                      </button>
+                      <button className="btn tiny icon" title="Excluir textura" onClick={() => removeTexture(t.id)}><Trash2 size={10} /></button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
       </div>

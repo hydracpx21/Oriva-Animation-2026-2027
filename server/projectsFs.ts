@@ -57,33 +57,56 @@ const DEFAULT_FOLDERS_2D = [
 const PROTECTED_ROOT_FILES = new Set(['Projeto.orvia']);
 
 // Legacy lowercase aliases from older virtual storage — never duplicate them alongside canonical folders.
-const LEGACY_FOLDER_ALIASES = new Set([
-  'cenas',
-  'modelos',
-  'sprites',
-  'blueprints',
-  'texturas',
-  'audio',
-  'scripts',
-]);
+const LEGACY_FOLDER_MAP: Record<string, string> = {
+  cenas: 'Scenes',
+  modelos: 'Models',
+  sprites: 'Sprites',
+  blueprints: 'Blueprints',
+  texturas: 'Textures',
+  audio: 'Audio',
+  scripts: 'Blueprints',
+};
+const LEGACY_FOLDER_ALIASES = new Set(Object.keys(LEGACY_FOLDER_MAP));
 
 function isLegacyAliasPath(relPath: string): boolean {
   const first = relPath.replace(/\\/g, '/').split('/').filter(Boolean)[0]?.toLowerCase() ?? '';
   return LEGACY_FOLDER_ALIASES.has(first);
 }
 
+function mergeDirContents(srcDir: string, dstDir: string): void {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const item of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    const src = path.resolve(srcDir, item.name);
+    const dst = path.resolve(dstDir, item.name);
+    if (item.isDirectory()) {
+      mergeDirContents(src, dst);
+      try { fs.rmdirSync(src); } catch { /* ignore */ }
+    } else if (!fs.existsSync(dst)) {
+      fs.renameSync(src, dst);
+    } else {
+      // Destination already exists; remove redundant duplicate source file
+      try { fs.unlinkSync(src); } catch { /* ignore */ }
+    }
+  }
+}
+
 function pruneEmptyLegacyFolders(projectDir: string): void {
   if (!fs.existsSync(projectDir)) return;
   for (const d of fs.readdirSync(projectDir, { withFileTypes: true })) {
     if (!d.isDirectory()) continue;
-    // Only remove exact lowercase legacy alias directories that are completely empty.
-    if (!LEGACY_FOLDER_ALIASES.has(d.name)) continue;
+    const canonical = LEGACY_FOLDER_MAP[d.name];
+    // Only consolidate exact lowercase legacy alias directories
+    if (!canonical || canonical === d.name) continue;
     const full = path.resolve(projectDir, d.name);
-    if (!full.startsWith(projectDir + path.sep)) continue;
+    const dst = path.resolve(projectDir, canonical);
+    if (!full.startsWith(projectDir + path.sep) || !dst.startsWith(projectDir + path.sep)) continue;
     try {
       const items = fs.readdirSync(full);
       if (items.length === 0) {
         fs.rmdirSync(full);
+      } else if (fs.existsSync(dst)) {
+        mergeDirContents(full, dst);
+        try { fs.rmdirSync(full); } catch { /* ignore */ }
       }
     } catch { /* ignore */ }
   }
@@ -210,6 +233,8 @@ function scanTree(projectDir: string, currentDir: string): OrviaFsEntry[] {
   if (!fs.existsSync(currentDir)) return [];
   const dirents = fs.readdirSync(currentDir, { withFileTypes: true });
   const entries: OrviaFsEntry[] = [];
+  const seenFolders = new Map<string, OrviaFsEntry>();
+  const seenFiles = new Set<string>();
 
   for (const d of dirents) {
     if (d.name === '.orvia-cache') continue;
@@ -224,7 +249,22 @@ function scanTree(projectDir: string, currentDir: string): OrviaFsEntry[] {
     if (stat.isSymbolicLink()) continue;
     const rel = toPosixRelative(projectDir, full);
     if (d.isDirectory()) {
-      entries.push({
+      const key = d.name.toLowerCase();
+      const children = scanTree(projectDir, full);
+      const existing = seenFolders.get(key);
+      if (existing) {
+        // Merge duplicate case-variant folder children without duplicating rows
+        const existingChildPaths = new Set((existing.children ?? []).map((c) => `${c.kind}:${c.name.toLowerCase()}`));
+        for (const ch of children) {
+          const ck = `${ch.kind}:${ch.name.toLowerCase()}`;
+          if (!existingChildPaths.has(ck)) {
+            existing.children = [...(existing.children ?? []), ch];
+            existingChildPaths.add(ck);
+          }
+        }
+        continue;
+      }
+      const folderEntry: OrviaFsEntry = {
         name: d.name,
         path: rel,
         kind: 'folder',
@@ -232,9 +272,14 @@ function scanTree(projectDir: string, currentDir: string): OrviaFsEntry[] {
         mtimeMs: stat.mtimeMs,
         ext: '',
         protected: false,
-        children: scanTree(projectDir, full),
-      });
+        children,
+      };
+      seenFolders.set(key, folderEntry);
+      entries.push(folderEntry);
     } else if (d.isFile()) {
+      const fk = d.name.toLowerCase();
+      if (seenFiles.has(fk)) continue;
+      seenFiles.add(fk);
       entries.push({
         name: d.name,
         path: rel,
@@ -588,6 +633,15 @@ export function createProjectsFsRouter(): Router {
       const projectDir = getProjectDir(String(req.params.id ?? ''));
       const rawPath = String(req.body?.path ?? '').trim();
       const target = resolveInsideProject(projectDir, rawPath);
+      const parentDir = path.dirname(target);
+      const baseLower = path.basename(target).toLowerCase();
+      if (fs.existsSync(parentDir)) {
+        const collision = fs.readdirSync(parentDir).find((n) => n.toLowerCase() === baseLower);
+        if (collision) {
+          res.status(409).json({ error: 'Já existe um arquivo ou pasta com esse nome.' });
+          return;
+        }
+      }
       if (fs.existsSync(target)) {
         res.status(409).json({ error: 'Já existe um arquivo ou pasta com esse nome.' });
         return;
@@ -596,6 +650,49 @@ export function createProjectsFsRouter(): Router {
       res.status(201).json({ path: toPosixRelative(projectDir, target), entries: scanTree(projectDir, projectDir) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao criar pasta.' });
+    }
+  });
+
+  // Upload real image binary file into project Textures/, Sprites/, or selected folder
+  router.post('/:id/upload-image', (req: Request, res: Response) => {
+    if (!isValidCsrfOrigin(req)) {
+      res.status(403).json({ error: 'Origem inválida.' });
+      return;
+    }
+    try {
+      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const rawName = String(req.body?.name ?? '').trim();
+      const dataUrl = String(req.body?.dataUrl ?? '');
+      const folder = String(req.body?.folder ?? 'Textures').trim() || 'Textures';
+      const match = /^data:image\/(png|jpeg|jpg|webp|gif|svg\+xml);base64,(.+)$/i.exec(dataUrl);
+      if (!match) {
+        res.status(400).json({ error: 'Formato de imagem inválido (use PNG, JPG, WebP, GIF ou SVG).' });
+        return;
+      }
+      const mimeSubtype = match[1].toLowerCase();
+      const fallbackExt = mimeSubtype === 'jpeg' ? 'jpg' : mimeSubtype === 'svg+xml' ? 'svg' : mimeSubtype;
+      const safeName = sanitizeSegment(rawName || `imagem.${fallbackExt}`);
+      const hasValidExt = /\.(png|jpe?g|webp|gif|svg)$/i.test(safeName);
+      const finalFileName = hasValidExt ? safeName : `${safeName}.${fallbackExt}`;
+      const folderDir = resolveInsideProject(projectDir, folder, true);
+      fs.mkdirSync(folderDir, { recursive: true });
+      const target = path.resolve(folderDir, finalFileName);
+      if (!target.startsWith(projectDir + path.sep)) {
+        res.status(400).json({ error: 'Destino fora do projeto.' });
+        return;
+      }
+      const buf = Buffer.from(match[2], 'base64');
+      if (buf.length > 15 * 1024 * 1024) {
+        res.status(413).json({ error: 'Imagem muito grande (máximo de 15 MB).' });
+        return;
+      }
+      fs.writeFileSync(target, buf, { mode: 0o644 });
+      res.status(201).json({
+        path: toPosixRelative(projectDir, target),
+        entries: scanTree(projectDir, projectDir),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao salvar imagem no projeto.' });
     }
   });
 

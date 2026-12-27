@@ -5,6 +5,7 @@ import { BLUEPRINT_NODE_DEFS } from './blueprintNodes';
 export interface BlueprintExecutionHost {
   getPosition: (id: string) => Vec3;
   getRotation?: (id: string) => Vec3;
+  getScale?: (id: string) => Vec3;
   getForwardVector?: (id: string) => Vec3;
   setPosition: (id: string, x: number, y: number, z: number) => void;
   move: (id: string, dx: number, dy: number, dz: number) => void;
@@ -28,13 +29,21 @@ export interface BlueprintExecutionHost {
   getAIState?: (id: string) => string;
   setAITarget?: (id: string, targetId: string | null, speed?: number) => void;
   setMaterialColor?: (id: string, color: string) => void;
+  setMaterialProps?: (id: string, patch: { emissive?: string; emissiveIntensity?: number; opacity?: number; roughness?: number; metallic?: number }) => void;
   controlParticles?: (id: string, opts: { active?: boolean; burst?: number; rate?: number; color?: string }) => void;
   setLight?: (id: string, patch: { intensity?: number; color?: string }) => void;
+  setPostBloom?: (patch: { enabled: boolean; strength?: number; threshold?: number }) => void;
+  setExposure?: (exposure: number) => void;
+  setFog?: (patch: { enabled: boolean; color?: string; density?: number }) => void;
   playSound?: (clipId: string, opts?: { volume?: number; loop?: boolean }) => void;
   stopSound?: (clipId: string) => void;
   setMasterVolume?: (volume: number) => void;
   playAnimation?: (actionId: string, opts?: { speed?: number; loop?: boolean }) => void;
+  stopAnimation?: () => void;
+  setAnimationFrame?: (actionId: string, frame: number) => void;
+  getAnimationFrame?: () => number;
   setExpression?: (id: string, expr: keyof ExpressionWeights, weight: number) => void;
+  getActiveCameraId?: () => string;
   setActiveCamera?: (cameraId: string) => void;
   setCameraFov?: (cameraId: string, fov: number) => void;
   cameraShake?: (intensity: number, duration: number) => void;
@@ -57,13 +66,16 @@ interface BlueprintInstanceState {
   gateOpen: Map<string, boolean>;
   delays: PendingDelay[];
   prevKeysDown: Set<string>;
+  prevKeysForRelease: Set<string>;
   transientOutputs: Map<string, Record<string, any>>;
   recentExecuted: Map<string, number>;
+  recentLinks: Map<string, number>;
 }
 
 export interface BlueprintDebugSnapshot {
   variables: Record<string, any>;
   recentNodeIds: string[];
+  recentLinkIds: string[];
   activeDelayCount: number;
 }
 
@@ -158,15 +170,21 @@ export class BlueprintRunner {
     }
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const recentNodeIds: string[] = [];
+    const recentLinkIds: string[] = [];
     if (st) {
       for (const [nodeId, ts] of st.recentExecuted.entries()) {
         if (now - ts < 380) recentNodeIds.push(nodeId);
         else st.recentExecuted.delete(nodeId);
       }
+      for (const [linkId, ts] of st.recentLinks.entries()) {
+        if (now - ts < 380) recentLinkIds.push(linkId);
+        else st.recentLinks.delete(linkId);
+      }
     }
     return {
       variables,
       recentNodeIds,
+      recentLinkIds,
       activeDelayCount: st?.delays.length ?? 0,
     };
   }
@@ -215,8 +233,10 @@ export class BlueprintRunner {
         gateOpen: new Map(),
         delays: [],
         prevKeysDown: new Set(),
+        prevKeysForRelease: new Set(),
         transientOutputs: new Map(),
         recentExecuted: new Map(),
+        recentLinks: new Map(),
       };
       for (const v of graph.variables) {
         st.variables.set(v.id, Array.isArray(v.defaultValue) ? [...v.defaultValue] : v.defaultValue);
@@ -349,6 +369,11 @@ export class BlueprintRunner {
           result = tgt ? (host.getRotation?.(tgt) ?? [0, 0, 0]) : [0, 0, 0];
           break;
         }
+        case 'pure_get_scale': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId), visiting) ?? '');
+          result = tgt ? (host.getScale?.(tgt) ?? [1, 1, 1]) : [1, 1, 1];
+          break;
+        }
         case 'pure_forward_vector': {
           const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId), visiting) ?? '');
           result = tgt ? (host.getForwardVector?.(tgt) ?? [0, 0, -1]) : [0, 0, -1];
@@ -370,9 +395,28 @@ export class BlueprintRunner {
           result = tgt ? (host.getAIState?.(tgt) ?? 'idle') : 'idle';
           break;
         }
+        case 'pure_get_animation_frame':
+          result = host.getAnimationFrame?.() ?? 0;
+          break;
+        case 'pure_get_active_camera':
+          result = host.getActiveCameraId?.() ?? '';
+          break;
         case 'pure_is_key_down':
           result = matchKey(host, String(node.params.key ?? 'Space'));
           break;
+        case 'pure_input_axis': {
+          const axis = String(node.params.axis ?? 'horizontal');
+          if (axis === 'vertical') {
+            const pos = matchKey(host, 'KeyW') || matchKey(host, 'ArrowUp') ? 1 : 0;
+            const neg = matchKey(host, 'KeyS') || matchKey(host, 'ArrowDown') ? 1 : 0;
+            result = pos - neg;
+          } else {
+            const pos = matchKey(host, 'KeyD') || matchKey(host, 'ArrowRight') ? 1 : 0;
+            const neg = matchKey(host, 'KeyA') || matchKey(host, 'ArrowLeft') ? 1 : 0;
+            result = pos - neg;
+          }
+          break;
+        }
         case 'pure_distance': {
           const a = toVec3(evalInput(node, 'a', [0, 0, 0], visiting));
           const b = toVec3(evalInput(node, 'b', [0, 0, 0], visiting));
@@ -393,6 +437,12 @@ export class BlueprintRunner {
           else result = v[2];
           break;
         }
+        case 'pure_vec3_add': {
+          const a = toVec3(evalInput(node, 'a', [0, 0, 0], visiting));
+          const b = toVec3(evalInput(node, 'b', [0, 0, 0], visiting));
+          result = [a[0] + b[0], a[1] + b[1], a[2] + b[2]] as Vec3;
+          break;
+        }
         case 'pure_scale_vec3': {
           const v = toVec3(evalInput(node, 'vec', node.params.vec ?? [1, 0, 0], visiting));
           const s = toNumber(evalInput(node, 'scale', node.params.scale ?? 1, visiting), 1);
@@ -409,7 +459,22 @@ export class BlueprintRunner {
           else if (op === 'mod') result = b === 0 ? 0 : a % b;
           else if (op === 'min') result = Math.min(a, b);
           else if (op === 'max') result = Math.max(a, b);
+          else if (op === 'pow') result = Math.pow(a, b);
           else result = a + b;
+          break;
+        }
+        case 'pure_lerp': {
+          const a = toNumber(evalInput(node, 'a', node.params.a ?? 0, visiting));
+          const b = toNumber(evalInput(node, 'b', node.params.b ?? 1, visiting));
+          const alpha = toNumber(evalInput(node, 'alpha', node.params.alpha ?? 0.5, visiting), 0.5);
+          result = a + (b - a) * alpha;
+          break;
+        }
+        case 'pure_clamp': {
+          const val = toNumber(evalInput(node, 'value', node.params.value ?? 0, visiting));
+          const mn = toNumber(evalInput(node, 'min', node.params.min ?? 0, visiting));
+          const mx = toNumber(evalInput(node, 'max', node.params.max ?? 1, visiting));
+          result = Math.max(mn, Math.min(mx, val));
           break;
         }
         case 'pure_compare': {
@@ -463,7 +528,9 @@ export class BlueprintRunner {
       if (depth > MAX_CALL_DEPTH || execCounter > MAX_EXEC_STEPS_PER_FRAME) return;
       const links = outLinksMap.get(`${fromNodeId}:${fromPin}`);
       if (!links || links.length === 0) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
       for (const link of links) {
+        st.recentLinks.set(link.id, now);
         executeNode(link.toNodeId, link.toPin, depth + 1);
       }
     };
@@ -631,6 +698,13 @@ export class BlueprintRunner {
           followExec(nodeId, 'exec', depth);
           break;
         }
+        case 'fn_apply_force': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const force = toVec3(evalInput(node, 'force', node.params.force ?? [0, 12, 0]));
+          if (tgt) host.applyImpulse(tgt, force[0] * dt, force[1] * dt, force[2] * dt);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
         case 'fn_set_visible': {
           const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
           const vis = Boolean(evalInput(node, 'visible', node.params.visible ?? true));
@@ -655,9 +729,29 @@ export class BlueprintRunner {
         }
         case 'fn_set_player': {
           const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
-          const speed = toNumber(evalInput(node, 'speed', node.params.speed ?? 4.4), 4.4);
-          const jumpForce = toNumber(evalInput(node, 'jumpForce', node.params.jumpForce ?? 5.8), 5.8);
+          const speed = toNumber(evalInput(node, 'speed', node.params.speed ?? 5), 5);
+          const jumpForce = toNumber(evalInput(node, 'jumpForce', node.params.jumpForce ?? 6), 6);
           if (tgt) host.setPlayerController?.(tgt, speed, jumpForce);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_player_move': {
+          const pId = host.getPlayerId?.() || resolveTargetId(node, ownerId);
+          const dir = toVec3(evalInput(node, 'direction', node.params.direction ?? [0, 0, -1]));
+          const speed = toNumber(evalInput(node, 'speed', node.params.speed ?? 5), 5);
+          if (pId) {
+            host.move(pId, dir[0] * speed * dt, dir[1] * speed * dt, dir[2] * speed * dt);
+          }
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_player_jump': {
+          const pId = host.getPlayerId?.() || resolveTargetId(node, ownerId);
+          const force = toNumber(evalInput(node, 'force', node.params.force ?? 6.5), 6.5);
+          const reqGround = Boolean(evalInput(node, 'requireGrounded', node.params.requireGrounded ?? true));
+          if (pId && (!reqGround || !host.isGrounded || host.isGrounded(pId))) {
+            host.applyImpulse(pId, 0, force, 0);
+          }
           followExec(nodeId, 'exec', depth);
           break;
         }
@@ -746,6 +840,37 @@ export class BlueprintRunner {
           followExec(nodeId, 'exec', depth);
           break;
         }
+        case 'fn_set_material_props': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const emissive = String(evalInput(node, 'emissive', node.params.emissive ?? '#38bdf8') ?? '#38bdf8');
+          const emissiveIntensity = toNumber(evalInput(node, 'emissiveIntensity', node.params.emissiveIntensity ?? 1.5), 1.5);
+          const opacity = Math.max(0, Math.min(1, toNumber(evalInput(node, 'opacity', node.params.opacity ?? 1), 1)));
+          if (tgt) host.setMaterialProps?.(tgt, { emissive, emissiveIntensity, opacity });
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_post_bloom': {
+          const enabled = Boolean(evalInput(node, 'enabled', node.params.enabled ?? true));
+          const strength = toNumber(evalInput(node, 'strength', node.params.strength ?? 0.6), 0.6);
+          const threshold = toNumber(evalInput(node, 'threshold', node.params.threshold ?? 0.75), 0.75);
+          host.setPostBloom?.({ enabled, strength, threshold });
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_exposure': {
+          const exposure = toNumber(evalInput(node, 'exposure', node.params.exposure ?? 1.2), 1.2);
+          host.setExposure?.(exposure);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_fog': {
+          const enabled = Boolean(evalInput(node, 'enabled', node.params.enabled ?? true));
+          const color = String(evalInput(node, 'color', node.params.color ?? '#0b1220') ?? '#0b1220');
+          const density = toNumber(evalInput(node, 'density', node.params.density ?? 0.04), 0.04);
+          host.setFog?.({ enabled, color, density });
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
         case 'fn_play_sound': {
           const clipId = String(node.params.clipId ?? '');
           const volume = toNumber(evalInput(node, 'volume', node.params.volume ?? 1), 1);
@@ -774,6 +899,18 @@ export class BlueprintRunner {
           followExec(nodeId, 'exec', depth);
           break;
         }
+        case 'fn_stop_animation': {
+          host.stopAnimation?.();
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_animation_frame': {
+          const actionId = String(node.params.actionId ?? '');
+          const frame = toNumber(evalInput(node, 'frame', node.params.frame ?? 0), 0);
+          host.setAnimationFrame?.(actionId, frame);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
         case 'fn_set_expression': {
           const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
           const expr = String(node.params.expression ?? 'smile') as keyof ExpressionWeights;
@@ -792,6 +929,16 @@ export class BlueprintRunner {
           const camId = String(evalInput(node, 'camera', node.params.cameraId ?? '') ?? '');
           const fov = toNumber(evalInput(node, 'fov', node.params.fov ?? 60), 60);
           if (camId) host.setCameraFov?.(camId, fov);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_camera_look_at': {
+          const camId = String(evalInput(node, 'camera', node.params.cameraId ?? host.getActiveCameraId?.() ?? '') ?? '');
+          const objTarget = String(evalInput(node, 'lookAtObj', '') ?? '');
+          const pos = objTarget
+            ? host.getPosition(objTarget)
+            : toVec3(evalInput(node, 'lookAtPos', node.params.lookAtPos ?? [0, 0, 0]));
+          if (camId) host.lookAt?.(camId, pos);
           followExec(nodeId, 'exec', depth);
           break;
         }
@@ -877,6 +1024,16 @@ export class BlueprintRunner {
         }
         if (down) st.prevKeysDown.add(key);
         else st.prevKeysDown.delete(key);
+      } else if (node.type === 'event_key_released') {
+        const key = String(node.params.key ?? 'Space');
+        const down = matchKey(host, key);
+        const wasDown = st.prevKeysForRelease.has(key);
+        if (!down && wasDown) {
+          markActive(node.id);
+          followExec(node.id, 'exec', 0);
+        }
+        if (down) st.prevKeysForRelease.add(key);
+        else st.prevKeysForRelease.delete(key);
       }
     }
 

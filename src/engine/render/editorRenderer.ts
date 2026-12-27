@@ -18,7 +18,6 @@ import { PostPipeline } from './PostPipeline';
 import { engineProfiler } from '../core/Profiler';
 import { EngineCore } from '../core/EngineCore';
 import { AISystem, type AgentAdapter } from '../ai/AISystem';
-import { VisualScriptRunner } from '../nodes/visualScriptRuntime';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 
 RectAreaLightUniformsLib.init();
@@ -118,7 +117,6 @@ export class EditorRenderer {
   private postPipeline: PostPipeline;
   private engineCore = new EngineCore();
   private aiSystem = new AISystem();
-  private visualScriptRunner = new VisualScriptRunner();
   private downPos = { x: 0, y: 0 };
   private disposed = false;
   private playStatus: PlayModeStatus = 'stopped';
@@ -133,6 +131,8 @@ export class EditorRenderer {
   private bpCameraOverrideId: string | null = null;
   private bpPlayerOverrideId: string | null = null;
   private bpActionOverride: { actionId: string; speed: number; loop: boolean; startSec: number } | null = null;
+  private bpBloomOverride: { enabled: boolean; strength?: number; threshold?: number } | null = null;
+  private bpExposureOverride: number | null = null;
   private playElapsedSec = 0;
   private shakeIntensity = 0;
   private shakeDuration = 0;
@@ -705,23 +705,25 @@ export class EditorRenderer {
       this.bpCameraOverrideId = null;
       this.bpPlayerOverrideId = null;
       this.bpActionOverride = null;
+      this.bpBloomOverride = null;
+      this.bpExposureOverride = null;
       this.playElapsedSec = 0;
       this.shakeTimeLeft = 0;
       this.shakeIntensity = 0;
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
-      this.visualScriptRunner.reset();
       this.engineCore.stopSession(this.project?.id ?? 'editor');
     } else if (prevStatus === 'stopped') {
       this.bpCameraOverrideId = null;
       this.bpPlayerOverrideId = null;
       this.bpActionOverride = null;
+      this.bpBloomOverride = null;
+      this.bpExposureOverride = null;
       this.playElapsedSec = 0;
       this.shakeTimeLeft = 0;
       this.shakeIntensity = 0;
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
-      this.visualScriptRunner.reset();
       if (this.project) {
         this.aiSystem.reset(this.project);
         this.engineCore.startSession(this.project.id);
@@ -761,12 +763,13 @@ export class EditorRenderer {
     this.bpCameraOverrideId = null;
     this.bpPlayerOverrideId = null;
     this.bpActionOverride = null;
+    this.bpBloomOverride = null;
+    this.bpExposureOverride = null;
     this.playElapsedSec = 0;
     this.shakeTimeLeft = 0;
     this.shakeIntensity = 0;
     this.shakeDuration = 0;
     this.blueprintRunner.reset();
-    this.visualScriptRunner.reset();
     if (this.project) this.aiSystem.reset(this.project);
     this.runtime.resetPlayState();
     if (this.project) {
@@ -1543,6 +1546,7 @@ export class EditorRenderer {
     const host: BlueprintExecutionHost = {
       getPosition: (id) => this.runtime.getObjectPosition(id),
       getRotation: (id) => this.runtime.getObjectRotation(id),
+      getScale: (id) => this.runtime.getObjectScale(id),
       getForwardVector: (id) => this.runtime.getForwardVector(id),
       setPosition: (id, x, y, z) => {
         this.runtime.setLiveTransform(id, { position: [x, y, z] });
@@ -1621,11 +1625,23 @@ export class EditorRenderer {
           rt.stylizedMat.uniforms.uBaseColor.value.set(color);
         }
       },
+      setMaterialProps: (id, patch) => {
+        this.runtime.setLiveMaterial(id, patch);
+      },
       controlParticles: (id, opts) => {
         this.runtime.controlParticles(id, opts);
       },
       setLight: (id, patch) => {
         this.runtime.setLiveLight(id, patch);
+      },
+      setPostBloom: (patch) => {
+        this.bpBloomOverride = patch;
+      },
+      setExposure: (exposure) => {
+        this.bpExposureOverride = Math.max(0.05, Math.min(8, exposure));
+      },
+      setFog: (patch) => {
+        this.runtime.setLiveFog(patch);
       },
       playSound: (clipId, opts) => {
         const clip = proj.audioClips?.find((c) => c.id === clipId || c.name === clipId);
@@ -1649,9 +1665,22 @@ export class EditorRenderer {
         };
         this.runtime.applyAnimation(action, action.frameStart ?? 0, this.draggedId);
       },
+      stopAnimation: () => {
+        this.bpActionOverride = null;
+      },
+      setAnimationFrame: (actionId, frame) => {
+        const action = actionId
+          ? proj.actions.find((a) => a.id === actionId || a.name === actionId)
+          : this.activeAction();
+        if (action) {
+          this.runtime.applyAnimation(action, frame, this.draggedId);
+        }
+      },
+      getAnimationFrame: () => clock.frame,
       setExpression: (id, expr: keyof ExpressionWeights, weight) => {
         this.runtime.setLiveExpression(id, expr, weight);
       },
+      getActiveCameraId: () => this.bpCameraOverrideId ?? this.activeCameraId ?? '',
       setActiveCamera: (cameraId) => {
         const camObj = proj.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
         if (camObj) this.bpCameraOverrideId = camObj.id;
@@ -1674,16 +1703,6 @@ export class EditorRenderer {
       ),
     };
 
-    if (proj.systemGraph?.enabled) {
-      this.visualScriptRunner.step(proj.systemGraph, simDt, {
-        move: host.move,
-        rotate: host.rotate,
-        applyImpulse: host.applyImpulse,
-        setVisible: host.setVisible,
-        setAIState: host.setAIState,
-        isKeyDown: host.isKeyDown,
-      });
-    }
     this.blueprintRunner.stepProject(proj, simDt, host);
     engineProfiler.addTiming('visualScriptMs', performance.now() - bpT);
   }
@@ -1713,6 +1732,26 @@ export class EditorRenderer {
 
     const dof = Boolean(data?.dofEnabled) && camera instanceof THREE.PerspectiveCamera;
     const focusDistance = dof && data ? this.focusDistanceFor(data, camera) : 5;
+    const basePost = this.project?.postProcessing;
+    const effectivePost = this.bpBloomOverride
+      ? {
+          bloomEnabled: this.bpBloomOverride.enabled,
+          bloomStrength: this.bpBloomOverride.strength ?? basePost?.bloomStrength ?? 0.45,
+          bloomRadius: basePost?.bloomRadius ?? 0.35,
+          bloomThreshold: this.bpBloomOverride.threshold ?? basePost?.bloomThreshold ?? 0.85,
+          toneMapping: basePost?.toneMapping ?? 'aces',
+          exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
+        }
+      : (this.bpExposureOverride !== null
+          ? {
+              bloomEnabled: basePost?.bloomEnabled ?? false,
+              bloomStrength: basePost?.bloomStrength ?? 0.45,
+              bloomRadius: basePost?.bloomRadius ?? 0.35,
+              bloomThreshold: basePost?.bloomThreshold ?? 0.85,
+              toneMapping: basePost?.toneMapping ?? 'aces',
+              exposureBoost: this.bpExposureOverride,
+            }
+          : basePost);
     this.postPipeline.render({
       camera,
       width: rect.width,
@@ -1720,7 +1759,7 @@ export class EditorRenderer {
       cameraData: data,
       focusDistance,
       projectStyle: this.project?.style,
-      postSettings: this.project?.postProcessing,
+      postSettings: effectivePost,
       timeSec,
     });
     this.renderer.setScissorTest(false);
@@ -2121,7 +2160,6 @@ export class EditorRenderer {
     this.orbit.dispose();
     this.postPipeline.dispose();
     this.blueprintRunner.dispose();
-    this.visualScriptRunner.dispose();
     this.engineCore.stopSession(this.project?.id ?? 'editor');
     this.runtime.dispose();
     this.renderer.dispose();

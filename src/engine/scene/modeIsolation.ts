@@ -20,7 +20,7 @@ function has3dOnlyDescendants(rootId: string, allObjects: SceneObject[]): boolea
     const cur = stack.pop()!;
     if (seen.has(cur.id)) continue;
     seen.add(cur.id);
-    if (!cur.isSprite2d && (
+    if (!cur.isSprite2d && !cur.ui2d && (
       cur.kind === 'mesh'
       || cur.kind === 'armature'
       || cur.kind === 'particles'
@@ -39,8 +39,8 @@ function has3dOnlyDescendants(rootId: string, allObjects: SceneObject[]): boolea
 
 /**
  * Enforces strict separation between 2D and 3D modes:
- * - In 2D mode: only 2D sprites, cameras, lights, and non-3D empties/groups are active.
- * - In 3D mode: 2D sprites are completely excluded from scene, picking, rendering, and physics.
+ * - In 2D mode: only 2D sprites, 2D UI controls/containers, cameras, lights, and non-3D empties/groups are active.
+ * - In 3D mode: 2D sprites and 2D UI nodes are completely excluded from scene, picking, rendering, and physics.
  */
 export function isObjectCompatibleWithMode(
   obj: SceneObject | null | undefined,
@@ -49,14 +49,14 @@ export function isObjectCompatibleWithMode(
 ): boolean {
   if (!obj) return false;
   if (mode === '2d') {
-    if (obj.isSprite2d) return true;
+    if (obj.isSprite2d || obj.ui2d) return true;
     if (obj.kind === 'camera' || obj.kind === 'light') return true;
     if (obj.kind === 'empty' || obj.kind === 'group') {
       return allObjects ? !has3dOnlyDescendants(obj.id, allObjects) : true;
     }
     return false;
   }
-  return !obj.isSprite2d;
+  return !obj.isSprite2d && !obj.ui2d;
 }
 
 export function filterObjectsForMode(objects: SceneObject[], mode: EngineMode): SceneObject[] {

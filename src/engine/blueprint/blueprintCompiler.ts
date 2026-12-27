@@ -168,7 +168,7 @@ export function compileBlueprint(graph: BlueprintGraph): BlueprintCompileResult 
   if (graph.nodes.length === 0) {
     diagnostics.push({
       severity: 'info',
-      message: 'Blueprint vazio. Adicione um evento (BeginPlay ou Tick) para começar.',
+      message: 'Gráfico vazio. Clique com o botão direito ou use Adicionar Nó para começar.',
     });
   } else if (entryEventCount === 0 && graph.functions.length === 0) {
     diagnostics.push({

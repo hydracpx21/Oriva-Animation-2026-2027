@@ -453,7 +453,6 @@ export function normalizeProject(raw: any): Project {
     crowdGroups: Array.isArray(raw.crowdGroups) ? raw.crowdGroups : undefined,
     expressionSlots: Array.isArray(raw.expressionSlots) ? raw.expressionSlots : undefined,
     compositor: raw.compositor ?? undefined,
-    systemGraph: raw.systemGraph ?? undefined,
     engineMode: raw.engineMode === '2d' ? '2d' : '3d',
     blueprints: Array.isArray(raw.blueprints) ? raw.blueprints : [],
     exportPresets: Array.isArray(raw.exportPresets) ? raw.exportPresets : undefined,

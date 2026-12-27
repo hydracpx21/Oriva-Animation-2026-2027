@@ -117,6 +117,8 @@ export interface BoneData {
   restLocalPos?: Vec3;
   /** Optional exact imported local rest quaternion [x, y, z, w]. */
   restLocalQuat?: [number, number, number, number];
+  /** Optional exact imported local rest scale [x, y, z]. */
+  restLocalScale?: Vec3;
   /** Optional exact inverse bind matrix (16 floats, column-major). */
   restWorldInv?: number[];
 }
@@ -270,7 +272,74 @@ export interface SceneObject {
   motionStyle?: ObjectMotionStyle;
   blueprint?: BlueprintGraph;
   isSprite2d?: boolean;
+  ui2d?: Ui2DData;
   tags?: string[];
+}
+
+export type Ui2DKind =
+  | 'label'
+  | 'button'
+  | 'progress_bar'
+  | 'texture_rect'
+  | 'color_rect'
+  | 'panel'
+  | 'vbox'
+  | 'hbox'
+  | 'grid'
+  | 'center'
+  | 'margin'
+  | 'line_edit'
+  | 'check_box'
+  | 'slider';
+
+export type Ui2DAnchorPreset =
+  | 'top_left'
+  | 'top_right'
+  | 'bottom_left'
+  | 'bottom_right'
+  | 'center'
+  | 'top_wide'
+  | 'bottom_wide'
+  | 'full_rect'
+  | 'custom';
+
+export interface Ui2DData {
+  kind: Ui2DKind;
+  anchor: Ui2DAnchorPreset;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  height: number;
+  zIndex: number;
+  opacity: number;
+  // Content / interactive values
+  text?: string;
+  placeholder?: string;
+  value?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  showPercentage?: boolean;
+  checked?: boolean;
+  textureId?: ID | null;
+  objectFit?: 'contain' | 'cover' | 'fill';
+  // Container / layout
+  columns?: number;
+  separation?: number;
+  padding?: number;
+  alignItems?: 'start' | 'center' | 'end' | 'stretch';
+  justifyContent?: 'start' | 'center' | 'end' | 'between';
+  // Theme / style
+  fontSize?: number;
+  fontWeight?: number;
+  textAlign?: 'left' | 'center' | 'right';
+  textColor?: string;
+  bgColor?: string;
+  fillColor?: string;
+  borderColor?: string;
+  borderWidth?: number;
+  borderRadius?: number;
+  disabled?: boolean;
 }
 
 export type BlueprintPinType = 'exec' | 'boolean' | 'number' | 'string' | 'vec3' | 'object';
@@ -602,7 +671,6 @@ export interface Project {
   crowdGroups?: CrowdGroupData[];
   expressionSlots?: ExpressionSlot[];
   compositor?: CompositorState;
-  systemGraph?: SystemNodeGraph;
   blueprints?: BlueprintGraph[];
   exportPresets?: ExportPreset[];
   vcs?: 'git' | 'none';
@@ -674,6 +742,14 @@ export interface ExportPreset {
     fullscreenButton: boolean;
     touchControls: boolean;
   };
+  build?: {
+    compression: 'store' | 'balanced' | 'max';
+    includeProjectJson: boolean;
+    includeBuildGuide: boolean;
+    minifyHtml: boolean;
+    showHud: boolean;
+    debugLogs: boolean;
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -732,6 +808,16 @@ export interface DialogueLine {
 
 export type McpTransport = 'http' | 'websocket';
 
+export type McpPermission =
+  | 'scene:read'
+  | 'scene:write'
+  | 'timeline:control'
+  | 'audio:read'
+  | 'physics:write'
+  | 'style:write'
+  | 'ai:invoke'
+  | 'network:external';
+
 export interface McpServerConfig {
   id: ID;
   name: string;
@@ -740,6 +826,9 @@ export interface McpServerConfig {
   token?: string;
   enabled: boolean;
   autoConnect: boolean;
+  permissions?: McpPermission[];
+  authorizedAt?: number | null;
+  authorizedOrigin?: string | null;
 }
 
 export interface McpToolInfo {
@@ -865,50 +954,6 @@ export interface CompositorGrade {
 export interface CompositorState {
   layers: CompositorLayer[];
   grade: CompositorGrade;
-}
-
-export interface SystemNode {
-  id: ID;
-  type:
-    | 'time'
-    | 'const'
-    | 'wave'
-    | 'noise'
-    | 'math'
-    | 'clamp'
-    | 'map'
-    | 'mix'
-    | 'output_transform'
-    | 'onStart'
-    | 'onUpdate'
-    | 'onKeyDown'
-    | 'onCollision'
-    | 'compare'
-    | 'branch'
-    | 'timer'
-    | 'moveAction'
-    | 'rotateAction'
-    | 'impulseAction'
-    | 'visibleAction'
-    | 'aiStateAction';
-  x: number;
-  y: number;
-  params: Record<string, number | string | boolean>;
-}
-
-export interface SystemLink {
-  id: ID;
-  from: ID;
-  fromPort: string;
-  to: ID;
-  toPort: string;
-}
-
-export interface SystemNodeGraph {
-  enabled?: boolean;
-  targetObjectId: ID | null;
-  nodes: SystemNode[];
-  links: SystemLink[];
 }
 
 

@@ -11,7 +11,9 @@ export interface BoneRT {
   obj: THREE.Object3D;
   length: number;
   restQuat: THREE.Quaternion;
+  restLocalPos: THREE.Vector3;
   restLocalQuat: THREE.Quaternion;
+  restLocalScale: THREE.Vector3;
   restWorldInv: THREE.Matrix4;
 }
 
@@ -105,6 +107,9 @@ export class ArmatureRuntime {
         obj.quaternion.copy(q);
         this.group.add(obj);
       }
+      if (b.restLocalScale) {
+        obj.scale.set(b.restLocalScale[0], b.restLocalScale[1], b.restLocalScale[2]);
+      }
       const restWorld = b.restWorldInv && b.restWorldInv.length === 16
         ? null
         : new THREE.Matrix4().compose(
@@ -115,7 +120,9 @@ export class ArmatureRuntime {
         obj,
         length,
         restQuat: q,
+        restLocalPos: obj.position.clone(),
         restLocalQuat: obj.quaternion.clone(),
+        restLocalScale: obj.scale.clone(),
         restWorldInv: b.restWorldInv && b.restWorldInv.length === 16
           ? new THREE.Matrix4().fromArray(b.restWorldInv)
           : restWorld!.clone().invert(),
@@ -134,7 +141,12 @@ export class ArmatureRuntime {
     this.updateVisuals();
   }
 
-  applyPose(data: ArmatureData, overrides: Map<string, Vec3> | null) {
+  applyPose(
+    data: ArmatureData,
+    overrides: Map<string, Vec3> | null,
+    posOverrides?: Map<string, Vec3> | null,
+    scaleOverrides?: Map<string, Vec3> | null,
+  ) {
     const euler = new THREE.Euler();
     const q = new THREE.Quaternion();
     for (const [id, b] of this.bones) {
@@ -142,6 +154,28 @@ export class ArmatureRuntime {
       euler.set(pose[0], pose[1], pose[2], 'XYZ');
       q.setFromEuler(euler);
       b.obj.quaternion.copy(b.restLocalQuat).multiply(q);
+
+      const posDelta = posOverrides?.get(id);
+      if (posDelta) {
+        b.obj.position.set(
+          b.restLocalPos.x + posDelta[0],
+          b.restLocalPos.y + posDelta[1],
+          b.restLocalPos.z + posDelta[2],
+        );
+      } else {
+        b.obj.position.copy(b.restLocalPos);
+      }
+
+      const scaleMult = scaleOverrides?.get(id);
+      if (scaleMult) {
+        b.obj.scale.set(
+          b.restLocalScale.x * scaleMult[0],
+          b.restLocalScale.y * scaleMult[1],
+          b.restLocalScale.z * scaleMult[2],
+        );
+      } else {
+        b.obj.scale.copy(b.restLocalScale);
+      }
     }
     this.group.updateMatrixWorld(true);
   }

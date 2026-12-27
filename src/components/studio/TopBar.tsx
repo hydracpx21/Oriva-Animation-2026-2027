@@ -160,6 +160,7 @@ export function TopBar({
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
+  const addUi2D = useStudio((s) => s.addUi2D);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
@@ -437,6 +438,24 @@ export function TopBar({
           <>
             {is2d ? (
               <>
+                <div className="menu-title">Interface 2D (Godot 4)</div>
+                <Row label="Label (Texto)" icon={Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />
+                <Row label="Button (Botão)" icon={Square} onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))} />
+                <Row label="ProgressBar" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
+                <Row label="TextureRect (Imagem UI)" icon={ImageIcon} onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))} />
+                <Row label="ColorRect" icon={Square} onClick={() => run(() => addUi2D('color_rect', selection.objectIds[0] ?? null))} />
+                <Row label="LineEdit (Campo)" icon={Square} onClick={() => run(() => addUi2D('line_edit', selection.objectIds[0] ?? null))} />
+                <Row label="CheckBox" icon={Check} onClick={() => run(() => addUi2D('check_box', selection.objectIds[0] ?? null))} />
+                <Row label="HSlider" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('slider', selection.objectIds[0] ?? null))} />
+                <div className="menu-sep" />
+                <div className="menu-title">Containers 2D</div>
+                <Row label="Panel" icon={LayoutDashboard} onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))} />
+                <Row label="VBoxContainer" icon={Layers} onClick={() => run(() => addUi2D('vbox', selection.objectIds[0] ?? null))} />
+                <Row label="HBoxContainer" icon={Layers} onClick={() => run(() => addUi2D('hbox', selection.objectIds[0] ?? null))} />
+                <Row label="GridContainer" icon={Grid2x2} onClick={() => run(() => addUi2D('grid', selection.objectIds[0] ?? null))} />
+                <Row label="CenterContainer" icon={LayoutDashboard} onClick={() => run(() => addUi2D('center', selection.objectIds[0] ?? null))} />
+                <Row label="MarginContainer" icon={SquareDashed} onClick={() => run(() => addUi2D('margin', selection.objectIds[0] ?? null))} />
+                <div className="menu-sep" />
                 <div className="menu-title">Elementos 2D</div>
                 <Row label="Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
                 <Row label="Camera 2D" icon={Camera} onClick={() => run(addCamera)} />

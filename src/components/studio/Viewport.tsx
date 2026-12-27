@@ -6,6 +6,7 @@ import {
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
 import { CameraGuides } from './CameraGuides';
+import { Ui2DOverlay } from './Ui2DOverlay';
 import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
@@ -17,7 +18,7 @@ import {
   selectedVertsForEdges, selectedVertsForFaces, transformVertices,
 } from '../../engine/edit/meshOps';
 import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
-import { SUPPORTED_MODEL_ACCEPT, importModelOrDetectSkybox } from '../../engine/io/modelIO';
+import { SUPPORTED_MODEL_ACCEPT, importModelFiles } from '../../engine/io/modelIO';
 import { isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { Toast, useToast } from '../ui/controls';
 
@@ -286,7 +287,7 @@ export function Viewport() {
     const p = st.project;
     if (!p) return;
     if (resolveEngineMode(p) === '2d') {
-      const images = arr.filter((f) => f.type.startsWith('image/'));
+      const images = arr.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
       if (images.length) {
         handleImage2dFilesAt(images, dropWorldPoint);
       } else {
@@ -294,21 +295,30 @@ export function Viewport() {
       }
       return;
     }
+    const imageFiles = arr.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
+    const modelFiles = arr.filter((f) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3ds|mtl|bin)$/i.test(f.name));
+    if (imageFiles.length > 0 && modelFiles.length === 0) {
+      for (const file of imageFiles) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result);
+          const img = new Image();
+          img.onload = () => st.addImageTexture(file.name, dataUrl, img.naturalWidth || img.width, img.naturalHeight || img.height);
+          img.onerror = () => st.addImageTexture(file.name, dataUrl, 512, 512);
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
+      }
+      show(`${imageFiles.length} imagem(ns) importada(s) em Texturas do projeto.`, { title: 'Imagens importadas', variant: 'success' });
+      return;
+    }
     try {
       const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
-      const result = await importModelOrDetectSkybox(arr, colId, {
+      const result = await importModelFiles(arr, colId, {
         autoNormalizeScale: true,
         centerOrigin: true,
         placeOnFloor: true,
       });
-      if (result.kind === 'skybox') {
-        st.mutate('Definir skybox oficial', (proj) => {
-          proj.environment.background = 'skybox';
-          proj.environment.skybox = result.skybox;
-        });
-        show(`Skybox “${result.skybox.name}” aplicado na cena.`, { title: 'Ambiente atualizado', variant: 'success' });
-        return;
-      }
       if (dropWorldPoint) {
         const importedIds = new Set(result.objects.map((o) => o.id));
         const roots = result.objects.filter((o) => !o.parentId || !importedIds.has(o.parentId));
@@ -778,11 +788,12 @@ export function Viewport() {
           e.target.value = '';
         }}
       />
+      {is2d && project && <Ui2DOverlay />}
       {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
       {dragOverScene && (
         <div className="vp-drop-overlay" aria-hidden="true">
           <Upload size={22} />
-          <span>{is2d ? 'Solte imagens 2D na cena' : 'Solte para adicionar na cena'}</span>
+          <span>{is2d ? 'Solte imagens 2D na cena' : 'Solte modelos 3D ou imagens na cena'}</span>
         </div>
       )}
       {(cameraView || (playStatus !== 'stopped' && (playUseActiveCam || Boolean(activeCameraId)))) && project && (

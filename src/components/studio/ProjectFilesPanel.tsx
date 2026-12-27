@@ -45,6 +45,7 @@ import {
   renameDiskEntry,
   subscribeProjectFs,
   syncProjectToDisk,
+  uploadDiskImage,
   writeDiskFile,
 } from '../../storage/orviaFsClient';
 
@@ -155,6 +156,33 @@ function slugMatches(fileName: string, name: string): boolean {
   return base === clean(name);
 }
 
+function dedupeEntries(entries: OrviaFsEntry[]): OrviaFsEntry[] {
+  const folderMap = new Map<string, OrviaFsEntry>();
+  const fileSet = new Set<string>();
+  const out: OrviaFsEntry[] = [];
+  for (const raw of entries) {
+    if (raw.kind === 'folder') {
+      const key = raw.name.toLowerCase();
+      const children = dedupeEntries(raw.children ?? []);
+      const existing = folderMap.get(key);
+      if (existing) {
+        const merged = dedupeEntries([...(existing.children ?? []), ...children]);
+        existing.children = merged;
+      } else {
+        const copy: OrviaFsEntry = { ...raw, children };
+        folderMap.set(key, copy);
+        out.push(copy);
+      }
+    } else {
+      const key = raw.name.toLowerCase();
+      if (fileSet.has(key)) continue;
+      fileSet.add(key);
+      out.push(raw);
+    }
+  }
+  return out;
+}
+
 function filterTree(entries: OrviaFsEntry[], query: string): OrviaFsEntry[] {
   if (!query) return entries;
   const q = query.toLowerCase();
@@ -179,6 +207,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
+  const addImageTexture = useStudio((s) => s.addImageTexture);
 
   const [entries, setEntries] = useState<OrviaFsEntry[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
@@ -210,6 +239,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const [busyAction, setBusyAction] = useState(false);
 
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const reqSeqRef = useRef(0);
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -217,20 +247,24 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const is2d = engineMode === '2d';
 
   const loadTree = useCallback(async (projectId: string, allowAutoScaffold = true) => {
+    const seq = ++reqSeqRef.current;
     setLoading(true);
     setError(null);
     try {
       const res = await fetchProjectTree(projectId);
+      if (seq !== reqSeqRef.current) return;
       if (!res.exists && allowAutoScaffold && projectRef.current && projectRef.current.id === projectId) {
         const synced = await syncProjectToDisk(projectRef.current);
-        setEntries(synced.entries);
+        if (seq !== reqSeqRef.current) return;
+        setEntries(dedupeEntries(synced.entries));
       } else {
-        setEntries(res.entries);
+        setEntries(dedupeEntries(res.entries));
       }
     } catch (err) {
+      if (seq !== reqSeqRef.current) return;
       setError(err instanceof Error ? err.message : 'Erro ao ler arquivos do projeto.');
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
   }, []);
 
@@ -245,7 +279,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setCreateMode(null);
     void loadTree(project.id, true);
     return subscribeProjectFs((id, nextEntries) => {
-      if (id === project.id) setEntries(nextEntries);
+      if (id === project.id) setEntries(dedupeEntries(nextEntries));
     });
   }, [project?.id, loadTree]);
 
@@ -500,23 +534,46 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     }
   };
 
-  const handleLocalImage = (file: File | null) => {
-    if (!file || !is2d) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = String(reader.result);
-      const img = new Image();
-      img.onload = () => addImageSprite(file.name, dataUrl, img.naturalWidth || img.width, img.naturalHeight || img.height);
-      img.onerror = () => addImageSprite(file.name, dataUrl, 512, 512);
-      img.src = dataUrl;
-    };
-    reader.readAsDataURL(file);
-    if (imgInputRef.current) imgInputRef.current.value = '';
+  const handleExternalImagesDrop = async (files: FileList | File[], targetFolder?: string) => {
+    const imgs = Array.from(files).filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
+    if (!imgs.length) return;
+    const folder = targetFolder || (is2d ? 'Sprites' : 'Textures');
+    setBusyAction(true);
+    setError(null);
+    let count = 0;
+    try {
+      for (const file of imgs) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('Falha ao ler imagem.'));
+          reader.readAsDataURL(file);
+        });
+        const dims = await new Promise<{ w: number; h: number }>((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve({ w: img.naturalWidth || img.width || 512, h: img.naturalHeight || img.height || 512 });
+          img.onerror = () => resolve({ w: 512, h: 512 });
+          img.src = dataUrl;
+        });
+        await uploadDiskImage(project.id, file.name, dataUrl, folder);
+        if (is2d && folder.toLowerCase().startsWith('sprite')) {
+          addImageSprite(file.name, dataUrl, dims.w, dims.h);
+        } else {
+          addImageTexture(file.name, dataUrl, dims.w, dims.h);
+        }
+        count++;
+      }
+      if (folder) setExpanded((prev) => new Set(prev).add(folder));
+      notify(`${count} imagem(ns) importada(s) em res://${folder}/`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao importar imagem.');
+    } finally {
+      setBusyAction(false);
+    }
   };
 
   const triggerAddImage = () => {
-    if (!is2d) return;
-    if (onAddImage2D) onAddImage2D();
+    if (is2d && onAddImage2D) onAddImage2D();
     else imgInputRef.current?.click();
   };
 
@@ -556,7 +613,16 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             setDropTargetPath(null);
           }}
           onDragOver={(e) => {
-            if (!isFolder || !draggingPath) return;
+            if (!isFolder) return;
+            const hasFiles = e.dataTransfer.types.includes('Files');
+            if (hasFiles) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+              if (dropTargetPath !== entry.path) setDropTargetPath(entry.path);
+              return;
+            }
+            if (!draggingPath) return;
             if (draggingPath === entry.path || entry.path.startsWith(`${draggingPath}/`)) return;
             if (parentFolderOf(draggingPath) === entry.path) return;
             e.preventDefault();
@@ -569,9 +635,14 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           onDrop={(e) => {
             if (!isFolder) return;
             e.preventDefault();
-            const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
+            e.stopPropagation();
             setDropTargetPath(null);
             setDraggingPath(null);
+            if (e.dataTransfer.files?.length) {
+              void handleExternalImagesDrop(e.dataTransfer.files, entry.path);
+              return;
+            }
+            const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
             if (from) void performMove(from, entry.path);
           }}
           onClick={() => { if (!isRenaming) handleOpenEntry(entry); }}
@@ -675,15 +746,18 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
 
   return (
     <div className={`ofs-root${compact ? ' compact' : ''}`}>
-      {is2d && (
-        <input
-          ref={imgInputRef}
-          type="file"
-          accept="image/*"
-          hidden
-          onChange={(e) => handleLocalImage(e.target.files?.[0] ?? null)}
-        />
-      )}
+      <input
+        ref={imgInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files?.length) void handleExternalImagesDrop(files, is2d ? 'Sprites' : 'Textures');
+          if (imgInputRef.current) imgInputRef.current.value = '';
+        }}
+      />
 
       <div className="ofs-header">
         <div
@@ -726,11 +800,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           >
             <FilePlus2 size={13} />
           </button>
-          {is2d && (
-            <button type="button" className="ofs-tbtn" title="Importar imagem / sprite 2D" onClick={triggerAddImage}>
-              <ImageIcon size={13} />
-            </button>
-          )}
+          <button type="button" className="ofs-tbtn" title={is2d ? 'Importar imagem / sprite 2D' : 'Importar textura'} onClick={triggerAddImage}>
+            <ImageIcon size={13} />
+          </button>
           {!is2d && onImportModel && (
             <button type="button" className="ofs-tbtn" title="Importar modelo 3D" onClick={onImportModel}>
               <Upload size={13} />
@@ -827,6 +899,11 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       <div
         className="ofs-tree"
         onDragOver={(e) => {
+          if (e.dataTransfer.types.includes('Files')) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'copy';
+            return;
+          }
           if (!draggingPath || !parentFolderOf(draggingPath)) return;
           if (e.target === e.currentTarget) {
             e.preventDefault();
@@ -834,11 +911,15 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           }
         }}
         onDrop={(e) => {
-          if (e.target !== e.currentTarget) return;
           e.preventDefault();
-          const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
           setDropTargetPath(null);
           setDraggingPath(null);
+          if (e.dataTransfer.files?.length) {
+            void handleExternalImagesDrop(e.dataTransfer.files, is2d ? 'Sprites' : 'Textures');
+            return;
+          }
+          if (e.target !== e.currentTarget) return;
+          const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
           if (from) void performMove(from, '');
         }}
       >

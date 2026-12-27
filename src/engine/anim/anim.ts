@@ -26,8 +26,11 @@ export const CHANNEL_LABELS: Record<string, string> = {
 export function channelLabel(path: string): string {
   if (CHANNEL_LABELS[path]) return CHANNEL_LABELS[path];
   if (path.startsWith('bone.')) {
-    const id = path.split('.')[1];
-    return `Osso ${id.replace('bone_', '').replace(/_/g, '.')}`;
+    const parts = path.split('.');
+    const id = parts[1] ?? '';
+    const prop = parts[2] ?? 'rotation';
+    const propLabel = prop === 'position' ? 'pos' : prop === 'scale' ? 'esc' : 'rot';
+    return `Osso ${id.replace('bone_', '').replace(/_/g, '.')} (${propLabel})`;
   }
   if (path.startsWith('expression.')) {
     const k = path.split('.')[1];

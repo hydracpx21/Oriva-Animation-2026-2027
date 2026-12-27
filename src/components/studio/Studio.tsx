@@ -13,7 +13,7 @@ import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
-import { BlueprintWorkspace } from './BlueprintWorkspace';
+import { VisualScriptingEditor } from './VisualScriptingEditor';
 import { ModelComponentEditor } from './ModelComponentEditor';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
@@ -25,7 +25,7 @@ import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/mode
 import {
   SUPPORTED_MODEL_ACCEPT,
   SUPPORTED_SKYBOX_ACCEPT,
-  importModelOrDetectSkybox,
+  importModelFiles,
   importSkyboxFile,
 } from '../../engine/io/modelIO';
 import { saveProject } from '../../storage/projectStorage';
@@ -106,23 +106,14 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     const targetColId = st.activeCollectionId ?? p.collections[0].id;
     setImporting(true);
     try {
-      const res = await importModelOrDetectSkybox(files, targetColId, {
+      const res = await importModelFiles(files, targetColId, {
         autoNormalizeScale: true,
         placeOnFloor: true,
       });
-      if (res.kind === 'skybox') {
-        useStudio.getState().mutate('Definir skybox oficial', (proj) => {
-          proj.environment.background = 'skybox';
-          proj.environment.skybox = res.skybox;
-        });
-        show(`Skybox detectado automaticamente: “${res.skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
-        useStudio.getState().log(`Skybox detectado e ativado: ${files[0].name} (${res.skybox.kind})`);
-      } else {
-        useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
-        const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
-        show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
-        useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}`);
-      }
+      useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
+      const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
+      show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
+      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}`);
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
@@ -254,7 +245,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       )}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
-      <BlueprintWorkspace />
+      <VisualScriptingEditor />
       <ModelComponentEditor />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />

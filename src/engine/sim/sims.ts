@@ -444,7 +444,7 @@ export class PhysicsSim {
       rot: [...rot],
       spin: [0, 0, 0],
       radius,
-      bottomOffset: Math.max(0, o.bottomOffset ?? radius),
+      bottomOffset: o.bottomOffset ?? radius,
       halfX,
       halfY,
       halfZ,
@@ -488,6 +488,14 @@ export class PhysicsSim {
     b.vel[0] = 0;
     b.vel[1] = 0;
     b.vel[2] = 0;
+    return true;
+  }
+
+  moveBodyHorizontal(id: string, x: number, z: number) {
+    const b = this.getBody(id);
+    if (!b) return false;
+    b.pos[0] = x;
+    if (!b.is2d) b.pos[2] = z;
     return true;
   }
 
@@ -690,7 +698,7 @@ export class PhysicsSim {
     const cachedSurface = new Map<string, number | null>();
     if (sampleGroundY) {
       for (const b of this.bodies) {
-        if (b.isStatic || b.isTrigger || b.pos[1] <= -500) continue;
+        if (b.isStatic || b.isTrigger || b.pos[1] <= -5000) continue;
         cachedSurface.set(b.id, sampleGroundY(b));
       }
     }
@@ -701,7 +709,7 @@ export class PhysicsSim {
     for (let s = 0; s < steps; s++) {
       for (const b of this.bodies) {
         if (b.isStatic || b.isTrigger) continue;
-        if (b.pos[1] <= -500) {
+        if (b.pos[1] <= -5000) {
           b.vel[1] = 0;
           b.grounded = false;
           continue;
@@ -728,8 +736,8 @@ export class PhysicsSim {
         const curBottom = b.pos[1] - b.bottomOffset;
         if (
           surfaceY !== null &&
-          curBottom <= surfaceY + 0.04 &&
-          prevBottom >= surfaceY - Math.max(0.6, Math.abs(b.vel[1] * h) + 0.35)
+          curBottom <= surfaceY + 0.005 &&
+          prevBottom >= surfaceY - Math.max(0.08, Math.abs(b.vel[1] * h) + 0.08)
         ) {
           b.pos[1] = surfaceY + b.bottomOffset;
           if (b.vel[1] < 0) {

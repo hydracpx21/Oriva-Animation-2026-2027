@@ -25,11 +25,16 @@ export function TransitionLayer({ mode, stage, onSkip }: Props) {
       className={`cine-transition mode-${mode} stage-${stage}`}
       role="status"
       aria-live="polite"
-      aria-label="Orvia Animation"
+      aria-label="ORVIA ENGINE"
     >
       <div className="ct-surface" aria-hidden="true" />
       <div className="ct-app-wrap">
-        <span className="ct-app-name">Orvia Animation</span>
+        <img
+          src="/assets/orvia-logo.png"
+          alt="ORVIA ENGINE"
+          className="ct-logo"
+          draggable={false}
+        />
       </div>
       {onSkip && stage === 'cover' && mode !== 'shutdown' && (
         <button type="button" className="ct-skip" onClick={onSkip}>

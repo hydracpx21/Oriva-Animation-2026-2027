@@ -53,6 +53,121 @@ export const PLATFORM_META: Record<
   },
 };
 
+export const DEFAULT_BUILD_OPTIONS: NonNullable<ExportPreset['build']> = {
+  compression: 'balanced',
+  includeProjectJson: true,
+  includeBuildGuide: true,
+  minifyHtml: false,
+  showHud: true,
+  debugLogs: false,
+};
+
+export function getPresetBuildOptions(preset: ExportPreset): NonNullable<ExportPreset['build']> {
+  return {
+    ...DEFAULT_BUILD_OPTIONS,
+    ...(preset.build ?? {}),
+  };
+}
+
+export interface ExportResult {
+  filename: string;
+  sizeBytes: number;
+  fileCount: number;
+  isZip: boolean;
+}
+
+export function validatePreset(preset: ExportPreset): string[] {
+  const errors: string[] = [];
+  if (!preset.appName.trim()) {
+    errors.push('Informe o nome do aplicativo.');
+  }
+  if (!preset.versionName.trim()) {
+    errors.push('Informe a versão (ex.: 1.0.0).');
+  }
+  if (preset.platform === 'windows' && !preset.windows.binaryName.trim()) {
+    errors.push('Informe o nome do executável Windows.');
+  }
+  if (preset.platform === 'linux' && !(preset.linux?.binaryName ?? '').trim()) {
+    errors.push('Informe o nome do binário Linux.');
+  }
+  if (preset.platform === 'android') {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$/.test(preset.android.packageName.trim())) {
+      errors.push('Package Name Android inválido (ex.: com.empresa.jogo).');
+    }
+    if (preset.android.minSdk > preset.android.targetSdk) {
+      errors.push('Min SDK não pode ser maior que Target SDK.');
+    }
+  }
+  if (preset.platform === 'ios' && !/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/.test(preset.ios.bundleId.trim())) {
+    errors.push('Bundle ID iOS inválido (ex.: com.empresa.jogo).');
+  }
+  if (preset.platform === 'macos' && !/^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$/.test(preset.macos.bundleId.trim())) {
+    errors.push('Bundle ID macOS inválido (ex.: com.empresa.jogo).');
+  }
+  if (preset.platform === 'web' && preset.web.scaling === 'fixed') {
+    if (preset.web.width < 320 || preset.web.height < 200) {
+      errors.push('Dimensões fixas mínimas para Web: 320×200 px.');
+    }
+  }
+  return errors;
+}
+
+export function getPresetOutputFiles(preset: ExportPreset): string[] {
+  const build = getPresetBuildOptions(preset);
+  if (preset.platform === 'web' && !preset.web.pwaManifest && !preset.web.offlineCache) {
+    return [`${safeFileName(preset.appName || 'projeto')}-web.html`];
+  }
+  const files: string[] = ['export.preset.json'];
+  if (preset.platform === 'web') {
+    files.push('index.html');
+    if (build.includeProjectJson) files.push('project.json');
+    if (preset.web.pwaManifest) files.push('manifest.webmanifest');
+    if (preset.web.offlineCache) files.push('sw.js');
+    if (preset.iconDataUrl) files.push('icon.png');
+    return files;
+  }
+
+  files.push('game/index.html');
+  if (build.includeProjectJson) files.push('game/project.json');
+
+  if (preset.platform === 'windows') {
+    files.push('main.js', 'electron-builder.json', 'package.json');
+    if (preset.iconDataUrl) files.push('build/icon.png');
+    if (build.includeBuildGuide) files.push('BUILD_WINDOWS.md');
+  } else if (preset.platform === 'linux') {
+    const bin = (preset.linux?.binaryName || safeFileName(preset.appName || 'meu-jogo')).trim();
+    files.push('main.js', 'electron-builder.json', 'package.json', `${bin}.desktop`);
+    if (preset.iconDataUrl) files.push('build/icon.png');
+    if (build.includeBuildGuide) files.push('BUILD_LINUX.md');
+  } else if (preset.platform === 'android') {
+    files.push(
+      'capacitor.config.json',
+      'package.json',
+      'android/settings.gradle',
+      'android/app/src/main/AndroidManifest.xml',
+      'android/app/build.gradle',
+      'android/app/src/main/res/values/strings.xml',
+      'android/app/src/main/res/values/colors.xml',
+    );
+    if (preset.iconDataUrl) files.push('android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png');
+    if (build.includeBuildGuide) files.push('BUILD_ANDROID.md');
+  } else if (preset.platform === 'ios') {
+    files.push(
+      'capacitor.config.json',
+      'ios/App/App/Info.plist',
+      'ios/ExportOptions.plist',
+      'ios/App/App/Assets.xcassets/AppIcon.appiconset/Contents.json',
+    );
+    if (preset.iconDataUrl) files.push('ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png');
+    if (build.includeBuildGuide) files.push('BUILD_IOS.md');
+  } else if (preset.platform === 'macos') {
+    files.push('main.js', 'electron-builder.json', 'package.json', 'entitlements.mac.plist');
+    if (preset.iconDataUrl) files.push('build/icon.png');
+    if (build.includeBuildGuide) files.push('BUILD_MACOS.md');
+  }
+  return files;
+}
+
 export function createDefaultPreset(platform: ExportPlatform, project: Project): ExportPreset {
   const slug = safeFileName(project.name || 'meu-jogo').replace(/[^a-z0-9]/g, '') || 'meujogo';
   const pkgId = `com.orvia.${slug}`;
@@ -119,6 +234,7 @@ export function createDefaultPreset(platform: ExportPlatform, project: Project):
       fullscreenButton: true,
       touchControls: true,
     },
+    build: { ...DEFAULT_BUILD_OPTIONS },
   };
 }
 
@@ -269,7 +385,6 @@ function buildRuntimeSceneSummary(project: Project) {
       gridVisible: project.environment?.gridVisible ?? true,
       groundVisible: project.environment?.groundVisible ?? true,
     },
-    systemGraph: project.systemGraph?.enabled ? project.systemGraph : null,
     blueprints,
     cameras,
     lights,
@@ -283,6 +398,7 @@ function buildRuntimeSceneSummary(project: Project) {
  * containing the project's actual mesh geometry, materials, camera mode, and controls.
  */
 export function buildPlayableHtml(project: Project, preset: ExportPreset): string {
+  const build = getPresetBuildOptions(preset);
   const title = escapeXml(preset.web.title || preset.appName || project.name);
   const bg = preset.web.backgroundColor || '#0b0f17';
   const sceneJson = JSON.stringify(buildRuntimeSceneSummary(project)).replace(/</g, '\\u003c');
@@ -295,11 +411,14 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
   const swScript = preset.web.offlineCache
     ? `if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(() => {}); }`
     : '';
+  const debugScript = build.debugLogs
+    ? `console.info('[Orvia Runtime]', { name: SCENE.name, mode: SCENE.engineMode, objects: SCENE.objects.length, blueprints: (SCENE.blueprints || []).length });`
+    : '';
   const canvasStyle = preset.web.scaling === 'fixed'
     ? `width:${Math.max(320, preset.web.width)}px;height:${Math.max(200, preset.web.height)}px;max-width:100vw;max-height:100vh;`
     : `width:100vw;height:100vh;`;
 
-  return `<!doctype html>
+  const html = `<!doctype html>
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
@@ -321,11 +440,12 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
 </head>
 <body>
   <canvas id="game"></canvas>
-  <div class="hud"><strong>${title}</strong><span>· ${project.engineMode === '2d' ? '2D' : '3D'}</span></div>
+  ${build.showHud ? `<div class="hud"><strong>${title}</strong><span>· ${project.engineMode === '2d' ? '2D' : '3D'}</span></div>` : ''}
   ${preset.web.fullscreenButton ? `<button class="fs-btn" id="fs">Tela cheia</button>` : ''}
   ${preset.web.touchControls ? `<div class="touch-hint">Arraste para girar/mover · Roda/pinça para zoom · WASD para câmera</div>` : ''}
   <script>
     const SCENE = ${sceneJson};
+    ${debugScript}
     ${swScript}
     const canvas = document.getElementById('game');
     const ctx = canvas.getContext('2d');
@@ -404,7 +524,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     let lastTime = performance.now();
 
     function sampleTerrainHeightAt(wx, wz) {
-      let best = SCENE.physics ? SCENE.physics.groundY : 0;
+      let best = null;
       for (const o of SCENE.objects) {
         if (!o.terrain) continue;
         const t = o.terrain;
@@ -418,7 +538,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           const x0 = Math.max(0, Math.min(t.segmentsX - 1, Math.floor(nx)));
           const z0 = Math.max(0, Math.min(t.segmentsZ - 1, Math.floor(nz)));
           const h = (t.heights[z0 * (t.segmentsX + 1) + x0] || 0) * o.scale[1] + o.position[1];
-          if (h > best) best = h;
+          if (best === null || h > best) best = h;
         }
       }
       return best;
@@ -507,8 +627,8 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           if (src.type === 'pure_is_grounded') {
             const t = resolveTarget(src, depth + 1);
             if (!t) return false;
-            const fy = sampleTerrainHeightAt(t.position[0], t.position[2]) + 0.5;
-            return t.position[1] <= fy + 0.05;
+            const fy = sampleTerrainHeightAt(t.position[0], t.position[2]);
+            return fy !== null && t.position[1] <= fy + 0.05;
           }
           if (src.type === 'pure_get_ai_state') {
             const t = resolveTarget(src, depth + 1);
@@ -786,48 +906,6 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       const g = SCENE.physics && SCENE.physics.enabled ? (SCENE.physics.gravity || 9.81) : 0;
       const byId = new Map(SCENE.objects.map((o) => [o.id, o]));
 
-      // Visual Scripting (events -> actions)
-      if (SCENE.systemGraph && SCENE.systemGraph.enabled) {
-        const sg = SCENE.systemGraph;
-        const runChain = (fromId, port) => {
-          for (const l of sg.links) {
-            if (l.from !== fromId || l.fromPort !== port) continue;
-            const node = sg.nodes.find((n) => n.id === l.to);
-            if (!node) continue;
-            const tgt = byId.get(String(node.params?.targetId || sg.targetObjectId || ''));
-            if (node.type === 'moveAction' && tgt) {
-              const spd = Number(node.params?.speed ?? 1);
-              tgt.position[0] += Number(node.params?.dx ?? 0) * spd * dt;
-              tgt.position[1] += Number(node.params?.dy ?? 0) * spd * dt;
-              tgt.position[2] += Number(node.params?.dz ?? 0) * spd * dt;
-            } else if (node.type === 'rotateAction' && tgt) {
-              const spd = Number(node.params?.speed ?? 1);
-              tgt.rotation[0] += Number(node.params?.rx ?? 0) * spd * dt;
-              tgt.rotation[1] += Number(node.params?.ry ?? 0) * spd * dt;
-              tgt.rotation[2] += Number(node.params?.rz ?? 0) * spd * dt;
-            } else if (node.type === 'impulseAction' && tgt) {
-              const v = velMap.get(tgt.id) || [0, 0, 0];
-              v[0] += Number(node.params?.vx ?? 0);
-              v[1] += Number(node.params?.vy ?? 5);
-              v[2] += Number(node.params?.vz ?? 0);
-              velMap.set(tgt.id, v);
-            } else if (node.type === 'visibleAction' && tgt) {
-              tgt.visible = Boolean(node.params?.visible ?? true);
-            } else if (node.type === 'aiStateAction' && tgt?.aiAgent) {
-              tgt.aiAgent.state = String(node.params?.state || 'chase');
-            }
-            runChain(node.id, 'done');
-          }
-        };
-        for (const n of sg.nodes) {
-          if (!started && n.type === 'onStart') runChain(n.id, 'exec');
-          if (n.type === 'onUpdate') runChain(n.id, 'exec');
-          if (n.type === 'onKeyDown') {
-            const k = String(n.params?.key || 'Space').toLowerCase().replace(/^key/, '');
-            if (keys.has(k) || (k === 'space' && keys.has(' '))) runChain(n.id, 'exec');
-          }
-        }
-      }
       stepBlueprints(dt, byId);
       started = true;
 
@@ -839,8 +917,8 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           o.position[0] += v[0] * dt;
           o.position[1] += v[1] * dt;
           o.position[2] += v[2] * dt;
-          const floorY = sampleTerrainHeightAt(o.position[0], o.position[2]) + 0.5;
-          if (o.position[1] <= floorY) {
+          const floorY = sampleTerrainHeightAt(o.position[0], o.position[2]);
+          if (floorY !== null && o.position[1] <= floorY) {
             o.position[1] = floorY;
             if (v[1] < 0) v[1] = 0;
           }
@@ -970,6 +1048,11 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
   </script>
 </body>
 </html>`;
+
+  if (!build.minifyHtml) return html;
+  return html
+    .replace(/^\s+/gm, '')
+    .replace(/\n{2,}/g, '\n');
 }
 
 function buildWebManifest(preset: ExportPreset): string {
@@ -1140,9 +1223,10 @@ android {
 
   addIcon(zip, 'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png', preset.iconDataUrl);
 
-  zip.file(
-    'BUILD_ANDROID.md',
-    `# Compilar Android (${a.format.toUpperCase()}) — ${preset.appName}
+  if (getPresetBuildOptions(preset).includeBuildGuide) {
+    zip.file(
+      'BUILD_ANDROID.md',
+      `# Compilar Android (${a.format.toUpperCase()}) — ${preset.appName}
 
 Pacote: \`${a.packageName}\`
 Versão: \`${preset.versionName} (${preset.versionCode})\`
@@ -1165,7 +1249,8 @@ Formato configurado: **${a.format === 'aab' ? 'AAB (Google Play Store)' : 'APK (
    - **APK:** \`cd android && ./gradlew assembleRelease\`
    - **AAB (Play Store):** \`cd android && ./gradlew bundleRelease\`
 `,
-  );
+    );
+  }
 }
 
 function addIosFiles(zip: JSZip, preset: ExportPreset) {
@@ -1234,9 +1319,10 @@ ${orientations.map((o) => `    <string>${o}</string>`).join('\n')}
   );
   addIcon(zip, 'ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png', preset.iconDataUrl);
 
-  zip.file(
-    'BUILD_IOS.md',
-    `# Compilar iOS (App Store / .IPA) — ${preset.appName}
+  if (getPresetBuildOptions(preset).includeBuildGuide) {
+    zip.file(
+      'BUILD_IOS.md',
+      `# Compilar iOS (App Store / .IPA) — ${preset.appName}
 
 Bundle ID: \`${ios.bundleId}\`
 Versão: \`${preset.versionName} (${preset.versionCode})\`
@@ -1248,7 +1334,8 @@ iOS mínimo: \`${ios.minIosVersion}\`
 3. Em **Signing & Capabilities**, confirme seu Team ID${ios.teamId ? ` (\`${ios.teamId}\`)` : ''}.
 4. Use **Product > Archive** e envie para o **App Store Connect** usando \`ios/ExportOptions.plist\`.
 `,
-  );
+    );
+  }
 }
 
 function addDesktopFiles(zip: JSZip, preset: ExportPreset, platform: 'windows' | 'linux' | 'macos') {
@@ -1260,6 +1347,8 @@ function addDesktopFiles(zip: JSZip, preset: ExportPreset, platform: 'windows' |
     packaging: 'AppImage' as const,
     category: 'Game',
   };
+  const buildOpts = getPresetBuildOptions(preset);
+  const openConsole = (isWin && preset.windows.subsystem === 'console') || buildOpts.debugLogs;
   const mainJs = `const { app, BrowserWindow } = require('electron');
 const path = require('path');
 
@@ -1273,7 +1362,7 @@ function createWindow() {
     icon: path.join(__dirname, 'build', 'icon.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });
-  win.loadFile(path.join(__dirname, 'game', 'index.html'));
+  win.loadFile(path.join(__dirname, 'game', 'index.html'));${openConsole ? `\n  win.webContents.openDevTools({ mode: 'detach' });` : ''}
 }
 
 app.whenReady().then(createWindow);
@@ -1349,12 +1438,13 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
   addIcon(zip, 'build/icon.png', preset.iconDataUrl);
 
   if (isWin) {
-    zip.file(
-      'BUILD_WINDOWS.md',
-      `# Compilar Windows (.EXE) — ${preset.appName}
+    if (buildOpts.includeBuildGuide) {
+      zip.file(
+        'BUILD_WINDOWS.md',
+        `# Compilar Windows (.EXE) — ${preset.appName}
 
 Binário configurado: \`${preset.windows.binaryName}\`
-Arquitetura: \`${preset.windows.arch}\` | Empacotamento: \`${preset.windows.packaging}\`
+Arquitetura: \`${preset.windows.arch}\` | Empacotamento: \`${preset.windows.packaging}\` | Subsistema: \`${preset.windows.subsystem}\`
 
 ## Passos para gerar o .exe real
 1. Instale Node.js 18+.
@@ -1365,7 +1455,8 @@ Arquitetura: \`${preset.windows.arch}\` | Empacotamento: \`${preset.windows.pack
    \`\`\`
 3. O executável final será gerado na pasta \`dist/\`.
 `,
-    );
+      );
+    }
   } else if (isLinux) {
     zip.file(
       `${linCfg.binaryName}.desktop`,
@@ -1379,9 +1470,10 @@ Type=Application
 Categories=${linCfg.category};
 `,
     );
-    zip.file(
-      'BUILD_LINUX.md',
-      `# Compilar Linux (${linCfg.packaging}) — ${preset.appName}
+    if (buildOpts.includeBuildGuide) {
+      zip.file(
+        'BUILD_LINUX.md',
+        `# Compilar Linux (${linCfg.packaging}) — ${preset.appName}
 
 Binário configurado: \`${linCfg.binaryName}\`
 Arquitetura: \`${linCfg.arch}\` | Formato: \`${linCfg.packaging}\` | Categoria: \`${linCfg.category}\`
@@ -1395,7 +1487,8 @@ Arquitetura: \`${linCfg.arch}\` | Formato: \`${linCfg.packaging}\` | Categoria: 
    \`\`\`
 3. O executável (\`AppImage\` / \`.deb\` / \`.tar.gz\`) será gerado na pasta \`dist/\`.
 `,
-    );
+      );
+    }
   } else {
     zip.file(
       'entitlements.mac.plist',
@@ -1408,9 +1501,10 @@ Arquitetura: \`${linCfg.arch}\` | Formato: \`${linCfg.packaging}\` | Categoria: 
 </plist>
 `,
     );
-    zip.file(
-      'BUILD_MACOS.md',
-      `# Compilar macOS (.APP / .DMG) — ${preset.appName}
+    if (buildOpts.includeBuildGuide) {
+      zip.file(
+        'BUILD_MACOS.md',
+        `# Compilar macOS (.APP / .DMG) — ${preset.appName}
 
 Bundle ID: \`${preset.macos.bundleId}\`
 Arquitetura: \`${preset.macos.arch}\` | macOS mínimo: \`${preset.macos.minMacVersion}\`
@@ -1420,18 +1514,21 @@ Arquitetura: \`${preset.macos.arch}\` | macOS mínimo: \`${preset.macos.minMacVe
 2. \`npm run build\`
 3. O instalador \`.dmg\` e o bundle \`.app\` serão gerados na pasta \`dist/\`.
 `,
-    );
+      );
+    }
   }
 }
 
-export async function runPresetExport(project: Project, preset: ExportPreset): Promise<string> {
+export async function runPresetExport(project: Project, preset: ExportPreset): Promise<ExportResult> {
+  const build = getPresetBuildOptions(preset);
   const slug = safeFileName(preset.appName || project.name);
   const html = buildPlayableHtml(project, preset);
 
   if (preset.platform === 'web' && !preset.web.pwaManifest && !preset.web.offlineCache) {
     const filename = `${slug}-web.html`;
-    downloadBlob(new Blob([html], { type: 'text/html;charset=utf-8' }), filename);
-    return filename;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    downloadBlob(blob, filename);
+    return { filename, sizeBytes: blob.size, fileCount: 1, isZip: false };
   }
 
   const zip = new JSZip();
@@ -1439,26 +1536,30 @@ export async function runPresetExport(project: Project, preset: ExportPreset): P
 
   if (preset.platform === 'web') {
     zip.file('index.html', html);
-    zip.file('project.json', JSON.stringify(project, null, 2));
+    if (build.includeProjectJson) zip.file('project.json', JSON.stringify(project, null, 2));
     if (preset.web.pwaManifest) zip.file('manifest.webmanifest', buildWebManifest(preset));
     if (preset.web.offlineCache) zip.file('sw.js', buildServiceWorker());
     addIcon(zip, 'icon.png', preset.iconDataUrl);
   } else {
     zip.file('game/index.html', html);
-    zip.file('game/project.json', JSON.stringify(project, null, 2));
+    if (build.includeProjectJson) zip.file('game/project.json', JSON.stringify(project, null, 2));
     if (preset.platform === 'android') addAndroidFiles(zip, preset);
     else if (preset.platform === 'ios') addIosFiles(zip, preset);
     else addDesktopFiles(zip, preset, preset.platform);
   }
 
-  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+  const compression = build.compression === 'store' ? 'STORE' : 'DEFLATE';
+  const compressionOptions =
+    build.compression === 'max' ? { level: 9 } : build.compression === 'balanced' ? { level: 6 } : undefined;
+  const blob = await zip.generateAsync({ type: 'blob', compression, compressionOptions });
   const suffix =
     preset.platform === 'android'
       ? `android-${preset.android.format}`
       : preset.platform;
   const filename = `${slug}-${suffix}.zip`;
+  const fileCount = Object.values(zip.files).filter((f) => !f.dir).length;
   downloadBlob(blob, filename);
-  return filename;
+  return { filename, sizeBytes: blob.size, fileCount, isZip: true };
 }
 
 export function downloadPresetJson(preset: ExportPreset) {

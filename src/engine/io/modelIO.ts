@@ -15,7 +15,7 @@ import type {
 } from '../../types';
 import { baseObject, defaultMaterial, uid } from '../../lib/utils';
 
-export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf,.hdr,.exr,.png,.jpg,.jpeg,.webp';
+export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf';
 export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gltf,.fbx,.obj,.dae,.stl,.ply,.3mf';
 
 export interface ModelImportOptions {
@@ -41,67 +41,102 @@ export interface ModelInspectInfo {
 }
 
 const IMAGE_SKYBOX_EXTS = new Set(['hdr', 'exr', 'png', 'jpg', 'jpeg', 'webp']);
-const SKYBOX_NAME_RE = /(sky[-_\s]?box|sky[-_\s]?dome|sky[-_\s]?sphere|skymap|skybox|skydome|skysphere|hdri|equirect|panorama|panoram|atmosf|atmosphere|starfield|nebula|cosmos|galax|horizon|envmap|env[-_\s]?dome)/i;
+// Only explicit skybox/environment-shell identifiers (never generic words like "sky", "atmosphere", "water", "terrain").
+const SKYBOX_NAME_RE = /(sky[-_\s]?box|sky[-_\s]?dome|sky[-_\s]?sphere|sky[-_\s]?map|sky[-_\s]?env|env[-_\s]?dome|env[-_\s]?sphere|background[-_\s]?dome|world[-_\s]?sky|dome[-_\s]?sky|cube[-_\s]?map|hdri[-_\s]?dome|equirect(?:angular)?[-_\s]?(?:sky|dome|sphere|map)?)/i;
 
 export function isSkyboxImageExtension(filename: string): boolean {
   const ext = filename.split('.').pop()?.toLowerCase() ?? '';
   return IMAGE_SKYBOX_EXTS.has(ext);
 }
 
+/**
+ * Classifies whether a 3D model is explicitly dedicated to being a Skybox/Skydome shell.
+ * Used exclusively by the Skybox importer to reject ordinary 3D assets (water, trees,
+ * terrains, characters, buildings, props).
+ */
 export function detectSkyboxModel(rootNode: THREE.Object3D, filename: string): boolean {
-  if (SKYBOX_NAME_RE.test(filename)) return true;
+  rootNode.updateMatrixWorld(true);
 
   let meshCount = 0;
-  let tokenHit = false;
+  let hasRigOrCharacter = false;
+  const filenameTokenHit = SKYBOX_NAME_RE.test(filename);
+  let innerTokenHit = false;
+  let backSideCount = 0;
   let enclosingUnlitCount = 0;
-  let hugeMeshCount = 0;
-  const box = new THREE.Box3();
+  let alphaTestCount = 0;
+  const totalBox = new THREE.Box3();
+  const meshBox = new THREE.Box3();
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
 
   rootNode.traverse((node) => {
-    if (node.name && SKYBOX_NAME_RE.test(node.name)) tokenHit = true;
+    if ((node as THREE.Bone).isBone || (node as THREE.SkinnedMesh).isSkinnedMesh) {
+      hasRigOrCharacter = true;
+      return;
+    }
+    if (node.name && SKYBOX_NAME_RE.test(node.name)) innerTokenHit = true;
+
     const mesh = node as THREE.Mesh;
     if (!mesh.isMesh || !mesh.geometry) return;
     meshCount += 1;
 
+    mesh.geometry.computeBoundingBox();
+    if (mesh.geometry.boundingBox) {
+      meshBox.copy(mesh.geometry.boundingBox).applyMatrix4(mesh.matrixWorld);
+      totalBox.union(meshBox);
+    }
+
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    let hasSkyboxMat = false;
-    let hasLightMapOrEmissiveOnly = false;
+    let hasBackSide = false;
+    let hasDoubleSide = false;
+    let hasUnlitOrEmissive = false;
+    let hasAlphaTest = false;
+
     for (const mat of mats) {
       if (!mat) continue;
-      if (mat.name && SKYBOX_NAME_RE.test(mat.name)) tokenHit = true;
+      if (mat.name && SKYBOX_NAME_RE.test(mat.name)) innerTokenHit = true;
       const std = mat as any;
-      if (mat.side === THREE.BackSide || mat.side === THREE.DoubleSide) hasSkyboxMat = true;
-      if (mat.type === 'MeshBasicMaterial') hasLightMapOrEmissiveOnly = true;
+      if (Number(std?.alphaTest ?? 0) > 0) hasAlphaTest = true;
+      if (mat.side === THREE.BackSide) hasBackSide = true;
+      else if (mat.side === THREE.DoubleSide) hasDoubleSide = true;
+      if (mat.type === 'MeshBasicMaterial') hasUnlitOrEmissive = true;
       if (std?.emissiveMap && (!std?.map || (std.color && std.color.getHex() === 0))) {
-        hasLightMapOrEmissiveOnly = true;
+        hasUnlitOrEmissive = true;
       }
     }
 
-    mesh.geometry.computeBoundingBox();
-    const gBox = mesh.geometry.boundingBox;
-    if (gBox) {
-      box.copy(gBox).applyMatrix4(mesh.matrixWorld);
-      box.getSize(size);
-      box.getCenter(center);
-      const maxDim = Math.max(size.x, size.y, size.z);
-      const minDim = Math.min(size.x, size.y, size.z);
-      const centeredAroundOrigin = center.length() <= maxDim * 0.25;
-      const roughlySphericalOrCubic = maxDim > 0 && minDim / maxDim >= 0.45;
-      if (maxDim >= 40 && centeredAroundOrigin && roughlySphericalOrCubic) {
-        hugeMeshCount += 1;
-      }
-      if (centeredAroundOrigin && roughlySphericalOrCubic && (hasSkyboxMat || hasLightMapOrEmissiveOnly)) {
-        enclosingUnlitCount += 1;
-      }
+    if (hasAlphaTest) alphaTestCount += 1;
+    if (hasBackSide) backSideCount += 1;
+    if (hasBackSide || (hasDoubleSide && hasUnlitOrEmissive && !hasAlphaTest)) {
+      enclosingUnlitCount += 1;
     }
   });
 
-  if (tokenHit) return true;
-  if (meshCount > 0 && meshCount <= 6 && (hugeMeshCount === meshCount || enclosingUnlitCount === meshCount && hugeMeshCount > 0)) {
-    return true;
+  if (meshCount === 0 || hasRigOrCharacter) return false;
+
+  if (totalBox.isEmpty()) return false;
+  totalBox.getSize(size);
+  totalBox.getCenter(center);
+  const maxDim = Math.max(size.x, size.y, size.z);
+  const minDim = Math.min(size.x, size.y, size.z);
+  if (maxDim <= 0) return false;
+
+  const aspect = minDim / maxDim;
+  const isFlatPlane = aspect < 0.2;
+
+  // Explicit skybox/skydome/skysphere name: allow filename hit (if non-flat/non-rigged) or inner-node hit on compact shell
+  if ((filenameTokenHit || (innerTokenHit && meshCount <= 6)) && !isFlatPlane) return true;
+
+  // Unnamed dedicated skybox shell: few meshes, no cutout foliage, enclosing spherical/hemispherical/cubic volume,
+  // centered around the origin, and either interior BackSide geometry or large unlit/emissive DoubleSide shell.
+  if (meshCount <= 6 && alphaTestCount === 0 && aspect >= 0.4) {
+    const centeredAroundOrigin = center.length() <= maxDim * 0.35;
+    if (centeredAroundOrigin) {
+      if (backSideCount === meshCount) return true;
+      if (enclosingUnlitCount === meshCount && maxDim >= 10) return true;
+    }
   }
+
   return false;
 }
 
@@ -205,6 +240,9 @@ async function parseThreeObjectFromFiles(
     }
     if (ext === '3mf') {
       return { scene: new ThreeMFLoader(manager).parse(buf), animations: [], primaryFile: primary };
+    }
+    if (IMAGE_SKYBOX_EXTS.has(ext)) {
+      throw new Error(`Formato .${ext.toUpperCase()} não é um modelo 3D. Use "Importar skybox" para arquivos de ambiente/skybox.`);
     }
     throw new Error(`Formato não suportado (.${ext}). Use GLB, glTF, FBX, OBJ (+MTL), STL, DAE, PLY ou 3MF.`);
   } finally {
@@ -321,7 +359,12 @@ export async function importSkyboxFile(file: File): Promise<SkyboxData> {
   // Validate parse immediately so invalid files fail cleanly before becoming the official skybox.
   if (kind === 'model') {
     const buf = dataUrlToArrayBuffer(dataUrl);
-    await parseThreeObjectFromArrayBuffer(buf, file.name);
+    const parsed = await parseThreeObjectFromArrayBuffer(buf, file.name);
+    if (!detectSkyboxModel(parsed.scene, file.name)) {
+      throw new Error(
+        'Este arquivo 3D não é uma Skybox. Use "Importar modelo" para adicionar objetos comuns (água, árvores, terrenos, personagens, construções) à cena.',
+      );
+    }
   } else if (kind === 'hdr') {
     const buf = dataUrlToArrayBuffer(dataUrl);
     new RGBELoader().parse(buf);
@@ -759,7 +802,7 @@ function extractArmatureForNode(
   armObj: SceneObject;
   boneIdByBone: Map<THREE.Bone, ID>;
   boneDataById: Map<ID, BoneData>;
-  boneRestQuatById: Map<ID, THREE.Quaternion>;
+  boneRestById: Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; scale: THREE.Vector3 }>;
 } {
   armRoot.updateMatrixWorld(true);
   const armInvWorld = Math.abs(armRoot.matrixWorld.determinant()) > 1e-10
@@ -769,7 +812,7 @@ function extractArmatureForNode(
   for (const b of bonesList) boneIdByBone.set(b, uid('bone_'));
 
   const boneDataById = new Map<ID, BoneData>();
-  const boneRestQuatById = new Map<ID, THREE.Quaternion>();
+  const boneRestById = new Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; scale: THREE.Vector3 }>();
   const boneArmPos = (bone: THREE.Bone) => {
     const w = new THREE.Vector3();
     bone.getWorldPosition(w);
@@ -798,20 +841,21 @@ function extractArmatureForNode(
       tailVec = headVec.clone().addScaledVector(dir, len);
     }
 
-    // Compute exact local rest position & quaternion relative to parent bone or armRoot
-    let restLocalPos: Vec3;
-    let restLocalQuat: [number, number, number, number];
+    // Compute exact local rest position, quaternion & scale relative to parent bone or armRoot
+    let restPosVec: THREE.Vector3;
+    let restQuatVal: THREE.Quaternion;
+    let restScaleVec: THREE.Vector3;
     if (parentBone) {
-      restLocalPos = [b.position.x, b.position.y, b.position.z];
-      restLocalQuat = [b.quaternion.x, b.quaternion.y, b.quaternion.z, b.quaternion.w];
+      restPosVec = b.position.clone();
+      restQuatVal = b.quaternion.clone().normalize();
+      restScaleVec = b.scale.clone();
     } else {
       const relMat = armInvWorld.clone().multiply(b.matrixWorld);
-      const p = new THREE.Vector3();
-      const q = new THREE.Quaternion();
-      const s = new THREE.Vector3();
-      relMat.decompose(p, q, s);
-      restLocalPos = [p.x, p.y, p.z];
-      restLocalQuat = [q.x, q.y, q.z, q.w];
+      restPosVec = new THREE.Vector3();
+      restQuatVal = new THREE.Quaternion();
+      restScaleVec = new THREE.Vector3();
+      relMat.decompose(restPosVec, restQuatVal, restScaleVec);
+      restQuatVal.normalize();
     }
 
     const boneInArm = armInvWorld.clone().multiply(b.matrixWorld);
@@ -825,13 +869,19 @@ function extractArmatureForNode(
       head: [headVec.x, headVec.y, headVec.z],
       tail: [tailVec.x, tailVec.y, tailVec.z],
       rest: [0, 0, 0],
-      restLocalPos,
-      restLocalQuat,
+      restLocalPos: [restPosVec.x, restPosVec.y, restPosVec.z],
+      restLocalQuat: [restQuatVal.x, restQuatVal.y, restQuatVal.z, restQuatVal.w],
+      restLocalScale: [restScaleVec.x, restScaleVec.y, restScaleVec.z],
       restWorldInv: [...restWorldInv],
     };
     bones.push(boneData);
     boneDataById.set(id, boneData);
-    boneRestQuatById.set(id, b.quaternion.clone());
+    // For root bones, keep raw local rest as well when animation track targets bone directly
+    boneRestById.set(id, {
+      pos: b.position.clone(),
+      quat: restQuatVal.clone(),
+      scale: b.scale.clone(),
+    });
   }
 
   const armObj: SceneObject = {
@@ -841,65 +891,179 @@ function extractArmatureForNode(
     armature: { bones, pose: {}, display: 'octahedral' },
     physics: { enabled: false, mass: 1, gravity: false, isStatic: false },
   };
-  return { armObj, boneIdByBone, boneDataById, boneRestQuatById };
+  return { armObj, boneIdByBone, boneDataById, boneRestById };
+}
+
+function nodeLookupCandidates(rawNode: string): string[] {
+  const out: string[] = [];
+  const push = (s: string | undefined) => {
+    if (!s) return;
+    const t = s.trim();
+    if (!t) return;
+    if (!out.includes(t)) out.push(t);
+    const low = t.toLowerCase();
+    if (!out.includes(low)) out.push(low);
+  };
+  push(rawNode);
+  push(THREE.PropertyBinding.sanitizeNodeName(rawNode));
+  const slashTail = rawNode.split('/').pop();
+  push(slashTail);
+  const pipeTail = (slashTail ?? rawNode).split('|').pop();
+  push(pipeTail);
+  const dotTail = (pipeTail ?? rawNode).split('.').pop();
+  if (dotTail && dotTail !== pipeTail && !/^\d+$/.test(dotTail)) push(dotTail);
+  const colonTail = (pipeTail ?? rawNode).split(':').pop();
+  push(colonTail);
+  if (pipeTail) push(THREE.PropertyBinding.sanitizeNodeName(pipeTail));
+  if (colonTail) push(THREE.PropertyBinding.sanitizeNodeName(colonTail));
+  return out;
+}
+
+function registerLookupKeys<T>(map: Map<string, T>, rawName: string, value: T, uuid?: string) {
+  if (rawName) {
+    for (const key of nodeLookupCandidates(rawName)) {
+      if (!map.has(key)) map.set(key, value);
+    }
+  }
+  if (uuid && !map.has(uuid)) map.set(uuid, value);
+}
+
+function resolveLookup<T>(map: Map<string, T>, rawNode: string): T | undefined {
+  for (const key of nodeLookupCandidates(rawNode)) {
+    const hit = map.get(key);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
+function sampleIndices(length: number, maxKeys = 600): number[] {
+  if (length <= 0) return [];
+  if (length <= maxKeys) {
+    return Array.from({ length }, (_, i) => i);
+  }
+  const step = Math.ceil(length / maxKeys);
+  const idxs: number[] = [];
+  for (let i = 0; i < length; i += step) idxs.push(i);
+  if (idxs[idxs.length - 1] !== length - 1) idxs.push(length - 1);
+  return idxs;
 }
 
 function buildActionsFromClips(
   clips: THREE.AnimationClip[],
-  nodeToObjectId: Map<THREE.Object3D, ID>,
   nodeNameToObjectId: Map<string, ID>,
-  boneNameLookup: Map<string, { armatureId: ID; boneId: ID; restQuat: THREE.Quaternion }>,
-  fps = 24,
+  boneNameLookup: Map<string, { armatureId: ID; boneId: ID; restPos: THREE.Vector3; restQuat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; isRoot: boolean; restScale: THREE.Vector3 }>,
+  fps = 30,
 ): ActionData[] {
   const actions: ActionData[] = [];
   for (const clip of clips) {
     const tracks: Track[] = [];
     let maxFrame = Math.max(1, Math.round(clip.duration * fps));
+    const seenTrackKey = new Set<string>();
 
     for (const kt of clip.tracks) {
       const dotIdx = kt.name.lastIndexOf('.');
       if (dotIdx <= 0) continue;
-      const rawNode = kt.name.slice(0, dotIdx);
-      const prop = kt.name.slice(dotIdx + 1);
-      const cleanNode = rawNode.split('/').pop()?.split('|').pop() ?? rawNode;
+      let rawNode = kt.name.slice(0, dotIdx);
+      let prop = kt.name.slice(dotIdx + 1);
+      // Handle indexed properties like morphTargetInfluences[0] or .quaternion[x]
+      const bracketIdx = prop.indexOf('[');
+      if (bracketIdx >= 0) prop = prop.slice(0, bracketIdx);
+      // Handle Three.js PropertyBinding node paths like ".bones[Hips]"
+      const boneBracketMatch = /^(.+?)\.bones\[([^\]]+)\]$/.exec(rawNode);
+      if (boneBracketMatch) rawNode = boneBracketMatch[2];
 
-      const boneMatch = boneNameLookup.get(rawNode) ?? boneNameLookup.get(cleanNode);
-      if (boneMatch && prop === 'quaternion') {
+      const boneMatch = resolveLookup(boneNameLookup, rawNode);
+      if (boneMatch) {
         const times = kt.times;
         const vals = kt.values;
-        const step = times.length > 180 ? Math.ceil(times.length / 180) : 1;
-        const keys: Keyframe[] = [];
-        const invRest = boneMatch.restQuat.clone().invert();
-        const q = new THREE.Quaternion();
-        const e = new THREE.Euler();
-        for (let i = 0; i < times.length; i += step) {
-          const frame = Math.max(0, Math.round(times[i] * fps));
-          if (frame > maxFrame) maxFrame = frame;
-          q.set(vals[i * 4], vals[i * 4 + 1], vals[i * 4 + 2], vals[i * 4 + 3]).normalize();
-          const deltaQ = invRest.clone().multiply(q);
-          e.setFromQuaternion(deltaQ, 'XYZ');
-          keys.push({ id: uid('key_'), frame, value: [e.x, e.y, e.z], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
+        const idxs = sampleIndices(times.length);
+
+        if (prop === 'quaternion' && vals.length >= 4) {
+          const trackPath = `bone.${boneMatch.boneId}.rotation`;
+          const tk = `${boneMatch.armatureId}:${trackPath}`;
+          if (seenTrackKey.has(tk)) continue;
+          seenTrackKey.add(tk);
+          // Compare animation keyframe quaternion against matching bone local rest quaternion
+          const baseRest = boneMatch.isRoot ? boneMatch.rawLocalQuat : boneMatch.restQuat;
+          const invRest = baseRest.clone().invert();
+          const keys: Keyframe[] = [];
+          const q = new THREE.Quaternion();
+          const e = new THREE.Euler();
+          let lastFrame = -1;
+          for (const i of idxs) {
+            const frame = Math.max(0, Math.round(times[i] * fps));
+            if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
+            lastFrame = frame;
+            if (frame > maxFrame) maxFrame = frame;
+            q.set(vals[i * 4], vals[i * 4 + 1], vals[i * 4 + 2], vals[i * 4 + 3]);
+            if (q.lengthSq() < 1e-10) continue;
+            q.normalize();
+            const deltaQ = invRest.clone().multiply(q);
+            e.setFromQuaternion(deltaQ, 'XYZ');
+            keys.push({ id: uid('key_'), frame, value: [e.x, e.y, e.z], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
+          }
+          if (keys.length) tracks.push({ id: uid('trk_'), targetId: boneMatch.armatureId, path: trackPath, keys });
+          continue;
         }
-        if (keys.length) {
-          tracks.push({
-            id: uid('trk_'),
-            targetId: boneMatch.armatureId,
-            path: `bone.${boneMatch.boneId}.rotation`,
-            keys,
-          });
+
+        if (prop === 'position' && vals.length >= 3) {
+          const trackPath = `bone.${boneMatch.boneId}.position`;
+          const tk = `${boneMatch.armatureId}:${trackPath}`;
+          if (seenTrackKey.has(tk)) continue;
+          seenTrackKey.add(tk);
+          const keys: Keyframe[] = [];
+          let lastFrame = -1;
+          for (const i of idxs) {
+            const frame = Math.max(0, Math.round(times[i] * fps));
+            if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
+            lastFrame = frame;
+            if (frame > maxFrame) maxFrame = frame;
+            const dx = vals[i * 3] - boneMatch.restPos.x;
+            const dy = vals[i * 3 + 1] - boneMatch.restPos.y;
+            const dz = vals[i * 3 + 2] - boneMatch.restPos.z;
+            keys.push({ id: uid('key_'), frame, value: [dx, dy, dz], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
+          }
+          if (keys.length) tracks.push({ id: uid('trk_'), targetId: boneMatch.armatureId, path: trackPath, keys });
+          continue;
         }
-        continue;
+
+        if (prop === 'scale' && vals.length >= 3) {
+          const trackPath = `bone.${boneMatch.boneId}.scale`;
+          const tk = `${boneMatch.armatureId}:${trackPath}`;
+          if (seenTrackKey.has(tk)) continue;
+          seenTrackKey.add(tk);
+          const keys: Keyframe[] = [];
+          let lastFrame = -1;
+          for (const i of idxs) {
+            const frame = Math.max(0, Math.round(times[i] * fps));
+            if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
+            lastFrame = frame;
+            if (frame > maxFrame) maxFrame = frame;
+            const sx = boneMatch.restScale.x ? vals[i * 3] / boneMatch.restScale.x : vals[i * 3];
+            const sy = boneMatch.restScale.y ? vals[i * 3 + 1] / boneMatch.restScale.y : vals[i * 3 + 1];
+            const sz = boneMatch.restScale.z ? vals[i * 3 + 2] / boneMatch.restScale.z : vals[i * 3 + 2];
+            keys.push({ id: uid('key_'), frame, value: [sx, sy, sz], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
+          }
+          if (keys.length) tracks.push({ id: uid('trk_'), targetId: boneMatch.armatureId, path: trackPath, keys });
+          continue;
+        }
       }
 
-      const objId = nodeNameToObjectId.get(rawNode) ?? nodeNameToObjectId.get(cleanNode);
+      const objId = resolveLookup(nodeNameToObjectId, rawNode);
       if (!objId) continue;
       const times = kt.times;
       const vals = kt.values;
-      const step = times.length > 180 ? Math.ceil(times.length / 180) : 1;
-      if (prop === 'position' || prop === 'scale') {
+      const idxs = sampleIndices(times.length);
+      if ((prop === 'position' || prop === 'scale') && vals.length >= 3) {
+        const tk = `${objId}:${prop}`;
+        if (seenTrackKey.has(tk)) continue;
+        seenTrackKey.add(tk);
         const keys: Keyframe[] = [];
-        for (let i = 0; i < times.length; i += step) {
+        let lastFrame = -1;
+        for (const i of idxs) {
           const frame = Math.max(0, Math.round(times[i] * fps));
+          if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
+          lastFrame = frame;
           if (frame > maxFrame) maxFrame = frame;
           keys.push({
             id: uid('key_'),
@@ -911,16 +1075,45 @@ function buildActionsFromClips(
           });
         }
         if (keys.length) tracks.push({ id: uid('trk_'), targetId: objId, path: prop, keys });
-      } else if (prop === 'quaternion') {
+      } else if (prop === 'quaternion' && vals.length >= 4) {
+        const tk = `${objId}:rotation`;
+        if (seenTrackKey.has(tk)) continue;
+        seenTrackKey.add(tk);
         const keys: Keyframe[] = [];
         const q = new THREE.Quaternion();
         const e = new THREE.Euler();
-        for (let i = 0; i < times.length; i += step) {
+        let lastFrame = -1;
+        for (const i of idxs) {
           const frame = Math.max(0, Math.round(times[i] * fps));
+          if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
+          lastFrame = frame;
           if (frame > maxFrame) maxFrame = frame;
-          q.set(vals[i * 4], vals[i * 4 + 1], vals[i * 4 + 2], vals[i * 4 + 3]).normalize();
+          q.set(vals[i * 4], vals[i * 4 + 1], vals[i * 4 + 2], vals[i * 4 + 3]);
+          if (q.lengthSq() < 1e-10) continue;
+          q.normalize();
           e.setFromQuaternion(q, 'XYZ');
           keys.push({ id: uid('key_'), frame, value: [e.x, e.y, e.z], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
+        }
+        if (keys.length) tracks.push({ id: uid('trk_'), targetId: objId, path: 'rotation', keys });
+      } else if (prop === 'rotation' && vals.length >= 3) {
+        const tk = `${objId}:rotation`;
+        if (seenTrackKey.has(tk)) continue;
+        seenTrackKey.add(tk);
+        const keys: Keyframe[] = [];
+        let lastFrame = -1;
+        for (const i of idxs) {
+          const frame = Math.max(0, Math.round(times[i] * fps));
+          if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
+          lastFrame = frame;
+          if (frame > maxFrame) maxFrame = frame;
+          keys.push({
+            id: uid('key_'),
+            frame,
+            value: [vals[i * 3], vals[i * 3 + 1], vals[i * 3 + 2]],
+            interp: 'linear',
+            handleIn: [0, 0],
+            handleOut: [0, 0],
+          });
         }
         if (keys.length) tracks.push({ id: uid('trk_'), targetId: objId, path: 'rotation', keys });
       }
@@ -937,7 +1130,6 @@ function buildActionsFromClips(
       });
     }
   }
-  void nodeToObjectId;
   return actions;
 }
 
@@ -957,7 +1149,7 @@ async function buildImportedModel(
   root.add(rootNode);
   root.updateMatrixWorld(true);
 
-  // Collect all bones and skinned meshes to construct a faithful Armature hierarchy
+  // Collect all bones and skinned meshes to construct faithful Armature hierarchies (supports multi-skeleton files)
   const skinnedMeshes: THREE.SkinnedMesh[] = [];
   const allBonesSet = new Set<THREE.Bone>();
   rootNode.traverse((n) => {
@@ -970,39 +1162,80 @@ async function buildImportedModel(
   });
 
   const boneIdByBone = new Map<THREE.Bone, ID>();
-  const boneNameLookup = new Map<string, { armatureId: ID; boneId: ID; restQuat: THREE.Quaternion }>();
-  let primaryArmature: SceneObject | null = null;
-  let armRootWorldInv: THREE.Matrix4 | null = null;
+  const boneArmatureByBone = new Map<THREE.Bone, { armObj: SceneObject; invWorld: THREE.Matrix4 }>();
+  const boneNameLookup = new Map<string, { armatureId: ID; boneId: ID; restPos: THREE.Vector3; restQuat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; isRoot: boolean; restScale: THREE.Vector3 }>();
+  const armaturesCreated: SceneObject[] = [];
 
   if (allBonesSet.size > 0) {
-    const boneList = [...allBonesSet];
-    const rootBone = boneList.find((b) => !b.parent || !allBonesSet.has(b.parent as THREE.Bone)) ?? boneList[0];
-    const armParentNode = rootBone.parent && rootBone.parent !== root ? rootBone.parent : rootNode;
-    const armExtracted = extractArmatureForNode(armParentNode, boneList, name, collectionId);
-    primaryArmature = armExtracted.armObj;
-    // Compose world transform for armParentNode relative to scene root
-    const pos = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    armParentNode.matrixWorld.decompose(pos, quat, scale);
-    const e = new THREE.Euler().setFromQuaternion(quat, 'XYZ');
-    primaryArmature.transform = {
-      position: [pos.x, pos.y, pos.z],
-      rotation: [e.x, e.y, e.z],
-      scale: [scale.x, scale.y, scale.z],
-    };
-    primaryArmature.parentId = null;
-    armRootWorldInv = Math.abs(armParentNode.matrixWorld.determinant()) > 1e-10
-      ? armParentNode.matrixWorld.clone().invert()
-      : new THREE.Matrix4();
-    objects.push(primaryArmature);
-    for (const [b, id] of armExtracted.boneIdByBone) {
-      boneIdByBone.set(b, id);
-      const bd = armExtracted.boneDataById.get(id)!;
-      const rq = armExtracted.boneRestQuatById.get(id)!;
-      boneNameLookup.set(bd.name, { armatureId: primaryArmature.id, boneId: id, restQuat: rq });
+    // Group bones by root bone so multi-armature files keep separate skeletons cleanly
+    const rootBones = [...allBonesSet].filter((b) => !b.parent || !allBonesSet.has(b.parent as THREE.Bone));
+    const boneGroups = new Map<THREE.Object3D, THREE.Bone[]>();
+    for (const rb of rootBones) {
+      const parentKey = rb.parent && rb.parent !== root ? rb.parent : rootNode;
+      const group: THREE.Bone[] = [];
+      const stack: THREE.Object3D[] = [rb];
+      while (stack.length) {
+        const cur = stack.pop()!;
+        if ((cur as THREE.Bone).isBone && allBonesSet.has(cur as THREE.Bone)) {
+          group.push(cur as THREE.Bone);
+        }
+        for (const ch of cur.children) {
+          if ((ch as THREE.Bone).isBone) stack.push(ch);
+        }
+      }
+      const existing = boneGroups.get(parentKey) ?? [];
+      for (const gb of group) {
+        if (!existing.includes(gb)) existing.push(gb);
+      }
+      boneGroups.set(parentKey, existing);
+    }
+
+    let armIdx = 0;
+    for (const [armParentNode, groupBones] of boneGroups) {
+      armIdx++;
+      const label = boneGroups.size > 1 ? `${name} · Rig ${armIdx}` : name;
+      const armExtracted = extractArmatureForNode(armParentNode, groupBones, label, collectionId);
+      const armObj = armExtracted.armObj;
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scale = new THREE.Vector3();
+      armParentNode.matrixWorld.decompose(pos, quat, scale);
+      const e = new THREE.Euler().setFromQuaternion(quat, 'XYZ');
+      armObj.transform = {
+        position: [pos.x, pos.y, pos.z],
+        rotation: [e.x, e.y, e.z],
+        scale: [scale.x, scale.y, scale.z],
+      };
+      armObj.parentId = null;
+      const invWorld = Math.abs(armParentNode.matrixWorld.determinant()) > 1e-10
+        ? armParentNode.matrixWorld.clone().invert()
+        : new THREE.Matrix4();
+      objects.push(armObj);
+      armaturesCreated.push(armObj);
+      for (const [b, id] of armExtracted.boneIdByBone) {
+        boneIdByBone.set(b, id);
+        boneArmatureByBone.set(b, { armObj, invWorld });
+        const bd = armExtracted.boneDataById.get(id)!;
+        const restInfo = armExtracted.boneRestById.get(id)!;
+        const isRoot = !b.parent || !allBonesSet.has(b.parent as THREE.Bone);
+        registerLookupKeys(
+          boneNameLookup,
+          b.name || bd.name,
+          {
+            armatureId: armObj.id,
+            boneId: id,
+            restPos: restInfo.pos,
+            restQuat: restInfo.quat,
+            rawLocalQuat: b.quaternion.clone().normalize(),
+            isRoot,
+            restScale: restInfo.scale,
+          },
+          b.uuid,
+        );
+      }
     }
   }
+  const primaryArmature = armaturesCreated[0] ?? null;
 
   const nodeToObjectId = new Map<THREE.Object3D, ID>();
   const nodeNameToObjectId = new Map<string, ID>();
@@ -1015,8 +1248,19 @@ async function buildImportedModel(
     obj.helperHidden = true;
     objects.push(obj);
     nodeToObjectId.set(node, obj.id);
-    if (node.name) nodeNameToObjectId.set(node.name, obj.id);
+    registerLookupKeys(nodeNameToObjectId, node.name, obj.id, node.uuid);
     return obj;
+  };
+
+  const resolveSkinnedArmature = (sm: THREE.SkinnedMesh): { armObj: SceneObject; invWorld: THREE.Matrix4 } | null => {
+    if (!sm.skeleton) return null;
+    for (const b of sm.skeleton.bones) {
+      const hit = boneArmatureByBone.get(b);
+      if (hit) return hit;
+    }
+    return primaryArmature
+      ? { armObj: primaryArmature, invWorld: new THREE.Matrix4() }
+      : null;
   };
 
   const walk = async (
@@ -1025,28 +1269,28 @@ async function buildImportedModel(
     isRoot: boolean,
     boneAttach?: { armatureId: ID; boneId: ID },
   ) => {
-    // Bones are represented inside primaryArmature, BUT non-bone accessory children
-    // (swords, hats, glasses, shields, backpacks, capes, wings) MUST still be imported!
     if ((node as THREE.Bone).isBone) {
       const thisBoneId = boneIdByBone.get(node as THREE.Bone);
-      const nextAttach = thisBoneId && primaryArmature
-        ? { armatureId: primaryArmature.id, boneId: thisBoneId }
+      const thisArm = boneArmatureByBone.get(node as THREE.Bone)?.armObj ?? primaryArmature;
+      const nextAttach = thisBoneId && thisArm
+        ? { armatureId: thisArm.id, boneId: thisBoneId }
         : boneAttach;
       for (const child of node.children) {
-        await walk(child, primaryArmature?.id ?? parentId, false, nextAttach);
+        await walk(child, thisArm?.id ?? parentId, false, nextAttach);
       }
       return;
     }
     const mesh = node as THREE.Mesh;
     const sm = node as THREE.SkinnedMesh;
     const hasMesh = Boolean(mesh.isMesh && mesh.geometry);
-    const isSkinned = Boolean(sm.isSkinnedMesh && sm.skeleton && primaryArmature);
+    const skinnedTarget = sm.isSkinnedMesh && sm.skeleton ? resolveSkinnedArmature(sm) : null;
+    const isSkinned = Boolean(skinnedTarget);
 
     let transform = localTransform(node);
     let effectiveParentId = parentId;
 
-    if (isSkinned && primaryArmature && armRootWorldInv) {
-      const rel = armRootWorldInv.clone().multiply(node.matrixWorld);
+    if (isSkinned && skinnedTarget) {
+      const rel = skinnedTarget.invWorld.clone().multiply(node.matrixWorld);
       const p = new THREE.Vector3();
       const q = new THREE.Quaternion();
       const s = new THREE.Vector3();
@@ -1057,7 +1301,7 @@ async function buildImportedModel(
         rotation: [e.x, e.y, e.z],
         scale: [s.x, s.y, s.z],
       };
-      effectiveParentId = primaryArmature.id;
+      effectiveParentId = skinnedTarget.armObj.id;
     }
 
     let nodeId = effectiveParentId;
@@ -1082,19 +1326,19 @@ async function buildImportedModel(
             visible: node.visible !== false,
             mesh: { ...part.data, primitive: 'custom', materialId: mat.id },
             modifiers: [],
-            skin: isSkinned && primaryArmature ? { armatureId: primaryArmature.id, influences: 4 } : undefined,
+            skin: isSkinned && skinnedTarget ? { armatureId: skinnedTarget.armObj.id, influences: 4 } : undefined,
             boneAttachment: !isSkinned && boneAttach ? { ...boneAttach } : undefined,
           };
           objects.push(obj);
           nodeId = obj.id;
           nodeToObjectId.set(node, obj.id);
-          if (node.name) nodeNameToObjectId.set(node.name, obj.id);
+          registerLookupKeys(nodeNameToObjectId, node.name, obj.id, node.uuid);
         } else {
           const parent = makeEmpty(node, effectiveParentId, transform);
           if (!isSkinned && boneAttach) parent.boneAttachment = { ...boneAttach };
           nodeId = parent.id;
           nodeToObjectId.set(node, parent.id);
-          if (node.name) nodeNameToObjectId.set(node.name, parent.id);
+          registerLookupKeys(nodeNameToObjectId, node.name, parent.id, node.uuid);
           for (let i = 0; i < parts.length; i++) {
             const part = parts[i];
             const src = sources[part.materialIndex] ?? sources[0];
@@ -1108,7 +1352,7 @@ async function buildImportedModel(
               visible: node.visible !== false,
               mesh: { ...part.data, primitive: 'custom', materialId: mat.id },
               modifiers: [],
-              skin: isSkinned && primaryArmature ? { armatureId: primaryArmature.id, influences: 4 } : undefined,
+              skin: isSkinned && skinnedTarget ? { armatureId: skinnedTarget.armObj.id, influences: 4 } : undefined,
             };
             objects.push(obj);
           }
@@ -1116,7 +1360,8 @@ async function buildImportedModel(
       }
     } else if (!isIdentityTransform(transform) || node.children.length > 0 || (isRoot && !primaryArmature)) {
       if (primaryArmature && node.children.some((c) => allBonesSet.has(c as THREE.Bone))) {
-        nodeId = primaryArmature.id;
+        const boneChild = node.children.find((c) => allBonesSet.has(c as THREE.Bone)) as THREE.Bone | undefined;
+        nodeId = (boneChild && boneArmatureByBone.get(boneChild)?.armObj.id) ?? primaryArmature.id;
       } else {
         const parent = makeEmpty(node, effectiveParentId, transform);
         if (isRoot && !parent.name) parent.name = name;
@@ -1134,7 +1379,7 @@ async function buildImportedModel(
 
   if (!objects.some((o) => o.kind === 'mesh')) throw new Error('Nenhuma malha encontrada no arquivo.');
   const actions = animations.length
-    ? buildActionsFromClips(animations, nodeToObjectId, nodeNameToObjectId, boneNameLookup)
+    ? buildActionsFromClips(animations, nodeNameToObjectId, boneNameLookup)
     : [];
   return { objects, materials, textures, actions };
 }
@@ -1366,25 +1611,16 @@ export async function importModelFile(
   return importModelFiles([file], collectionId, options);
 }
 
+/**
+ * Kept for backwards compatibility. Never converts 3D models into skybox automatically.
+ */
 export async function importModelOrDetectSkybox(
   fileOrFiles: File | File[],
   collectionId: string,
   options?: ModelImportOptions,
 ): Promise<ImportedModelOrSkybox> {
   const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
-  const primary = pickPrimaryModelFile(files);
-  if (files.length === 1 && isSkyboxImageExtension(primary.name)) {
-    const skybox = await importSkyboxFile(primary);
-    return { kind: 'skybox', skybox };
-  }
-  const parsed = await parseThreeObjectFromFiles(files);
-  parsed.scene.updateMatrixWorld(true);
-  if (detectSkyboxModel(parsed.scene, primary.name)) {
-    const skybox = await importSkyboxFile(primary);
-    return { kind: 'skybox', skybox };
-  }
-  const res = await buildImportedModel(parsed.scene, primary.name, collectionId, parsed.animations);
-  applyImportOptions(res.objects, options);
+  const res = await importModelFiles(files, collectionId, options);
   return { kind: 'model', ...res };
 }
 

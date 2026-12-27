@@ -1,10 +1,10 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
-  Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Gamepad2, Image as ImageIcon, Layers, Lock, Mountain, Package, Plus, Search, Shirt,
+  Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Gamepad2, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
   Sun, Trash2, Unlock, Wind, Wrench, X,
 } from 'lucide-react';
-import type { ObjectKind, SceneObject } from '../../types';
+import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
 import { useStudio, PRIMITIVE_LABELS } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
@@ -54,7 +54,8 @@ function matchesFilter(kind: ObjectKind, filter: KindFilter): boolean {
   return kind === 'armature' || kind === 'particles' || kind === 'cloth' || kind === 'hair' || kind === 'empty' || kind === 'group';
 }
 
-function KindIcon({ kind, isSprite2d, size = 13 }: { kind: ObjectKind; isSprite2d?: boolean; size?: number }) {
+function KindIcon({ kind, isSprite2d, isUi2d, size = 13 }: { kind: ObjectKind; isSprite2d?: boolean; isUi2d?: boolean; size?: number }) {
+  if (isUi2d) return <LayoutGrid size={size} />;
   if (isSprite2d) return <ImageIcon size={size} />;
   switch (kind) {
     case 'mesh': return <Box size={size} />;
@@ -106,6 +107,7 @@ export function Outliner() {
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
   const addImageSprite = useStudio((s) => s.addImageSprite);
+  const addUi2D = useStudio((s) => s.addUi2D);
   const openModelEditor = useStudio((s) => s.openModelEditor);
   const playTargetId = usePlayMode((s) => s.targetId);
 
@@ -256,8 +258,8 @@ export function Outliner() {
             {hasChildren && (isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />)}
           </button>
 
-          <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}`} title={obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
-            <KindIcon kind={obj.kind} isSprite2d={obj.isSprite2d} size={13} />
+          <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}${obj.ui2d ? ' kind-ui2d' : ''}`} title={obj.ui2d ? `UI 2D · ${obj.ui2d.kind}` : obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
+            <KindIcon kind={obj.kind} isSprite2d={obj.isSprite2d} isUi2d={Boolean(obj.ui2d)} size={13} />
           </span>
 
           {editing === obj.id ? (
@@ -668,19 +670,57 @@ export function Outliner() {
           </div>
 
           {is2d ? (
-            <div>
-              <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Elementos 2D &amp; Cena</div>
-              <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                <button className="option-card" onClick={() => { setShowAdd(false); img2dRef.current?.click(); }}>
-                  <b>Imagem / Sprite 2D</b><span>PNG, JPG, WebP</span>
-                </button>
-                <button className="option-card" onClick={() => { addCamera(); setShowAdd(false); }}><b>Câmera 2D</b><span>enquadramento</span></button>
-                <button className="option-card" onClick={() => { addEmpty(); setShowAdd(false); }}><b>Nó Vazio 2D</b><span>agrupamento</span></button>
-                <button className="option-card" onClick={() => { addLight('ambient'); setShowAdd(false); }}><b>Luz ambiente</b><span>global</span></button>
-                <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
-                <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
+            <>
+              <div>
+                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Interface 2D · Controles (Godot 4)</div>
+                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+                  {([
+                    ['label', 'Label', 'texto 2D'],
+                    ['button', 'Button', 'botão clicável'],
+                    ['progress_bar', 'ProgressBar', 'barra de progresso'],
+                    ['texture_rect', 'TextureRect', 'imagem UI'],
+                    ['color_rect', 'ColorRect', 'bloco de cor'],
+                    ['line_edit', 'LineEdit', 'campo de texto'],
+                    ['check_box', 'CheckBox', 'caixa de seleção'],
+                    ['slider', 'HSlider', 'controle deslizante'],
+                  ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
+                    <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
+                      <b>{title}</b><span>{sub}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+              <div>
+                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Containers &amp; Layouts 2D</div>
+                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                  {([
+                    ['panel', 'Panel', 'painel com borda'],
+                    ['vbox', 'VBoxContainer', 'pilha vertical'],
+                    ['hbox', 'HBoxContainer', 'linha horizontal'],
+                    ['grid', 'GridContainer', 'grade responsiva'],
+                    ['center', 'CenterContainer', 'centralizar filho'],
+                    ['margin', 'MarginContainer', 'margem interna'],
+                  ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
+                    <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
+                      <b>{title}</b><span>{sub}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Elementos 2D &amp; Cena</div>
+                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
+                  <button className="option-card" onClick={() => { setShowAdd(false); img2dRef.current?.click(); }}>
+                    <b>Imagem / Sprite 2D</b><span>PNG, JPG, WebP</span>
+                  </button>
+                  <button className="option-card" onClick={() => { addCamera(); setShowAdd(false); }}><b>Câmera 2D</b><span>enquadramento</span></button>
+                  <button className="option-card" onClick={() => { addEmpty(); setShowAdd(false); }}><b>Nó Vazio 2D</b><span>agrupamento</span></button>
+                  <button className="option-card" onClick={() => { addLight('ambient'); setShowAdd(false); }}><b>Luz ambiente</b><span>global</span></button>
+                  <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
+                  <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
+                </div>
+              </div>
+            </>
           ) : (
             <>
               <div>

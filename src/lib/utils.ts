@@ -135,7 +135,7 @@ export function createEmptyProject(
     blueprints: [],
     vcs: opts?.vcs ?? 'git',
     projectPath: opts?.projectPath,
-    projectFolders: ['cenas', 'modelos', 'sprites', 'blueprints', 'texturas', 'audio'],
+    projectFolders: [],
   };
 }
 

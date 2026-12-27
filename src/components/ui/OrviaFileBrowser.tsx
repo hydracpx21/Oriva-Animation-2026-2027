@@ -202,7 +202,11 @@ export function OrviaFileBrowser({
   const enterDirectory = (entry: FolderEntry) => {
     if (entry.kind !== 'directory') return;
     const dirHandle = entry.handle as FileSystemDirectoryHandle;
-    setDirStack((prev) => [...prev, { name: entry.name, handle: dirHandle }]);
+    setDirStack((prev) => {
+      const top = prev[prev.length - 1];
+      if (top && top.name === entry.name && top.handle === dirHandle) return prev;
+      return [...prev, { name: entry.name, handle: dirHandle }];
+    });
     setSelectedId(null);
     void readDirectory(dirHandle);
   };

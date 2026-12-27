@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef,
 import { createPortal } from 'react-dom';
 import { AlertTriangle, Check, CheckCircle2, ChevronDown, Info, Search, X, XCircle } from 'lucide-react';
 import { notify, useToastStore, type ToastItem, type ToastOptions, type ToastVariant } from '../../store/toastStore';
+import { ColorWheelPicker } from './ColorWheelPicker';
 
 export function Section({
   title, children, defaultOpen = true, right, dense, icon,
@@ -143,15 +144,8 @@ export function SliderField({
   );
 }
 
-export function ColorField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  return (
-    <label className="colorfield">
-      <span className="color-swatch-input" style={{ background: value }}>
-        <input type="color" value={value} onChange={(e) => onChange(e.target.value)} />
-      </span>
-      <span className="hex">{value}</span>
-    </label>
-  );
+export function ColorField({ value, onChange, label }: { value: string; onChange: (v: string) => void; label?: string }) {
+  return <ColorWheelPicker value={value} onChange={onChange} label={label} variant="field" />;
 }
 
 export function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label?: string }) {

@@ -30,6 +30,7 @@ import {
 } from '../../engine/style/animationStyle';
 import { CameraInspector } from './CameraInspector';
 import { StyleInspector } from './StyleInspector';
+import { Ui2DInspectorSection } from './Ui2DInspectorSection';
 import { useT } from '../../i18n/useT';
 import {
   ColorField, Field, NumberField, Section, SelectField, SliderField, Tabs, TextField,
@@ -357,6 +358,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </button>
               </div>
             </div>
+
+            {obj.ui2d && <Ui2DInspectorSection obj={obj} />}
 
             <Section title="Relação & Hierarquia">
               <Field label="Coleção">
@@ -1463,7 +1466,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     type="button"
                     className="btn small primary"
                     style={{ width: '100%' }}
-                    onClick={() => attachBlueprintToObject(obj.id, 'movement')}
+                    onClick={() => attachBlueprintToObject(obj.id)}
                   >
                     <Plus size={12} /> Adicionar Blueprint
                   </button>

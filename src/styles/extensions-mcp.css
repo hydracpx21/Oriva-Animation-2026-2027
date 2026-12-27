@@ -1,0 +1,904 @@
+/* ============================================================================
+   ORVIA ENGINE — Central de Extensões, MCP e IA (Original Studio Theme)
+   ============================================================================ */
+
+.oxm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(10px);
+  animation: fade 0.14s ease-out;
+}
+
+.oxm-shell {
+  position: relative;
+  width: min(1040px, 96vw);
+  height: min(720px, 92vh);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  font-family: var(--font);
+  animation: pop 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* ── Clean Single-Row Header ── */
+.oxm-header {
+  height: 50px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 0 18px;
+  background: var(--bg-2);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.oxm-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: var(--text);
+  white-space: nowrap;
+  flex: none;
+}
+
+.oxm-tabs {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.oxm-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.oxm-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+  transition: color 0.14s, border-color 0.14s;
+}
+
+.oxm-tab:hover {
+  color: var(--text);
+}
+
+.oxm-tab.is-active {
+  color: var(--text);
+  border-bottom-color: var(--accent-2);
+}
+
+.oxm-tab-count {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.oxm-tab.is-active .oxm-tab-count {
+  color: var(--accent-2);
+}
+
+.oxm-icon-btn {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.oxm-icon-btn:hover {
+  background: var(--panel-3);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+/* ── Main Stage ── */
+.oxm-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.oxm-stage-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 16px 22px;
+  border-bottom: 1px solid var(--line-soft);
+  flex-wrap: wrap;
+}
+
+.oxm-stage-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.oxm-stage-desc {
+  margin: 3px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.oxm-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 26px;
+}
+
+.oxm-banner-pad {
+  padding: 12px 22px 0;
+}
+
+.oxm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.oxm-actions.is-end {
+  justify-content: flex-end;
+}
+
+.oxm-actions.is-between {
+  justify-content: space-between;
+}
+
+.oxm-btn-sm {
+  height: 26px !important;
+  padding: 0 9px !important;
+  font-size: 11px !important;
+}
+
+/* ── Forms & Guided Flow Panels ── */
+.oxm-panel {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  padding: 18px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.oxm-step-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dim);
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.oxm-step-bar .is-current {
+  color: var(--text);
+}
+
+.oxm-sep {
+  color: var(--dim);
+}
+
+.oxm-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.oxm-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.oxm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.oxm-field label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+
+.oxm-input,
+.oxm-select,
+.oxm-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: var(--font);
+  padding: 0 11px;
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+
+.oxm-input,
+.oxm-select {
+  height: 34px;
+}
+
+.oxm-textarea {
+  min-height: 110px;
+  padding: 10px 11px;
+  resize: vertical;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.oxm-input:focus,
+.oxm-select:focus,
+.oxm-textarea:focus {
+  border-color: var(--accent-line);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.oxm-mono {
+  font-family: var(--mono);
+}
+
+.oxm-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--r);
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  height: 34px;
+}
+
+.oxm-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.oxm-seg-btn:hover {
+  color: var(--text);
+}
+
+.oxm-seg-btn.is-active {
+  background: var(--panel-2);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.oxm-review-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+
+.oxm-review-line strong {
+  color: var(--text);
+}
+
+/* ── Permission Checklists (Clean Hairline Rows) ── */
+.oxm-perm-list {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r);
+  overflow: hidden;
+  background: var(--bg-2);
+}
+
+.oxm-perm-list.is-compact {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.oxm-perm-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line-soft);
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.oxm-perm-row:last-child {
+  border-bottom: none;
+}
+
+.oxm-perm-row:hover {
+  background: var(--panel-2);
+}
+
+.oxm-perm-row.is-checked {
+  background: var(--accent-soft);
+}
+
+.oxm-perm-row input {
+  margin-top: 2px;
+  accent-color: var(--accent-2);
+  flex: none;
+}
+
+.oxm-perm-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oxm-perm-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  flex: 1;
+}
+
+.oxm-perm-desc {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.oxm-risk {
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  margin-top: 1px;
+}
+
+.oxm-risk.is-low { color: var(--ok); }
+.oxm-risk.is-medium { color: var(--warn); }
+.oxm-risk.is-high { color: var(--danger); }
+
+/* ── Hairline List Rows (No Boxed Card Clutter) ── */
+.oxm-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line-soft);
+}
+
+.oxm-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.oxm-row-main {
+  flex: 1;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oxm-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.oxm-row-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.oxm-meta {
+  font-size: 11px;
+  color: var(--muted);
+  word-break: break-word;
+}
+
+.oxm-meta-perms {
+  color: var(--dim);
+  line-height: 1.4;
+}
+
+.oxm-status-text.is-connected { color: var(--ok); }
+.oxm-status-text.is-pending_auth,
+.oxm-status-text.is-connecting { color: var(--warn); }
+.oxm-status-text.is-error { color: var(--danger); }
+
+.oxm-row-desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.oxm-row-expand {
+  width: 100%;
+  margin-top: 4px;
+}
+
+.oxm-switch {
+  position: relative;
+  width: 32px;
+  height: 17px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel-3);
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.oxm-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.14s, background 0.14s;
+}
+
+.oxm-switch.is-on {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+}
+
+.oxm-switch.is-on::after {
+  transform: translateX(15px);
+  background: #ffffff;
+}
+
+/* ── Quiet Notices & Empty States ── */
+.oxm-notice {
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 9px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+.oxm-notice.is-error {
+  border-color: color-mix(in srgb, var(--danger) 38%, var(--line));
+  background: color-mix(in srgb, var(--danger) 9%, var(--panel));
+  color: var(--danger);
+}
+
+.oxm-notice.is-warn {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--line));
+  background: color-mix(in srgb, var(--warn) 9%, var(--panel));
+  color: var(--warn);
+}
+
+.oxm-notice.is-ok {
+  border-color: color-mix(in srgb, var(--ok) 35%, var(--line));
+  background: color-mix(in srgb, var(--ok) 9%, var(--panel));
+  color: var(--ok);
+}
+
+.oxm-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 8px;
+  padding: 52px 24px;
+}
+
+.oxm-empty-ico {
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+
+.oxm-empty h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+.oxm-empty p {
+  margin: 0 0 10px;
+  max-width: 420px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+/* ── AI Integration & Mandatory Auth Card ── */
+.oxm-ai-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.oxm-auth-card {
+  max-width: 660px;
+  margin: 8px auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.oxm-auth-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.oxm-auth-ico {
+  color: var(--warn);
+  flex: none;
+  margin-top: 2px;
+}
+
+.oxm-auth-head h4 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.oxm-auth-head p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--muted);
+}
+
+.oxm-ai-messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oxm-msg {
+  max-width: 82%;
+  padding: 11px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.oxm-msg.is-user {
+  align-self: flex-end;
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.oxm-msg.is-assistant {
+  align-self: flex-start;
+}
+
+.oxm-msg-actions {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.oxm-action-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-soft);
+  background: var(--bg-2);
+}
+
+.oxm-action-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.oxm-action-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.oxm-action-head code {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.oxm-done-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ok);
+  white-space: nowrap;
+}
+
+.oxm-ai-composer {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding: 12px 22px 16px;
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg-2);
+}
+
+/* ── Tools Split View ── */
+.oxm-tools-split {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 256px minmax(0, 1fr);
+}
+
+.oxm-tools-list {
+  border-right: 1px solid var(--line-soft);
+  background: var(--bg-2);
+  overflow-y: auto;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.oxm-tool-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.oxm-tool-item span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oxm-tool-item:hover {
+  background: var(--panel-2);
+  color: var(--text);
+}
+
+.oxm-tool-item.is-active {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+  color: var(--text);
+}
+
+.oxm-tool-detail {
+  overflow-y: auto;
+  padding: 18px 22px;
+}
+
+.oxm-tool-name {
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.oxm-pre {
+  margin: 12px 0 0;
+  padding: 12px;
+  border-radius: var(--r);
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-2);
+  overflow-x: auto;
+  max-height: 240px;
+}
+
+/* ── Audit Log Table ── */
+.oxm-log-table {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line-soft);
+}
+
+.oxm-log-row {
+  display: grid;
+  grid-template-columns: 72px 58px 128px minmax(0, 1fr);
+  gap: 10px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line-soft);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  align-items: start;
+}
+
+.oxm-log-time { color: var(--dim); }
+.oxm-log-dir { font-weight: 700; color: var(--muted); }
+.oxm-log-dir.is-auth { color: var(--warn); }
+.oxm-log-dir.is-err { color: var(--danger); }
+.oxm-log-dir.is-out { color: var(--accent-2); }
+.oxm-log-dir.is-in { color: var(--ok); }
+.oxm-log-src { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oxm-log-detail { color: var(--muted); word-break: break-word; }
+.oxm-log-detail strong { color: var(--text-2); }
+
+/* ── Mandatory Server Authorization Overlay ── */
+.oxm-auth-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(8px);
+}
+
+.oxm-auth-dialog {
+  width: min(560px, 100%);
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.oxm-auth-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+  font-size: 11px;
+}
+
+.oxm-auth-meta > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.oxm-auth-meta span {
+  width: 72px;
+  flex: none;
+  color: var(--muted);
+}
+
+.oxm-auth-meta strong {
+  color: var(--text);
+  word-break: break-all;
+}
+
+@media (max-width: 760px) {
+  .oxm-shell {
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
+  }
+  .oxm-header {
+    padding: 0 12px;
+    gap: 10px;
+  }
+  .oxm-title {
+    display: none;
+  }
+  .oxm-stage-head,
+  .oxm-scroll,
+  .oxm-ai-messages,
+  .oxm-ai-composer,
+  .oxm-tool-detail {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+  .oxm-form-grid {
+    grid-template-columns: 1fr;
+  }
+  .oxm-tools-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: 180px minmax(0, 1fr);
+  }
+  .oxm-tools-list {
+    border-right: none;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .oxm-log-row {
+    grid-template-columns: 64px 48px minmax(0, 1fr);
+  }
+  .oxm-log-src {
+    display: none;
+  }
+}

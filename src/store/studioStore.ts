@@ -4,9 +4,9 @@ import type {
   ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectStyleSettings,
   SceneObject, SculptSettings, SelectMode, SelectionState, TerrainData, TextureAsset, ToolId, Transform,
-  Vec3, Workspace,
+  Ui2DData, Ui2DKind, Vec3, Workspace,
 } from '../types';
-import { createStarterBlueprint } from '../engine/blueprint/blueprintNodes';
+import { createEmptyBlueprint } from '../engine/blueprint/blueprintNodes';
 import { getViewportRenderer } from '../engine/render/bridge';
 import {
   baseObject, clamp, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
@@ -32,6 +32,7 @@ import { resolveEngineMode } from '../engine/scene/modeIsolation';
 import { createDefaultTerrainData, generateTerrainHeights, sculptTerrainAt } from '../engine/terrain/TerrainSystem';
 import { clock } from './clock';
 import { notify } from './toastStore';
+import { uploadDiskImage } from '../storage/orviaFsClient';
 
 export const PRIMITIVE_LABELS: Record<string, string> = {
   cube: 'Cubo', plane: 'Plano', grid: 'Grade', circle: 'Círculo', cylinder: 'Cilindro',
@@ -234,13 +235,16 @@ interface StudioState {
 
   setEngineMode: (mode: '2d' | '3d') => void;
   addImageSprite: (name: string, dataUrl: string, width: number, height: number, atPosition?: Vec3) => void;
+  addImageTexture: (name: string, dataUrl: string, width: number, height: number) => void;
+  addUi2D: (kind: Ui2DKind, parentId?: ID | null) => ID | null;
+  updateUi2D: (id: ID, patch: Partial<Ui2DData>, coalesce?: boolean) => void;
   openBlueprintEditor: (target: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null) => void;
   openBlueprintWorkspace: () => void;
   closeBlueprintWorkspace: () => void;
-  addProjectBlueprint: (name?: string, template?: 'movement' | 'trigger' | 'spin' | 'empty') => ID;
+  addProjectBlueprint: (name?: string) => ID;
   updateProjectBlueprint: (id: ID, updater: (bp: BlueprintGraph) => void, coalesce?: boolean) => void;
   deleteProjectBlueprint: (id: ID) => void;
-  attachBlueprintToObject: (objectId: ID, template?: 'movement' | 'trigger' | 'spin' | 'empty') => void;
+  attachBlueprintToObject: (objectId: ID) => void;
   updateObjectBlueprint: (objectId: ID, updater: (bp: BlueprintGraph) => void, coalesce?: boolean) => void;
   removeObjectBlueprint: (objectId: ID) => void;
   addProjectFolder: (path: string) => void;
@@ -2143,6 +2147,118 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     get().log(`Imagem/Sprite 2D adicionado: ${cleanName}`);
     notify(`Imagem “${cleanName}” adicionada à cena.`, { title: 'Sprite 2D', variant: 'success' });
+    void uploadDiskImage(p.id, name, dataUrl, 'Sprites').catch(() => {});
+  },
+
+  addImageTexture: (name, dataUrl, width, height) => {
+    const p = get().project;
+    if (!p) return;
+    const cleanName = name.trim() || 'Textura';
+    get().mutate(`Importar textura ${cleanName}`, (proj) => {
+      const texId = uid('tex_');
+      proj.textures.push({
+        id: texId,
+        name: cleanName,
+        dataUrl,
+        width: width || 512,
+        height: height || 512,
+        flipY: true,
+      });
+    });
+    get().log(`Textura importada: ${cleanName} (${width}×${height})`);
+    notify(`Imagem “${cleanName}” salva em Texturas do projeto.`, { title: 'Textura importada', variant: 'success' });
+    void uploadDiskImage(p.id, cleanName, dataUrl, 'Textures').catch(() => {});
+  },
+
+  addUi2D: (kind, parentId = null) => {
+    const p = get().project;
+    if (!p) return null;
+    if (resolveEngineMode(p) !== '2d') {
+      notify('Controles de Interface 2D pertencem ao modo 2D.', { title: 'Modo 3D isolado', variant: 'info' });
+      return null;
+    }
+    const defaults: Record<Ui2DKind, { label: string; data: Ui2DData }> = {
+      label: {
+        label: 'Label',
+        data: { kind: 'label', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 220, height: 36, zIndex: 10, opacity: 1, text: 'Texto', fontSize: 18, fontWeight: 600, textColor: '#f3f5ff', textAlign: 'left', bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0, borderRadius: 0 },
+      },
+      button: {
+        label: 'Button',
+        data: { kind: 'button', anchor: 'top_left', offsetX: 32, offsetY: 84, width: 168, height: 42, zIndex: 10, opacity: 1, text: 'Botão', fontSize: 14, fontWeight: 600, textColor: '#ffffff', textAlign: 'center', bgColor: '#4f46e5', borderColor: '#818cf8', borderWidth: 1, borderRadius: 8 },
+      },
+      progress_bar: {
+        label: 'ProgressBar',
+        data: { kind: 'progress_bar', anchor: 'top_left', offsetX: 32, offsetY: 144, width: 240, height: 24, zIndex: 10, opacity: 1, value: 65, min: 0, max: 100, showPercentage: true, fillColor: '#22c55e', bgColor: '#1e2433', borderColor: '#374151', borderWidth: 1, borderRadius: 6, textColor: '#f8fafc', fontSize: 12 },
+      },
+      texture_rect: {
+        label: 'TextureRect',
+        data: { kind: 'texture_rect', anchor: 'top_left', offsetX: 32, offsetY: 188, width: 160, height: 120, zIndex: 5, opacity: 1, textureId: p.textures[0]?.id ?? null, objectFit: 'contain', bgColor: 'rgba(255,255,255,0.04)', borderColor: '#334155', borderWidth: 1, borderRadius: 6 },
+      },
+      color_rect: {
+        label: 'ColorRect',
+        data: { kind: 'color_rect', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 180, height: 100, zIndex: 1, opacity: 0.9, bgColor: '#2563eb', borderColor: 'transparent', borderWidth: 0, borderRadius: 0 },
+      },
+      panel: {
+        label: 'Panel',
+        data: { kind: 'panel', anchor: 'center', offsetX: 0, offsetY: 0, width: 320, height: 200, zIndex: 2, opacity: 0.96, bgColor: 'rgba(15, 20, 32, 0.88)', borderColor: 'rgba(148, 163, 184, 0.35)', borderWidth: 1, borderRadius: 12, padding: 14 },
+      },
+      vbox: {
+        label: 'VBoxContainer',
+        data: { kind: 'vbox', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 240, height: 220, zIndex: 5, opacity: 1, separation: 8, padding: 8, alignItems: 'stretch', justifyContent: 'start', bgColor: 'rgba(99,102,241,0.06)', borderColor: 'rgba(129,140,248,0.35)', borderWidth: 1, borderRadius: 8 },
+      },
+      hbox: {
+        label: 'HBoxContainer',
+        data: { kind: 'hbox', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 340, height: 72, zIndex: 5, opacity: 1, separation: 8, padding: 8, alignItems: 'center', justifyContent: 'start', bgColor: 'rgba(14,165,233,0.06)', borderColor: 'rgba(56,189,248,0.35)', borderWidth: 1, borderRadius: 8 },
+      },
+      grid: {
+        label: 'GridContainer',
+        data: { kind: 'grid', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 300, height: 200, zIndex: 5, opacity: 1, columns: 2, separation: 8, padding: 8, bgColor: 'rgba(16,185,129,0.06)', borderColor: 'rgba(52,211,153,0.35)', borderWidth: 1, borderRadius: 8 },
+      },
+      center: {
+        label: 'CenterContainer',
+        data: { kind: 'center', anchor: 'full_rect', offsetX: 0, offsetY: 0, width: 320, height: 220, zIndex: 4, opacity: 1, padding: 12, bgColor: 'transparent', borderColor: 'rgba(148,163,184,0.28)', borderWidth: 1, borderRadius: 6 },
+      },
+      margin: {
+        label: 'MarginContainer',
+        data: { kind: 'margin', anchor: 'full_rect', offsetX: 0, offsetY: 0, width: 320, height: 220, zIndex: 4, opacity: 1, padding: 20, bgColor: 'transparent', borderColor: 'rgba(251,191,36,0.35)', borderWidth: 1, borderRadius: 6 },
+      },
+      line_edit: {
+        label: 'LineEdit',
+        data: { kind: 'line_edit', anchor: 'top_left', offsetX: 32, offsetY: 200, width: 220, height: 38, zIndex: 10, opacity: 1, text: '', placeholder: 'Digite aqui...', fontSize: 13, textColor: '#f1f5f9', bgColor: '#0f172a', borderColor: '#475569', borderWidth: 1, borderRadius: 6, padding: 10 },
+      },
+      check_box: {
+        label: 'CheckBox',
+        data: { kind: 'check_box', anchor: 'top_left', offsetX: 32, offsetY: 252, width: 180, height: 32, zIndex: 10, opacity: 1, text: 'Ativado', checked: false, fontSize: 13, textColor: '#e2e8f0', fillColor: '#6366f1', bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0, borderRadius: 4 },
+      },
+      slider: {
+        label: 'HSlider',
+        data: { kind: 'slider', anchor: 'top_left', offsetX: 32, offsetY: 296, width: 220, height: 32, zIndex: 10, opacity: 1, value: 50, min: 0, max: 100, fillColor: '#6366f1', bgColor: '#1e293b', borderWidth: 0, borderRadius: 999 },
+      },
+    };
+    const preset = defaults[kind];
+    const colId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+      ? get().activeCollectionId!
+      : p.collections[0]?.id ?? '';
+    let createdId = '';
+    get().mutate(`Adicionar UI 2D ${preset.label}`, (proj) => {
+      const obj = baseObject('empty', nextName(proj, preset.label), colId);
+      obj.parentId = parentId && proj.objects.some((o) => o.id === parentId) ? parentId : null;
+      obj.ui2d = { ...preset.data };
+      obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
+      proj.objects.push(obj);
+      createdId = obj.id;
+      set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
+    });
+    get().log(`Controle UI 2D adicionado: ${preset.label}`);
+    return createdId || null;
+  },
+
+  updateUi2D: (id, patch, coalesce = false) => {
+    get().mutate('Editar controle UI 2D', (proj) => {
+      const obj = proj.objects.find((o) => o.id === id);
+      if (!obj || !obj.ui2d) return;
+      obj.ui2d = { ...obj.ui2d, ...patch };
+    }, coalesce);
   },
 
   openBlueprintEditor: (blueprintTarget) => set((state) => ({
@@ -2186,8 +2302,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({ blueprintTarget: null, blueprintWorkspaceOpen: true });
   },
 
-  addProjectBlueprint: (name, template = 'movement') => {
-    const base = (name ?? 'Blueprint').replace(/\.bp$/i, '');
+  addProjectBlueprint: (name) => {
+    const base = (name ?? 'Blueprint').replace(/\.bp$/i, '').trim() || 'Blueprint';
     const p = get().project;
     const existing = new Set((p?.blueprints ?? []).map((b) => b.name.toLowerCase()));
     let finalName = base;
@@ -2195,14 +2311,14 @@ export const useStudio = create<StudioState>((set, get) => ({
     while (existing.has(finalName.toLowerCase())) {
       finalName = `${base}_${i++}`;
     }
-    const defaultTargetId = get().selection.objectIds[0] ?? p?.objects[0]?.id ?? null;
-    const created = createStarterBlueprint(template, finalName, defaultTargetId);
+    const defaultTargetId = get().selection.objectIds[0] ?? null;
+    const created = createEmptyBlueprint(finalName, defaultTargetId);
     get().mutate('Novo Blueprint', (proj) => {
       if (!proj.blueprints) proj.blueprints = [];
       proj.blueprints.push(created);
     });
     set({ blueprintTarget: { kind: 'project', blueprintId: created.id }, blueprintWorkspaceOpen: true });
-    get().log(`Blueprint criado: ${finalName}`);
+    get().log(`Blueprint vazio criado: ${finalName}`);
     return created.id;
   },
 
@@ -2223,12 +2339,12 @@ export const useStudio = create<StudioState>((set, get) => ({
     }
   },
 
-  attachBlueprintToObject: (objectId, template = 'movement') => {
+  attachBlueprintToObject: (objectId) => {
     const obj = get().project?.objects.find((o) => o.id === objectId);
     if (!obj) return;
     if (!obj.blueprint) {
       const bpName = `BP_${obj.name.replace(/[^\p{L}\p{N}_]+/gu, '_')}`;
-      const created = createStarterBlueprint(template, bpName, obj.id);
+      const created = createEmptyBlueprint(bpName, obj.id);
       get().mutate('Adicionar Blueprint ao objeto', (p) => {
         const target = p.objects.find((o) => o.id === objectId);
         if (target) target.blueprint = created;

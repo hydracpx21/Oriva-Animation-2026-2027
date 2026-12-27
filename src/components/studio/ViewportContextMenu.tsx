@@ -433,7 +433,7 @@ export function ViewportContextMenu({
                 <button
                   type="button"
                   className="vp-ctx-item"
-                  onClick={() => run(() => attachBlueprintToObject(primary.id, 'movement'))}
+                  onClick={() => run(() => attachBlueprintToObject(primary.id))}
                 >
                   <Workflow size={13} />
                   <span>{primary.blueprint ? 'Abrir Blueprint…' : 'Adicionar Blueprint…'}</span>

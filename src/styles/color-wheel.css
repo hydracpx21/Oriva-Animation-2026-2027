@@ -1,0 +1,419 @@
+/* ============================================================================
+   ORVIA ENGINE — Custom Color Wheel Picker
+   ============================================================================ */
+
+/* Triggers */
+.ocw-trigger-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 28px;
+  padding: 0 7px 0 4px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 0.14s var(--ease-smooth, ease), background 0.14s var(--ease-smooth, ease), transform 0.1s ease;
+}
+
+.ocw-trigger-field:hover {
+  border-color: var(--line-strong);
+  background: var(--panel-2);
+}
+
+.ocw-trigger-field.is-open {
+  border-color: var(--accent-2);
+  background: var(--panel-2);
+}
+
+.ocw-trigger-field .ocw-chip {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.ocw-trigger-hex {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ocw-trigger-swatch {
+  display: inline-grid;
+  place-items: center;
+  padding: 2px;
+  flex: none;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  cursor: pointer;
+  transition: border-color 0.14s, transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), background 0.14s;
+}
+
+.ocw-trigger-swatch.ocw-sz-md {
+  width: 32px;
+  height: 32px;
+}
+
+.ocw-trigger-swatch.ocw-sz-sm {
+  width: 26px;
+  height: 22px;
+  border-radius: 5px;
+}
+
+.ocw-trigger-swatch:hover {
+  border-color: var(--line-strong);
+  transform: scale(1.04);
+}
+
+.ocw-trigger-swatch.is-open {
+  border-color: var(--accent-2);
+}
+
+.ocw-trigger-swatch .ocw-chip {
+  width: 100%;
+  height: 100%;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+}
+
+.ocw-trigger-accent.is-open {
+  border-color: var(--accent-2);
+  background: var(--accent-soft);
+}
+
+/* Popover Surface */
+@keyframes ocwPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ocw-popover {
+  position: fixed;
+  z-index: 2600;
+  width: 248px;
+  padding: 11px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow), 0 0 0 1px color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+  font-family: var(--font);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  user-select: none;
+  animation: ocwPopIn 0.17s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Header */
+.ocw-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ocw-compare {
+  display: flex;
+  width: 44px;
+  height: 24px;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+}
+
+.ocw-compare-old {
+  flex: 1;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.ocw-compare-new {
+  flex: 1;
+}
+
+.ocw-head-hex {
+  flex: 1;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text);
+}
+
+.ocw-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ocw-mini-btn {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s, transform 0.1s;
+}
+
+.ocw-mini-btn:hover {
+  background: var(--panel-3);
+  border-color: var(--line-strong);
+  color: var(--text);
+}
+
+.ocw-mini-btn:active {
+  transform: scale(0.92);
+}
+
+/* Circular Hue Ring + SV Plane */
+.ocw-wheel-wrap {
+  display: grid;
+  place-items: center;
+  padding: 2px 0;
+}
+
+.ocw-ring {
+  position: relative;
+  border-radius: 50%;
+  background: conic-gradient(
+    from 0deg,
+    #ff0000 0deg,
+    #ffff00 60deg,
+    #00ff00 120deg,
+    #00ffff 180deg,
+    #0000ff 240deg,
+    #ff00ff 300deg,
+    #ff0000 360deg
+  );
+  display: grid;
+  place-items: center;
+  cursor: crosshair;
+  touch-action: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.24), 0 4px 14px rgba(0, 0, 0, 0.24);
+}
+
+.ocw-ring::before {
+  content: '';
+  position: absolute;
+  inset: 18px;
+  border-radius: 50%;
+  background: var(--panel);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--line) 85%, transparent);
+  pointer-events: none;
+}
+
+.ocw-hue-knob {
+  position: absolute;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(0, 0, 0, 0.28);
+  pointer-events: none;
+}
+
+.ocw-sv {
+  position: relative;
+  z-index: 3;
+  border-radius: 6px;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 16%, transparent), 0 3px 10px rgba(0, 0, 0, 0.28);
+}
+
+.ocw-sv-white {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, #ffffff, transparent);
+  pointer-events: none;
+}
+
+.ocw-sv-black {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, #000000, transparent);
+  pointer-events: none;
+}
+
+.ocw-sv-knob {
+  position: absolute;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  border: 2px solid #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+}
+
+/* Format Switcher & Readout Inputs */
+.ocw-readout {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ocw-fmt-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+}
+
+.ocw-fmt-seg button {
+  height: 22px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+
+.ocw-fmt-seg button:hover {
+  color: var(--text);
+}
+
+.ocw-fmt-seg button.is-active {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.ocw-hex-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.ocw-hex-row:focus-within {
+  border-color: var(--accent-2);
+}
+
+.ocw-triple {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+
+.ocw-triple label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--dim);
+}
+
+.ocw-triple label:focus-within {
+  border-color: var(--accent-2);
+}
+
+.ocw-num-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  outline: none;
+  padding: 0;
+  appearance: textfield;
+}
+
+.ocw-num-input::-webkit-inner-spin-button,
+.ocw-num-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+/* Swatches */
+.ocw-swatches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ocw-swatch-row {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 5px;
+  justify-content: space-between;
+}
+
+.ocw-recent-row {
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.ocw-dot {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  cursor: pointer;
+  transition: transform 0.12s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.12s;
+}
+
+.ocw-dot:hover {
+  transform: scale(1.18);
+  border-color: var(--text);
+}
+
+.ocw-dot.is-selected {
+  transform: scale(1.14);
+  box-shadow: 0 0 0 1.5px var(--panel), 0 0 0 3px var(--accent-2);
+}

@@ -1,25 +1,78 @@
-import type { McpServerConfig, McpToolInfo } from '../../types';
+import type { McpPermission, McpServerConfig, McpToolInfo } from '../../types';
 import { useStudio, activeAction } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { generateLipSyncFromText } from '../audio/lipSync';
 import { uid } from '../../lib/utils';
 
-const STORAGE_KEY = 'orvia_mcp_servers_v1';
+const STORAGE_KEY = 'orvia_mcp_servers_v2';
+
+export const MCP_PERMISSION_INFO: Record<
+  McpPermission,
+  { label: string; description: string; risk: 'low' | 'medium' | 'high' }
+> = {
+  'scene:read': {
+    label: 'Ler cena e objetos',
+    description: 'Consultar resumo do projeto, objetos, transformações e seleções.',
+    risk: 'low',
+  },
+  'scene:write': {
+    label: 'Modificar cena e objetos',
+    description: 'Criar, mover, editar materiais, luzes, expressões ou remover objetos.',
+    risk: 'high',
+  },
+  'timeline:control': {
+    label: 'Controlar timeline e Play',
+    description: 'Alterar frame atual, inserir keyframes e controlar Play/Pause/Stop.',
+    risk: 'medium',
+  },
+  'audio:read': {
+    label: 'Ler áudio e diálogos',
+    description: 'Listar clipes de áudio e falas de Lip Sync da cena.',
+    risk: 'low',
+  },
+  'physics:write': {
+    label: 'Alterar física da cena',
+    description: 'Ativar/desativar simulação, gravidade, atrito e restituição.',
+    risk: 'medium',
+  },
+  'style:write': {
+    label: 'Alterar estilo visual',
+    description: 'Editar configurações globais de estilo e renderização 2D/3D.',
+    risk: 'low',
+  },
+  'ai:invoke': {
+    label: 'Acionar assistente IA',
+    description: 'Permitir que a IA proponha chamadas MCP para sua revisão.',
+    risk: 'medium',
+  },
+  'network:external': {
+    label: 'Conectar a endpoint externo',
+    description: 'Trocar mensagens JSON-RPC 2.0 com o servidor HTTP/SSE ou WebSocket informado.',
+    risk: 'high',
+  },
+};
+
+export const DEFAULT_MCP_PERMISSIONS: McpPermission[] = [
+  'network:external',
+  'scene:read',
+  'audio:read',
+];
 
 export interface McpLogEntry {
   id: string;
   time: string;
   server: string;
-  direction: 'out' | 'in' | 'err';
+  direction: 'out' | 'in' | 'err' | 'auth';
   method: string;
   payload: string;
 }
 
 export interface McpConnectionState {
-  status: 'disconnected' | 'connecting' | 'connected' | 'error';
+  status: 'disconnected' | 'pending_auth' | 'connecting' | 'connected' | 'error';
   serverInfo?: { name?: string; version?: string };
   tools: McpToolInfo[];
+  requestedPermissions?: McpPermission[];
   error?: string;
 }
 
@@ -76,9 +129,10 @@ function resolveObject(objectIdOrName?: string) {
   return (selId ? objs.find((o) => o.id === selId) : null) ?? objs[0] ?? null;
 }
 
-export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, any>) => any }> = [
+export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { permission: McpPermission; run: (args: Record<string, any>) => any }> = [
   {
     name: 'orvia.get_scene_summary',
+    permission: 'scene:read',
     description: 'Retorna resumo do projeto atual (objetos, frame, FPS, diálogos, áudios).',
     inputSchema: { type: 'object', properties: {} },
     run: () => {
@@ -103,6 +157,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.list_objects',
+    permission: 'scene:read',
     description: 'Lista todos os objetos da cena com id, nome, tipo e posição.',
     inputSchema: { type: 'object', properties: {} },
     run: () => {
@@ -124,6 +179,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.create_primitive',
+    permission: 'scene:write',
     description: 'Cria uma primitiva 3D na cena (cube, sphere, cylinder, cone, torus, plane, capsule).',
     inputSchema: {
       type: 'object',
@@ -139,6 +195,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.create_light',
+    permission: 'scene:write',
     description: 'Cria uma luz real na cena (point, directional, spot, area, ambient).',
     inputSchema: {
       type: 'object',
@@ -153,6 +210,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.set_light',
+    permission: 'scene:write',
     description: 'Ajusta propriedades de uma luz (intensity, color, temperature, useTemperature, distance, angle, penumbra, width, height, castShadow, shadowRadius).',
     inputSchema: {
       type: 'object',
@@ -172,6 +230,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.create_camera',
+    permission: 'scene:write',
     description: 'Cria uma câmera cinematográfica na cena.',
     inputSchema: { type: 'object', properties: {} },
     run: () => {
@@ -182,6 +241,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.delete_object',
+    permission: 'scene:write',
     description: 'Exclui um objeto da cena pelo ID, nome ou seleção atual.',
     inputSchema: {
       type: 'object',
@@ -198,6 +258,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.set_transform',
+    permission: 'scene:write',
     description: 'Define posição, rotação (radianos) ou escala de um objeto.',
     inputSchema: {
       type: 'object',
@@ -224,6 +285,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.set_material',
+    permission: 'scene:write',
     description: 'Ajusta propriedades PBR de um material (cor, roughness, metallic, emission).',
     inputSchema: {
       type: 'object',
@@ -254,6 +316,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.set_environment',
+    permission: 'scene:write',
     description: 'Configura ambiente e iluminação global (fundo, nevoeiro, luz ambiente).',
     inputSchema: {
       type: 'object',
@@ -268,6 +331,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.set_physics',
+    permission: 'physics:write',
     description: 'Ativa/desativa simulação física ou ajusta gravidade, atrito e restituição da cena.',
     inputSchema: {
       type: 'object',
@@ -290,6 +354,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.set_expression',
+    permission: 'scene:write',
     description: 'Define peso de expressão facial (smile, frown, blink, jawOpen, browRaise, squint).',
     inputSchema: {
       type: 'object',
@@ -311,6 +376,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.set_frame',
+    permission: 'timeline:control',
     description: 'Move a agulha da timeline para um frame específico.',
     inputSchema: {
       type: 'object',
@@ -326,6 +392,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.play_pause',
+    permission: 'timeline:control',
     description: 'Controla o Play Mode real: play, pause, stop, restart ou toggle.',
     inputSchema: {
       type: 'object',
@@ -344,6 +411,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.add_keyframe',
+    permission: 'timeline:control',
     description: 'Grava keyframe de posição, rotação e escala para o objeto no frame atual.',
     inputSchema: {
       type: 'object',
@@ -363,6 +431,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.add_dialogue',
+    permission: 'scene:write',
     description: 'Adiciona uma fala com visemas de Lip Sync gerados automaticamente a partir do texto.',
     inputSchema: {
       type: 'object',
@@ -399,6 +468,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.apply_lipsync',
+    permission: 'timeline:control',
     description: 'Aplica os visemas de um diálogo como keyframes reais na ação ativa.',
     inputSchema: {
       type: 'object',
@@ -415,6 +485,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.list_audio_clips',
+    permission: 'audio:read',
     description: 'Lista clipes de áudio sincronizados no projeto.',
     inputSchema: { type: 'object', properties: {} },
     run: () => {
@@ -434,6 +505,7 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
   },
   {
     name: 'orvia.update_style',
+    permission: 'style:write',
     description: 'Atualiza manualmente propriedades de estilo 2D/3D do projeto.',
     inputSchema: {
       type: 'object',
@@ -447,6 +519,10 @@ export const ORVIA_MCP_TOOLS: Array<McpToolInfo & { run: (args: Record<string, a
     },
   },
 ];
+
+export function getToolPermission(toolName: string): McpPermission {
+  return ORVIA_MCP_TOOLS.find((t) => t.name === toolName)?.permission ?? 'scene:write';
+}
 
 export function loadMcpServers(): McpServerConfig[] {
   try {
@@ -637,9 +713,85 @@ class McpClientManager {
     return res.result;
   }
 
+  requestConnection(id: string, requestedPermissions?: McpPermission[]) {
+    const server = this.servers.find((s) => s.id === id);
+    if (!server) return;
+    const urlErr = validateMcpUrl(server.url, server.transport);
+    if (urlErr) {
+      this.states.set(id, { status: 'error', tools: [], error: urlErr });
+      this.emit();
+      return;
+    }
+    const requested = Array.from(new Set<McpPermission>([
+      'network:external',
+      ...(requestedPermissions?.length
+        ? requestedPermissions
+        : server.permissions?.length
+        ? server.permissions
+        : DEFAULT_MCP_PERMISSIONS),
+    ]));
+    this.states.set(id, {
+      status: 'pending_auth',
+      tools: [],
+      requestedPermissions: requested,
+    });
+    this.pushLog(server.name, 'auth', 'auth/request', {
+      origin: (() => { try { return new URL(server.url).origin; } catch { return server.url; } })(),
+      permissions: requested,
+    });
+    this.emit();
+  }
+
+  async authorizeAndConnect(id: string, grantedPermissions: McpPermission[]): Promise<void> {
+    const server = this.servers.find((s) => s.id === id);
+    if (!server) return;
+    const unique = Array.from(new Set(grantedPermissions));
+    if (!unique.includes('network:external')) {
+      const msg = 'Permissão de conexão externa (network:external) é obrigatória para conectar.';
+      this.pushLog(server.name, 'auth', 'auth/blocked', msg);
+      this.states.set(id, { status: 'error', tools: [], error: msg });
+      this.emit();
+      return;
+    }
+    const origin = (() => { try { return new URL(server.url).origin; } catch { return server.url; } })();
+    const authorizedAt = Date.now();
+    this.servers = this.servers.map((s) =>
+      s.id === id ? { ...s, permissions: unique, authorizedAt, authorizedOrigin: origin } : s,
+    );
+    saveMcpServers(this.servers);
+    this.pushLog(server.name, 'auth', 'auth/granted', { origin, permissions: unique });
+    await this.connect(id);
+  }
+
+  denyConnection(id: string) {
+    const server = this.servers.find((s) => s.id === id);
+    if (server) {
+      this.pushLog(server.name, 'auth', 'auth/denied', 'Usuário recusou a autorização de conexão.');
+    }
+    this.states.set(id, { status: 'disconnected', tools: [] });
+    this.emit();
+  }
+
+  revokePermissions(id: string) {
+    const server = this.servers.find((s) => s.id === id);
+    this.disconnect(id);
+    this.servers = this.servers.map((s) =>
+      s.id === id ? { ...s, permissions: [], authorizedAt: undefined, authorizedOrigin: undefined } : s,
+    );
+    saveMcpServers(this.servers);
+    if (server) {
+      this.pushLog(server.name, 'auth', 'auth/revoked', 'Autorização e permissões revogadas pelo usuário.');
+    }
+    this.emit();
+  }
+
   async connect(id: string): Promise<void> {
     const server = this.servers.find((s) => s.id === id);
     if (!server) return;
+    if (!server.authorizedAt || !server.permissions?.includes('network:external')) {
+      this.requestConnection(id, server.permissions);
+      return;
+    }
     const err = validateMcpUrl(server.url, server.transport);
     if (err) {
       this.states.set(id, { status: 'error', tools: [], error: err });
@@ -736,10 +888,20 @@ class McpClientManager {
     this.emit();
   }
 
-  async callTool(serverId: string, toolName: string, args: Record<string, any>): Promise<any> {
+  async callTool(
+    serverId: string,
+    toolName: string,
+    args: Record<string, any>,
+    opts?: { grantedPermissions?: McpPermission[] },
+  ): Promise<any> {
     if (serverId === 'orvia-local') {
       const tool = ORVIA_MCP_TOOLS.find((t) => t.name === toolName);
       if (!tool) throw new Error(`Ferramenta local "${toolName}" não encontrada.`);
+      if (opts?.grantedPermissions && !opts.grantedPermissions.includes(tool.permission)) {
+        const msg = `Permissão "${tool.permission}" negada para executar ${toolName}.`;
+        this.pushLog('Orvia Host', 'auth', 'perm/denied', msg);
+        throw new Error(msg);
+      }
       this.pushLog('Orvia Host', 'out', `tools/call:${toolName}`, args);
       const res = tool.run(args);
       this.pushLog('Orvia Host', 'in', `tools/call:${toolName}`, res);
@@ -747,6 +909,9 @@ class McpClientManager {
     }
     const server = this.servers.find((s) => s.id === serverId);
     if (!server) throw new Error('Servidor MCP não encontrado.');
+    if (!server.authorizedAt || !server.permissions?.includes('network:external')) {
+      throw new Error('Servidor MCP não autorizado. Solicite e aprove as permissões antes de chamar ferramentas.');
+    }
     return this.rpc(server, 'tools/call', { name: toolName, arguments: args });
   }
 

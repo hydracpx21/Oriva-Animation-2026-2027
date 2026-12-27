@@ -149,13 +149,13 @@ export function CinematicIntro({ mode, onComplete }: Props) {
             {!logoError ? (
               <img
                 src="/assets/orvia-logo.png"
-                alt="Orvia Animation"
+                alt="ORVIA ENGINE"
                 className="ci-logo"
                 draggable={false}
                 onError={() => setLogoError(true)}
               />
             ) : (
-              <span className="ci-logo-text">ORVIA ANIMATION</span>
+              <span className="ci-logo-text">ORVIA ENGINE</span>
             )}
             <div className="ci-sheen" aria-hidden="true" />
           </div>

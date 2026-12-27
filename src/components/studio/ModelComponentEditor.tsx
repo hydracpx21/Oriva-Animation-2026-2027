@@ -6,6 +6,7 @@ import {
   Plus, RotateCcw, Scissors, Search, Shield, Tag, Trash2, Undo2, Unlink, X,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
+import { ColorWheelPicker } from '../ui/ColorWheelPicker';
 import { getModelHierarchyRoot, getModelSubtree } from '../../engine/scene/modelHierarchy';
 import { defaultMaterial, uid } from '../../lib/utils';
 import type { MaterialData, SceneObject, TextureAsset, Vec3 } from '../../types';
@@ -690,10 +691,11 @@ export function ModelComponentEditor() {
                       <div className="mce-divider" />
                       <div className="mce-field-inline">
                         <label>Cor base</label>
-                        <input
-                          type="color"
+                        <ColorWheelPicker
+                          variant="swatch"
+                          label="Cor base"
                           value={selectedMat.color}
-                          onChange={(e) => updateMaterial(selectedMat.id, { color: e.target.value }, true)}
+                          onChange={(hex) => updateMaterial(selectedMat.id, { color: hex }, true)}
                         />
                       </div>
                       <div className="mce-slider">
@@ -733,10 +735,11 @@ export function ModelComponentEditor() {
                       </div>
                       <div className="mce-field-inline">
                         <label>Emissivo</label>
-                        <input
-                          type="color"
+                        <ColorWheelPicker
+                          variant="swatch"
+                          label="Emissivo"
                           value={selectedMat.emissive}
-                          onChange={(e) => updateMaterial(selectedMat.id, { emissive: e.target.value }, true)}
+                          onChange={(hex) => updateMaterial(selectedMat.id, { emissive: hex }, true)}
                         />
                       </div>
                       <div className="mce-slider">

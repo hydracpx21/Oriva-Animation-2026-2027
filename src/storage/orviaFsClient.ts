@@ -168,6 +168,23 @@ export async function writeDiskFile(projectId: string, filePath: string, content
   return data.entries;
 }
 
+export async function uploadDiskImage(
+  projectId: string,
+  name: string,
+  dataUrl: string,
+  folder = 'Textures',
+): Promise<{ path: string; entries: OrviaFsEntry[] }> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/upload-image`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: headers(true),
+    body: JSON.stringify({ name, dataUrl, folder }),
+  });
+  const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+  emitTree(projectId, data.entries);
+  return data;
+}
+
 export async function renameDiskEntry(projectId: string, entryPath: string, newName: string): Promise<OrviaFsEntry[]> {
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rename`, {
     method: 'POST',

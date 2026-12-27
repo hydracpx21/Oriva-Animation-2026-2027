@@ -8,10 +8,8 @@ import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { notify } from '../../store/toastStore';
 import { mcpManager } from '../mcp/mcpClient';
-import { exportDialoguesToSRT } from '../audio/lipSync';
-import { downloadText } from '../../storage/projectStorage';
 
-const STORAGE_KEY = 'orvia_extensions_v1';
+const STORAGE_KEY = 'orvia_extensions_v2';
 
 export const PERMISSION_LABELS: Record<ExtensionPermission, string> = {
   'scene:read': 'Ler cena e objetos',
@@ -22,122 +20,6 @@ export const PERMISSION_LABELS: Record<ExtensionPermission, string> = {
   'network:webhook': 'Enviar requisições webhook (HTTP)',
   'ui:notify': 'Exibir notificações no console',
 };
-
-export const STARTER_EXTENSIONS: ExtensionManifest[] = [
-  {
-    id: 'orvia.bpm-pulse',
-    name: 'Sincronizador de Batida (BPM)',
-    version: '1.1.0',
-    author: 'Orvia SDK',
-    description: 'Gera keyframes de escala rítmica no objeto selecionado sincronizados com o BPM escolhido.',
-    kind: 'plugin',
-    permissions: ['scene:read', 'scene:write', 'timeline:control', 'ui:notify'],
-    configSchema: [
-      { key: 'bpm', label: 'BPM (Batidas/min)', type: 'number', defaultValue: 120, min: 40, max: 240, step: 1 },
-      { key: 'amplitude', label: 'Intensidade do pulso', type: 'number', defaultValue: 0.25, min: 0.02, max: 1.5, step: 0.05 },
-      { key: 'beats', label: 'Quantidade de batidas', type: 'number', defaultValue: 8, min: 1, max: 64, step: 1 },
-    ],
-    commands: [
-      { id: 'apply-pulse', label: 'Gerar keyframes no BPM', description: 'Aplica pulso no objeto selecionado a partir do frame atual.' },
-    ],
-    script: `
-      const bpm = Math.max(40, Number(config.bpm) || 120);
-      const amp = Number(config.amplitude) || 0.25;
-      const beats = Math.min(64, Math.max(1, Math.round(Number(config.beats) || 8)));
-      const scene = await orvia.getSceneSummary();
-      const objects = await orvia.listObjects();
-      const fallback = objects.find((o) => o.kind !== 'camera' && o.kind !== 'light') || objects[0];
-      const targetId = (scene.selectedIds && scene.selectedIds[0]) || (fallback && fallback.id);
-      if (!targetId) throw new Error('Crie ou selecione um objeto na cena primeiro.');
-      const framesPerBeat = Math.max(2, Math.round((scene.fps * 60) / bpm));
-      const start = scene.frame;
-      for (let i = 0; i < beats; i++) {
-        const fHit = start + i * framesPerBeat;
-        const fRest = fHit + Math.max(1, Math.floor(framesPerBeat * 0.45));
-        await orvia.setFrame(fHit);
-        await orvia.setTransform(targetId, { scale: [1 + amp, 1 + amp, 1 + amp] });
-        await orvia.addKeyframe(targetId, ['scale']);
-        await orvia.setFrame(fRest);
-        await orvia.setTransform(targetId, { scale: [1, 1, 1] });
-        await orvia.addKeyframe(targetId, ['scale']);
-      }
-      await orvia.setFrame(start);
-      await orvia.notify('Pulso de ' + beats + ' batidas a ' + bpm + ' BPM aplicado.');
-    `,
-  },
-  {
-    id: 'orvia.srt-exporter',
-    name: 'Exportador de Legendas (SRT)',
-    version: '1.0.0',
-    author: 'Orvia SDK',
-    description: 'Exporta todos os diálogos e tempos da cena em formato de legenda padrão .SRT.',
-    kind: 'integration',
-    permissions: ['audio:read', 'ui:notify'],
-    configSchema: [
-      { key: 'filename', label: 'Nome do arquivo', type: 'string', defaultValue: 'dialogos-orvia.srt' },
-    ],
-    commands: [
-      { id: 'export-srt', label: 'Exportar .SRT agora', description: 'Baixa o arquivo de legendas do projeto atual.' },
-    ],
-  },
-  {
-    id: 'orvia.webhook-bridge',
-    name: 'Ponte Webhook Externa',
-    version: '1.0.0',
-    author: 'Orvia SDK',
-    description: 'Envia eventos da cena (salvar, renderizar, novo diálogo ou disparo manual) para um app externo via HTTP POST.',
-    kind: 'webhook',
-    permissions: ['scene:read', 'network:webhook', 'ui:notify'],
-    configSchema: [
-      { key: 'url', label: 'URL do Webhook (HTTP/HTTPS)', type: 'string', defaultValue: '' },
-      { key: 'includeObjects', label: 'Incluir lista de objetos', type: 'boolean', defaultValue: false },
-    ],
-    commands: [
-      { id: 'send-test', label: 'Enviar evento de teste', description: 'Faz um POST JSON real com o resumo da cena.' },
-    ],
-    webhookEvents: ['onSave', 'onRender', 'onDialogue', 'manual'],
-  },
-  {
-    id: 'orvia.turntable-orbit',
-    name: 'Animador de Giro 360° (Turntable)',
-    version: '1.1.0',
-    author: 'Orvia SDK',
-    description: 'Cria uma rotação contínua de 360° (eixo Y) no objeto ou câmera selecionada usando keyframes reais na timeline.',
-    kind: 'plugin',
-    permissions: ['scene:read', 'scene:write', 'timeline:control', 'ui:notify'],
-    configSchema: [
-      { key: 'durationFrames', label: 'Duração (frames)', type: 'number', defaultValue: 90, min: 10, max: 600, step: 5 },
-      { key: 'turns', label: 'Voltas completas', type: 'number', defaultValue: 1, min: 1, max: 10, step: 1 },
-      { key: 'steps', label: 'Keyframes por volta', type: 'number', defaultValue: 8, min: 2, max: 32, step: 1 },
-    ],
-    commands: [
-      { id: 'apply-orbit', label: 'Gerar giro 360°', description: 'Gera keyframes de rotação Y no objeto selecionado.' },
-    ],
-    script: `
-      const duration = Math.max(10, Math.round(Number(config.durationFrames) || 90));
-      const turns = Math.max(1, Math.min(10, Math.round(Number(config.turns) || 1)));
-      const steps = Math.max(2, Math.min(32, Math.round(Number(config.steps) || 8)));
-      const scene = await orvia.getSceneSummary();
-      const objects = await orvia.listObjects();
-      const fallback = objects.find((o) => o.kind !== 'camera' && o.kind !== 'light') || objects[0];
-      const targetId = (scene.selectedIds && scene.selectedIds[0]) || (fallback && fallback.id);
-      if (!targetId) throw new Error('Crie ou selecione um objeto ou câmera na cena primeiro.');
-      const obj = objects.find((o) => o.id === targetId);
-      const baseRot = obj && obj.rotation ? obj.rotation : [0, 0, 0];
-      const start = scene.frame;
-      const totalKeys = steps * turns;
-      for (let i = 0; i <= totalKeys; i++) {
-        const t = i / totalKeys;
-        const f = Math.round(start + t * duration);
-        await orvia.setFrame(f);
-        await orvia.setTransform(targetId, { rotation: [baseRot[0], baseRot[1] + t * Math.PI * 2 * turns, baseRot[2]] });
-        await orvia.addKeyframe(targetId, ['rotation']);
-      }
-      await orvia.setFrame(start);
-      await orvia.notify('Giro 360° (' + turns + ' volta(s), ' + duration + ' frames) aplicado.');
-    `,
-  },
-];
 
 function buildDefaultConfig(manifest: ExtensionManifest): Record<string, string | number | boolean> {
   const out: Record<string, string | number | boolean> = {};
@@ -184,39 +66,14 @@ export function validateExtensionManifest(raw: any): { ok: true; manifest: Exten
   return { ok: true, manifest };
 }
 
-function buildDefaultInstalled(): InstalledExtension[] {
-  return STARTER_EXTENSIONS.map((manifest) => ({
-    manifest,
-    enabled: true,
-    config: buildDefaultConfig(manifest),
-    installedAt: Date.now(),
-  }));
-}
-
 function loadInstalled(): InstalledExtension[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw === null) {
-      const defaults = buildDefaultInstalled();
-      saveInstalled(defaults);
-      return defaults;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return buildDefaultInstalled();
-    const startersById = new Map(STARTER_EXTENSIONS.map((s) => [s.id, s]));
-    let changed = false;
-    const upgraded = parsed.map((item: InstalledExtension) => {
-      const starter = startersById.get(item?.manifest?.id);
-      if (starter && item.manifest.version === '1.0.0' && starter.version !== '1.0.0') {
-        changed = true;
-        return { ...item, manifest: starter };
-      }
-      return item;
-    });
-    if (changed) saveInstalled(upgraded);
-    return upgraded;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return buildDefaultInstalled();
+    return [];
   }
 }
 
@@ -325,26 +182,8 @@ class ExtensionManager {
     else this.emit();
   }
 
-  restoreDefaults() {
-    let added = 0;
-    const byId = new Map(this.items.map((i) => [i.manifest.id, i]));
-    for (const tpl of STARTER_EXTENSIONS) {
-      if (!byId.has(tpl.id)) {
-        byId.set(tpl.id, {
-          manifest: tpl,
-          enabled: true,
-          config: buildDefaultConfig(tpl),
-          installedAt: Date.now(),
-        });
-        added++;
-      }
-    }
-    this.items = [...byId.values()];
-    saveInstalled(this.items);
-    notify(
-      added > 0 ? `${added} extensão(ões) padrão restaurada(s).` : 'Todas as extensões padrão já estão instaladas.',
-      { title: 'Extensões', variant: added > 0 ? 'success' : 'info' },
-    );
+  clearLogs() {
+    this.logs = [];
     this.emit();
   }
 
@@ -626,21 +465,12 @@ class ExtensionManager {
     }
 
     try {
-      // Built-in safe native handler for SRT exporter starter extension
-      if (ext.manifest.id === 'orvia.srt-exporter' && commandId === 'export-srt') {
-        const p = useStudio.getState().project;
-        const dialogues = p?.dialogues ?? [];
-        if (!dialogues.length) throw new Error('Nenhum diálogo cadastrado na cena.');
-        const srt = exportDialoguesToSRT(dialogues, p?.render.fps ?? 30);
-        const name = String(ext.config.filename || 'dialogos-orvia.srt').trim() || 'dialogos-orvia.srt';
-        downloadText(srt, name.endsWith('.srt') ? name : `${name}.srt`, 'text/plain;charset=utf-8');
-        this.log(ext.manifest.name, `Exportado ${dialogues.length} fala(s) em ${name}.`, 'info', true);
-      } else if (ext.manifest.kind === 'webhook') {
+      if (ext.manifest.kind === 'webhook') {
         await this.sendWebhook(ext, 'manual', { commandId });
       } else if (ext.manifest.script?.trim()) {
         await this.runInSandboxedWorker(ext, commandId);
       } else {
-        throw new Error('Comando sem implementação associada.');
+        throw new Error('Extensão sem script ou endpoint configurado.');
       }
 
       this.items = this.items.map((i) =>

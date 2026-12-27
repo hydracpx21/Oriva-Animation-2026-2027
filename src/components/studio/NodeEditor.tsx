@@ -4,7 +4,6 @@ import { useStudio } from '../../store/studioStore';
 import { NODE_DEFS, createDefaultGraph, createNode, nodePortColor } from '../../engine/materials/nodegraph';
 import type { ShaderLink, ShaderNode } from '../../types';
 import { ColorField, NumberField, SelectField } from '../ui/controls';
-import { SystemNodeEditor } from './SystemNodeEditor';
 import { uid } from '../../lib/utils';
 
 const CANVAS_W = 2600;
@@ -20,7 +19,6 @@ export function NodeEditor() {
   const setMaterialNodes = useStudio((s) => s.setMaterialNodes);
   const updateMaterial = useStudio((s) => s.updateMaterial);
   const setWorkspace = useStudio((s) => s.setWorkspace);
-  const [editorMode, setEditorMode] = useState<'shader' | 'system'>('shader');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [pending, setPending] = useState<{ nodeId: string; port: string; x: number; y: number } | null>(null);
   const [mouse, setMouse] = useState({ x: 0, y: 0 });
@@ -32,9 +30,6 @@ export function NodeEditor() {
     [project, activeMaterialId],
   );
   if (!project) return null;
-  if (editorMode === 'system') {
-    return <SystemNodeEditor onSwitchToShaders={() => setEditorMode('shader')} />;
-  }
 
   const graph = material?.nodes ?? null;
   const nodes = graph?.nodes ?? [];
@@ -189,8 +184,7 @@ export function NodeEditor() {
       <div className="node-toolbar-float">
         <div className="mcp-mode-toggle">
           <button type="button" className="active">Materiais (Shader)</button>
-          <button type="button" onClick={() => setEditorMode('system')}>Curvas & Regras</button>
-          <button type="button" onClick={() => useStudio.getState().openBlueprintWorkspace()}>Blueprints</button>
+          <button type="button" onClick={() => useStudio.getState().openBlueprintWorkspace()}>Visual Scripting</button>
         </div>
         <SelectField
           size="sm"

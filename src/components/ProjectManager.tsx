@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Copy, Download, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Trash2, Upload, X,
-  AlertTriangle, Box, Check, CheckCircle2, ChevronDown, Heart, Info, Layers,
+  Copy, Cpu, Download, Folder, FolderOpen, GitBranch, Globe, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Smartphone, Trash2, Upload, X,
+  AlertTriangle, Box, Check, Heart, Layers,
 } from 'lucide-react';
 import type { Project, ProjectMeta, RenderSettings } from '../types';
 import { createEmptyProject, formatTime, safeFileName } from '../lib/utils';
@@ -52,9 +52,9 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
   const [busy, setBusy] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [rendererQuality, setRendererQuality] = useState<RenderSettings['quality']>('boa');
+  const [projectMode, setProjectMode] = useState<'3d' | '2d'>('3d');
   const [createFolderToggle, setCreateFolderToggle] = useState(true);
   const [vcs, setVcs] = useState<'git' | 'none'>('git');
-  const [showRendererInfo, setShowRendererInfo] = useState(false);
   const [creating, setCreating] = useState(false);
   const [folderMsg, setFolderMsg] = useState<string | null>(null);
   const [localFallbackLabel, setLocalFallbackLabel] = useState<string | null>(null);
@@ -91,11 +91,11 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
 
   useEffect(() => {
     if (showNew) {
-      setName('Novo Projeto de Jogo');
+      setName('Novo Projeto');
       setRendererQuality('boa');
+      setProjectMode('3d');
       setCreateFolderToggle(true);
       setVcs('git');
-      setShowRendererInfo(false);
       setFolderMsg(null);
     }
   }, [showNew]);
@@ -125,11 +125,11 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       const slug = safeFileName(trimmed);
       const basePath = folder || localFallbackLabel || 'Documentos';
       const resolvedPath = createFolderToggle ? `${basePath}/${slug}` : basePath;
-      const project = createEmptyProject(trimmed, { quality: rendererQuality }, '3d', {
+      const project = createEmptyProject(trimmed, { quality: rendererQuality }, projectMode, {
         vcs,
         projectPath: resolvedPath,
       });
-      await saveProject(project, placeholderThumbnail(project.name, '3d'));
+      await saveProject(project, placeholderThumbnail(project.name, projectMode));
       setShowNew(false);
       const origin = document.querySelector<HTMLElement>('.pm-new')?.getBoundingClientRect() ?? null;
       onOpenProject(project, origin);
@@ -324,45 +324,34 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
 
       {showNew && (() => {
         const trimmedName = name.trim();
-        const fileSlug = safeFileName(trimmedName || 'novo-projeto-de-jogo');
+        const fileSlug = safeFileName(trimmedName || 'novo-projeto');
         const basePath = folder
           ? `/${folder}`
           : localFallbackLabel
             ? `/${localFallbackLabel}`
             : '/Documentos/OrviaProjects';
         const resolvedPath = createFolderToggle ? `${basePath}/${fileSlug}` : basePath;
-        const rendererCards = [
+        const rendererMethods = [
           {
             id: 'final' as const,
             title: 'Avançado+',
-            summary: ['Desktop + Consolas', 'Alta Fidelidade'],
-            bullets: [
-              'Recursos gráficos 3D avançados.',
-              'Sombras, reflexos e pós-processamento.',
-              'Ideal para PC e projetos exigentes.',
-            ],
+            target: 'Desktop e consoles · Alta fidelidade',
+            detail: 'Sombras completas, reflexos PBR e pós-processamento para cenas exigentes.',
+            Icon: Cpu,
           },
           {
             id: 'boa' as const,
             title: 'Mobile',
-            summary: ['Desktop + Mobile', 'Equilibrado'],
-            bullets: [
-              'Suporta desktop + plataformas mobile.',
-              'Gráficos 3D menos avançados.',
-              'Menos escalável para cenas complexas.',
-              'Suporta dispositivos de renderização atuais.',
-              'Renderização rápida de cenas simples.',
-            ],
+            target: 'Desktop e mobile · Equilibrado',
+            detail: 'Desempenho consistente em computadores e dispositivos móveis atuais.',
+            Icon: Smartphone,
           },
           {
             id: 'rascunho' as const,
             title: 'Compatibilidade',
-            summary: ['Hardware Antigo / Web', 'Baixo Desempenho'],
-            bullets: [
-              'Máxima compatibilidade com navegadores.',
-              'Leve e rápido em hardware modesto.',
-              'Ideal para jogos 2D e protótipos.',
-            ],
+            target: 'Web e hardware leve · Rápido',
+            detail: 'Baixo consumo gráfico, ideal para navegadores, 2D e protótipos ágeis.',
+            Icon: Globe,
           },
         ];
         return (
@@ -378,10 +367,8 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
             <div className="np-dialog">
               <div className="np-head">
                 <div className="np-head-left">
-                  <h2 id="np-create-title">
-                    <FolderPlus size={20} strokeWidth={1.8} />
-                    <span>Criar Novo Projeto</span>
-                  </h2>
+                  <h2 id="np-create-title">Novo projeto</h2>
+                  <p className="np-subtitle">Configure o destino, o modo e o método de renderização.</p>
                 </div>
                 <button
                   type="button"
@@ -394,179 +381,188 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
               </div>
 
               <form
-                className="np-body"
+                className="np-form"
                 onSubmit={(e) => {
                   e.preventDefault();
                   void create();
                 }}
               >
-                <div className="np-section">
-                  <span className="np-section-title">IDENTIFICAÇÃO E LOCALIZAÇÃO</span>
-
-                  <div className="np-field">
-                    <label htmlFor="np-project-name" className="np-label">Nome do Projeto:</label>
-                    <input
-                      id="np-project-name"
-                      className="np-input"
-                      type="text"
-                      autoFocus
-                      placeholder="Novo Projeto de Jogo"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="np-field">
-                    <div className="np-label-row">
-                      <label htmlFor="np-project-path" className="np-label">Caminho do Projeto:</label>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={createFolderToggle}
-                        className="np-switch-row"
-                        onClick={() => setCreateFolderToggle((v) => !v)}
-                      >
-                        <span>Criar Pasta</span>
-                        <span className={`np-switch${createFolderToggle ? ' on' : ''}`}>
-                          <span className="np-switch-thumb" />
-                        </span>
-                      </button>
+                <div className="np-grid">
+                  {/* Left Column: Project Identity & Options */}
+                  <div className="np-col">
+                    <div className="np-field">
+                      <label htmlFor="np-project-name" className="np-label">Nome</label>
+                      <input
+                        id="np-project-name"
+                        className="np-input"
+                        type="text"
+                        autoFocus
+                        placeholder="Ex.: Cena Principal"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                      />
                     </div>
-                    <div className="np-path-row">
-                      <div className="np-path-wrap">
-                        <input
-                          id="np-project-path"
-                          className="np-input np-path-input"
-                          type="text"
-                          readOnly
-                          value={resolvedPath}
-                          title={resolvedPath}
-                          onClick={chooseFolder}
-                        />
-                        <Folder size={15} className="np-path-icon" />
-                      </div>
-                      <button
-                        type="button"
-                        className="np-browse-btn"
-                        onClick={chooseFolder}
-                        title="Abrir navegador de arquivos Orvia"
-                      >
-                        <FolderOpen size={14} />
-                        <span>Navegar</span>
-                      </button>
-                    </div>
-                  </div>
 
-                  <div className={`np-banner-ok${!trimmedName ? ' warn' : ''}`}>
-                    {trimmedName ? <CheckCircle2 size={15} /> : <AlertTriangle size={15} />}
-                    <span>
-                      {!trimmedName
-                        ? 'Informe um nome válido para o projeto.'
-                        : folderMsg
-                          ? folderMsg
-                          : folder
-                            ? `Arquivos reais serão salvos na pasta conectada “${folder}”.`
-                            : createFolderToggle
-                              ? 'A pasta do projeto será criada automaticamente.'
-                              : 'O projeto será salvo no local selecionado.'}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="np-divider" />
-
-                <div className="np-section">
-                  <span className="np-section-title">RENDERIZADOR</span>
-
-                  <div className="np-renderers" role="radiogroup" aria-label="Renderizador">
-                    {rendererCards.map((r) => {
-                      const active = rendererQuality === r.id;
-                      return (
+                    <div className="np-field">
+                      <div className="np-label-row">
+                        <label htmlFor="np-project-path" className="np-label">Destino</label>
                         <button
-                          key={r.id}
                           type="button"
-                          role="radio"
-                          aria-checked={active}
-                          className={`np-rcard${active ? ' active' : ''}`}
-                          onClick={() => setRendererQuality(r.id)}
+                          role="switch"
+                          aria-checked={createFolderToggle}
+                          className="np-switch-row"
+                          onClick={() => setCreateFolderToggle((v) => !v)}
                         >
-                          <div className="np-rcard-head">
-                            <span className={`np-radio-dot${active ? ' active' : ''}`}>
-                              {active && <Check size={11} strokeWidth={3} />}
-                            </span>
-                            <b>{r.title}</b>
-                          </div>
-                          {active ? (
-                            <ul className="np-rcard-bullets">
-                              {r.bullets.map((b) => <li key={b}>{b}</li>)}
-                            </ul>
-                          ) : (
-                            <div className="np-rcard-summary">
-                              {r.summary.map((s) => <span key={s}>{s}</span>)}
-                            </div>
-                          )}
+                          <span>Criar subpasta</span>
+                          <span className={`np-switch${createFolderToggle ? ' on' : ''}`}>
+                            <span className="np-switch-thumb" />
+                          </span>
                         </button>
-                      );
-                    })}
-                  </div>
-
-                  <button
-                    type="button"
-                    className="np-more-info"
-                    onClick={() => setShowRendererInfo((v) => !v)}
-                  >
-                    <span>Mais informações</span>
-                    <ExternalLink size={12} />
-                  </button>
-                  {showRendererInfo && (
-                    <div className="np-info-expand">
-                      <b>Avançado+</b> ativa qualidade final com sombras completas; <b>Mobile</b> equilibra desempenho para PC e celular; <b>Compatibilidade</b> prioriza leveza em Web e hardware modesto.
+                      </div>
+                      <div className="np-path-row">
+                        <div className="np-path-wrap">
+                          <input
+                            id="np-project-path"
+                            className="np-input np-path-input"
+                            type="text"
+                            readOnly
+                            value={resolvedPath}
+                            title={resolvedPath}
+                            onClick={chooseFolder}
+                          />
+                          <Folder size={14} className="np-path-icon" />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ height: 38, flex: 'none' }}
+                          onClick={chooseFolder}
+                          title="Abrir navegador de pastas"
+                        >
+                          <FolderOpen size={14} />
+                          <span>Escolher</span>
+                        </button>
+                      </div>
+                      <span className={`np-hint${!trimmedName ? ' is-warn' : ''}`}>
+                        {!trimmedName
+                          ? 'Informe um nome válido para continuar.'
+                          : folderMsg
+                            ? folderMsg
+                            : folder
+                              ? `Salvo na pasta conectada “${folder}”.`
+                              : 'Salvo no armazenamento local de projetos.'}
+                      </span>
                     </div>
-                  )}
 
-                  <div className="np-banner-info">
-                    <Info size={14} />
-                    <span>O renderizador pode ser alterado posteriormente, mas as cenas podem precisar de ajustes.</span>
+                    <div className="np-split-controls">
+                      <div className="np-field">
+                        <span className="np-label">Modo</span>
+                        <div className="np-segmented" role="radiogroup" aria-label="Modo do projeto">
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={projectMode === '3d'}
+                            className={`np-seg-btn${projectMode === '3d' ? ' active' : ''}`}
+                            onClick={() => setProjectMode('3d')}
+                          >
+                            <Box size={13} />
+                            <span>3D</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={projectMode === '2d'}
+                            className={`np-seg-btn${projectMode === '2d' ? ' active' : ''}`}
+                            onClick={() => setProjectMode('2d')}
+                          >
+                            <Layers size={13} />
+                            <span>2D</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="np-field">
+                        <span className="np-label">Versionamento</span>
+                        <div className="np-segmented" role="radiogroup" aria-label="Controle de versão">
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={vcs === 'git'}
+                            className={`np-seg-btn${vcs === 'git' ? ' active' : ''}`}
+                            onClick={() => setVcs('git')}
+                          >
+                            <GitBranch size={13} />
+                            <span>Git</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={vcs === 'none'}
+                            className={`np-seg-btn${vcs === 'none' ? ' active' : ''}`}
+                            onClick={() => setVcs('none')}
+                          >
+                            <span>Nenhum</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
-                </div>
 
-                <div className="np-divider" />
-
-                <div className="np-section">
-                  <span className="np-section-title">CONTROLE DE VERSÃO</span>
-                  <div className="np-vcs-row">
-                    <label htmlFor="np-vcs" className="np-label">Metadados do Controle de Versão:</label>
-                    <div className="np-select-wrap">
-                      <GitBranch size={14} className="np-select-lead" />
-                      <select
-                        id="np-vcs"
-                        className="np-select"
-                        value={vcs}
-                        onChange={(e) => setVcs(e.target.value as 'git' | 'none')}
-                      >
-                        <option value="git">Git</option>
-                        <option value="none">Nenhum</option>
-                      </select>
-                      <ChevronDown size={14} className="np-select-tail" />
+                  {/* Right Column: Redesigned Method Selection */}
+                  <div className="np-col">
+                    <div className="np-field">
+                      <span className="np-label">Método de renderização</span>
+                      <div className="np-methods" role="radiogroup" aria-label="Método de renderização">
+                        {rendererMethods.map(({ id, title, target, detail, Icon }) => {
+                          const active = rendererQuality === id;
+                          return (
+                            <button
+                              key={id}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              className={`np-method${active ? ' active' : ''}`}
+                              onClick={() => setRendererQuality(id)}
+                            >
+                              <span className="np-method-ico" aria-hidden="true">
+                                <Icon size={17} strokeWidth={1.75} />
+                              </span>
+                              <span className="np-method-body">
+                                <span className="np-method-head">
+                                  <b>{title}</b>
+                                  <span className="np-method-target">{target}</span>
+                                </span>
+                                <span className="np-method-detail">{detail}</span>
+                              </span>
+                              <span className={`np-method-check${active ? ' active' : ''}`} aria-hidden="true">
+                                {active && <Check size={12} strokeWidth={2.75} />}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
 
                 <div className="np-footer">
-                  <button
-                    type="button"
-                    className="np-btn-cancel"
-                    onClick={() => setShowNew(false)}
-                  >
-                    Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    className="np-btn-create"
-                    disabled={!trimmedName || creating}
-                  >
-                    {creating ? 'Criando...' : 'Criar'}
-                  </button>
+                  <span className="np-footer-path" title={resolvedPath}>{resolvedPath}</span>
+                  <div className="np-footer-actions">
+                    <button
+                      type="button"
+                      className="btn ghost"
+                      onClick={() => setShowNew(false)}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn primary"
+                      disabled={!trimmedName || creating}
+                    >
+                      {creating ? 'Criando…' : 'Criar projeto'}
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>

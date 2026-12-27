@@ -1,0 +1,437 @@
+import React, { useMemo, useRef } from 'react';
+import { useStudio } from '../../store/studioStore';
+import { usePlayMode } from '../../store/playMode';
+import { engineEvents } from '../../engine/core/EventBus';
+import type { SceneObject, Ui2DAnchorPreset, Ui2DData, Ui2DKind } from '../../types';
+
+export const UI2D_CONTAINER_KINDS = new Set<Ui2DKind>([
+  'panel', 'vbox', 'hbox', 'grid', 'center', 'margin',
+]);
+
+export const UI2D_KIND_LABELS: Record<Ui2DKind, string> = {
+  label: 'Label (Texto)',
+  button: 'Button (Botão)',
+  progress_bar: 'ProgressBar',
+  texture_rect: 'TextureRect (Imagem)',
+  color_rect: 'ColorRect',
+  panel: 'Panel (Painel)',
+  vbox: 'VBoxContainer',
+  hbox: 'HBoxContainer',
+  grid: 'GridContainer',
+  center: 'CenterContainer',
+  margin: 'MarginContainer',
+  line_edit: 'LineEdit (Campo)',
+  check_box: 'CheckBox',
+  slider: 'HSlider',
+};
+
+export const UI2D_ANCHOR_LABELS: Record<Ui2DAnchorPreset, string> = {
+  top_left: 'Topo Esquerda',
+  top_right: 'Topo Direita',
+  bottom_left: 'Base Esquerda',
+  bottom_right: 'Base Direita',
+  center: 'Centro',
+  top_wide: 'Topo Largura Total',
+  bottom_wide: 'Base Largura Total',
+  full_rect: 'Tela Cheia (Full Rect)',
+  custom: 'Manual',
+};
+
+function anchorStyle(d: Ui2DData): React.CSSProperties {
+  const x = d.offsetX ?? 0;
+  const y = d.offsetY ?? 0;
+  const w = Math.max(16, d.width ?? 160);
+  const h = Math.max(16, d.height ?? 40);
+  switch (d.anchor) {
+    case 'top_right':
+      return { right: x, top: y, width: w, height: h };
+    case 'bottom_left':
+      return { left: x, bottom: y, width: w, height: h };
+    case 'bottom_right':
+      return { right: x, bottom: y, width: w, height: h };
+    case 'center':
+      return {
+        left: '50%',
+        top: '50%',
+        width: w,
+        height: h,
+        transform: `translate(calc(-50% + ${x}px), calc(-50% + ${y}px))`,
+      };
+    case 'top_wide':
+      return { left: x, right: x, top: y, height: h };
+    case 'bottom_wide':
+      return { left: x, right: x, bottom: y, height: h };
+    case 'full_rect':
+      return { left: x, top: y, right: x, bottom: y };
+    case 'top_left':
+    case 'custom':
+    default:
+      return { left: x, top: y, width: w, height: h };
+  }
+}
+
+function cssAlign(v?: Ui2DData['alignItems']): React.CSSProperties['alignItems'] {
+  if (v === 'start') return 'flex-start';
+  if (v === 'end') return 'flex-end';
+  return v ?? 'stretch';
+}
+
+function cssJustify(v?: Ui2DData['justifyContent']): React.CSSProperties['justifyContent'] {
+  if (v === 'start') return 'flex-start';
+  if (v === 'end') return 'flex-end';
+  if (v === 'between') return 'space-between';
+  return v ?? 'flex-start';
+}
+
+function containerLayoutStyle(d: Ui2DData): React.CSSProperties {
+  const gap = Math.max(0, d.separation ?? 8);
+  const pad = Math.max(0, d.padding ?? 8);
+  switch (d.kind) {
+    case 'vbox':
+      return {
+        display: 'flex',
+        flexDirection: 'column',
+        gap,
+        padding: pad,
+        alignItems: cssAlign(d.alignItems),
+        justifyContent: cssJustify(d.justifyContent),
+        overflow: 'hidden',
+      };
+    case 'hbox':
+      return {
+        display: 'flex',
+        flexDirection: 'row',
+        gap,
+        padding: pad,
+        alignItems: cssAlign(d.alignItems ?? 'center'),
+        justifyContent: cssJustify(d.justifyContent),
+        overflow: 'hidden',
+      };
+    case 'grid':
+      return {
+        display: 'grid',
+        gridTemplateColumns: `repeat(${Math.max(1, Math.round(d.columns ?? 2))}, minmax(0, 1fr))`,
+        gap,
+        padding: pad,
+        overflow: 'hidden',
+      };
+    case 'center':
+      return {
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        padding: pad,
+        overflow: 'hidden',
+      };
+    case 'margin':
+      return {
+        display: 'flex',
+        flexDirection: 'column',
+        padding: pad,
+        overflow: 'hidden',
+      };
+    case 'panel':
+      return {
+        position: 'relative',
+        padding: pad,
+        overflow: 'hidden',
+      };
+    default:
+      return {};
+  }
+}
+
+export function Ui2DOverlay() {
+  const project = useStudio((s) => s.project);
+  const selection = useStudio((s) => s.selection);
+  const setSelection = useStudio((s) => s.setSelection);
+  const updateUi2D = useStudio((s) => s.updateUi2D);
+  const playStatus = usePlayMode((s) => s.status);
+  const isPlaying = playStatus !== 'stopped';
+  const dragRef = useRef<{
+    id: string;
+    mode: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+    origH: number;
+    anchor: Ui2DAnchorPreset;
+  } | null>(null);
+
+  const uiNodes = useMemo(() => {
+    if (!project) return [] as SceneObject[];
+    return project.objects.filter((o) => Boolean(o.ui2d) && o.visible);
+  }, [project]);
+
+  const byParent = useMemo(() => {
+    const map = new Map<string, SceneObject[]>();
+    const idSet = new Set(uiNodes.map((n) => n.id));
+    for (const obj of uiNodes) {
+      const parentKey = obj.parentId && idSet.has(obj.parentId) ? obj.parentId : '__root__';
+      const list = map.get(parentKey) ?? [];
+      list.push(obj);
+      map.set(parentKey, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => (a.ui2d?.zIndex ?? 0) - (b.ui2d?.zIndex ?? 0));
+    }
+    return map;
+  }, [uiNodes]);
+
+  if (!project || uiNodes.length === 0) return null;
+
+  const beginDrag = (
+    e: React.PointerEvent,
+    obj: SceneObject,
+    mode: 'move' | 'resize',
+  ) => {
+    if (isPlaying || !obj.ui2d || obj.locked) return;
+    e.stopPropagation();
+    setSelection([obj.id]);
+    const d = obj.ui2d;
+    dragRef.current = {
+      id: obj.id,
+      mode,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: d.offsetX ?? 0,
+      origY: d.offsetY ?? 0,
+      origW: d.width ?? 160,
+      origH: d.height ?? 40,
+      anchor: d.anchor,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onDragMove = (e: React.PointerEvent) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    e.stopPropagation();
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (drag.mode === 'resize') {
+      updateUi2D(drag.id, {
+        width: Math.max(24, Math.round(drag.origW + dx)),
+        height: Math.max(20, Math.round(drag.origH + dy)),
+      }, true);
+    } else {
+      const nextX = drag.anchor === 'top_right' || drag.anchor === 'bottom_right'
+        ? drag.origX - dx
+        : drag.origX + dx;
+      const nextY = drag.anchor === 'bottom_left' || drag.anchor === 'bottom_right'
+        ? drag.origY - dy
+        : drag.origY + dy;
+      updateUi2D(drag.id, { offsetX: Math.round(nextX), offsetY: Math.round(nextY) }, true);
+    }
+  };
+
+  const endDrag = (e: React.PointerEvent) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* noop */ }
+  };
+
+  const renderNode = (obj: SceneObject, inContainer: boolean, parentKind?: Ui2DKind): React.ReactNode => {
+    const d = obj.ui2d!;
+    const isSelected = !isPlaying && selection.objectIds.includes(obj.id);
+    const isContainer = UI2D_CONTAINER_KINDS.has(d.kind);
+    const isFlexOrGridChild = inContainer && parentKind !== 'panel';
+    const children = byParent.get(obj.id) ?? [];
+
+    const borderWidth = d.borderWidth ?? 0;
+    const style: React.CSSProperties = {
+      ...(isFlexOrGridChild
+        ? {
+            minWidth: Math.min(d.width ?? 120, 48),
+            minHeight: Math.min(d.height ?? 32, 24),
+            width: parentKind === 'grid' || parentKind === 'vbox' ? '100%' : d.width,
+            height: d.height,
+            flexShrink: 0,
+          }
+        : {
+            position: 'absolute',
+            ...anchorStyle(d),
+          }),
+      zIndex: d.zIndex ?? 1,
+      opacity: d.opacity ?? 1,
+      backgroundColor: d.bgColor ?? 'transparent',
+      borderStyle: borderWidth > 0 ? 'solid' : 'none',
+      borderWidth,
+      borderColor: d.borderColor ?? 'transparent',
+      borderRadius: d.borderRadius ?? 0,
+      color: d.textColor ?? '#f1f5f9',
+      fontSize: d.fontSize ?? 14,
+      fontWeight: d.fontWeight ?? 500,
+      ...(isContainer ? containerLayoutStyle(d) : {}),
+    };
+
+    const tex = d.textureId ? project.textures.find((t) => t.id === d.textureId) : undefined;
+    const min = d.min ?? 0;
+    const max = d.max ?? 100;
+    const val = d.value ?? 0;
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+
+    return (
+      <div
+        key={obj.id}
+        className={[
+          'ui2d-node',
+          !isFlexOrGridChild ? 'is-root' : '',
+          isPlaying ? 'is-playing' : 'is-editor',
+          isSelected ? 'is-selected' : '',
+        ].filter(Boolean).join(' ')}
+        style={style}
+        onPointerDown={(e) => beginDrag(e, obj, 'move')}
+        onPointerMove={onDragMove}
+        onPointerUp={endDrag}
+        onClick={(e) => {
+          if (!isPlaying) e.stopPropagation();
+        }}
+      >
+        {isSelected && <div className="ui2d-node-badge">{obj.name} · {d.kind}</div>}
+
+        {d.kind === 'label' && (
+          <div
+            className="ui2d-label"
+            style={{
+              justifyContent:
+                d.textAlign === 'center' ? 'center' : d.textAlign === 'right' ? 'flex-end' : 'flex-start',
+              textAlign: d.textAlign ?? 'left',
+            }}
+          >
+            {d.text ?? 'Texto'}
+          </div>
+        )}
+
+        {d.kind === 'button' && (
+          <button
+            type="button"
+            className="ui2d-btn"
+            style={{ pointerEvents: isPlaying ? 'auto' : 'none' }}
+            onClick={(e) => {
+              if (!isPlaying) return;
+              e.stopPropagation();
+              engineEvents.emit('custom', { name: `ui:${obj.name}:pressed`, payload: { id: obj.id, text: d.text } });
+              useStudio.getState().log(`[UI 2D] Botão “${obj.name}” pressionado.`);
+            }}
+          >
+            {d.text ?? 'Botão'}
+          </button>
+        )}
+
+        {d.kind === 'progress_bar' && (
+          <div className="ui2d-progress">
+            <div
+              className="ui2d-progress-fill"
+              style={{ width: `${pct}%`, backgroundColor: d.fillColor ?? '#22c55e' }}
+            />
+            {d.showPercentage !== false && (
+              <span className="ui2d-progress-label">{Math.round(pct)}%</span>
+            )}
+          </div>
+        )}
+
+        {d.kind === 'texture_rect' && (
+          tex ? (
+            <img
+              src={tex.dataUrl}
+              alt={obj.name}
+              draggable={false}
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'block',
+                objectFit: d.objectFit ?? 'contain',
+              }}
+            />
+          ) : (
+            <div className="ui2d-texture-empty">Selecione uma textura</div>
+          )
+        )}
+
+        {d.kind === 'line_edit' && (
+          <input
+            type="text"
+            className="ui2d-line-edit"
+            style={{ padding: `0 ${d.padding ?? 10}px`, pointerEvents: isPlaying ? 'auto' : 'none' }}
+            value={d.text ?? ''}
+            placeholder={d.placeholder ?? 'Digite aqui...'}
+            onChange={(e) => {
+              updateUi2D(obj.id, { text: e.target.value }, true);
+              if (isPlaying) {
+                engineEvents.emit('custom', { name: `ui:${obj.name}:changed`, payload: { id: obj.id, text: e.target.value } });
+              }
+            }}
+          />
+        )}
+
+        {d.kind === 'check_box' && (
+          <div
+            className="ui2d-checkbox"
+            onClick={(e) => {
+              if (!isPlaying) return;
+              e.stopPropagation();
+              const next = !d.checked;
+              updateUi2D(obj.id, { checked: next }, false);
+              engineEvents.emit('custom', { name: `ui:${obj.name}:toggled`, payload: { id: obj.id, checked: next } });
+            }}
+          >
+            <span
+              className="ui2d-checkbox-box"
+              style={{
+                backgroundColor: d.checked ? (d.fillColor ?? '#6366f1') : 'rgba(15,23,42,0.75)',
+                borderColor: d.checked ? (d.fillColor ?? '#6366f1') : '#64748b',
+              }}
+            >
+              {d.checked ? '✓' : ''}
+            </span>
+            <span>{d.text ?? 'Ativado'}</span>
+          </div>
+        )}
+
+        {d.kind === 'slider' && (
+          <div className="ui2d-slider">
+            <input
+              type="range"
+              min={min}
+              max={max}
+              value={val}
+              style={{ accentColor: d.fillColor ?? '#6366f1', pointerEvents: isPlaying ? 'auto' : 'none' }}
+              onChange={(e) => {
+                const next = Number(e.target.value);
+                updateUi2D(obj.id, { value: next }, true);
+                if (isPlaying) {
+                  engineEvents.emit('custom', { name: `ui:${obj.name}:changed`, payload: { id: obj.id, value: next } });
+                }
+              }}
+            />
+          </div>
+        )}
+
+        {isContainer && (
+          children.length > 0
+            ? children.map((child) => renderNode(child, true, d.kind))
+            : !isPlaying && <div className="ui2d-container-hint">{UI2D_KIND_LABELS[d.kind]} (arraste filhos no Outliner)</div>
+        )}
+
+        {isSelected && !isPlaying && d.anchor !== 'full_rect' && (
+          <div
+            className="ui2d-resize-handle"
+            onPointerDown={(e) => beginDrag(e, obj, 'resize')}
+            onPointerMove={onDragMove}
+            onPointerUp={endDrag}
+          />
+        )}
+      </div>
+    );
+  };
+
+  const roots = byParent.get('__root__') ?? [];
+  return (
+    <div className={`ui2d-layer${isPlaying ? ' is-playing' : ''}`}>
+      {roots.map((obj) => renderNode(obj, false))}
+    </div>
+  );
+}

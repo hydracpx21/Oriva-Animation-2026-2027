@@ -17,7 +17,6 @@ import { evaluateTrack } from '../anim/anim';
 import { sampleLipSyncAtFrame } from '../audio/lipSync';
 import { aspectValue, resolveCamera } from '../camera/cinematic';
 import { loadSkyboxAsset } from '../io/modelIO';
-import { evaluateSystemGraph } from '../nodes/systemGraph';
 import { effectiveLightColorHex, kelvinToHex, normalizeLightData } from './lightingUtils';
 import {
   normalizeMaterialStyle,
@@ -284,7 +283,10 @@ export class SceneRuntime {
   private collectionVisible = new Map<string, boolean>();
   shading: 'solid' | 'material' | 'wireframe' | 'rendered' = 'material';
   editMode = false;
+  private playHelpersHidden = false;
   boneOverrides = new Map<string, Map<string, Vec3>>();
+  bonePosOverrides = new Map<string, Map<string, Vec3>>();
+  boneScaleOverrides = new Map<string, Map<string, Vec3>>();
   private playState = new Map<string, {
     dx: number;
     dy: number;
@@ -491,7 +493,7 @@ export class SceneRuntime {
     const is2d = resolveEngineMode(this.project) === '2d';
     this.helperGroup.visible = visible;
     this.grid.visible = visible && ((this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (!is2d && (this.project?.environment.groundVisible ?? true)));
-    this.ground.visible = !is2d && (this.project?.environment.groundVisible ?? true);
+    this.ground.visible = !this.playHelpersHidden && !is2d && (this.project?.environment.groundVisible ?? true);
     for (const rt of this.runtimes.values()) {
       const objVis = this.isVisibleInHierarchy(rt.group);
       if (rt.lightHelper) rt.lightHelper.visible = visible && objVis;
@@ -904,8 +906,8 @@ export class SceneRuntime {
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
     this.gridMaterial.uniforms.uGroundAlpha.value = !is2d && env.groundVisible ? 0.36 : 0;
     (this.gridMaterial.uniforms.uGroundColor.value as THREE.Color).set(env.groundColor);
-    this.grid.visible = gridOn || (!is2d && env.groundVisible);
-    this.ground.visible = !is2d && env.groundVisible;
+    this.grid.visible = !this.playHelpersHidden && (gridOn || (!is2d && env.groundVisible));
+    this.ground.visible = !this.playHelpersHidden && !is2d && env.groundVisible;
     this.ground.receiveShadow = this.shadowsEnabled;
     const groundMat = this.ground.material as THREE.ShadowMaterial;
     groundMat.opacity = this.shadowsEnabled ? 0.34 : 0;
@@ -1804,7 +1806,7 @@ export class SceneRuntime {
     }
     const size = new THREE.Vector3();
     box.getSize(size);
-    const bottomOffset = Math.max(0, worldPos.y - box.min.y);
+    const bottomOffset = worldPos.y - box.min.y;
     const halfX = Math.max(0.05, size.x * 0.5);
     const halfZ = Math.max(0.05, size.z * 0.5);
     const radius = Math.max(0.05, Math.min(8, Math.hypot(size.x, size.y, size.z) * 0.5));
@@ -1838,9 +1840,8 @@ export class SceneRuntime {
         this.physicsIds.add(obj.id);
         continue;
       }
-      const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
       const isTrigger = Boolean(obj.physics?.collider?.isTrigger);
-      const isStatic = obj.physics?.isStatic ?? isFloor;
+      const isStatic = Boolean(obj.physics?.isStatic);
       const enabled = isStatic || isTrigger ? true : Boolean(obj.physics?.enabled);
       const useGravity = isStatic || isTrigger ? false : Boolean(obj.physics?.gravity && enabled);
       if (!enabled && !isStatic && !isTrigger) continue;
@@ -1853,8 +1854,9 @@ export class SceneRuntime {
             halfX: bodyRadius(obj) * 0.7,
             halfZ: bodyRadius(obj) * 0.7,
           };
+      const isFlatMesh = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
       const colShape = obj.physics?.collider?.shape
-        ?? (isFloor ? 'plane' : obj.mesh?.primitive === 'sphere' ? 'sphere' : obj.mesh?.primitive === 'capsule' ? 'capsule' : 'auto');
+        ?? (isFlatMesh ? 'plane' : obj.mesh?.primitive === 'sphere' ? 'sphere' : obj.mesh?.primitive === 'capsule' ? 'capsule' : 'auto');
       this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
         ...boundsInfo,
         mass: isStatic ? 0 : Math.max(0.05, obj.physics?.mass ?? 1),
@@ -1923,6 +1925,8 @@ export class SceneRuntime {
     }
     if (!skipId) {
       this.boneOverrides.clear();
+      this.bonePosOverrides.clear();
+      this.boneScaleOverrides.clear();
       for (const rt of this.runtimes.values()) rt.exprOverride = undefined;
     }
   }
@@ -1937,6 +1941,8 @@ export class SceneRuntime {
     if (!action) { this.updateSkeleton(); return; }
     const globalStep = Math.max(1, Math.round(this.project?.style?.frameStep ?? 1));
     this.boneOverrides.clear();
+    this.bonePosOverrides.clear();
+    this.boneScaleOverrides.clear();
     let lightAnimated = false;
     for (const track of action.tracks) {
       const targetId = track.targetId;
@@ -1998,9 +2004,19 @@ export class SceneRuntime {
       } else if (path === 'camera.exposure' && rt.camera) {
         rt.camera.userData.exposure = value[0];
       } else if (path.startsWith('bone.')) {
-        const boneId = path.split('.')[1];
-        if (!this.boneOverrides.has(targetId)) this.boneOverrides.set(targetId, new Map());
-        this.boneOverrides.get(targetId)!.set(boneId, [value[0], value[1], value[2]]);
+        const parts = path.split('.');
+        const boneId = parts[1];
+        const prop = parts[2] ?? 'rotation';
+        if (prop === 'position') {
+          if (!this.bonePosOverrides.has(targetId)) this.bonePosOverrides.set(targetId, new Map());
+          this.bonePosOverrides.get(targetId)!.set(boneId, [value[0], value[1], value[2]]);
+        } else if (prop === 'scale') {
+          if (!this.boneScaleOverrides.has(targetId)) this.boneScaleOverrides.set(targetId, new Map());
+          this.boneScaleOverrides.get(targetId)!.set(boneId, [value[0], value[1], value[2]]);
+        } else {
+          if (!this.boneOverrides.has(targetId)) this.boneOverrides.set(targetId, new Map());
+          this.boneOverrides.get(targetId)!.set(boneId, [value[0], value[1], value[2]]);
+        }
       } else if (path.startsWith('expression.') && obj) {
         const key = path.split('.')[1] as keyof ExpressionWeights;
         rt.exprOverride = { ...(rt.exprOverride ?? {}), [key]: value[0] };
@@ -2018,23 +2034,6 @@ export class SceneRuntime {
             ...(rt.exprOverride ?? {}),
             ...live,
           };
-        }
-      }
-    }
-    if (this.project?.systemGraph?.enabled && this.project.systemGraph.targetObjectId) {
-      const targetId = this.project.systemGraph.targetObjectId;
-      const rt = this.runtimes.get(targetId);
-      if (rt && targetId !== skipId) {
-        const res = evaluateSystemGraph(this.project.systemGraph, frame, fps);
-        if (res.px !== undefined) rt.group.position.x = res.px;
-        if (res.py !== undefined) rt.group.position.y = res.py;
-        if (res.pz !== undefined) rt.group.position.z = res.pz;
-        if (res.rx !== undefined) rt.group.rotation.x = res.rx;
-        if (res.ry !== undefined) rt.group.rotation.y = res.ry;
-        if (res.rz !== undefined) rt.group.rotation.z = res.rz;
-        if (res.sc !== undefined) rt.group.scale.setScalar(Math.max(0.01, res.sc));
-        if (res.px !== undefined || res.py !== undefined || res.pz !== undefined || res.rx !== undefined || res.ry !== undefined || res.rz !== undefined) {
-          this.animatedTransformIds.add(targetId);
         }
       }
     }
@@ -2187,6 +2186,22 @@ export class SceneRuntime {
     return [rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z];
   }
 
+  getObjectScale(id: string): Vec3 {
+    const rt = this.runtimes.get(id);
+    if (!rt) return [1, 1, 1];
+    return [rt.group.scale.x, rt.group.scale.y, rt.group.scale.z];
+  }
+
+  setLiveFog(patch: { enabled: boolean; color?: string; density?: number }) {
+    if (!patch.enabled) {
+      this.scene.fog = null;
+      return;
+    }
+    const color = patch.color || '#0b1220';
+    const density = Math.max(0.0005, Math.min(0.5, patch.density ?? 0.04));
+    this.scene.fog = new THREE.FogExp2(color, density);
+  }
+
   getForwardVector(id: string): Vec3 {
     const rt = this.runtimes.get(id);
     if (!rt) return [0, 0, -1];
@@ -2281,7 +2296,9 @@ export class SceneRuntime {
       const rt = this.runtimes.get(obj.id);
       if (!rt?.armature) continue;
       const overrides = this.boneOverrides.get(obj.id) ?? null;
-      rt.armature.applyPose(obj.armature, overrides);
+      const posOver = this.bonePosOverrides.get(obj.id) ?? null;
+      const scaleOver = this.boneScaleOverrides.get(obj.id) ?? null;
+      rt.armature.applyPose(obj.armature, overrides, posOver, scaleOver);
       rt.armature.updateVisuals();
       relCache.set(obj.id, rt.armature.relativeMatrices());
     }
@@ -2304,10 +2321,14 @@ export class SceneRuntime {
         Math.abs(e[6]) < 1e-5 && Math.abs(e[8]) < 1e-5 && Math.abs(e[9]) < 1e-5;
       const attr = rt.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
       const overrides = this.boneOverrides.get(obj.skin.armatureId);
+      const posOver = this.bonePosOverrides.get(obj.skin.armatureId);
+      const scaleOver = this.boneScaleOverrides.get(obj.skin.armatureId);
       const armData = this.project.objects.find((o) => o.id === obj.skin!.armatureId)?.armature;
       const poseSig = JSON.stringify({
         base: armData?.pose ?? {},
         over: overrides ? [...overrides.entries()] : [],
+        pos: posOver ? [...posOver.entries()] : [],
+        scale: scaleOver ? [...scaleOver.entries()] : [],
         expr: rt.exprOverride ?? obj.expressions ?? {},
         m2a: isIdentity ? 0 : Array.from(e, (v) => Math.round(v * 1000)),
       });
@@ -2418,10 +2439,16 @@ export class SceneRuntime {
 
   private collectSurfaceCandidates(excludeId: string): THREE.Object3D[] {
     const candidates: THREE.Object3D[] = [];
+    const objById = new Map((this.project?.objects ?? []).map((o) => [o.id, o]));
     for (const rt of this.runtimes.values()) {
-      if (!rt.mesh || !rt.group.visible) continue;
+      if (!rt.mesh || !this.isVisibleInHierarchy(rt.group)) continue;
       if (rt.mesh.userData?.helper) continue;
       if (this.isRelatedHierarchy(excludeId, rt.id)) continue;
+      const obj = objById.get(rt.id);
+      if (obj?.physics?.collider?.isTrigger) continue;
+      const otherBody = this.physics.getBody(rt.id);
+      // Dynamic bodies collide pairwise in PhysicsSim; raycast support only checks real static/world geometry.
+      if (otherBody && !otherBody.isStatic) continue;
       rt.group.updateWorldMatrix(true, false);
       candidates.push(rt.mesh);
     }
@@ -2433,7 +2460,8 @@ export class SceneRuntime {
     if (!candidates.length) return null;
     const hx = Math.min(0.45, body.halfX * 0.55);
     const hz = Math.min(0.45, body.halfZ * 0.55);
-    const originY = body.pos[1] - body.bottomOffset + 0.65;
+    const bottomY = body.pos[1] - body.bottomOffset;
+    const originY = bottomY + 0.15;
     const offsets: Array<[number, number]> = [
       [0, 0],
       [hx, hz],
@@ -2450,11 +2478,8 @@ export class SceneRuntime {
       const hits = this.supportRay.intersectObjects(candidates, false);
       if (hits.length) {
         const y = hits[0].point.y;
-        if (highest === null || y > highest) highest = y;
+        if (y <= originY && (highest === null || y > highest)) highest = y;
       }
-    }
-    if (highest === null && this.project?.environment.groundVisible) {
-      return this.project.physics.groundY ?? 0;
     }
     return highest;
   }
@@ -2573,22 +2598,37 @@ export class SceneRuntime {
       if (wantsJump && body.grounded) {
         this.physics.applyImpulse(targetId, 0, this.playerJumpForce, 0, 0, 0);
       }
-      this.physics.setBodyPosition(targetId, rt.group.position.x, body.pos[1], rt.group.position.z);
+      // Update only horizontal position & rotation so vertical gravity/jump velocity is preserved.
+      this.physics.moveBodyHorizontal(targetId, rt.group.position.x, rt.group.position.z);
       this.physics.setBodyRotation(targetId, rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z);
     } else {
-      const groundY = this.sampleSupportY(rt.group.position.x, rt.group.position.y, rt.group.position.z, targetId, 0.5)
-        ?? (this.project?.environment.groundVisible ? (this.project.physics.groundY ?? 0) : 0);
-      if (wantsJump && ps.grounded) {
-        ps.velY = this.playerJumpForce;
-        ps.grounded = false;
-      }
-      ps.velY -= (this.project?.physics.gravity ?? 9.8) * dt;
-      rt.group.position.y += ps.velY * dt;
-      if (rt.group.position.y <= groundY) {
-        rt.group.position.y = groundY;
-        ps.velY = 0;
-        ps.grounded = true;
+      const obj = this.project?.objects.find((o) => o.id === targetId);
+      const gravityEnabled = Boolean(
+        this.project?.physics.enabled &&
+        obj?.physics?.enabled &&
+        obj?.physics?.gravity &&
+        !obj?.physics?.isStatic,
+      );
+      if (gravityEnabled && obj) {
+        const bounds = this.measureBodyBounds(rt, obj);
+        const curBottom = rt.group.position.y - bounds.bottomOffset;
+        const supportY = this.sampleSupportY(rt.group.position.x, curBottom, rt.group.position.z, targetId, 0.15);
+        if (wantsJump && ps.grounded) {
+          ps.velY = this.playerJumpForce;
+          ps.grounded = false;
+        }
+        ps.velY -= (this.project?.physics.gravity ?? 9.81) * dt;
+        rt.group.position.y += ps.velY * dt;
+        const nextBottom = rt.group.position.y - bounds.bottomOffset;
+        if (supportY !== null && nextBottom <= supportY + 0.005) {
+          rt.group.position.y = supportY + bounds.bottomOffset;
+          ps.velY = 0;
+          ps.grounded = true;
+        } else {
+          ps.grounded = false;
+        }
       } else {
+        ps.velY = 0;
         ps.grounded = false;
       }
     }
@@ -2608,6 +2648,8 @@ export class SceneRuntime {
     this.playerJumpForce = 5.8;
     this.playState.clear();
     this.boneOverrides.clear();
+    this.bonePosOverrides.clear();
+    this.boneScaleOverrides.clear();
     this.animatedTransformIds.clear();
     if (this.project) this.rebuildPhysics(this.project);
     this.resetSims();
@@ -2616,11 +2658,12 @@ export class SceneRuntime {
   }
 
   setPlayHelpersHidden(hidden: boolean, showGrid: boolean) {
+    this.playHelpersHidden = hidden;
     if (hidden) {
       this.helperGroup.visible = false;
       this.grid.visible = false;
       this.gridMaterial.uniforms.uGridAlpha.value = 0;
-      this.ground.visible = this.project?.environment.groundVisible ?? true;
+      this.ground.visible = false;
       for (const rt of this.runtimes.values()) {
         if (rt.lightHelper) rt.lightHelper.visible = false;
         if (rt.cameraIcon) rt.cameraIcon.visible = false;
@@ -2639,9 +2682,11 @@ export class SceneRuntime {
         }
       }
     } else {
+      const is2d = resolveEngineMode(this.project) === '2d';
       this.helperGroup.visible = true;
       this.gridMaterial.uniforms.uGridAlpha.value = (showGrid && (this.project?.environment.gridVisible ?? true)) ? 1 : 0;
-      this.grid.visible = (showGrid && (this.project?.environment.gridVisible ?? true)) || (this.project?.environment.groundVisible ?? true);
+      this.grid.visible = (showGrid && (this.project?.environment.gridVisible ?? true)) || (!is2d && (this.project?.environment.groundVisible ?? true));
+      this.ground.visible = !is2d && (this.project?.environment.groundVisible ?? true);
       for (const rt of this.runtimes.values()) {
         const objVis = this.isVisibleInHierarchy(rt.group);
         if (rt.lightIcon) rt.lightIcon.visible = objVis;
@@ -2686,7 +2731,7 @@ export class SceneRuntime {
     const is2d = resolveEngineMode(this.project) === '2d';
     const gridOn = v && (this.project?.environment.gridVisible ?? true);
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
-    this.grid.visible = gridOn || (!is2d && (this.project?.environment.groundVisible ?? true));
+    this.grid.visible = !this.playHelpersHidden && (gridOn || (!is2d && (this.project?.environment.groundVisible ?? true)));
   }
 
   updateGrid(camera: THREE.Camera, center: THREE.Vector3) {

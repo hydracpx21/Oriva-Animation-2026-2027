@@ -1,0 +1,310 @@
+/* ============================================================================
+   ORVIA ENGINE — Global Motion System (Smooth, Modern, Compositor-Only)
+   Respects both prefers-reduced-motion and ORVIA [data-reduce-motion="true"]
+   ============================================================================ */
+
+:root {
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --dur-fast: 130ms;
+  --dur-base: 190ms;
+  --dur-panel: 240ms;
+  --dur-modal: 220ms;
+}
+
+/* ── Shared Compositor Keyframes ── */
+@keyframes orviaBackdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes orviaDialogIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes orviaPanelIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes orviaRowIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes orviaMenuIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes orviaSlideRight {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes orviaSlideLeft {
+  from {
+    opacity: 0;
+    transform: translateX(-14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes orviaSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ── 1. Modals, Dialogs & Backdrops ── */
+.modal-backdrop,
+.oxm-backdrop,
+.oxp-backdrop,
+.np-overlay,
+.exp-overlay,
+.ovs-modal-backdrop,
+.ofs-overlay,
+.ui2d-overlay,
+.auth-overlay,
+.support-overlay {
+  animation: orviaBackdropIn var(--dur-base) var(--ease-smooth);
+}
+
+.modal,
+.oxm-shell,
+.oxp-shell,
+.np-dialog,
+.exp-dialog,
+.ovs-modal,
+.ofs-dialog,
+.settings-modal,
+.support-card,
+.auth-card {
+  animation: orviaDialogIn var(--dur-modal) var(--ease-out-expo);
+}
+
+/* ── 2. Dropdowns, Popovers & Context Menus ── */
+.vp-ctx-menu,
+.ctx-menu,
+.menu,
+.dropdown,
+.oxp-menu,
+.ovs-add-menu,
+.os-select-menu {
+  animation: orviaMenuIn var(--dur-fast) var(--ease-out-expo);
+}
+
+/* ── 3. Panels, Tabs, Sections & Sidebars ── */
+.studio-shell,
+.pm-shell,
+.pm-main,
+.login-shell,
+.support-page {
+  animation: orviaBackdropIn 260ms var(--ease-out-expo);
+}
+
+.topbar {
+  animation: orviaBackdropIn 220ms var(--ease-out-expo);
+}
+
+.outliner,
+.files-side-panel {
+  animation: orviaSlideLeft var(--dur-panel) var(--ease-out-expo);
+}
+
+.inspector,
+.settings-content,
+.oxm-stage,
+.oxp-content,
+.oxp-form,
+.oxp-identity,
+.oxp-build {
+  animation: orviaPanelIn var(--dur-base) var(--ease-out-expo);
+}
+
+.bottom-dock,
+.timeline,
+.mobile-sheet,
+.mobile-drawer {
+  animation: orviaSlideUp var(--dur-panel) var(--ease-out-expo);
+}
+
+.section-caret {
+  transition: transform var(--dur-fast) var(--ease-spring);
+}
+
+.section-body {
+  animation: orviaPanelIn 160ms var(--ease-out-expo);
+  transform-origin: top center;
+}
+
+/* ── 4. Buttons, Switches & Interactive Micro-Motion ── */
+.btn,
+.iconbtn,
+.tool-btn,
+.topbar-btn,
+.oxm-tab,
+.oxp-tab,
+.oxp-target,
+.oxp-preset,
+.oxp-seg button,
+.oxm-switch,
+.switch,
+.theme-card,
+.accent-swatch,
+.accent-custom,
+.np-method-card,
+.pm-card,
+.outliner-row,
+.settings-nav button,
+.inspector-tabs button,
+.oxm-row,
+.ovs-node,
+.ovs-cat-btn {
+  transition-property: transform, opacity, background-color, border-color, color, box-shadow;
+  transition-duration: 150ms;
+  transition-timing-function: var(--ease-spring);
+}
+
+.btn:active:not(:disabled),
+.iconbtn:active:not(:disabled),
+.tool-btn:active:not(:disabled),
+.topbar-btn:active:not(:disabled),
+.oxp-target:active,
+.oxp-seg button:active,
+.oxm-icon-btn:active,
+.oxp-close:active,
+.oxp-rail-add:active {
+  transform: scale(0.965);
+}
+
+.switch::after,
+.oxm-switch::after,
+.oxp-switch-row input[type="checkbox"]::after {
+  transition: transform 180ms var(--ease-spring), background-color 150ms var(--ease-smooth);
+}
+
+/* ── 5. Card & List Hover Polish + Subtle Entrance Stagger ── */
+.pm-card,
+.theme-card,
+.np-method-card,
+.oxm-row {
+  animation: orviaRowIn 220ms var(--ease-out-expo) both;
+}
+
+.pm-card:nth-child(2),
+.theme-card:nth-child(2),
+.np-method-card:nth-child(2),
+.oxm-row:nth-child(2) { animation-delay: 25ms; }
+
+.pm-card:nth-child(3),
+.theme-card:nth-child(3),
+.np-method-card:nth-child(3),
+.oxm-row:nth-child(3) { animation-delay: 50ms; }
+
+.pm-card:nth-child(4),
+.theme-card:nth-child(4),
+.oxm-row:nth-child(4) { animation-delay: 75ms; }
+
+.pm-card:nth-child(5),
+.theme-card:nth-child(5),
+.oxm-row:nth-child(5) { animation-delay: 100ms; }
+
+.pm-card:nth-child(6),
+.oxm-row:nth-child(6) { animation-delay: 120ms; }
+
+.pm-card:hover {
+  transform: translateY(-2px);
+}
+
+.pm-card:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.accent-swatch:hover,
+.accent-custom:hover {
+  transform: translateY(-1px) scale(1.03);
+}
+
+.accent-swatch:active,
+.accent-custom:active {
+  transform: scale(0.96);
+}
+
+/* Smooth focus rings across interactive elements */
+.btn:focus-visible,
+.iconbtn:focus-visible,
+.oxp-target:focus-visible,
+.oxp-preset:focus-visible,
+.oxp-tab:focus-visible,
+.oxm-tab:focus-visible,
+.oxp-input:focus-visible,
+.input:focus-visible,
+.select:focus-visible,
+.os-select:focus-visible,
+.ocw-trigger-field:focus-visible,
+.ocw-trigger-swatch:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent-2) 65%, transparent);
+  outline-offset: 1px;
+}
+
+/* ── 6. Reduced Motion Accessibility (System + ORVIA Setting) ── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}

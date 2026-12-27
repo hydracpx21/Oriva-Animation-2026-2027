@@ -4,6 +4,7 @@ import {
   RotateCcw, Settings, User,
 } from 'lucide-react';
 import { Modal, SelectField, type SelectOption } from '../ui/controls';
+import { ColorWheelPicker } from '../ui/ColorWheelPicker';
 import { SoundToggle } from '../cinematic/SoundToggle';
 import {
   useSettings,
@@ -252,19 +253,13 @@ export function SettingsMenu({
                           );
                         })}
 
-                        <label
-                          className={`accent-custom${accent === 'custom' ? ' active' : ''}`}
-                          title={t('customColor')}
-                        >
-                          <input
-                            type="color"
-                            value={customColor}
-                            aria-label={t('customColor')}
-                            onChange={(e) => choose(() => setCustomColor(e.target.value))}
-                          />
-                          <span className="accent-custom-dot" style={{ background: customColor }} />
-                          <span className="accent-custom-label">{t('customColor')}</span>
-                        </label>
+                        <ColorWheelPicker
+                          variant="accent"
+                          value={customColor}
+                          label={t('customColor')}
+                          className={accent === 'custom' ? 'active' : ''}
+                          onChange={(hex) => choose(() => setCustomColor(hex))}
+                        />
                       </div>
 
                       <div className="accent-live-preview" aria-label="Color preview">
