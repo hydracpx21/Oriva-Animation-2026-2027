@@ -101,17 +101,81 @@ export function createHumanoidArmature(): ArmatureData {
 }
 
 export function boneLabel(name: string): string {
-  const side = name.endsWith('.L') ? 'E' : name.endsWith('.R') ? 'D' : '';
-  const base = name.replace(/\.(L|R)$/, '');
+  const cleaned = name
+    .replace(/^(SK_|SKM_|Armature\||Root\||mixamorig\d*[:_])/i, '')
+    .trim();
+  const isLeft = /(\.L|_l)$/i.test(cleaned) || /^Left/i.test(cleaned);
+  const isRight = /(\.R|_r)$/i.test(cleaned) || /^Right/i.test(cleaned);
+  const side = isLeft ? 'E' : isRight ? 'D' : '';
+  const base = cleaned
+    .replace(/\.(L|R)$/i, '')
+    .replace(/_(l|r)$/i, '')
+    .replace(/^(Left|Right)/i, '')
+    .toLowerCase();
+
   const core: Record<string, string> = {
-    root: 'Raiz', hips: 'Quadril', spine: 'Coluna', chest: 'Peito',
-    neck: 'Pescoço', head: 'Cabeça', shoulder: 'Ombro', upper_arm: 'Braço',
-    forearm: 'Antebraço', hand: 'Mão', thigh: 'Coxa', shin: 'Canela',
-    foot: 'Pé', toe: 'Dedo do pé',
+    root: 'Raiz',
+    hips: 'Quadril',
+    pelvis: 'Pélvis',
+    spine: 'Coluna',
+    spine_01: 'Coluna 01',
+    spine_02: 'Coluna 02',
+    spine_03: 'Coluna 03',
+    spine_04: 'Coluna 04',
+    spine_05: 'Coluna 05',
+    spine1: 'Coluna 01',
+    spine2: 'Coluna 02',
+    chest: 'Peito',
+    neck: 'Pescoço',
+    neck_01: 'Pescoço 01',
+    neck_02: 'Pescoço 02',
+    head: 'Cabeça',
+    jaw: 'Mandíbula',
+    eye: 'Olho',
+    shoulder: 'Ombro',
+    clavicle: 'Clavícula',
+    upper_arm: 'Braço',
+    upperarm: 'Braço',
+    arm: 'Braço',
+    forearm: 'Antebraço',
+    lowerarm: 'Antebraço',
+    hand: 'Mão',
+    thigh: 'Coxa',
+    upleg: 'Coxa',
+    shin: 'Canela',
+    calf: 'Panturrilha',
+    leg: 'Canela',
+    foot: 'Pé',
+    toe: 'Dedo do pé',
+    ball: 'Ponta do pé',
+    toebase: 'Ponta do pé',
+    ik_foot_root: 'IK Pé Raiz',
+    ik_hand_root: 'IK Mão Raiz',
+    ik_hand_gun: 'IK Arma',
+    ik_foot: 'IK Pé',
+    ik_hand: 'IK Mão',
   };
   if (core[base]) return `${core[base]}${side ? ' ' + side : ''}`;
-  const m = base.match(/^(\w+)\.(\d+)$/);
-  if (m && FINGER_LABELS[m[1]]) return `${FINGER_LABELS[m[1]]} ${m[2]} ${side}`;
+
+  const twist = base.match(/^(upperarm|lowerarm|thigh|calf)_twist_(\d+)$/);
+  if (twist) {
+    const partLabel: Record<string, string> = {
+      upperarm: 'Braço',
+      lowerarm: 'Antebraço',
+      thigh: 'Coxa',
+      calf: 'Panturrilha',
+    };
+    return `Torção ${partLabel[twist[1]] ?? twist[1]} ${twist[2]}${side ? ' ' + side : ''}`;
+  }
+
+  const fingerDot = base.match(/^(\w+)\.(\d+)$/);
+  if (fingerDot && FINGER_LABELS[fingerDot[1]]) {
+    return `${FINGER_LABELS[fingerDot[1]]} ${fingerDot[2]}${side ? ' ' + side : ''}`;
+  }
+  const fingerUe = base.match(/^(thumb|index|middle|ring|pinky)(?:_metacarpal)?_(\d+)$/);
+  if (fingerUe && FINGER_LABELS[fingerUe[1]]) {
+    return `${FINGER_LABELS[fingerUe[1]]} ${fingerUe[2]}${side ? ' ' + side : ''}`;
+  }
   return name;
 }
 

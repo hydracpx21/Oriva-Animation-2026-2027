@@ -355,6 +355,8 @@ function materializeProject(
         id: o.id,
         name: o.name,
         kind: o.kind,
+        isSprite2d: Boolean(o.isSprite2d),
+        ui2d: o.ui2d ?? null,
         transform: o.transform,
         visible: o.visible !== false,
         materialId: o.materialId ?? null,

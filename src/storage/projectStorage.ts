@@ -3,6 +3,7 @@ import { safeFileName } from '../lib/utils';
 import { resolveCamera } from '../engine/camera/cinematic';
 import { normalizeLightData } from '../engine/render/lightingUtils';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
+import { syncUi2DToTransform, UI2D_DEFAULT_VIEW } from '../engine/scene/ui2dSync';
 import { deleteDiskProject, syncProjectToDisk } from './orviaFsClient';
 
 const DB_NAME = 'over-studio-animation';
@@ -476,6 +477,15 @@ export function normalizeProject(raw: any): Project {
     if (o.kind === 'camera') o.camera = resolveCamera(o.camera);
     if (o.kind === 'light') o.light = normalizeLightData(o.light);
     if (o.motionStyle) o.motionStyle = normalizeObjectMotionStyle(o.motionStyle);
+  }
+  for (const o of p.objects) {
+    if (!o.ui2d) continue;
+    const [px, py, pz] = o.transform.position;
+    const isUnsetPos = Math.abs(px) < 1e-5 && Math.abs(py) < 1e-5 && Math.abs(pz) < 1e-5;
+    const hasNonOriginUi = o.ui2d.anchor !== 'center' || (o.ui2d.offsetX ?? 0) !== 0 || (o.ui2d.offsetY ?? 0) !== 0;
+    if (isUnsetPos && hasNonOriginUi) {
+      syncUi2DToTransform(o, p.objects, UI2D_DEFAULT_VIEW, true);
+    }
   }
   if (!p.objects.find((o) => o.id === p.activeCameraId && o.kind === 'camera')) {
     p.activeCameraId = p.objects.find((o) => o.kind === 'camera')?.id ?? null;

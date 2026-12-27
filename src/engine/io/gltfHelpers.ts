@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 
 interface SpecGlossDef {
   diffuseFactor?: [number, number, number, number];
@@ -9,13 +12,57 @@ interface SpecGlossDef {
   specularGlossinessTexture?: { index: number; texCoord?: number; extensions?: Record<string, unknown> };
 }
 
+let sharedDracoLoader: DRACOLoader | null = null;
+let sharedKtx2Loader: KTX2Loader | null = null;
+
+function getSharedDracoLoader(): DRACOLoader | null {
+  if (typeof window === 'undefined') return null;
+  if (!sharedDracoLoader) {
+    sharedDracoLoader = new DRACOLoader();
+    sharedDracoLoader.setDecoderPath('/three-decoders/draco/');
+  }
+  return sharedDracoLoader;
+}
+
+function getSharedKtx2Loader(): KTX2Loader | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return null;
+  if (sharedKtx2Loader) return sharedKtx2Loader;
+  try {
+    const loader = new KTX2Loader();
+    loader.setTranscoderPath('/three-decoders/basis/');
+    const probeCanvas = document.createElement('canvas');
+    const probeRenderer = new THREE.WebGLRenderer({ canvas: probeCanvas, antialias: false });
+    try {
+      loader.detectSupport(probeRenderer);
+    } finally {
+      probeRenderer.dispose();
+    }
+    sharedKtx2Loader = loader;
+    return sharedKtx2Loader;
+  } catch {
+    return null;
+  }
+}
+
+export function disposeGltfDecoders(): void {
+  sharedDracoLoader?.dispose();
+  sharedDracoLoader = null;
+  sharedKtx2Loader?.dispose();
+  sharedKtx2Loader = null;
+}
+
 /**
- * Registers legacy KHR_materials_pbrSpecularGlossiness support so models from
- * Sketchfab / Orvia Model keep their diffuse color, textures, transparency,
- * and roughness instead of warning and turning white.
+ * Configures GLTFLoader with local Draco, Meshopt, and KTX2/Basis decoders
+ * plus legacy KHR_materials_pbrSpecularGlossiness support.
  */
 export function createConfiguredGLTFLoader(manager?: THREE.LoadingManager): GLTFLoader {
   const loader = new GLTFLoader(manager);
+  const draco = getSharedDracoLoader();
+  if (draco) loader.setDRACOLoader(draco);
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const ktx2 = getSharedKtx2Loader();
+  if (ktx2) loader.setKTX2Loader(ktx2);
+
   loader.register((parser) => ({
     name: 'KHR_materials_pbrSpecularGlossiness',
     getMaterialType(materialIndex: number) {

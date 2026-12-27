@@ -5,11 +5,11 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import type { CameraData, PostProcessingSettings } from '../../types';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import type { CameraData, PostProcessingSettings, ProjectStyleSettings } from '../../types';
 import { dofUniforms } from '../camera/cinematic';
 import { hasActivePostStyle, normalizeProjectStyle } from '../style/animationStyle';
 import { StylizedPostShader, syncPostStyleUniforms } from '../style/postStylePass';
-import type { ProjectStyleSettings } from '../../types';
 
 export function detectSoftwareGl(): boolean {
   if (typeof document === 'undefined') return false;
@@ -34,9 +34,66 @@ export const DEFAULT_POST_PROCESSING: PostProcessingSettings = {
   bloomThreshold: 0.85,
   toneMapping: 'aces',
   exposureBoost: 1.0,
+  fxaaEnabled: true,
+  vignetteStrength: 0,
+  contrastBoost: 1.0,
+  saturationBoost: 1.0,
+  chromaticAberration: 0,
 };
 
-class LinearOutputPass extends OutputPass {
+export const ProGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVignette: { value: 0 },
+    uContrast: { value: 1 },
+    uSaturation: { value: 1 },
+    uChromatic: { value: 0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uVignette;
+    uniform float uContrast;
+    uniform float uSaturation;
+    uniform float uChromatic;
+    varying vec2 vUv;
+
+    void main() {
+      vec4 base = texture2D(tDiffuse, vUv);
+      vec3 col = base.rgb;
+
+      if (uChromatic > 0.0001) {
+        vec2 offset = (vUv - 0.5) * uChromatic * 0.012;
+        float r = texture2D(tDiffuse, clamp(vUv + offset, 0.0, 1.0)).r;
+        float b = texture2D(tDiffuse, clamp(vUv - offset, 0.0, 1.0)).b;
+        col = vec3(r, col.g, b);
+      }
+
+      // Filmic contrast pivot around middle grey
+      col = (col - 0.5) * uContrast + 0.5;
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col = mix(vec3(luma), col, uSaturation);
+
+      if (uVignette > 0.001) {
+        float dist = length((vUv - 0.5) * vec2(1.18, 1.0));
+        float vig = smoothstep(0.36, 0.92, dist);
+        col *= 1.0 - vig * clamp(uVignette, 0.0, 0.95);
+      }
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), base.a);
+    }
+  `,
+};
+
+class ConditionalOutputPass extends OutputPass {
+  preserveLinear = false;
+
   render(
     renderer: THREE.WebGLRenderer,
     writeBuffer: THREE.WebGLRenderTarget,
@@ -44,6 +101,10 @@ class LinearOutputPass extends OutputPass {
     dt: number,
     maskActive: boolean,
   ) {
+    if (!this.preserveLinear) {
+      super.render(renderer, writeBuffer, readBuffer, dt, maskActive);
+      return;
+    }
     const previous = renderer.toneMapping;
     renderer.toneMapping = THREE.LinearToneMapping;
     super.render(renderer, writeBuffer, readBuffer, dt, maskActive);
@@ -56,7 +117,10 @@ export class PostPipeline {
   private renderPass: RenderPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private bokehPass: BokehPass | null = null;
+  private outputPass: ConditionalOutputPass | null = null;
+  private proGradePass: ShaderPass | null = null;
   private stylePass: ShaderPass | null = null;
+  private fxaaPass: ShaderPass | null = null;
   private sizeKey = '';
 
   constructor(
@@ -68,7 +132,11 @@ export class PostPipeline {
   private ensureComposer(width: number, height: number, camera: THREE.Camera) {
     const key = `${width}x${height}`;
     if (!this.composer) {
-      this.composer = new EffectComposer(this.renderer);
+      const hdrTarget = new THREE.WebGLRenderTarget(Math.max(1, width), Math.max(1, height), {
+        type: THREE.HalfFloatType,
+        samples: this.renderer.capabilities.isWebGL2 && !this.isSoftwareGl ? 4 : 0,
+      });
+      this.composer = new EffectComposer(this.renderer, hdrTarget);
       this.renderPass = new RenderPass(this.scene, camera);
       this.bloomPass = new UnrealBloomPass(
         new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
@@ -81,12 +149,18 @@ export class PostPipeline {
         aperture: 0.001,
         maxblur: 0.018,
       });
+      this.outputPass = new ConditionalOutputPass();
+      this.proGradePass = new ShaderPass(ProGradeShader);
       this.stylePass = new ShaderPass(StylizedPostShader);
+      this.fxaaPass = new ShaderPass(FXAAShader);
+
       this.composer.addPass(this.renderPass);
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(this.bokehPass);
-      this.composer.addPass(new LinearOutputPass());
+      this.composer.addPass(this.outputPass);
+      this.composer.addPass(this.proGradePass);
       this.composer.addPass(this.stylePass);
+      this.composer.addPass(this.fxaaPass);
       this.composer.setSize(width, height);
       this.sizeKey = key;
     }
@@ -97,6 +171,13 @@ export class PostPipeline {
       this.bloomPass?.resolution.set(Math.max(1, width), Math.max(1, height));
       this.sizeKey = key;
     }
+    if (this.fxaaPass) {
+      const dpr = Math.max(1, this.renderer.getPixelRatio());
+      (this.fxaaPass.uniforms.resolution.value as THREE.Vector2).set(
+        1 / Math.max(1, width * dpr),
+        1 / Math.max(1, height * dpr),
+      );
+    }
   }
 
   applyToneMapping(settings: PostProcessingSettings | undefined, baseExposure: number) {
@@ -105,6 +186,8 @@ export class PostPipeline {
       this.renderer.toneMapping = THREE.LinearToneMapping;
     } else if (cfg.toneMapping === 'reinhard') {
       this.renderer.toneMapping = THREE.ReinhardToneMapping;
+    } else if (cfg.toneMapping === 'agx') {
+      this.renderer.toneMapping = THREE.AgXToneMapping;
     } else {
       this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     }
@@ -128,7 +211,18 @@ export class PostPipeline {
     const useStyle = Boolean(normStyle && hasActivePostStyle(normStyle));
     const useBloom = Boolean(cfg.bloomEnabled) && !this.isSoftwareGl;
 
-    if (!dof && !useStyle && !useBloom) {
+    const vignette = cfg.vignetteStrength ?? 0;
+    const contrast = cfg.contrastBoost ?? 1;
+    const saturation = cfg.saturationBoost ?? 1;
+    const chromatic = cfg.chromaticAberration ?? 0;
+    const useProGrade =
+      vignette > 0.001 ||
+      chromatic > 0.001 ||
+      Math.abs(contrast - 1) > 0.005 ||
+      Math.abs(saturation - 1) > 0.005;
+    const useFxaa = Boolean(cfg.fxaaEnabled) && !this.isSoftwareGl && (dof || useStyle || useBloom || useProGrade);
+
+    if (!dof && !useStyle && !useBloom && !useProGrade) {
       this.renderer.render(this.scene, camera);
       return;
     }
@@ -155,6 +249,18 @@ export class PostPipeline {
         bu.farClip.value = camera.far;
       }
     }
+    if (this.outputPass) {
+      this.outputPass.preserveLinear = useStyle;
+    }
+    if (this.proGradePass) {
+      this.proGradePass.enabled = useProGrade;
+      if (useProGrade) {
+        this.proGradePass.uniforms.uVignette.value = vignette;
+        this.proGradePass.uniforms.uContrast.value = contrast;
+        this.proGradePass.uniforms.uSaturation.value = saturation;
+        this.proGradePass.uniforms.uChromatic.value = chromatic;
+      }
+    }
     if (this.stylePass) {
       this.stylePass.enabled = useStyle;
       if (useStyle && normStyle) {
@@ -167,17 +273,27 @@ export class PostPipeline {
         );
       }
     }
+    if (this.fxaaPass) {
+      this.fxaaPass.enabled = useFxaa;
+    }
     this.composer!.render();
   }
 
   dispose() {
     this.bloomPass?.dispose();
     this.bokehPass?.dispose();
+    this.proGradePass?.dispose();
+    this.stylePass?.dispose();
+    this.fxaaPass?.dispose();
+    this.outputPass?.dispose();
     this.composer?.dispose();
     this.composer = null;
     this.renderPass = null;
     this.bloomPass = null;
     this.bokehPass = null;
+    this.outputPass = null;
+    this.proGradePass = null;
     this.stylePass = null;
+    this.fxaaPass = null;
   }
 }

@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { AIState, BlueprintGraph, CameraData, ExpressionWeights, MeshData, PivotMode, Project, SelectionState, Transform, Vec3 } from '../../types';
+import type { AIState, BlueprintGraph, CameraData, ExpressionWeights, MeshData, PivotMode, PostProcessingSettings, Project, SelectionState, Transform, Vec3 } from '../../types';
 import { aspectValue, exposureFactor, fitAspect, focalToFov, verticalFov } from '../camera/cinematic';
 import { SceneRuntime } from './sceneRuntime';
 import { cloneMeshData, edgesOf, visibleVertices } from '../geometry/meshData';
@@ -35,7 +35,7 @@ export interface RendererCallbacks {
 }
 
 export interface EditorStateInput {
-  mode: 'object' | 'edit' | 'sculpt' | 'pose';
+  mode: 'object' | 'edit' | 'sculpt' | 'pose' | 'terrain';
   tool: string;
   shading: 'solid' | 'material' | 'wireframe' | 'rendered';
   showOverlays: boolean;
@@ -132,6 +132,7 @@ export class EditorRenderer {
   private bpPlayerOverrideId: string | null = null;
   private bpActionOverride: { actionId: string; speed: number; loop: boolean; startSec: number } | null = null;
   private bpBloomOverride: { enabled: boolean; strength?: number; threshold?: number } | null = null;
+  private bpPostFxOverride: Partial<PostProcessingSettings> | null = null;
   private bpExposureOverride: number | null = null;
   private playElapsedSec = 0;
   private shakeIntensity = 0;
@@ -706,6 +707,7 @@ export class EditorRenderer {
       this.bpPlayerOverrideId = null;
       this.bpActionOverride = null;
       this.bpBloomOverride = null;
+      this.bpPostFxOverride = null;
       this.bpExposureOverride = null;
       this.playElapsedSec = 0;
       this.shakeTimeLeft = 0;
@@ -718,6 +720,7 @@ export class EditorRenderer {
       this.bpPlayerOverrideId = null;
       this.bpActionOverride = null;
       this.bpBloomOverride = null;
+      this.bpPostFxOverride = null;
       this.bpExposureOverride = null;
       this.playElapsedSec = 0;
       this.shakeTimeLeft = 0;
@@ -764,6 +767,7 @@ export class EditorRenderer {
     this.bpPlayerOverrideId = null;
     this.bpActionOverride = null;
     this.bpBloomOverride = null;
+    this.bpPostFxOverride = null;
     this.bpExposureOverride = null;
     this.playElapsedSec = 0;
     this.shakeTimeLeft = 0;
@@ -1143,6 +1147,29 @@ export class EditorRenderer {
     if (!objectId) return null;
     const rt = this.runtime.runtimes.get(objectId);
     const local = rt ? rt.group.worldToLocal(hit.point.clone()) : hit.point.clone();
+    let normal = new THREE.Vector3(0, 1, 0);
+    if (hit.face) {
+      normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    }
+    return { objectId, point: hit.point.clone(), localPoint: local, normal, faceIndex: hit.faceIndex ?? -1 };
+  }
+
+  raycastObject(objectId: string, clientX: number, clientY: number) {
+    const rt = this.runtime.runtimes.get(objectId);
+    const target = rt?.terrainMesh ?? rt?.mesh;
+    if (!rt || !target || !this.isVisibleInHierarchy(rt.group)) return null;
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const localX = clientX - canvasRect.left - view.rect.x;
+    const localY = clientY - canvasRect.top - view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+    this.pointer.set((localX / rw) * 2 - 1, -(localY / rh) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, view.camera);
+    const hits = this.raycaster.intersectObject(target, false);
+    if (!hits.length) return null;
+    const hit = hits[0];
+    const local = rt.group.worldToLocal(hit.point.clone());
     let normal = new THREE.Vector3(0, 1, 0);
     if (hit.face) {
       normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
@@ -1585,6 +1612,15 @@ export class EditorRenderer {
         this.runtime.physics.setBodyProperties(id, patch);
       },
       isGrounded: (id) => Boolean(this.runtime.physics.getBody(id)?.grounded),
+      getTerrainHeightAt: (x, z) => {
+        let best: number | null = null;
+        for (const o of proj.objects) {
+          if (o.kind !== 'terrain' || !o.visible || !o.terrain) continue;
+          const h = sampleTerrainHeight(o.terrain, o.transform, x, z);
+          if (h !== null && (best === null || h > best)) best = h;
+        }
+        return best ?? 0;
+      },
       raycast: (origin, direction, maxDistance, excludeId) => {
         const hit = this.runtime.physics.raycast(origin, direction, maxDistance, excludeId);
         if (!hit) return null;
@@ -1636,6 +1672,9 @@ export class EditorRenderer {
       },
       setPostBloom: (patch) => {
         this.bpBloomOverride = patch;
+      },
+      setPostFx: (patch) => {
+        this.bpPostFxOverride = { ...(this.bpPostFxOverride ?? {}), ...patch };
       },
       setExposure: (exposure) => {
         this.bpExposureOverride = Math.max(0.05, Math.min(8, exposure));
@@ -1707,6 +1746,26 @@ export class EditorRenderer {
     engineProfiler.addTiming('visualScriptMs', performance.now() - bpT);
   }
 
+  private getEffectivePostSettings(): PostProcessingSettings | undefined {
+    const basePost = this.project?.postProcessing;
+    if (!this.bpBloomOverride && !this.bpPostFxOverride && this.bpExposureOverride === null) {
+      return basePost;
+    }
+    return {
+      bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? false,
+      bloomStrength: this.bpBloomOverride?.strength ?? basePost?.bloomStrength ?? 0.45,
+      bloomRadius: basePost?.bloomRadius ?? 0.35,
+      bloomThreshold: this.bpBloomOverride?.threshold ?? basePost?.bloomThreshold ?? 0.85,
+      toneMapping: this.bpPostFxOverride?.toneMapping ?? basePost?.toneMapping ?? 'aces',
+      exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
+      fxaaEnabled: this.bpPostFxOverride?.fxaaEnabled ?? basePost?.fxaaEnabled ?? true,
+      vignetteStrength: this.bpPostFxOverride?.vignetteStrength ?? basePost?.vignetteStrength ?? 0,
+      contrastBoost: this.bpPostFxOverride?.contrastBoost ?? basePost?.contrastBoost ?? 1,
+      saturationBoost: this.bpPostFxOverride?.saturationBoost ?? basePost?.saturationBoost ?? 1,
+      chromaticAberration: this.bpPostFxOverride?.chromaticAberration ?? basePost?.chromaticAberration ?? 0,
+    };
+  }
+
   private renderScene(
     camera: THREE.Camera,
     rect: { x: number; y: number; width: number; height: number },
@@ -1732,26 +1791,7 @@ export class EditorRenderer {
 
     const dof = Boolean(data?.dofEnabled) && camera instanceof THREE.PerspectiveCamera;
     const focusDistance = dof && data ? this.focusDistanceFor(data, camera) : 5;
-    const basePost = this.project?.postProcessing;
-    const effectivePost = this.bpBloomOverride
-      ? {
-          bloomEnabled: this.bpBloomOverride.enabled,
-          bloomStrength: this.bpBloomOverride.strength ?? basePost?.bloomStrength ?? 0.45,
-          bloomRadius: basePost?.bloomRadius ?? 0.35,
-          bloomThreshold: this.bpBloomOverride.threshold ?? basePost?.bloomThreshold ?? 0.85,
-          toneMapping: basePost?.toneMapping ?? 'aces',
-          exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
-        }
-      : (this.bpExposureOverride !== null
-          ? {
-              bloomEnabled: basePost?.bloomEnabled ?? false,
-              bloomStrength: basePost?.bloomStrength ?? 0.45,
-              bloomRadius: basePost?.bloomRadius ?? 0.35,
-              bloomThreshold: basePost?.bloomThreshold ?? 0.85,
-              toneMapping: basePost?.toneMapping ?? 'aces',
-              exposureBoost: this.bpExposureOverride,
-            }
-          : basePost);
+    const effectivePost = this.getEffectivePostSettings();
     this.postPipeline.render({
       camera,
       width: rect.width,
@@ -1850,7 +1890,7 @@ export class EditorRenderer {
       }
       this.gizmoHelper.visible = !hidePlayHelpers && Boolean(target) && Boolean((this.gizmo as any).object);
       this.editOverlay.visible = !hidePlayHelpers && (this.mode === 'edit' || this.mode === 'sculpt');
-      this.brushCursor.visible = !hidePlayHelpers && this.brushCursor.visible && (this.mode === 'sculpt');
+      this.brushCursor.visible = !hidePlayHelpers && this.brushCursor.visible && (this.mode === 'sculpt' || this.mode === 'terrain');
       this.cursor3dMarker.visible = !hidePlayHelpers && !this.outputMode && this.showOverlays && this.pivotMode === 'cursor';
     }
     const timeSec = now / 1000;
@@ -1870,7 +1910,7 @@ export class EditorRenderer {
     const baseExposure = view.data
       ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
       : this.runtime.globalExposure;
-    this.postPipeline.applyToneMapping(this.project?.postProcessing, baseExposure);
+    this.postPipeline.applyToneMapping(this.getEffectivePostSettings(), baseExposure);
 
     const renderT = performance.now();
     const shouldShake = this.playStatus === 'playing' && this.shakeTimeLeft > 0 && this.shakeDuration > 0;

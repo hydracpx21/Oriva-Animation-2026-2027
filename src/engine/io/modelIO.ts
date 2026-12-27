@@ -521,6 +521,7 @@ function geometryToMeshData(
   if (!pos) return null;
   const uv = geometry.getAttribute('uv') ?? geometry.getAttribute('uv1');
   const normal = geometry.getAttribute('normal');
+  const tangent = geometry.getAttribute('tangent');
   const color = geometry.getAttribute('color');
   const skinIndexAttr = geometry.getAttribute('skinIndex');
   const skinWeightAttr = geometry.getAttribute('skinWeight');
@@ -534,6 +535,7 @@ function geometryToMeshData(
   const positions: number[] = [];
   const uvs: number[] = [];
   const normals: number[] = [];
+  const tangents: number[] = [];
   const colors: number[] = [];
   const skinBoneIds: ID[] = [];
   const skinBoneSlot = new Map<ID, number>();
@@ -563,6 +565,7 @@ function geometryToMeshData(
     positions.push(pos.getX(oldIndex), pos.getY(oldIndex), pos.getZ(oldIndex));
     if (uv) uvs.push(uv.getX(oldIndex), uv.getY(oldIndex));
     if (normal) normals.push(normal.getX(oldIndex), normal.getY(oldIndex), normal.getZ(oldIndex));
+    if (tangent) tangents.push(tangent.getX(oldIndex), tangent.getY(oldIndex), tangent.getZ(oldIndex), tangent.getW(oldIndex));
     if (color) {
       const cr = color.getX(oldIndex);
       const cg = color.getY(oldIndex);
@@ -623,6 +626,7 @@ function geometryToMeshData(
   const data: MeshData = { positions, faces };
   if (uvs.length) data.uvs = uvs;
   if (normals.length) data.normals = normals;
+  if (tangents.length) data.tangents = tangents;
   if (colors.length && maxColorChannel > 0.015) data.colors = colors;
   if (hasSkin && skinBoneIds.length) {
     data.skinBoneIds = skinBoneIds;
@@ -655,7 +659,134 @@ function meshParts(
   return parts;
 }
 
-const MAX_IMPORT_TEX_DIM = 1024;
+const MAX_IMPORT_TEX_DIM = 2048;
+const ORM_NAME_RE = /(^|[_\-. /\\])(orm|arm|mrao|occlusionroughnessmetallic)([_\-. /\\]|$)/i;
+
+export function unpackOrmChannels(rgba: Uint8ClampedArray): {
+  ao: Uint8ClampedArray;
+  roughness: Uint8ClampedArray;
+  metalness: Uint8ClampedArray;
+} {
+  const len = rgba.length;
+  const ao = new Uint8ClampedArray(len);
+  const roughness = new Uint8ClampedArray(len);
+  const metalness = new Uint8ClampedArray(len);
+  for (let i = 0; i < len; i += 4) {
+    const r = rgba[i];
+    const g = rgba[i + 1];
+    const b = rgba[i + 2];
+    ao[i] = r; ao[i + 1] = r; ao[i + 2] = r; ao[i + 3] = 255;
+    roughness[i] = g; roughness[i + 1] = g; roughness[i + 2] = g; roughness[i + 3] = 255;
+    metalness[i] = b; metalness[i + 1] = b; metalness[i + 2] = b; metalness[i + 3] = 255;
+  }
+  return { ao, roughness, metalness };
+}
+
+function drawTextureToCanvas(tex: THREE.Texture): { canvas: HTMLCanvasElement; width: number; height: number } | null {
+  const image = tex.image ?? (tex.source as any)?.data;
+  if (!image) return null;
+  const rawW = image.width || image.videoWidth || image.naturalWidth || 0;
+  const rawH = image.height || image.videoHeight || image.naturalHeight || 0;
+  if (!rawW || !rawH) return null;
+
+  const scale = Math.min(1, MAX_IMPORT_TEX_DIM / Math.max(rawW, rawH));
+  const width = Math.max(1, Math.round(rawW * scale));
+  const height = Math.max(1, Math.round(rawH * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  if (image instanceof ImageData) {
+    const tmp = document.createElement('canvas');
+    tmp.width = rawW;
+    tmp.height = rawH;
+    const tctx = tmp.getContext('2d');
+    if (!tctx) return null;
+    tctx.putImageData(image, 0, 0);
+    ctx.drawImage(tmp, 0, 0, width, height);
+  } else {
+    ctx.drawImage(image, 0, 0, width, height);
+  }
+  return { canvas, width, height };
+}
+
+interface UnpackedOrmIds {
+  aoId: string;
+  roughnessId: string;
+  metalnessId: string;
+}
+
+const ormCache = new WeakMap<THREE.Texture, UnpackedOrmIds>();
+
+async function unpackOrmTextureAssets(
+  tex: THREE.Texture,
+  labelBase: string,
+  textures: TextureAsset[],
+): Promise<UnpackedOrmIds | null> {
+  const hit = ormCache.get(tex);
+  if (hit && textures.some((t) => t.id === hit.roughnessId)) return hit;
+  try {
+    const image = tex.image ?? (tex.source as any)?.data;
+    if (!image) return null;
+    if (typeof image.decode === 'function') await image.decode().catch(() => undefined);
+    const drawn = drawTextureToCanvas(tex);
+    if (!drawn) return null;
+    const ctx = drawn.canvas.getContext('2d');
+    if (!ctx) return null;
+    const srcData = ctx.getImageData(0, 0, drawn.width, drawn.height).data;
+    const channels = unpackOrmChannels(srcData);
+
+    const encodeChannel = (buf: Uint8ClampedArray, suffix: string): string | null => {
+      const chCanvas = document.createElement('canvas');
+      chCanvas.width = drawn.width;
+      chCanvas.height = drawn.height;
+      const cctx = chCanvas.getContext('2d');
+      if (!cctx) return null;
+      const imgData = cctx.createImageData(drawn.width, drawn.height);
+      imgData.data.set(buf);
+      cctx.putImageData(imgData, 0, 0);
+      const dataUrl = chCanvas.toDataURL('image/jpeg', 0.88);
+      if (!dataUrl || dataUrl === 'data:,') return null;
+      const asset: TextureAsset = {
+        id: uid('tex_'),
+        name: `${tex.name || labelBase} · ${suffix}`,
+        dataUrl,
+        width: drawn.width,
+        height: drawn.height,
+        flipY: tex.flipY !== false,
+      };
+      textures.push(asset);
+      return asset.id;
+    };
+
+    const aoId = encodeChannel(channels.ao, 'AO');
+    const roughnessId = encodeChannel(channels.roughness, 'Roughness');
+    const metalnessId = encodeChannel(channels.metalness, 'Metalness');
+    if (!aoId || !roughnessId || !metalnessId) return null;
+    const ids: UnpackedOrmIds = { aoId, roughnessId, metalnessId };
+    ormCache.set(tex, ids);
+    return ids;
+  } catch {
+    return null;
+  }
+}
+
+function isOrmTextureCandidate(std: any, tex: THREE.Texture | undefined): boolean {
+  if (!tex) return false;
+  const srcName = String(tex.name || (tex.image as any)?.src || '');
+  if (ORM_NAME_RE.test(srcName)) return true;
+  if (std?.roughnessMap && std?.metalnessMap) {
+    if (std.roughnessMap === std.metalnessMap) return true;
+    if (std.roughnessMap.image && std.roughnessMap.image === std.metalnessMap.image) return true;
+  }
+  if (std?.aoMap && std?.roughnessMap) {
+    if (std.aoMap === std.roughnessMap) return true;
+    if (std.aoMap.image && std.aoMap.image === std.roughnessMap.image) return true;
+  }
+  return false;
+}
 
 function canvasHasAlpha(canvas: HTMLCanvasElement): boolean {
   try {
@@ -690,33 +821,12 @@ async function textureAsset(
     const image = tex.image ?? (tex.source as any)?.data;
     if (!image) return null;
     if (typeof image.decode === 'function') await image.decode().catch(() => undefined);
-    const rawW = image.width || image.videoWidth || image.naturalWidth || 0;
-    const rawH = image.height || image.videoHeight || image.naturalHeight || 0;
-    if (!rawW || !rawH) return null;
-
-    const scale = Math.min(1, MAX_IMPORT_TEX_DIM / Math.max(rawW, rawH));
-    const width = Math.max(1, Math.round(rawW * scale));
-    const height = Math.max(1, Math.round(rawH * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-
-    if (image instanceof ImageData) {
-      const tmp = document.createElement('canvas');
-      tmp.width = rawW;
-      tmp.height = rawH;
-      const tctx = tmp.getContext('2d');
-      if (!tctx) return null;
-      tctx.putImageData(image, 0, 0);
-      ctx.drawImage(tmp, 0, 0, width, height);
-    } else {
-      ctx.drawImage(image, 0, 0, width, height);
-    }
+    const drawn = drawTextureToCanvas(tex);
+    if (!drawn) return null;
+    const { canvas, width, height } = drawn;
 
     const usePng = canvasHasAlpha(canvas);
-    const dataUrl = usePng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.85);
+    const dataUrl = usePng ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.88);
     if (!dataUrl || dataUrl === 'data:,') return null;
 
     const asset: TextureAsset = {
@@ -747,10 +857,10 @@ async function materialFromSource(
   const cached = materialCache.get(key);
   if (cached) return cached;
   const promise = (async () => {
-    const std = src as THREE.MeshStandardMaterial | undefined;
+    const std = src as THREE.MeshPhysicalMaterial | undefined;
     const mat = defaultMaterial(src?.name ? `Importado · ${src.name}` : `Importado · ${meshName}`);
     if (std?.color) mat.color = `#${std.color.getHexString()}`;
-    if (std && Number.isFinite(std.roughness)) mat.roughness = Math.max(0.08, std.roughness);
+    if (std && Number.isFinite(std.roughness)) mat.roughness = Math.max(0.04, std.roughness);
     if (std && Number.isFinite(std.metalness)) mat.metallic = std.metalness;
     if (std?.emissive) mat.emissive = `#${std.emissive.getHexString()}`;
     if (std && Number.isFinite(std.emissiveIntensity)) mat.emissiveIntensity = std.emissiveIntensity;
@@ -764,7 +874,49 @@ async function materialFromSource(
       mat.flatShading = Boolean(std.flatShading);
       mat.wireframe = false;
       if (alphaTest > 0) mat.alphaTest = Math.min(0.95, alphaTest);
+
+      // Physical PBR extensions (UE5 / glTF 2.0 extensions)
+      if (Number.isFinite((std as any).clearcoat) && (std as any).clearcoat > 0) {
+        mat.clearcoat = THREE.MathUtils.clamp((std as any).clearcoat, 0, 1);
+        mat.clearcoatRoughness = Number.isFinite((std as any).clearcoatRoughness)
+          ? THREE.MathUtils.clamp((std as any).clearcoatRoughness, 0, 1)
+          : 0.1;
+      }
+      if (Number.isFinite((std as any).transmission) && (std as any).transmission > 0) {
+        mat.transmission = THREE.MathUtils.clamp((std as any).transmission, 0, 1);
+      }
+      if (Number.isFinite((std as any).ior) && Math.abs((std as any).ior - 1.5) > 0.005) {
+        mat.ior = THREE.MathUtils.clamp((std as any).ior, 1, 2.6);
+      }
+      if (Number.isFinite((std as any).thickness) && (std as any).thickness > 0) {
+        mat.thickness = Math.max(0, Math.min(10, (std as any).thickness));
+      }
+      if (Number.isFinite((std as any).sheen) && (std as any).sheen > 0) {
+        mat.sheen = THREE.MathUtils.clamp((std as any).sheen, 0, 1);
+        if (Number.isFinite((std as any).sheenRoughness)) {
+          mat.sheenRoughness = THREE.MathUtils.clamp((std as any).sheenRoughness, 0, 1);
+        }
+        if ((std as any).sheenColor) {
+          mat.sheenColor = `#${(std as any).sheenColor.getHexString()}`;
+        }
+      }
+      if (Number.isFinite((std as any).anisotropy) && (std as any).anisotropy > 0) {
+        mat.anisotropy = THREE.MathUtils.clamp((std as any).anisotropy, 0, 1);
+      }
+      if (Number.isFinite((std as any).iridescence) && (std as any).iridescence > 0) {
+        mat.iridescence = THREE.MathUtils.clamp((std as any).iridescence, 0, 1);
+      }
+      if (Number.isFinite((std as any).specularIntensity) && Math.abs((std as any).specularIntensity - 1) > 0.005) {
+        mat.specularIntensity = THREE.MathUtils.clamp((std as any).specularIntensity, 0, 2);
+      }
+      if (Number.isFinite((std as any).envMapIntensity)) {
+        mat.envMapIntensity = THREE.MathUtils.clamp((std as any).envMapIntensity, 0, 4);
+      }
+      if (Number.isFinite((std as any).bumpScale)) {
+        mat.bumpScale = Math.max(0, Math.min(2, (std as any).bumpScale));
+      }
     }
+
     const baseMap = (std as any)?.map as THREE.Texture | undefined;
     mat.textureId = await textureAsset(baseMap, `${meshName} · baseColor`, textures, textureCache);
     if (baseMap) {
@@ -774,13 +926,42 @@ async function materialFromSource(
       if (baseMap.wrapS === THREE.ClampToEdgeWrapping) mat.textureWrap = 'clamp';
     }
     mat.normalTextureId = await textureAsset((std as any)?.normalMap, `${meshName} · normal`, textures, textureCache);
-    mat.roughnessTextureId = await textureAsset((std as any)?.roughnessMap, `${meshName} · roughness`, textures, textureCache);
-    mat.metalnessTextureId = await textureAsset((std as any)?.metalnessMap, `${meshName} · metalness`, textures, textureCache);
+    mat.bumpTextureId = await textureAsset((std as any)?.bumpMap, `${meshName} · bump`, textures, textureCache);
+
+    const roughMap = (std as any)?.roughnessMap as THREE.Texture | undefined;
+    const metalMap = (std as any)?.metalnessMap as THREE.Texture | undefined;
+    const aoMap = (std as any)?.aoMap as THREE.Texture | undefined;
+    const ormSource = isOrmTextureCandidate(std, roughMap)
+      ? roughMap
+      : isOrmTextureCandidate(std, metalMap)
+        ? metalMap
+        : isOrmTextureCandidate(std, aoMap)
+          ? aoMap
+          : undefined;
+
+    if (ormSource) {
+      const unpacked = await unpackOrmTextureAssets(ormSource, `${meshName} · ORM`, textures);
+      if (unpacked) {
+        mat.aoTextureId = unpacked.aoId;
+        mat.roughnessTextureId = unpacked.roughnessId;
+        mat.metalnessTextureId = unpacked.metalnessId;
+      }
+    }
+
+    if (!mat.roughnessTextureId) {
+      mat.roughnessTextureId = await textureAsset(roughMap, `${meshName} · roughness`, textures, textureCache);
+    }
+    if (!mat.metalnessTextureId) {
+      mat.metalnessTextureId = await textureAsset(metalMap, `${meshName} · metalness`, textures, textureCache);
+    }
+    if (!mat.aoTextureId) {
+      mat.aoTextureId = await textureAsset(aoMap, `${meshName} · ao`, textures, textureCache);
+    }
+
     mat.emissiveTextureId = await textureAsset((std as any)?.emissiveMap, `${meshName} · emissive`, textures, textureCache);
     mat.alphaTextureId = await textureAsset((std as any)?.alphaMap, `${meshName} · alpha`, textures, textureCache);
-    mat.aoTextureId = await textureAsset((std as any)?.aoMap, `${meshName} · ao`, textures, textureCache);
     if (mat.alphaTextureId && !(mat.alphaTest && mat.alphaTest > 0)) mat.transparent = true;
-    mat.normalScale = Math.min(1.5, Math.max(0, (std as any)?.normalScale?.x ?? 1));
+    mat.normalScale = Math.min(2.0, Math.max(0, (std as any)?.normalScale?.x ?? 1));
     mat.vertexColors = forceVertexColors;
     if (mat.textureId && (mat.vertexColors || mat.color === '#000000')) mat.color = '#ffffff';
     return mat;
@@ -894,7 +1075,7 @@ function extractArmatureForNode(
   return { armObj, boneIdByBone, boneDataById, boneRestById };
 }
 
-function nodeLookupCandidates(rawNode: string): string[] {
+export function nodeLookupCandidates(rawNode: string): string[] {
   const out: string[] = [];
   const push = (s: string | undefined) => {
     if (!s) return;
@@ -914,8 +1095,19 @@ function nodeLookupCandidates(rawNode: string): string[] {
   if (dotTail && dotTail !== pipeTail && !/^\d+$/.test(dotTail)) push(dotTail);
   const colonTail = (pipeTail ?? rawNode).split(':').pop();
   push(colonTail);
-  if (pipeTail) push(THREE.PropertyBinding.sanitizeNodeName(pipeTail));
-  if (colonTail) push(THREE.PropertyBinding.sanitizeNodeName(colonTail));
+  // Strip common Unreal Engine / Mixamo / Blender exporter prefixes & numeric suffixes
+  for (const cand of [pipeTail, colonTail, dotTail]) {
+    if (!cand) continue;
+    const sanitized = THREE.PropertyBinding.sanitizeNodeName(cand);
+    push(sanitized);
+    const noPrefix = cand.replace(/^(SK_|SKM_|SM_|Armature\||Root\||Character\d*_|mixamorig\d*[:_])/i, '');
+    if (noPrefix !== cand) {
+      push(noPrefix);
+      push(THREE.PropertyBinding.sanitizeNodeName(noPrefix));
+    }
+    const noNumericSuffix = noPrefix.replace(/\.\d+$/, '');
+    if (noNumericSuffix !== noPrefix) push(noNumericSuffix);
+  }
   return out;
 }
 

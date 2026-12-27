@@ -29,14 +29,92 @@ import {
   syncStylizedMaterial,
 } from '../style/stylizedShader';
 import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation';
-import { buildTerrainGeometry, createDefaultTerrainData } from '../terrain/TerrainSystem';
+import { getLiveUi2DViewportSize, resolveUi2DRect, ui2dPixelsPerUnit } from '../scene/ui2dSync';
+import { getUi2DRenderSignature, renderUi2DToCanvas } from './ui2dTexture';
+import { buildTerrainGeometry, createDefaultTerrainData, updateTerrainGeometryInPlace } from '../terrain/TerrainSystem';
 import { assetManager } from '../core/AssetManager';
+
+function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.88,
+    metalness: 0.02,
+    envMapIntensity: 0.85,
+  });
+  mat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec4 splatWeight;
+        varying vec4 vTerrainSplat;
+        varying vec3 vTerrainWorldPos;
+        varying vec3 vTerrainWorldNorm;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        vTerrainSplat = splatWeight;
+        vec4 wp = modelMatrix * vec4(transformed, 1.0);
+        vTerrainWorldPos = wp.xyz;
+        vTerrainWorldNorm = normalize(mat3(modelMatrix) * objectNormal);`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        varying vec4 vTerrainSplat;
+        varying vec3 vTerrainWorldPos;
+        varying vec3 vTerrainWorldNorm;
+        float terrainHash(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 19.19);
+          return fract(p.x * p.y);
+        }
+        float terrainNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(terrainHash(i), terrainHash(i + vec2(1.0, 0.0)), u.x),
+            mix(terrainHash(i + vec2(0.0, 1.0)), terrainHash(i + vec2(1.0, 1.0)), u.x),
+            u.y
+          );
+        }`,
+      )
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        float micro = terrainNoise(vTerrainWorldPos.xz * 1.45) * 0.65 + terrainNoise(vTerrainWorldPos.xz * 5.8) * 0.35;
+        float strata = sin(vTerrainWorldPos.y * 7.5 + micro * 2.4) * 0.5 + 0.5;
+        float rockMask = clamp(vTerrainSplat.y + clamp((1.0 - abs(vTerrainWorldNorm.y)) * 1.4, 0.0, 1.0), 0.0, 1.0);
+        float grassMask = vTerrainSplat.x;
+        float sandMask = vTerrainSplat.z;
+        float snowMask = vTerrainSplat.w;
+        float detailMod = mix(0.92, 1.08, micro);
+        detailMod *= mix(1.0, mix(0.86, 1.12, strata), rockMask * 0.85);
+        detailMod *= mix(1.0, 0.94 + micro * 0.14, grassMask);
+        diffuseColor.rgb *= detailMod;`,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        float layerRough = vTerrainSplat.x * 0.88 + vTerrainSplat.y * 0.78 + vTerrainSplat.z * 0.94 + vTerrainSplat.w * 0.42;
+        roughnessFactor = clamp(layerRough + (terrainNoise(vTerrainWorldPos.xz * 3.2) - 0.5) * 0.12, 0.28, 0.98);`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'orvia-terrain-splat-v1';
+  return mat;
+}
 
 export interface Runtime {
   id: string;
   kind: SceneObject['kind'];
   group: THREE.Group;
   mesh?: THREE.Mesh;
+  ui2dMesh?: THREE.Mesh;
+  ui2dTex?: THREE.CanvasTexture;
+  ui2dCanvas?: HTMLCanvasElement;
   terrainMesh?: THREE.Mesh;
   outlineMesh?: THREE.Mesh;
   outlineMat?: THREE.ShaderMaterial;
@@ -283,6 +361,8 @@ export class SceneRuntime {
   private collectionVisible = new Map<string, boolean>();
   shading: 'solid' | 'material' | 'wireframe' | 'rendered' = 'material';
   editMode = false;
+  private is2dMode = false;
+  private renderingOutput = false;
   private playHelpersHidden = false;
   boneOverrides = new Map<string, Map<string, Vec3>>();
   bonePosOverrides = new Map<string, Map<string, Vec3>>();
@@ -561,6 +641,7 @@ export class SceneRuntime {
   sync(project: Project) {
     this.project = project;
     const engineMode = resolveEngineMode(project);
+    this.is2dMode = engineMode === '2d';
     const modeObjects = filterObjectsForMode(project.objects, engineMode);
     this.collectionVisible = new Map(project.collections.map((c) => [c.id, c.visible]));
     this.applyEnvironment(project);
@@ -917,6 +998,11 @@ export class SceneRuntime {
     this.reflectionDirty = true;
   }
 
+  private getMaxAnisotropy(): number {
+    if (!this.rendererRef) return 8;
+    return Math.min(16, Math.max(4, this.rendererRef.capabilities.getMaxAnisotropy()));
+  }
+
   updateRealtimeReflections(force = false, extraHidden: THREE.Object3D[] = []) {
     if (!this.rendererRef || !this.project) return;
     if (!this.envRealtimeReflections || this.shading === 'solid' || this.shading === 'wireframe') {
@@ -931,7 +1017,8 @@ export class SceneRuntime {
 
     try {
       if (!this.cubeTarget) {
-        this.cubeTarget = new THREE.WebGLCubeRenderTarget(128, {
+        const probeSize = 256;
+        this.cubeTarget = new THREE.WebGLCubeRenderTarget(probeSize, {
           type: THREE.HalfFloatType,
           generateMipmaps: true,
           minFilter: THREE.LinearMipmapLinearFilter,
@@ -993,6 +1080,7 @@ export class SceneRuntime {
 
   private rebuildMaterials(project: Project) {
     const alive = new Set(project.materials.map((m) => m.id));
+    const maxAniso = this.getMaxAnisotropy();
     for (const [id, entry] of [...this.materials]) {
       if (!alive.has(id)) {
         entry.mat.dispose();
@@ -1001,11 +1089,11 @@ export class SceneRuntime {
       }
     }
     for (const mat of project.materials) {
-      const key = JSON.stringify(mat);
+      const key = `${JSON.stringify(mat)}|aniso:${maxAniso}`;
       const hit = this.materials.get(mat.id);
       if (hit && hit.key === key) continue;
       if (hit) { hit.mat.dispose(); hit.textures.forEach((t) => t.dispose()); }
-      const compiled = compileMaterial(mat, project.textures, this.imageCache);
+      const compiled = compileMaterial(mat, project.textures, this.imageCache, maxAniso);
       this.materials.set(mat.id, { key, mat: compiled.material, textures: compiled.textures });
     }
   }
@@ -1071,7 +1159,7 @@ export class SceneRuntime {
     } else if (obj.kind === 'armature') {
       rt.armature = new ArmatureRuntime(group);
     } else if (obj.kind === 'empty' || obj.kind === 'group') {
-      if (!obj.helperHidden) {
+      if (!obj.helperHidden && !obj.ui2d) {
         const axes = new THREE.AxesHelper(0.5);
         axes.userData.helper = true;
         group.add(axes);
@@ -1111,11 +1199,7 @@ export class SceneRuntime {
     } else if (obj.kind === 'terrain') {
       const tData = obj.terrain ?? createDefaultTerrainData();
       const geo = buildTerrainGeometry(tData);
-      const tMat = new THREE.MeshStandardMaterial({
-        vertexColors: true,
-        roughness: 0.88,
-        metalness: 0.02,
-      });
+      const tMat = createTerrainPbrMaterial();
       const tMesh = new THREE.Mesh(geo, tMat);
       tMesh.castShadow = true;
       tMesh.receiveShadow = true;
@@ -1123,6 +1207,7 @@ export class SceneRuntime {
       group.add(tMesh);
       rt.terrainMesh = tMesh;
       rt.mesh = tMesh;
+      rt.material = tMat;
       assetManager.acquireGeometry(`terrain:${obj.id}`, () => geo);
     }
     this.scene.add(group);
@@ -1188,12 +1273,20 @@ export class SceneRuntime {
     }
 
     if (obj.kind === 'terrain' && rt.terrainMesh && obj.terrain) {
-      const tSig = `${obj.meshRev ?? 0}:${obj.terrain.width}x${obj.terrain.depth}:${obj.terrain.segmentsX}x${obj.terrain.segmentsZ}:${obj.terrain.waterLevel}:${obj.terrain.maxHeight}:${obj.terrain.seed}:${obj.terrain.heights.length}:${JSON.stringify(obj.terrain.colors ?? {})}`;
+      const splatLen = obj.terrain.splatWeights?.length ?? 0;
+      const paintLen = obj.terrain.paintColors?.length ?? 0;
+      const tSig = `${obj.meshRev ?? 0}:${obj.terrain.width}x${obj.terrain.depth}:${obj.terrain.segmentsX}x${obj.terrain.segmentsZ}:${obj.terrain.waterLevel}:${obj.terrain.maxHeight}:${obj.terrain.seed}:${obj.terrain.heights.length}:${splatLen}:${paintLen}:${JSON.stringify(obj.terrain.colors ?? {})}`;
       if (rt.sigs.terrain !== tSig) {
         rt.sigs.terrain = tSig;
-        const geo = buildTerrainGeometry(obj.terrain);
-        rt.terrainMesh.geometry.dispose();
-        rt.terrainMesh.geometry = geo;
+        if (!updateTerrainGeometryInPlace(rt.terrainMesh.geometry, obj.terrain)) {
+          const geo = buildTerrainGeometry(obj.terrain);
+          rt.terrainMesh.geometry.dispose();
+          rt.terrainMesh.geometry = geo;
+        }
+        const physBody = this.physics.getBody(obj.id);
+        if (physBody) {
+          physBody.terrain = { data: obj.terrain, transform: obj.transform };
+        }
       }
     }
 
@@ -1245,6 +1338,91 @@ export class SceneRuntime {
         }
       }
     }
+    this.syncUi2DMesh(rt, obj, project);
+  }
+
+  private syncUi2DMesh(rt: Runtime, obj: SceneObject, project: Project) {
+    const d = obj.ui2d;
+    if (!d) {
+      if (rt.ui2dMesh) {
+        rt.ui2dMesh.geometry.dispose();
+        (rt.ui2dMesh.material as THREE.Material).dispose();
+        rt.ui2dMesh.removeFromParent();
+        rt.ui2dMesh = undefined;
+      }
+      if (rt.ui2dTex) {
+        rt.ui2dTex.dispose();
+        rt.ui2dTex = undefined;
+      }
+      rt.ui2dCanvas = undefined;
+      delete rt.sigs.ui2d;
+      delete rt.sigs.ui2dDim;
+      return;
+    }
+
+    const viewSize = getLiveUi2DViewportSize();
+    const rect = resolveUi2DRect(obj, project.objects, viewSize);
+    const ppu = ui2dPixelsPerUnit(viewSize);
+    const wPx = Math.max(16, rect?.width ?? d.width ?? 160);
+    const hPx = Math.max(16, rect?.height ?? d.height ?? 40);
+    const worldW = Math.max(0.08, wPx / ppu);
+    const worldH = Math.max(0.08, hPx / ppu);
+    const dimSig = `${Math.round(wPx)}x${Math.round(hPx)}@${ppu.toFixed(2)}`;
+
+    if (!rt.ui2dMesh) {
+      const canvas = document.createElement('canvas');
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = Math.min(8, this.rendererRef?.capabilities.getMaxAnisotropy() ?? 4);
+      const mat = new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: Math.max(0, Math.min(1, d.opacity ?? 1)),
+        side: THREE.DoubleSide,
+        toneMapped: false,
+        alphaTest: 0.01,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(worldW, worldH), mat);
+      mesh.name = 'ui2dSurface';
+      mesh.userData.objectId = obj.id;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      rt.group.add(mesh);
+      rt.ui2dCanvas = canvas;
+      rt.ui2dTex = tex;
+      rt.ui2dMesh = mesh;
+      rt.sigs.ui2dDim = dimSig;
+    } else if (rt.sigs.ui2dDim !== dimSig) {
+      rt.sigs.ui2dDim = dimSig;
+      rt.ui2dMesh.geometry.dispose();
+      rt.ui2dMesh.geometry = new THREE.PlaneGeometry(worldW, worldH);
+    }
+
+    const sig = getUi2DRenderSignature(obj, project, wPx, hPx);
+    if (rt.sigs.ui2d !== sig && rt.ui2dCanvas && rt.ui2dTex) {
+      rt.sigs.ui2d = sig;
+      const texRef = rt.ui2dTex;
+      const canvasRef = rt.ui2dCanvas;
+      const redraw = () => {
+        renderUi2DToCanvas(canvasRef, obj, project, wPx, hPx, () => {
+          renderUi2DToCanvas(canvasRef, obj, project, wPx, hPx);
+          texRef.needsUpdate = true;
+          this.reflectionDirty = true;
+        });
+        texRef.needsUpdate = true;
+      };
+      redraw();
+    }
+
+    const mat = rt.ui2dMesh.material as THREE.MeshBasicMaterial;
+    mat.opacity = Math.max(0, Math.min(1, d.opacity ?? 1));
+    rt.ui2dMesh.userData.objectId = obj.id;
+    rt.ui2dMesh.renderOrder = 4 + Math.max(0, d.zIndex ?? 0);
+    rt.ui2dMesh.visible = !this.is2dMode || this.renderingOutput;
   }
 
   private rebuildMesh(rt: Runtime, obj: SceneObject, project: Project) {
@@ -1864,7 +2042,7 @@ export class SceneRuntime {
         isStatic,
         isTrigger,
         shape: colShape,
-        is2d,
+        is2d: is2d || Boolean(obj.isSprite2d || obj.ui2d),
       });
       this.physicsIds.add(obj.id);
     }
@@ -2086,7 +2264,23 @@ export class SceneRuntime {
     return true;
   }
 
-  setLiveMaterial(objId: string, patch: { color?: string; roughness?: number; metallic?: number; emissive?: string; emissiveIntensity?: number; opacity?: number }): boolean {
+  setLiveMaterial(
+    objId: string,
+    patch: {
+      color?: string;
+      roughness?: number;
+      metallic?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      opacity?: number;
+      clearcoat?: number;
+      clearcoatRoughness?: number;
+      transmission?: number;
+      ior?: number;
+      sheen?: number;
+      envMapIntensity?: number;
+    },
+  ): boolean {
     const rt = this.runtimes.get(objId);
     if (!rt?.material) return false;
     if (patch.color !== undefined) rt.material.color.set(patch.color);
@@ -2098,11 +2292,35 @@ export class SceneRuntime {
       rt.material.opacity = Math.max(0, Math.min(1, patch.opacity));
       rt.material.transparent = rt.material.opacity < 0.995;
     }
+    if (patch.envMapIntensity !== undefined) rt.material.envMapIntensity = Math.max(0, Math.min(4, patch.envMapIntensity));
+    if (rt.material instanceof THREE.MeshPhysicalMaterial) {
+      if (patch.clearcoat !== undefined) rt.material.clearcoat = Math.max(0, Math.min(1, patch.clearcoat));
+      if (patch.clearcoatRoughness !== undefined) rt.material.clearcoatRoughness = Math.max(0, Math.min(1, patch.clearcoatRoughness));
+      if (patch.transmission !== undefined) rt.material.transmission = Math.max(0, Math.min(1, patch.transmission));
+      if (patch.ior !== undefined) rt.material.ior = Math.max(1, Math.min(2.6, patch.ior));
+      if (patch.sheen !== undefined) rt.material.sheen = Math.max(0, Math.min(1, patch.sheen));
+    }
     this.reflectionDirty = true;
     return true;
   }
 
-  setLiveMaterialByMatId(matId: string, patch: { color?: string; roughness?: number; metallic?: number; emissive?: string; emissiveIntensity?: number; opacity?: number }): boolean {
+  setLiveMaterialByMatId(
+    matId: string,
+    patch: {
+      color?: string;
+      roughness?: number;
+      metallic?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      opacity?: number;
+      clearcoat?: number;
+      clearcoatRoughness?: number;
+      transmission?: number;
+      ior?: number;
+      sheen?: number;
+      envMapIntensity?: number;
+    },
+  ): boolean {
     const entry = this.materials.get(matId);
     if (!entry) return false;
     if (patch.color !== undefined) entry.mat.color.set(patch.color);
@@ -2113,6 +2331,14 @@ export class SceneRuntime {
     if (patch.opacity !== undefined) {
       entry.mat.opacity = Math.max(0, Math.min(1, patch.opacity));
       entry.mat.transparent = entry.mat.opacity < 0.995;
+    }
+    if (patch.envMapIntensity !== undefined) entry.mat.envMapIntensity = Math.max(0, Math.min(4, patch.envMapIntensity));
+    if (entry.mat instanceof THREE.MeshPhysicalMaterial) {
+      if (patch.clearcoat !== undefined) entry.mat.clearcoat = Math.max(0, Math.min(1, patch.clearcoat));
+      if (patch.clearcoatRoughness !== undefined) entry.mat.clearcoatRoughness = Math.max(0, Math.min(1, patch.clearcoatRoughness));
+      if (patch.transmission !== undefined) entry.mat.transmission = Math.max(0, Math.min(1, patch.transmission));
+      if (patch.ior !== undefined) entry.mat.ior = Math.max(1, Math.min(2.6, patch.ior));
+      if (patch.sheen !== undefined) entry.mat.sheen = Math.max(0, Math.min(1, patch.sheen));
     }
     this.reflectionDirty = true;
     return true;
@@ -2751,11 +2977,13 @@ export class SceneRuntime {
   }
 
   prepareOutput() {
+    this.renderingOutput = true;
     const is2d = resolveEngineMode(this.project) === '2d';
     this.helperGroup.visible = false;
     this.grid.visible = false;
     this.ground.visible = !is2d && (this.project?.environment.groundVisible ?? true);
     for (const rt of this.runtimes.values()) {
+      if (rt.ui2dMesh) rt.ui2dMesh.visible = true;
       if (rt.lightHelper) rt.lightHelper.visible = false;
       if (rt.cameraIcon) rt.cameraIcon.visible = false;
       if (rt.lightIcon) rt.lightIcon.visible = false;
@@ -2770,11 +2998,13 @@ export class SceneRuntime {
   }
 
   restoreOutput() {
+    this.renderingOutput = false;
     const is2d = resolveEngineMode(this.project) === '2d';
     this.helperGroup.visible = true;
     this.grid.visible = (this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (!is2d && (this.project?.environment.groundVisible ?? true));
     this.setHelpersVisible(true);
     for (const rt of this.runtimes.values()) {
+      if (rt.ui2dMesh) rt.ui2dMesh.visible = !this.is2dMode;
       if (rt.armature) {
         rt.armature.lines.visible = true;
         rt.armature.joints.visible = true;
@@ -2784,6 +3014,9 @@ export class SceneRuntime {
 
   disposeRuntime(rt: Runtime) {
     rt.mesh?.geometry.dispose();
+    rt.ui2dMesh?.geometry.dispose();
+    (rt.ui2dMesh?.material as THREE.Material | undefined)?.dispose?.();
+    rt.ui2dTex?.dispose();
     if (rt.terrainMesh && rt.terrainMesh !== rt.mesh) {
       rt.terrainMesh.geometry.dispose();
     }
@@ -2828,6 +3061,7 @@ export class SceneRuntime {
     for (const rt of this.runtimes.values()) {
       if (!this.isVisibleInHierarchy(rt.group)) continue;
       if (rt.mesh && rt.mesh.visible) list.push(rt.mesh);
+      if (rt.ui2dMesh && rt.ui2dMesh.visible) list.push(rt.ui2dMesh);
       if (rt.cameraIcon && rt.cameraIcon.visible) list.push(rt.cameraIcon);
       if (rt.lightPickSphere && rt.lightPickSphere.visible && this.helperGroup.visible) list.push(rt.lightPickSphere);
       if (rt.lightIcon && rt.lightIcon.visible && this.helperGroup.visible) list.push(rt.lightIcon);

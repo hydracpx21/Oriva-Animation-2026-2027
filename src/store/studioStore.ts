@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import type {
   ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectStyleSettings,
-  SceneObject, SculptSettings, SelectMode, SelectionState, TerrainData, TextureAsset, ToolId, Transform,
+  SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
   Ui2DData, Ui2DKind, Vec3, Workspace,
 } from '../types';
 import { createEmptyBlueprint } from '../engine/blueprint/blueprintNodes';
@@ -29,7 +29,14 @@ import { aimRotationAt, computeCameraMove, resolveCamera, type CameraMoveKind } 
 import { aimDirectionRotation, normalizeLightData } from '../engine/render/lightingUtils';
 import { groundObjectsToFloor } from '../engine/io/modelIO';
 import { resolveEngineMode } from '../engine/scene/modeIsolation';
-import { createDefaultTerrainData, generateTerrainHeights, sculptTerrainAt } from '../engine/terrain/TerrainSystem';
+import { getLiveUi2DViewportSize, syncTransformToUi2D, syncUi2DToTransform } from '../engine/scene/ui2dSync';
+import {
+  createDefaultTerrainData,
+  generateTerrainHeights,
+  paintTerrainAt,
+  sculptTerrainAt,
+  type TerrainBrushMode,
+} from '../engine/terrain/TerrainSystem';
 import { clock } from './clock';
 import { notify } from './toastStore';
 import { uploadDiskImage } from '../storage/orviaFsClient';
@@ -67,13 +74,13 @@ interface StudioState {
   orthographic: boolean;
   autoKey: boolean;
   sculpt: SculptSettings;
+  terrainBrush: TerrainBrushSettings;
   console: string[];
   bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler';
   activeMaterialId: string | null;
   historyLabel: string;
   blueprintTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null;
   blueprintWorkspaceOpen: boolean;
-  modelEditorObjectId: ID | null;
 
   openProject: (project: Project) => void;
   closeProject: () => void;
@@ -110,6 +117,8 @@ interface StudioState {
   setOrthographic: (v: boolean) => void;
   setAutoKey: (v: boolean) => void;
   setSculpt: (s: Partial<SculptSettings>) => void;
+  setTerrainBrush: (patch: Partial<TerrainBrushSettings>) => void;
+  enterTerrainMode: () => void;
   setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler') => void;
   setActiveMaterial: (id: string | null) => void;
   log: (msg: string) => void;
@@ -122,7 +131,16 @@ interface StudioState {
   addTerrain: (atPosition?: Vec3) => void;
   updateTerrain: (id: ID, patch: Partial<TerrainData>, coalesce?: boolean) => void;
   regenerateTerrain: (id: ID) => void;
-  sculptTerrain: (id: ID, worldX: number, worldZ: number, mode: 'raise' | 'lower' | 'smooth' | 'flatten', radius?: number, strength?: number) => void;
+  sculptTerrain: (id: ID, worldX: number, worldZ: number, mode: TerrainBrushMode, radius?: number, strength?: number) => void;
+  paintTerrain: (
+    id: ID,
+    worldX: number,
+    worldZ: number,
+    tool: 'paintGrass' | 'paintRock' | 'paintSand' | 'paintSnow' | 'paintColor' | 'erasePaint',
+    radius?: number,
+    strength?: number,
+    paintColor?: string,
+  ) => void;
   addLight: (type: LightData['type']) => void;
   aimLightAt: (lightId: ID, targetPos: Vec3) => void;
   addCamera: () => void;
@@ -171,6 +189,16 @@ interface StudioState {
   updateMaterial: (id: ID, patch: Partial<MaterialData>, coalesce?: boolean) => void;
   deleteMaterial: (id: ID) => void;
   assignMaterial: (objectId: ID, materialId: ID) => void;
+  isolateObjectMaterial: (objectId: ID) => ID | null;
+  setObjectPartMaterial: (objectId: ID, patch: Partial<MaterialData>, coalesce?: boolean) => void;
+  applyTextureToObjectPart: (
+    objectId: ID,
+    slot: 'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'aoTextureId' | 'bumpTextureId' | 'emissiveTextureId',
+    name: string,
+    dataUrl: string,
+    width: number,
+    height: number,
+  ) => ID | null;
   addTexture: (name: string, dataUrl: string, width: number, height: number) => ID;
   removeTexture: (id: ID) => void;
 
@@ -250,7 +278,6 @@ interface StudioState {
   addProjectFolder: (path: string) => void;
   removeProjectFolder: (path: string) => void;
 
-  openModelEditor: (objectId: ID | null) => void;
   addObjectTag: (objectId: ID, tag: string) => void;
   removeObjectTag: (objectId: ID, tag: string) => void;
 }
@@ -302,13 +329,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   orthographic: false,
   autoKey: false,
   sculpt: { radius: 0.25, strength: 0.5, symmetryX: false },
+  terrainBrush: { tool: 'raise', radius: 3.5, strength: 0.45, paintColor: '#568c4a' },
   console: [],
   bottomTab: 'anim',
   activeMaterialId: null,
   historyLabel: '',
   blueprintTarget: null,
   blueprintWorkspaceOpen: false,
-  modelEditorObjectId: null,
 
   openProject: (project) => {
     const action = activeActionOf(project);
@@ -431,6 +458,30 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({ workspace: safeWs, mode, selection: { ...emptySelection(), objectIds: get().selection.objectIds } });
     if (safeWs === 'animate') clock.pause();
   },
+  setTerrainBrush: (patch) => set({ terrainBrush: { ...get().terrainBrush, ...patch } }),
+  enterTerrainMode: () => {
+    const st = get();
+    const p = st.project;
+    if (!p || resolveEngineMode(p) === '2d') return;
+    const selectedTerrain = p.objects.find((o) => st.selection.objectIds.includes(o.id) && o.kind === 'terrain');
+    const anyTerrain = selectedTerrain ?? p.objects.find((o) => o.kind === 'terrain');
+    if (anyTerrain) {
+      set({
+        workspace: 'layout',
+        mode: 'terrain',
+        selection: { ...emptySelection(), objectIds: [anyTerrain.id] },
+      });
+      return;
+    }
+    st.addTerrain();
+    const after = get();
+    const created = after.project?.objects.find((o) => o.kind === 'terrain');
+    set({
+      workspace: 'layout',
+      mode: 'terrain',
+      selection: { ...emptySelection(), objectIds: created ? [created.id] : [] },
+    });
+  },
   setTransformSpace: (transformSpace) => set({ transformSpace }),
   setPivotMode: (pivotMode) => set({ pivotMode }),
   setCursor3d: (cursor3d) => set({ cursor3d }),
@@ -520,6 +571,9 @@ export const useStudio = create<StudioState>((set, get) => ({
       const obj = p.objects.find((o) => o.id === id);
       if (!obj) return;
       obj.transform = t;
+      if (obj.ui2d) {
+        syncTransformToUi2D(obj, t, p.objects, getLiveUi2DViewportSize());
+      }
       if (get().autoKey) {
         const action = activeActionOf(p);
         if (action) {
@@ -535,10 +589,14 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!updates.length) return;
     get().mutate('Transformar seleção', (p) => {
       const action = get().autoKey ? activeActionOf(p) : undefined;
+      const viewSize = getLiveUi2DViewportSize();
       for (const u of updates) {
         const obj = p.objects.find((o) => o.id === u.id);
         if (!obj || obj.locked) continue;
         obj.transform = u.transform;
+        if (obj.ui2d) {
+          syncTransformToUi2D(obj, u.transform, p.objects, viewSize);
+        }
         if (action) {
           setKeyframe(action, u.id, 'position', clock.frame, u.transform.position);
           setKeyframe(action, u.id, 'rotation', clock.frame, u.transform.rotation);
@@ -556,10 +614,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   addPrimitive: (kind, atPosition?: Vec3) => {
     const p = get().project;
     if (!p) return;
-    if (resolveEngineMode(p) === '2d') {
-      notify('Malhas 3D estão bloqueadas no modo 2D. Alterne para o modo 3D se desejar modelos 3D.', { title: 'Modo 2D isolado', variant: 'info' });
-      return;
-    }
     const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -590,10 +644,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   addTerrain: (atPosition?: Vec3) => {
     const p = get().project;
     if (!p) return;
-    if (resolveEngineMode(p) === '2d') {
-      notify('Terreno 3D está disponível apenas no modo 3D.', { title: 'Modo 2D isolado', variant: 'info' });
-      return;
-    }
     const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -658,6 +708,18 @@ export const useStudio = create<StudioState>((set, get) => ({
     obj.meshRev = (obj.meshRev ?? 0) + 1;
   }, true),
 
+  paintTerrain: (id, worldX, worldZ, tool, radius = 4, strength = 0.55, paintColor) => get().mutate('Pintar terreno', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj || obj.kind !== 'terrain' || !obj.terrain) return;
+    obj.terrain = paintTerrainAt(obj.terrain, obj.transform, worldX, worldZ, {
+      tool,
+      radius,
+      strength,
+      paintColor,
+    });
+    obj.meshRev = (obj.meshRev ?? 0) + 1;
+  }, true),
+
   addLight: (type) => {
     const p = get().project;
     if (!p) return;
@@ -712,7 +774,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addArmature: () => {
     const p = get().project;
-    if (!p || resolveEngineMode(p) === '2d') return;
+    if (!p) return;
     get().mutate('Adicionar esqueleto', (proj) => {
       const obj = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       obj.armature = createHumanoidArmature();
@@ -725,7 +787,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addCharacter: () => {
     const p = get().project;
-    if (!p || resolveEngineMode(p) === '2d') return;
+    if (!p) return;
     get().mutate('Adicionar personagem base', (proj) => {
       const mat = ensureDefaultMaterial(proj);
       const armature = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
@@ -746,7 +808,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addParticles: () => {
     const p = get().project;
-    if (!p || resolveEngineMode(p) === '2d') return;
+    if (!p) return;
     get().mutate('Adicionar partículas', (proj) => {
       const obj = baseObject('particles', nextName(proj, 'Partículas'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.2, 0];
@@ -763,7 +825,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addCloth: () => {
     const p = get().project;
-    if (!p || resolveEngineMode(p) === '2d') return;
+    if (!p) return;
     get().mutate('Adicionar tecido', (proj) => {
       const obj = baseObject('cloth', nextName(proj, 'Tecido'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.9, 0];
@@ -779,7 +841,7 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   addHair: () => {
     const p = get().project;
-    if (!p || resolveEngineMode(p) === '2d') return;
+    if (!p) return;
     get().mutate('Adicionar cabelo', (proj) => {
       const obj = baseObject('hair', nextName(proj, 'Cabelo'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.74, 0];
@@ -940,6 +1002,9 @@ export const useStudio = create<StudioState>((set, get) => ({
       obj.parentId = parentId;
       if (obj.boneAttachment && obj.boneAttachment.armatureId !== parentId) {
         obj.boneAttachment = undefined;
+      }
+      if (obj.ui2d) {
+        syncUi2DToTransform(obj, p.objects, getLiveUi2DViewportSize(), true);
       }
     }
   }),
@@ -1285,6 +1350,99 @@ export const useStudio = create<StudioState>((set, get) => ({
     const o = p.objects.find((x) => x.id === objectId);
     if (o?.mesh) o.mesh.materialId = materialId;
   }),
+  isolateObjectMaterial: (objectId) => {
+    const curProj = get().project;
+    if (!curProj) return null;
+    const targetObj = curProj.objects.find((o) => o.id === objectId && o.kind === 'mesh' && o.mesh);
+    if (!targetObj?.mesh) return null;
+    let isolatedId: string | null = targetObj.mesh.materialId ?? null;
+    const users = isolatedId
+      ? curProj.objects.filter((o) => o.kind === 'mesh' && o.mesh?.materialId === isolatedId).length
+      : 2;
+    if (isolatedId && users <= 1) {
+      set({ activeMaterialId: isolatedId });
+      return isolatedId;
+    }
+    get().mutate('Isolar material da parte', (p) => {
+      const o = p.objects.find((x) => x.id === objectId && x.kind === 'mesh' && x.mesh);
+      if (!o?.mesh) return;
+      const base = p.materials.find((m) => m.id === o.mesh!.materialId) ?? ensureDefaultMaterial(p);
+      const clone: MaterialData = {
+        ...structuredClone(base),
+        id: uid('mat_'),
+        name: nextName(p, `${o.name} Mat`),
+      };
+      p.materials.push(clone);
+      o.mesh.materialId = clone.id;
+      isolatedId = clone.id;
+    });
+    if (isolatedId) set({ activeMaterialId: isolatedId });
+    return isolatedId;
+  },
+  setObjectPartMaterial: (objectId, patch, coalesce = false) => {
+    let targetMatId: string | null = null;
+    get().mutate('Texturizar parte isolada', (p) => {
+      const o = p.objects.find((x) => x.id === objectId && x.kind === 'mesh' && x.mesh);
+      if (!o?.mesh) return;
+      const curId = o.mesh.materialId;
+      const sharedUsers = curId
+        ? p.objects.filter((other) => other.kind === 'mesh' && other.mesh?.materialId === curId).length
+        : 2;
+      let mat = curId ? p.materials.find((m) => m.id === curId) : undefined;
+      if (!mat || sharedUsers > 1) {
+        const source = mat ?? ensureDefaultMaterial(p);
+        mat = {
+          ...structuredClone(source),
+          id: uid('mat_'),
+          name: nextName(p, `${o.name} Mat`),
+        };
+        p.materials.push(mat);
+        o.mesh.materialId = mat.id;
+      }
+      Object.assign(mat, patch);
+      targetMatId = mat.id;
+    }, coalesce);
+    if (targetMatId) set({ activeMaterialId: targetMatId });
+  },
+  applyTextureToObjectPart: (objectId, slot, name, dataUrl, width, height) => {
+    const curProj = get().project;
+    if (!curProj) return null;
+    const cleanName = (name.trim() || 'Textura').replace(/[\\/]/g, '_');
+    const texId = uid('tex_');
+    let targetMatId: string | null = null;
+    get().mutate('Aplicar textura na parte', (p) => {
+      p.textures.push({
+        id: texId,
+        name: cleanName,
+        dataUrl,
+        width: width || 512,
+        height: height || 512,
+        flipY: true,
+      });
+      const o = p.objects.find((x) => x.id === objectId && x.kind === 'mesh' && x.mesh);
+      if (!o?.mesh) return;
+      const curId = o.mesh.materialId;
+      const sharedUsers = curId
+        ? p.objects.filter((other) => other.kind === 'mesh' && other.mesh?.materialId === curId).length
+        : 2;
+      let mat = curId ? p.materials.find((m) => m.id === curId) : undefined;
+      if (!mat || sharedUsers > 1) {
+        const source = mat ?? ensureDefaultMaterial(p);
+        mat = {
+          ...structuredClone(source),
+          id: uid('mat_'),
+          name: nextName(p, `${o.name} Mat`),
+        };
+        p.materials.push(mat);
+        o.mesh.materialId = mat.id;
+      }
+      mat[slot] = texId;
+      targetMatId = mat.id;
+    });
+    if (targetMatId) set({ activeMaterialId: targetMatId });
+    void uploadDiskImage(curProj.id, cleanName, dataUrl, 'Textures').catch(() => {});
+    return texId;
+  },
   addTexture: (name, dataUrl, width, height) => {
     const tex = { id: uid('tex_'), name, dataUrl, width, height };
     get().mutate('Importar textura', (p) => { p.textures.push(tex); });
@@ -1297,6 +1455,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       if (m.normalTextureId === id) m.normalTextureId = null;
       if (m.roughnessTextureId === id) m.roughnessTextureId = null;
       if (m.metalnessTextureId === id) m.metalnessTextureId = null;
+      if (m.aoTextureId === id) m.aoTextureId = null;
+      if (m.bumpTextureId === id) m.bumpTextureId = null;
       if (m.emissiveTextureId === id) m.emissiveTextureId = null;
     }
     for (const m of p.materials) {
@@ -1885,10 +2045,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   importIntoTarget: (payload, options) => get().mutate('Importar / anexar modelo 3D', (p) => {
-    if (resolveEngineMode(p) === '2d') {
-      notify('Modelos 3D não podem ser inseridos no modo 2D. Alterne para 3D para importar modelos.', { title: 'Modo 2D isolado', variant: 'info' });
-      return;
-    }
     const { objects, materials, textures = [], actions = [] } = payload;
     const mode = options?.mode ?? 'root';
     const targetId = options?.targetObjectId ?? null;
@@ -2075,21 +2231,15 @@ export const useStudio = create<StudioState>((set, get) => ({
       cameraView: false,
       mode: 'object',
       workspace: nextWs,
-      selection: emptySelection(),
       modelBrowserOpen: false,
-      modelEditorObjectId: is2d ? null : get().modelEditorObjectId,
     });
     getViewportRenderer()?.setView(is2d ? 'front' : 'perspective');
-    get().log(`Modo da Engine alterado para ${is2d ? '2D (Ortográfico XY)' : '3D (Perspectiva XYZ)'}.`);
+    get().log(`Visualização alterada para ${is2d ? '2D (Ortográfico XY)' : '3D (Perspectiva XYZ)'} mantendo todos os objetos sincronizados.`);
   },
 
   addImageSprite: (name, dataUrl, width, height, atPosition) => {
     const p = get().project;
     if (!p) return;
-    if (resolveEngineMode(p) !== '2d') {
-      notify('Sprites 2D pertencem ao modo 2D. No modo 3D, use Texturas nos materiais ou Modelos 3D.', { title: 'Modo 3D isolado', variant: 'info' });
-      return;
-    }
     const colId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -2139,7 +2289,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       );
       obj.isSprite2d = true;
       obj.transform.position = atPosition
-        ? [atPosition[0], atPosition[1], 0]
+        ? [atPosition[0], atPosition[1], atPosition[2] ?? 0]
         : [0, 0, 0];
       obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
       proj.objects.push(obj);
@@ -2173,10 +2323,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   addUi2D: (kind, parentId = null) => {
     const p = get().project;
     if (!p) return null;
-    if (resolveEngineMode(p) !== '2d') {
-      notify('Controles de Interface 2D pertencem ao modo 2D.', { title: 'Modo 3D isolado', variant: 'info' });
-      return null;
-    }
     const defaults: Record<Ui2DKind, { label: string; data: Ui2DData }> = {
       label: {
         label: 'Label',
@@ -2246,6 +2392,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       obj.ui2d = { ...preset.data };
       obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
       proj.objects.push(obj);
+      syncUi2DToTransform(obj, proj.objects, getLiveUi2DViewportSize(), false);
       createdId = obj.id;
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
@@ -2258,6 +2405,21 @@ export const useStudio = create<StudioState>((set, get) => ({
       const obj = proj.objects.find((o) => o.id === id);
       if (!obj || !obj.ui2d) return;
       obj.ui2d = { ...obj.ui2d, ...patch };
+      const layoutChanged =
+        patch.anchor !== undefined ||
+        patch.offsetX !== undefined ||
+        patch.offsetY !== undefined ||
+        patch.width !== undefined ||
+        patch.height !== undefined ||
+        patch.zIndex !== undefined ||
+        patch.padding !== undefined ||
+        patch.separation !== undefined ||
+        patch.columns !== undefined ||
+        patch.alignItems !== undefined ||
+        patch.justifyContent !== undefined;
+      if (layoutChanged) {
+        syncUi2DToTransform(obj, proj.objects, getLiveUi2DViewportSize(), true);
+      }
     }, coalesce);
   },
 
@@ -2385,8 +2547,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   removeProjectFolder: (path) => get().mutate('Remover pasta do projeto', (p) => {
     p.projectFolders = (p.projectFolders ?? []).filter((f) => f !== path && !f.startsWith(`${path}/`));
   }),
-
-  openModelEditor: (modelEditorObjectId) => set({ modelEditorObjectId }),
 
   addObjectTag: (objectId, tag) => {
     const clean = tag.trim();

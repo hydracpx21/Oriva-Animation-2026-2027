@@ -3,11 +3,10 @@ import {
   Bone, Box, Boxes, Camera, ChevronRight, Circle, Copy, Crosshair, Cylinder,
   Eye, EyeOff, Focus, Globe, Grid2x2, Image as ImageIcon, Layers, Lock, Move3d, Plus, Rotate3d,
   Scaling, Scan, Scissors, Shirt, Sun, Trash2, Unlock, Upload, Wind, Flame,
-  SquareDashedMousePointer, Workflow, Wrench,
+  SquareDashedMousePointer, Workflow,
 } from 'lucide-react';
 import type { EditMode, LightData, SceneObject, SelectMode, ToolId, Vec3 } from '../../types';
 import { useStudio } from '../../store/studioStore';
-import { getSelectedEditableModel } from '../../engine/scene/modelHierarchy';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 
 export const ORVIA_DRAG_PRIMITIVE_MIME = 'application/x-orvia-primitive';
@@ -97,7 +96,6 @@ export function ViewportContextMenu({
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
   const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
-  const openModelEditor = useStudio((s) => s.openModelEditor);
   const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
 
   const engineMode = resolveEngineMode(project);
@@ -107,8 +105,6 @@ export function ViewportContextMenu({
   const safeHit = hitObject && isObjectCompatibleWithMode(hitObject, engineMode, project?.objects) ? hitObject : null;
   const primary = selectedObjs[0] ?? safeHit ?? null;
   const hasSelection = selectedObjs.length > 0;
-  // Strictly show "Editar" ONLY when a 3D model object is selected
-  const selectedModel = is2d ? null : getSelectedEditableModel(project, selection.objectIds);
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -324,15 +320,6 @@ export function ViewportContextMenu({
                 <button type="button" className="vp-ctx-item" onClick={() => run(onImportModelFile)}>
                   <Upload size={13} /> <span>Importar arquivo 3D…</span>
                 </button>
-                {selectedModel && (
-                  <button
-                    type="button"
-                    className="vp-ctx-item vp-ctx-edit-model"
-                    onClick={() => run(() => openModelEditor(selectedModel.id))}
-                  >
-                    <Wrench size={13} /> <span>Editar ({selectedModel.name})</span>
-                  </button>
-                )}
               </div>
             </>
           )}

@@ -2,13 +2,12 @@ import { useMemo, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
   Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Gamepad2, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
-  Sun, Trash2, Unlock, Wind, Wrench, X,
+  Sun, Trash2, Unlock, Wind, X,
 } from 'lucide-react';
 import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
 import { useStudio, PRIMITIVE_LABELS } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
-import { getSelectedEditableModel, isEditableModelObject } from '../../engine/scene/modelHierarchy';
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { useT } from '../../i18n/useT';
 import { Modal } from '../ui/controls';
@@ -108,7 +107,6 @@ export function Outliner() {
   const addEmpty = useStudio((s) => s.addEmpty);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addUi2D = useStudio((s) => s.addUi2D);
-  const openModelEditor = useStudio((s) => s.openModelEditor);
   const playTargetId = usePlayMode((s) => s.targetId);
 
   const [search, setSearch] = useState('');
@@ -129,7 +127,6 @@ export function Outliner() {
     () => filterObjectsForMode(project?.objects ?? [], engineMode),
     [project?.objects, engineMode],
   );
-  const selectedModel = getSelectedEditableModel(project, selection.objectIds);
   const objectIdSet = useMemo(() => new Set(objects.map((o) => o.id)), [objects]);
   const isFiltering = Boolean(search.trim()) || filter !== 'all';
   const filterItems = is2d ? FILTER_ITEMS_2D : FILTER_ITEMS_3D;
@@ -319,16 +316,6 @@ export function Outliner() {
             className={`row-actions${!obj.visible || obj.locked ? ' pinned' : ''}`}
             onClick={(e) => e.stopPropagation()}
           >
-            {isEditableModelObject(objects, obj) && (
-              <button
-                type="button"
-                className="mini"
-                title="Editar modelo, peças, acessórios e componentes"
-                onClick={() => openModelEditor(obj.id)}
-              >
-                <Wrench size={11} />
-              </button>
-            )}
             <button
               type="button"
               className={`mini${!obj.visible ? ' is-off' : ''}`}
@@ -589,16 +576,6 @@ export function Outliner() {
 
           {selection.objectIds.length > 0 && (
             <div className="outliner-selection-bar">
-              {selectedModel && !is2d && (
-                <button
-                  type="button"
-                  className="btn tiny primary"
-                  title="Abrir tela exclusiva para editar peças, acessórios, materiais e componentes deste modelo"
-                  onClick={() => openModelEditor(selectedModel.id)}
-                >
-                  <Wrench size={11} /> Editar
-                </button>
-              )}
               <button
                 type="button"
                 className="btn tiny"
@@ -623,16 +600,14 @@ export function Outliner() {
               <Plus size={13} /> Adicionar
             </button>
             <div className="outliner-footer-icons">
-              {is2d && (
-                <button
-                  type="button"
-                  className="btn small icon"
-                  title="Adicionar imagem / sprite 2D"
-                  onClick={() => img2dRef.current?.click()}
-                >
-                  <ImageIcon size={13} />
-                </button>
-              )}
+              <button
+                type="button"
+                className="btn small icon"
+                title="Adicionar imagem / sprite 2D"
+                onClick={() => img2dRef.current?.click()}
+              >
+                <ImageIcon size={13} />
+              </button>
               <button
                 className="btn small icon"
                 title="Duplicar seleção"
@@ -661,12 +636,10 @@ export function Outliner() {
         </div>
 
       {showAdd && (
-        <Modal title={is2d ? 'Adicionar à cena 2D' : 'Adicionar à cena 3D'} onClose={() => setShowAdd(false)} wide>
+        <Modal title={is2d ? 'Adicionar à cena (Visão 2D)' : 'Adicionar à cena (Visão 3D)'} onClose={() => setShowAdd(false)} wide>
           <div className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <Boxes size={14} />
-            {is2d
-              ? 'Modo 2D ativo: apenas elementos 2D compatíveis são adicionados na Hierarquia.'
-              : 'Modo 3D ativo: modelos, malhas e rigs são adicionados na coleção ativa.'}
+            Cena unificada 2D / 3D: objetos 2D, interfaces e modelos 3D ficam sincronizados entre as duas visualizações.
           </div>
 
           {is2d ? (
@@ -759,6 +732,27 @@ export function Outliner() {
                   <button className="option-card" onClick={() => { addParticles(); setShowAdd(false); }}><b>Partículas</b><span>simulação</span></button>
                   <button className="option-card" onClick={() => { addCloth(); setShowAdd(false); }}><b>Tecido</b><span>verlet</span></button>
                   <button className="option-card" onClick={() => { addHair(); setShowAdd(false); }}><b>Cabelo</b><span>fios</span></button>
+                </div>
+              </div>
+              <div>
+                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Interface 2D &amp; Sprites (sincronizados com 2D)</div>
+                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+                  <button className="option-card" onClick={() => { setShowAdd(false); img2dRef.current?.click(); }}>
+                    <b>Sprite 2D</b><span>imagem plana XY</span>
+                  </button>
+                  {([
+                    ['label', 'Label', 'texto 2D'],
+                    ['button', 'Button', 'botão clicável'],
+                    ['progress_bar', 'ProgressBar', 'barra de progresso'],
+                    ['texture_rect', 'TextureRect', 'imagem UI'],
+                    ['color_rect', 'ColorRect', 'bloco de cor'],
+                    ['panel', 'Panel', 'painel com borda'],
+                    ['vbox', 'VBoxContainer', 'pilha vertical'],
+                  ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
+                    <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
+                      <b>{title}</b><span>{sub}</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             </>

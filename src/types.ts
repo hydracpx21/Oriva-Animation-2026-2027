@@ -14,6 +14,8 @@ export interface MeshData {
   uvs?: number[];
   /** Optional imported normals, three floats per vertex. */
   normals?: number[];
+  /** Optional imported tangents (xyzw), four floats per vertex. */
+  tangents?: number[];
   /** Optional imported vertex colours, three floats per vertex. */
   colors?: number[];
   /** Ordered armature bone IDs referenced by vertex skinIndices. */
@@ -201,6 +203,10 @@ export interface TerrainData {
   lacunarity: number;
   waterLevel: number;
   heights: number[];
+  /** Per-vertex RGBA splat weights: [grass, rock, sand, snow] normalized to sum 1. */
+  splatWeights?: number[];
+  /** Per-vertex RGBA custom paint tint: [r, g, b, blendAmount]. */
+  paintColors?: number[];
   colors?: {
     low: string;
     mid: string;
@@ -476,8 +482,23 @@ export interface MaterialData {
   emissiveTextureId?: ID | null;
   alphaTextureId?: ID | null;
   aoTextureId?: ID | null;
+  bumpTextureId?: ID | null;
   alphaTest?: number;
   normalScale?: number;
+  bumpScale?: number;
+  /** Physical PBR properties (MeshPhysicalMaterial). */
+  clearcoat?: number;
+  clearcoatRoughness?: number;
+  transmission?: number;
+  ior?: number;
+  thickness?: number;
+  sheen?: number;
+  sheenRoughness?: number;
+  sheenColor?: string;
+  anisotropy?: number;
+  iridescence?: number;
+  specularIntensity?: number;
+  envMapIntensity?: number;
   vertexColors?: boolean;
   /** Optional UV transform preserved from imported materials. */
   textureRepeat?: [number, number];
@@ -644,8 +665,13 @@ export interface PostProcessingSettings {
   bloomStrength: number;
   bloomRadius: number;
   bloomThreshold: number;
-  toneMapping: 'aces' | 'linear' | 'reinhard';
+  toneMapping: 'aces' | 'agx' | 'linear' | 'reinhard';
   exposureBoost: number;
+  fxaaEnabled?: boolean;
+  vignetteStrength?: number;
+  contrastBoost?: number;
+  saturationBoost?: number;
+  chromaticAberration?: number;
 }
 
 export interface Project {
@@ -1023,7 +1049,25 @@ export type ToolId =
   | 'extrude' | 'inset' | 'subdivide' | 'loopcut' | 'bevel' | 'knife' | 'merge' | 'fill' | 'flip'
   | 'sculptDraw' | 'sculptSmooth' | 'sculptInflate' | 'sculptPinch' | 'sculptFlatten' | 'sculptGrab';
 
-export type EditMode = 'object' | 'edit' | 'sculpt' | 'pose';
+export type EditMode = 'object' | 'edit' | 'sculpt' | 'pose' | 'terrain';
+export type TerrainBrushTool =
+  | 'raise'
+  | 'lower'
+  | 'smooth'
+  | 'flatten'
+  | 'noise'
+  | 'paintGrass'
+  | 'paintRock'
+  | 'paintSand'
+  | 'paintSnow'
+  | 'paintColor'
+  | 'erasePaint';
+export interface TerrainBrushSettings {
+  tool: TerrainBrushTool;
+  radius: number;
+  strength: number;
+  paintColor: string;
+}
 export type SelectMode = 'vertex' | 'edge' | 'face';
 export type TransformSpace = 'world' | 'local';
 export type PivotMode = 'median' | 'active' | 'cursor' | 'origin';

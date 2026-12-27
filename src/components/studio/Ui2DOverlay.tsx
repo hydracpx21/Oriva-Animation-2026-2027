@@ -162,7 +162,8 @@ export function Ui2DOverlay() {
 
   const uiNodes = useMemo(() => {
     if (!project) return [] as SceneObject[];
-    return project.objects.filter((o) => Boolean(o.ui2d) && o.visible);
+    const colVis = new Map(project.collections.map((c) => [c.id, c.visible]));
+    return project.objects.filter((o) => Boolean(o.ui2d) && o.visible && (colVis.get(o.collectionId) ?? true));
   }, [project]);
 
   const byParent = useMemo(() => {
@@ -241,19 +242,31 @@ export function Ui2DOverlay() {
     const children = byParent.get(obj.id) ?? [];
 
     const borderWidth = d.borderWidth ?? 0;
+    const baseAnchor = isFlexOrGridChild
+      ? {
+          minWidth: Math.min(d.width ?? 120, 48),
+          minHeight: Math.min(d.height ?? 32, 24),
+          width: parentKind === 'grid' || parentKind === 'vbox' ? '100%' : d.width,
+          height: d.height,
+          flexShrink: 0,
+        }
+      : {
+          position: 'absolute' as const,
+          ...anchorStyle(d),
+        };
+    const rzDeg = -((obj.transform.rotation?.[2] ?? 0) * 180) / Math.PI;
+    const sx = obj.transform.scale?.[0] ?? 1;
+    const sy = obj.transform.scale?.[1] ?? 1;
+    const hasRotOrScale = Math.abs(rzDeg) > 0.05 || Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002;
+    const baseTransform = 'transform' in baseAnchor && typeof baseAnchor.transform === 'string' ? baseAnchor.transform : '';
+    const combinedTransform = [
+      baseTransform,
+      hasRotOrScale ? `rotate(${rzDeg.toFixed(2)}deg) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})` : '',
+    ].filter(Boolean).join(' ');
+
     const style: React.CSSProperties = {
-      ...(isFlexOrGridChild
-        ? {
-            minWidth: Math.min(d.width ?? 120, 48),
-            minHeight: Math.min(d.height ?? 32, 24),
-            width: parentKind === 'grid' || parentKind === 'vbox' ? '100%' : d.width,
-            height: d.height,
-            flexShrink: 0,
-          }
-        : {
-            position: 'absolute',
-            ...anchorStyle(d),
-          }),
+      ...baseAnchor,
+      ...(combinedTransform ? { transform: combinedTransform, transformOrigin: 'center center' } : {}),
       zIndex: d.zIndex ?? 1,
       opacity: d.opacity ?? 1,
       backgroundColor: d.bgColor ?? 'transparent',

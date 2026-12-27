@@ -107,6 +107,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const updateMaterial = useStudio((s) => s.updateMaterial);
   const deleteMaterial = useStudio((s) => s.deleteMaterial);
   const assignMaterial = useStudio((s) => s.assignMaterial);
+  const isolateObjectMaterial = useStudio((s) => s.isolateObjectMaterial);
+  const setObjectPartMaterial = useStudio((s) => s.setObjectPartMaterial);
+  const applyTextureToObjectPart = useStudio((s) => s.applyTextureToObjectPart);
   const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
   const activeMaterialId = useStudio((s) => s.activeMaterialId);
   const addCollection = useStudio((s) => s.addCollection);
@@ -122,6 +125,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const cameraView = useStudio((s) => s.cameraView);
   const setCameraView = useStudio((s) => s.setCameraView);
   const setMode = useStudio((s) => s.setMode);
+  const enterTerrainMode = useStudio((s) => s.enterTerrainMode);
   const setSelection = useStudio((s) => s.setSelection);
   const cursor3d = useStudio((s) => s.cursor3d);
   const setCursor3d = useStudio((s) => s.setCursor3d);
@@ -150,7 +154,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const [tab, setTab] = useState<Tab>('object');
   const [handSide, setHandSide] = useState<'L' | 'R'>('L');
   const texFileRef = useRef<HTMLInputElement>(null);
-  const texSlotRef = useRef<'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'emissiveTextureId'>('textureId');
+  const texSlotRef = useRef<'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'aoTextureId' | 'bumpTextureId' | 'emissiveTextureId'>('textureId');
+  const partTexFileRef = useRef<HTMLInputElement>(null);
+  const partTexSlotRef = useRef<'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'aoTextureId' | 'bumpTextureId' | 'emissiveTextureId'>('textureId');
 
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
@@ -612,6 +618,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'smooth', 6, 0.7)}>Suavizar</button>
                     <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'flatten', 6, 0.8)}>Aplainar</button>
                   </div>
+                  <button type="button" className="btn small primary" style={{ width: '100%' }} onClick={enterTerrainMode}>
+                    <Mountain size={12} /> Abrir Editor de Terreno (Escultura & Pintura)
+                  </button>
                 </Section>
               );
             })()}
@@ -695,6 +704,11 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             {!is2d && obj.kind === 'mesh' && obj.mesh && !obj.isSprite2d && (() => {
               const meshBounds = computeMeshBounds(obj.mesh);
               const triCount = obj.mesh.faces.reduce((acc, f) => acc + Math.max(0, f.length - 2), 0);
+              const partMat = project.materials.find((m) => m.id === obj.mesh!.materialId) ?? project.materials[0] ?? null;
+              const sharedUsers = partMat
+                ? project.objects.filter((o) => o.kind === 'mesh' && o.mesh?.materialId === partMat.id).length
+                : 0;
+              const isShared = sharedUsers > 1;
               return (
               <>
                 <Section title="Malha & Geometria">
@@ -721,7 +735,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   </Field>
                   <div className="row" style={{ gap: 6 }}>
                     <button className="btn small" style={{ flex: 1 }} onClick={() => { setMode('edit'); setWorkspace('model'); }}>Editar malha</button>
-                    <button className="btn small primary" style={{ flex: 1 }} onClick={() => useStudio.getState().openModelEditor(obj.id)}>Peças / Acessórios</button>
                     <button className="btn small" style={{ flex: 1 }} title="Substituir geometria pela Biblioteca" onClick={() => setModelBrowserOpen(true)}>
                       <Replace size={11} /> Trocar
                     </button>
@@ -734,6 +747,91 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <button type="button" className="btn tiny" onClick={() => separateSelectedGeometry('loose')}><Scissors size={10} /> Separar Partes</button>
                   </div>
                 </Section>
+
+                {partMat && (
+                  <Section
+                    title="Texturização da Parte (Isolada)"
+                    right={
+                      isShared ? (
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          title={`Clonar material exclusivamente para "${obj.name}"`}
+                          onClick={() => {
+                            isolateObjectMaterial(obj.id);
+                            notify(`Material isolado para "${obj.name}".`, { variant: 'success' });
+                          }}
+                        >
+                          Isolar ({sharedUsers})
+                        </button>
+                      ) : (
+                        <span className="badge mono">Exclusivo</span>
+                      )
+                    }
+                  >
+                    <input
+                      ref={partTexFileRef}
+                      type="file"
+                      accept="image/*"
+                      hidden
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file || !obj) return;
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const dataUrl = String(reader.result);
+                          const img = new Image();
+                          img.onload = () => {
+                            applyTextureToObjectPart(obj.id, partTexSlotRef.current, file.name, dataUrl, img.naturalWidth || 512, img.naturalHeight || 512);
+                            notify(`Textura aplicada exclusivamente em "${obj.name}".`, { variant: 'success' });
+                          };
+                          img.src = dataUrl;
+                        };
+                        reader.readAsDataURL(file);
+                        e.target.value = '';
+                      }}
+                    />
+                    <div className="inspector-subtle-note">
+                      Qualquer edição abaixo isola automaticamente o material de “{obj.name}”, sem alterar outras partes do modelo.
+                    </div>
+                    <Field label="Cor base">
+                      <ColorField value={partMat.color} onChange={(v) => setObjectPartMaterial(obj.id, { color: v }, true)} />
+                    </Field>
+                    <SliderField label="Rugosidade" value={partMat.roughness} min={0} max={1} step={0.01} onChange={(v) => setObjectPartMaterial(obj.id, { roughness: v }, true)} />
+                    <SliderField label="Metalicidade" value={partMat.metallic} min={0} max={1} step={0.01} onChange={(v) => setObjectPartMaterial(obj.id, { metallic: v }, true)} />
+                    {([
+                      { key: 'textureId', label: 'Cor Base' },
+                      { key: 'normalTextureId', label: 'Normal' },
+                      { key: 'roughnessTextureId', label: 'Rugosidade' },
+                      { key: 'metalnessTextureId', label: 'Metalicidade' },
+                      { key: 'aoTextureId', label: 'AO' },
+                      { key: 'bumpTextureId', label: 'Bump' },
+                      { key: 'emissiveTextureId', label: 'Emissivo' },
+                    ] as const).map((slot) => (
+                      <Field key={slot.key} label={slot.label}>
+                        <div className="row" style={{ gap: 4 }}>
+                          <SelectField
+                            style={{ flex: 1, minWidth: 0 }}
+                            value={partMat[slot.key] ?? ''}
+                            onChange={(v) => setObjectPartMaterial(obj.id, { [slot.key]: v || null })}
+                            options={[{ value: '', label: 'Nenhuma' }, ...project.textures.map((t) => ({ value: t.id, label: t.name }))]}
+                          />
+                          <button
+                            type="button"
+                            className="btn tiny icon"
+                            title={`Aplicar imagem em ${slot.label} apenas nesta parte`}
+                            onClick={() => {
+                              partTexSlotRef.current = slot.key;
+                              partTexFileRef.current?.click();
+                            }}
+                          >
+                            <Upload size={11} />
+                          </button>
+                        </div>
+                      </Field>
+                    ))}
+                  </Section>
+                )}
 
                 <Section
                   title="Modificadores"
@@ -1342,19 +1440,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            {!is2d && (obj.kind === 'armature' || obj.kind === 'group') && (
-              <Section title="Modelo 3D">
-                <button
-                  type="button"
-                  className="btn small primary"
-                  style={{ width: '100%' }}
-                  onClick={() => useStudio.getState().openModelEditor(obj.id)}
-                >
-                  Editar Modelo / Peças
-                </button>
-              </Section>
-            )}
-
             {!is2d && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
               const ai = obj.aiAgent;
               return (
@@ -1520,6 +1605,24 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   <ToggleRow label="Faces duplas" on={material.doubleSided} onChange={(v) => updateMaterial(material.id, { doubleSided: v })} />
                   <ToggleRow label="Sombreamento plano" on={material.flatShading} onChange={(v) => updateMaterial(material.id, { flatShading: v })} />
                   <ToggleRow label="Arame" on={material.wireframe} onChange={(v) => updateMaterial(material.id, { wireframe: v })} />
+                </Section>
+                <Section title="PBR Físico Avançado" defaultOpen={false}>
+                  <SliderField label="Verniz (Clearcoat)" value={material.clearcoat ?? 0} min={0} max={1} step={0.01} onChange={(v) => updateMaterial(material.id, { clearcoat: v }, true)} />
+                  {(material.clearcoat ?? 0) > 0 && (
+                    <SliderField label="Rugosidade Verniz" value={material.clearcoatRoughness ?? 0.08} min={0} max={1} step={0.01} onChange={(v) => updateMaterial(material.id, { clearcoatRoughness: v }, true)} />
+                  )}
+                  <SliderField label="Transmissão (Vidro)" value={material.transmission ?? 0} min={0} max={1} step={0.01} onChange={(v) => updateMaterial(material.id, { transmission: v }, true)} />
+                  <SliderField label="Índice Refração (IOR)" value={material.ior ?? 1.5} min={1} max={2.5} step={0.01} onChange={(v) => updateMaterial(material.id, { ior: v }, true)} />
+                  {(material.transmission ?? 0) > 0 && (
+                    <SliderField label="Espessura (Thickness)" value={material.thickness ?? 0.15} min={0} max={2} step={0.02} onChange={(v) => updateMaterial(material.id, { thickness: v }, true)} />
+                  )}
+                  <SliderField label="Brilho Tecido (Sheen)" value={material.sheen ?? 0} min={0} max={1} step={0.01} onChange={(v) => updateMaterial(material.id, { sheen: v }, true)} />
+                  {(material.sheen ?? 0) > 0 && (
+                    <Field label="Cor do Sheen"><ColorField value={material.sheenColor ?? '#ffffff'} onChange={(v) => updateMaterial(material.id, { sheenColor: v }, true)} /></Field>
+                  )}
+                  <SliderField label="Anisotropia" value={material.anisotropy ?? 0} min={0} max={1} step={0.01} onChange={(v) => updateMaterial(material.id, { anisotropy: v }, true)} />
+                  <SliderField label="Iridescência" value={material.iridescence ?? 0} min={0} max={1} step={0.01} onChange={(v) => updateMaterial(material.id, { iridescence: v }, true)} />
+                  <SliderField label="Reflexo IBL (Env)" value={material.envMapIntensity ?? 1} min={0} max={3} step={0.05} onChange={(v) => updateMaterial(material.id, { envMapIntensity: v }, true)} />
                 </Section>
                 {(() => {
                   const matStyle = normalizeMaterialStyle(material.style);
@@ -1830,6 +1933,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     { key: 'normalTextureId', label: 'Mapa Normal' },
                     { key: 'roughnessTextureId', label: 'Mapa Rugosidade' },
                     { key: 'metalnessTextureId', label: 'Mapa Metalicidade' },
+                    { key: 'aoTextureId', label: 'Oclusão Ambiente (AO)' },
+                    { key: 'bumpTextureId', label: 'Mapa Bump / Altura' },
                     { key: 'emissiveTextureId', label: 'Mapa Emissivo' },
                   ] as const).map((slot) => (
                     <Field key={slot.key} label={slot.label}>
@@ -1862,6 +1967,16 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       max={2.5}
                       step={0.05}
                       onChange={(v) => updateMaterial(material.id, { normalScale: v }, true)}
+                    />
+                  )}
+                  {material.bumpTextureId && (
+                    <SliderField
+                      label="Intensidade Bump"
+                      value={material.bumpScale ?? 0.05}
+                      min={0}
+                      max={0.5}
+                      step={0.01}
+                      onChange={(v) => updateMaterial(material.id, { bumpScale: v }, true)}
                     />
                   )}
                   <Field label="Repetição UV">
@@ -2184,9 +2299,10 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 <Field label="Tone Mapping">
                   <SelectField
                     value={project.postProcessing?.toneMapping ?? 'aces'}
-                    onChange={(v) => updatePostProcessing({ toneMapping: v as 'aces' | 'linear' | 'reinhard' })}
+                    onChange={(v) => updatePostProcessing({ toneMapping: v as 'aces' | 'agx' | 'linear' | 'reinhard' })}
                     options={[
                       { value: 'aces', label: 'ACES Filmic (Comercial)' },
+                      { value: 'agx', label: 'AgX Cinematográfico' },
                       { value: 'reinhard', label: 'Reinhard' },
                       { value: 'linear', label: 'Linear' },
                     ]}
@@ -2199,6 +2315,44 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   max={2.2}
                   step={0.05}
                   onChange={(v) => updatePostProcessing({ exposureBoost: v }, true)}
+                />
+                <ToggleRow
+                  label="Antialiasing FXAA"
+                  hint="Suavização GPU de bordas em pós-processamento"
+                  on={project.postProcessing?.fxaaEnabled ?? true}
+                  onChange={(v) => updatePostProcessing({ fxaaEnabled: v })}
+                />
+                <SliderField
+                  label="Contraste"
+                  value={project.postProcessing?.contrastBoost ?? 1}
+                  min={0.7}
+                  max={1.5}
+                  step={0.02}
+                  onChange={(v) => updatePostProcessing({ contrastBoost: v }, true)}
+                />
+                <SliderField
+                  label="Saturação"
+                  value={project.postProcessing?.saturationBoost ?? 1}
+                  min={0}
+                  max={1.8}
+                  step={0.02}
+                  onChange={(v) => updatePostProcessing({ saturationBoost: v }, true)}
+                />
+                <SliderField
+                  label="Vinheta"
+                  value={project.postProcessing?.vignetteStrength ?? 0}
+                  min={0}
+                  max={0.85}
+                  step={0.02}
+                  onChange={(v) => updatePostProcessing({ vignetteStrength: v }, true)}
+                />
+                <SliderField
+                  label="Aberração Cromática"
+                  value={project.postProcessing?.chromaticAberration ?? 0}
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  onChange={(v) => updatePostProcessing({ chromaticAberration: v }, true)}
                 />
               </Section>
             )}

@@ -1,4 +1,4 @@
-import type { BlueprintGraph, BlueprintLink, BlueprintNode, ExpressionWeights, Project, Vec3 } from '../../types';
+import type { BlueprintGraph, BlueprintLink, BlueprintNode, ExpressionWeights, PostProcessingSettings, Project, Vec3 } from '../../types';
 import { engineEvents } from '../core/EventBus';
 import { BLUEPRINT_NODE_DEFS } from './blueprintNodes';
 
@@ -18,6 +18,7 @@ export interface BlueprintExecutionHost {
   getVelocity?: (id: string) => Vec3;
   setPhysicsProps?: (id: string, patch: { useGravity?: boolean; isStatic?: boolean; mass?: number }) => void;
   isGrounded?: (id: string) => boolean;
+  getTerrainHeightAt?: (x: number, z: number) => number;
   raycast?: (origin: Vec3, direction: Vec3, maxDistance: number, excludeId?: string) => { bodyId: string; point: Vec3; distance: number } | null;
   setVisible: (id: string, visible: boolean) => void;
   spawnObject?: (templateId: string, pos: Vec3) => string | null;
@@ -29,10 +30,23 @@ export interface BlueprintExecutionHost {
   getAIState?: (id: string) => string;
   setAITarget?: (id: string, targetId: string | null, speed?: number) => void;
   setMaterialColor?: (id: string, color: string) => void;
-  setMaterialProps?: (id: string, patch: { emissive?: string; emissiveIntensity?: number; opacity?: number; roughness?: number; metallic?: number }) => void;
+  setMaterialProps?: (id: string, patch: {
+    emissive?: string;
+    emissiveIntensity?: number;
+    opacity?: number;
+    roughness?: number;
+    metallic?: number;
+    clearcoat?: number;
+    clearcoatRoughness?: number;
+    transmission?: number;
+    ior?: number;
+    sheen?: number;
+    envMapIntensity?: number;
+  }) => void;
   controlParticles?: (id: string, opts: { active?: boolean; burst?: number; rate?: number; color?: string }) => void;
   setLight?: (id: string, patch: { intensity?: number; color?: string }) => void;
   setPostBloom?: (patch: { enabled: boolean; strength?: number; threshold?: number }) => void;
+  setPostFx?: (patch: Partial<PostProcessingSettings>) => void;
   setExposure?: (exposure: number) => void;
   setFog?: (patch: { enabled: boolean; color?: string; density?: number }) => void;
   playSound?: (clipId: string, opts?: { volume?: number; loop?: boolean }) => void;
@@ -388,6 +402,12 @@ export class BlueprintRunner {
         case 'pure_is_grounded': {
           const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId), visiting) ?? '');
           result = tgt ? Boolean(host.isGrounded?.(tgt)) : false;
+          break;
+        }
+        case 'pure_terrain_height': {
+          const x = toNumber(evalInput(node, 'x', node.params.x ?? 0, visiting), 0);
+          const z = toNumber(evalInput(node, 'z', node.params.z ?? 0, visiting), 0);
+          result = host.getTerrainHeightAt?.(x, z) ?? 0;
           break;
         }
         case 'pure_get_ai_state': {
@@ -849,11 +869,50 @@ export class BlueprintRunner {
           followExec(nodeId, 'exec', depth);
           break;
         }
+        case 'fn_set_material_pbr': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const roughness = Math.max(0, Math.min(1, toNumber(evalInput(node, 'roughness', node.params.roughness ?? 0.35), 0.35)));
+          const metallic = Math.max(0, Math.min(1, toNumber(evalInput(node, 'metallic', node.params.metallic ?? 0), 0)));
+          const clearcoat = Math.max(0, Math.min(1, toNumber(evalInput(node, 'clearcoat', node.params.clearcoat ?? 0), 0)));
+          const transmission = Math.max(0, Math.min(1, toNumber(evalInput(node, 'transmission', node.params.transmission ?? 0), 0)));
+          const emissiveIntensity = Math.max(0, toNumber(evalInput(node, 'emissiveIntensity', node.params.emissiveIntensity ?? 0), 0));
+          const envMapIntensity = Math.max(0, Math.min(4, toNumber(evalInput(node, 'envMapIntensity', node.params.envMapIntensity ?? 1), 1)));
+          if (tgt) {
+            host.setMaterialProps?.(tgt, {
+              roughness,
+              metallic,
+              clearcoat,
+              transmission,
+              emissiveIntensity,
+              envMapIntensity,
+            });
+          }
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
         case 'fn_set_post_bloom': {
           const enabled = Boolean(evalInput(node, 'enabled', node.params.enabled ?? true));
           const strength = toNumber(evalInput(node, 'strength', node.params.strength ?? 0.6), 0.6);
           const threshold = toNumber(evalInput(node, 'threshold', node.params.threshold ?? 0.75), 0.75);
           host.setPostBloom?.({ enabled, strength, threshold });
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_post_fx': {
+          const toneMapping = String(node.params.toneMapping ?? 'agx') as PostProcessingSettings['toneMapping'];
+          const vignetteStrength = Math.max(0, Math.min(0.95, toNumber(evalInput(node, 'vignetteStrength', node.params.vignetteStrength ?? 0.2), 0.2)));
+          const contrastBoost = Math.max(0.5, Math.min(1.6, toNumber(evalInput(node, 'contrastBoost', node.params.contrastBoost ?? 1.05), 1.05)));
+          const saturationBoost = Math.max(0, Math.min(2, toNumber(evalInput(node, 'saturationBoost', node.params.saturationBoost ?? 1.05), 1.05)));
+          const chromaticAberration = Math.max(0, Math.min(2, toNumber(evalInput(node, 'chromaticAberration', node.params.chromaticAberration ?? 0), 0)));
+          const fxaaEnabled = Boolean(evalInput(node, 'fxaaEnabled', node.params.fxaaEnabled ?? true));
+          host.setPostFx?.({
+            toneMapping,
+            vignetteStrength,
+            contrastBoost,
+            saturationBoost,
+            chromaticAberration,
+            fxaaEnabled,
+          });
           followExec(nodeId, 'exec', depth);
           break;
         }

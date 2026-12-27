@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { TerrainData, Transform } from '../../types';
+import type { TerrainBrushTool, TerrainData, Transform } from '../../types';
 
 function hash2d(ix: number, iz: number, seed: number): number {
   let n = ix * 374761393 + iz * 668265263 + seed * 1442695041;
@@ -21,7 +21,11 @@ function smoothNoise(x: number, z: number, seed: number): number {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-function fbm(x: number, z: number, data: Pick<TerrainData, 'seed' | 'noiseScale' | 'octaves' | 'persistence' | 'lacunarity'>): number {
+function fbm(
+  x: number,
+  z: number,
+  data: Pick<TerrainData, 'seed' | 'noiseScale' | 'octaves' | 'persistence' | 'lacunarity'>,
+): number {
   let total = 0;
   let amplitude = 1;
   let frequency = Math.max(0.005, data.noiseScale);
@@ -86,24 +90,58 @@ function hexToRgbVec(hex: string, fallback: [number, number, number]): [number, 
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-function lerp3(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
-  const k = Math.max(0, Math.min(1, t));
-  return [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k];
+function computeBiomeSplat(h: number, ny: number, maxH: number, waterLevel: number): [number, number, number, number] {
+  const slope = 1 - Math.max(0, Math.min(1, ny));
+  const hNorm = Math.max(0, Math.min(1, h / Math.max(0.5, maxH)));
+
+  let grass = 0;
+  let rock = 0;
+  let sand = 0;
+  let snow = 0;
+
+  if (h <= waterLevel + 0.15) {
+    const t = Math.max(0, (h - waterLevel * 0.5) / Math.max(0.25, waterLevel * 0.5 + 0.15));
+    sand = 1 - t;
+    grass = t;
+  } else if (hNorm < 0.58) {
+    const t = Math.max(0, (hNorm - 0.18) / 0.4);
+    grass = 1 - t;
+    rock = t;
+  } else {
+    const t = Math.max(0, (hNorm - 0.58) / 0.32);
+    rock = 1 - t;
+    snow = t;
+  }
+
+  if (slope > 0.2) {
+    const rockBoost = Math.min(1, (slope - 0.2) * 2.7);
+    grass *= 1 - rockBoost;
+    sand *= 1 - rockBoost * 0.8;
+    snow *= 1 - rockBoost * 0.7;
+    rock += rockBoost;
+  }
+
+  const sum = grass + rock + sand + snow;
+  if (sum <= 1e-5) return [1, 0, 0, 0];
+  return [grass / sum, rock / sum, sand / sum, snow / sum];
 }
 
-export function buildTerrainGeometry(data: TerrainData): THREE.BufferGeometry {
+function fillTerrainBuffers(
+  data: TerrainData,
+  positions: Float32Array,
+  uvs: Float32Array,
+  colors: Float32Array,
+  splatOut: Float32Array,
+  normalsReadyGeo?: THREE.BufferGeometry,
+) {
   const cols = Math.max(2, Math.floor(data.segmentsX) + 1);
   const rows = Math.max(2, Math.floor(data.segmentsZ) + 1);
   const count = cols * rows;
-  const positions = new Float32Array(count * 3);
-  const uvs = new Float32Array(count * 2);
-  const colors = new Float32Array(count * 3);
-  const indices: number[] = [];
 
-  const cLow = hexToRgbVec(data.colors?.low ?? '#c8b382', [0.78, 0.7, 0.51]);
-  const cMid = hexToRgbVec(data.colors?.mid ?? '#4d7f46', [0.3, 0.5, 0.27]);
-  const cHigh = hexToRgbVec(data.colors?.high ?? '#686b73', [0.41, 0.42, 0.45]);
-  const cPeak = hexToRgbVec(data.colors?.peak ?? '#e8eef5', [0.91, 0.93, 0.96]);
+  const cSand = hexToRgbVec(data.colors?.low ?? '#c8b382', [0.78, 0.7, 0.51]);
+  const cGrass = hexToRgbVec(data.colors?.mid ?? '#4d7f46', [0.3, 0.5, 0.27]);
+  const cRock = hexToRgbVec(data.colors?.high ?? '#686b73', [0.41, 0.42, 0.45]);
+  const cSnow = hexToRgbVec(data.colors?.peak ?? '#e8eef5', [0.91, 0.93, 0.96]);
 
   for (let iz = 0; iz < rows; iz++) {
     const vz = iz / (rows - 1);
@@ -117,11 +155,77 @@ export function buildTerrainGeometry(data: TerrainData): THREE.BufferGeometry {
       positions[idx * 3] = x;
       positions[idx * 3 + 1] = h;
       positions[idx * 3 + 2] = z;
-
       uvs[idx * 2] = ux;
       uvs[idx * 2 + 1] = vz;
     }
   }
+
+  if (normalsReadyGeo) {
+    (normalsReadyGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (normalsReadyGeo.getAttribute('uv') as THREE.BufferAttribute).needsUpdate = true;
+    normalsReadyGeo.computeVertexNormals();
+  }
+
+  const normAttr = normalsReadyGeo?.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  const hasSplat = Boolean(data.splatWeights && data.splatWeights.length === count * 4);
+  const hasPaintColor = Boolean(data.paintColors && data.paintColors.length === count * 4);
+
+  for (let i = 0; i < count; i++) {
+    const h = positions[i * 3 + 1];
+    const ny = normAttr ? normAttr.getY(i) : 1;
+    let w0: number;
+    let w1: number;
+    let w2: number;
+    let w3: number;
+
+    if (hasSplat) {
+      w0 = data.splatWeights![i * 4];
+      w1 = data.splatWeights![i * 4 + 1];
+      w2 = data.splatWeights![i * 4 + 2];
+      w3 = data.splatWeights![i * 4 + 3];
+      const sum = w0 + w1 + w2 + w3;
+      if (sum > 1e-5) {
+        w0 /= sum; w1 /= sum; w2 /= sum; w3 /= sum;
+      } else {
+        [w0, w1, w2, w3] = computeBiomeSplat(h, ny, data.maxHeight, data.waterLevel);
+      }
+    } else {
+      [w0, w1, w2, w3] = computeBiomeSplat(h, ny, data.maxHeight, data.waterLevel);
+    }
+
+    splatOut[i * 4] = w0;
+    splatOut[i * 4 + 1] = w1;
+    splatOut[i * 4 + 2] = w2;
+    splatOut[i * 4 + 3] = w3;
+
+    let r = cGrass[0] * w0 + cRock[0] * w1 + cSand[0] * w2 + cSnow[0] * w3;
+    let g = cGrass[1] * w0 + cRock[1] * w1 + cSand[1] * w2 + cSnow[1] * w3;
+    let b = cGrass[2] * w0 + cRock[2] * w1 + cSand[2] * w2 + cSnow[2] * w3;
+
+    if (hasPaintColor) {
+      const a = Math.max(0, Math.min(1, data.paintColors![i * 4 + 3]));
+      if (a > 0.001) {
+        r = r * (1 - a) + data.paintColors![i * 4] * a;
+        g = g * (1 - a) + data.paintColors![i * 4 + 1] * a;
+        b = b * (1 - a) + data.paintColors![i * 4 + 2] * a;
+      }
+    }
+
+    colors[i * 3] = r;
+    colors[i * 3 + 1] = g;
+    colors[i * 3 + 2] = b;
+  }
+}
+
+export function buildTerrainGeometry(data: TerrainData): THREE.BufferGeometry {
+  const cols = Math.max(2, Math.floor(data.segmentsX) + 1);
+  const rows = Math.max(2, Math.floor(data.segmentsZ) + 1);
+  const count = cols * rows;
+  const positions = new Float32Array(count * 3);
+  const uvs = new Float32Array(count * 2);
+  const colors = new Float32Array(count * 3);
+  const splats = new Float32Array(count * 4);
+  const indices: number[] = [];
 
   for (let iz = 0; iz < rows - 1; iz++) {
     for (let ix = 0; ix < cols - 1; ix++) {
@@ -137,36 +241,40 @@ export function buildTerrainGeometry(data: TerrainData): THREE.BufferGeometry {
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   geo.setIndex(indices);
-  geo.computeVertexNormals();
-
-  const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute;
-  const maxH = Math.max(0.5, data.maxHeight);
-  for (let i = 0; i < count; i++) {
-    const h = positions[i * 3 + 1];
-    const ny = Math.max(0, Math.min(1, normAttr.getY(i)));
-    const slope = 1 - ny;
-    const hNorm = Math.max(0, Math.min(1, h / maxH));
-
-    let col: [number, number, number];
-    if (h <= data.waterLevel + 0.12) {
-      col = lerp3(cLow, cMid, Math.max(0, (h - data.waterLevel * 0.6) / Math.max(0.2, data.waterLevel * 0.6 + 0.12)));
-    } else if (hNorm < 0.55) {
-      col = lerp3(cMid, cHigh, Math.max(0, (hNorm - 0.15) / 0.4));
-    } else {
-      col = lerp3(cHigh, cPeak, Math.max(0, (hNorm - 0.55) / 0.35));
-    }
-    if (slope > 0.22) {
-      col = lerp3(col, cHigh, Math.min(1, (slope - 0.22) * 2.6));
-    }
-    colors[i * 3] = col[0];
-    colors[i * 3 + 1] = col[1];
-    colors[i * 3 + 2] = col[2];
-  }
+  fillTerrainBuffers(data, positions, uvs, colors, splats, geo);
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('splatWeight', new THREE.BufferAttribute(splats, 4));
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
   return geo;
+}
+
+export function updateTerrainGeometryInPlace(geo: THREE.BufferGeometry, data: TerrainData): boolean {
+  const cols = Math.max(2, Math.floor(data.segmentsX) + 1);
+  const rows = Math.max(2, Math.floor(data.segmentsZ) + 1);
+  const count = cols * rows;
+  const posAttr = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const uvAttr = geo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  const colAttr = geo.getAttribute('color') as THREE.BufferAttribute | undefined;
+  const splatAttr = geo.getAttribute('splatWeight') as THREE.BufferAttribute | undefined;
+  if (!posAttr || !uvAttr || !colAttr || !splatAttr || posAttr.count !== count) {
+    return false;
+  }
+
+  fillTerrainBuffers(
+    data,
+    posAttr.array as Float32Array,
+    uvAttr.array as Float32Array,
+    colAttr.array as Float32Array,
+    splatAttr.array as Float32Array,
+    geo,
+  );
+  colAttr.needsUpdate = true;
+  splatAttr.needsUpdate = true;
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return true;
 }
 
 export function sampleTerrainHeight(
@@ -230,7 +338,7 @@ export function sampleTerrainNormal(
   return [nx / len, ny / len, nz / len];
 }
 
-export type TerrainBrushMode = 'raise' | 'lower' | 'smooth' | 'flatten';
+export type TerrainBrushMode = 'raise' | 'lower' | 'smooth' | 'flatten' | 'noise';
 
 export function sculptTerrainAt(
   data: TerrainData,
@@ -276,6 +384,9 @@ export function sculptTerrainAt(
         next[idx] = cur - falloff * strength;
       } else if (brush.mode === 'flatten') {
         next[idx] = cur + (centerHeight - cur) * Math.min(1, falloff * strength);
+      } else if (brush.mode === 'noise') {
+        const n = (smoothNoise(lx * 0.45, lz * 0.45, data.seed + 97) - 0.48) * 2;
+        next[idx] = cur + n * falloff * strength;
       } else if (brush.mode === 'smooth') {
         let sum = 0;
         let cnt = 0;
@@ -298,5 +409,114 @@ export function sculptTerrainAt(
   return {
     ...data,
     heights: next,
+  };
+}
+
+export function ensureTerrainSplatWeights(data: TerrainData): number[] {
+  const cols = Math.max(2, Math.floor(data.segmentsX) + 1);
+  const rows = Math.max(2, Math.floor(data.segmentsZ) + 1);
+  const count = cols * rows;
+  if (data.splatWeights && data.splatWeights.length === count * 4) {
+    return [...data.splatWeights];
+  }
+  const splats = new Array<number>(count * 4);
+  for (let i = 0; i < count; i++) {
+    const h = data.heights[i] ?? 0;
+    const [w0, w1, w2, w3] = computeBiomeSplat(h, 0.92, data.maxHeight, data.waterLevel);
+    splats[i * 4] = w0;
+    splats[i * 4 + 1] = w1;
+    splats[i * 4 + 2] = w2;
+    splats[i * 4 + 3] = w3;
+  }
+  return splats;
+}
+
+export function paintTerrainAt(
+  data: TerrainData,
+  transform: Transform,
+  worldX: number,
+  worldZ: number,
+  brush: {
+    tool: Extract<TerrainBrushTool, 'paintGrass' | 'paintRock' | 'paintSand' | 'paintSnow' | 'paintColor' | 'erasePaint'>;
+    radius: number;
+    strength: number;
+    paintColor?: string;
+  },
+): TerrainData {
+  const cols = Math.max(2, Math.floor(data.segmentsX) + 1);
+  const rows = Math.max(2, Math.floor(data.segmentsZ) + 1);
+  const count = cols * rows;
+  const sx = Math.max(0.01, Math.abs(transform.scale[0] || 1));
+  const sz = Math.max(0.01, Math.abs(transform.scale[2] || 1));
+  const lxCenter = (worldX - transform.position[0]) / sx;
+  const lzCenter = (worldZ - transform.position[2]) / sz;
+  const radius = Math.max(0.25, brush.radius);
+  const strength = Math.max(0.02, Math.min(1, brush.strength));
+
+  const nextSplats = ensureTerrainSplatWeights(data);
+  const nextColors =
+    data.paintColors && data.paintColors.length === count * 4
+      ? [...data.paintColors]
+      : new Array<number>(count * 4).fill(0);
+
+  const customRgb = hexToRgbVec(brush.paintColor ?? '#558844', [0.33, 0.53, 0.27]);
+  const layerMap: Record<string, number> = {
+    paintGrass: 0,
+    paintRock: 1,
+    paintSand: 2,
+    paintSnow: 3,
+  };
+  const targetLayer = layerMap[brush.tool] ?? -1;
+
+  for (let iz = 0; iz < rows; iz++) {
+    const lz = (iz / (rows - 1) - 0.5) * data.depth;
+    for (let ix = 0; ix < cols; ix++) {
+      const lx = (ix / (cols - 1) - 0.5) * data.width;
+      const dist = Math.hypot(lx - lxCenter, lz - lzCenter);
+      if (dist > radius) continue;
+      const t = 1 - dist / radius;
+      const falloff = t * t * (3 - 2 * t);
+      const blend = Math.min(1, falloff * strength);
+      const idx = iz * cols + ix;
+      const off = idx * 4;
+
+      if (brush.tool === 'erasePaint') {
+        const h = data.heights[idx] ?? 0;
+        const [bw0, bw1, bw2, bw3] = computeBiomeSplat(h, 0.92, data.maxHeight, data.waterLevel);
+        nextSplats[off] += (bw0 - nextSplats[off]) * blend;
+        nextSplats[off + 1] += (bw1 - nextSplats[off + 1]) * blend;
+        nextSplats[off + 2] += (bw2 - nextSplats[off + 2]) * blend;
+        nextSplats[off + 3] += (bw3 - nextSplats[off + 3]) * blend;
+        nextColors[off + 3] *= 1 - blend;
+      } else if (brush.tool === 'paintColor') {
+        const prevA = nextColors[off + 3];
+        const nextA = prevA + (1 - prevA) * blend;
+        const w = nextA > 1e-4 ? blend / Math.max(nextA, 1e-4) : 1;
+        nextColors[off] = nextColors[off] * (1 - w) + customRgb[0] * w;
+        nextColors[off + 1] = nextColors[off + 1] * (1 - w) + customRgb[1] * w;
+        nextColors[off + 2] = nextColors[off + 2] * (1 - w) + customRgb[2] * w;
+        nextColors[off + 3] = nextA;
+      } else if (targetLayer >= 0) {
+        for (let k = 0; k < 4; k++) {
+          const target = k === targetLayer ? 1 : 0;
+          nextSplats[off + k] += (target - nextSplats[off + k]) * blend;
+        }
+        const sum = nextSplats[off] + nextSplats[off + 1] + nextSplats[off + 2] + nextSplats[off + 3];
+        if (sum > 1e-5) {
+          nextSplats[off] /= sum;
+          nextSplats[off + 1] /= sum;
+          nextSplats[off + 2] /= sum;
+          nextSplats[off + 3] /= sum;
+        }
+        // Softly reduce custom tint so material splat shows through
+        nextColors[off + 3] *= 1 - blend * 0.65;
+      }
+    }
+  }
+
+  return {
+    ...data,
+    splatWeights: nextSplats,
+    paintColors: nextColors,
   };
 }

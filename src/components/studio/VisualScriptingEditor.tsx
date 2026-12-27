@@ -1140,6 +1140,22 @@ export function VisualScriptingEditor() {
           <span className="mono" style={{ fontSize: 10, color: 'var(--muted)' }}>{String(p.color ?? '#35d6c8').toUpperCase()}</span>
         </div>,
       );
+    } else if (node.type === 'fn_set_post_fx') {
+      rows.push(
+        <div className="ovs-inline-row" key="tm">
+          <span className="ovs-inline-lbl">Tone Map</span>
+          <select
+            className="ovs-inline-select"
+            value={String(p.toneMapping ?? 'agx')}
+            onChange={(e) => updateNodeParam(node.id, 'toneMapping', e.target.value, false)}
+          >
+            <option value="agx">AgX Cinematográfico</option>
+            <option value="aces">ACES Filmic</option>
+            <option value="reinhard">Reinhard</option>
+            <option value="linear">Linear</option>
+          </select>
+        </div>,
+      );
     }
 
     if (rows.length === 0) return null;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  ArrowUpFromLine, Brush, Play, Pause, Square, Upload,
+  ArrowUpFromLine, Mountain, Play, Pause, Square, Upload,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
@@ -12,7 +12,7 @@ import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
-import type { MeshData, SelectionState, ToolId, Vec3 } from '../../types';
+import type { MeshData, SelectionState, TerrainBrushTool, ToolId, Vec3 } from '../../types';
 import { cloneMeshData } from '../../engine/geometry/meshData';
 import {
   selectedVertsForEdges, selectedVertsForFaces, transformVertices,
@@ -20,7 +20,7 @@ import {
 import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
 import { SUPPORTED_MODEL_ACCEPT, importModelFiles } from '../../engine/io/modelIO';
 import { isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
-import { Toast, useToast } from '../ui/controls';
+import { ColorField, Toast, useToast } from '../ui/controls';
 
 export function Viewport() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -41,9 +41,11 @@ export function Viewport() {
   const cursor3d = useStudio((s) => s.cursor3d);
   const snap = useStudio((s) => s.snap);
   const sculpt = useStudio((s) => s.sculpt);
+  const terrainBrush = useStudio((s) => s.terrainBrush);
   const setSelectMode = useStudio((s) => s.setSelectMode);
   const setTool = useStudio((s) => s.setTool);
   const setSculpt = useStudio((s) => s.setSculpt);
+  const setTerrainBrush = useStudio((s) => s.setTerrainBrush);
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
   const hideSelected = useStudio((s) => s.hideSelected);
@@ -175,7 +177,7 @@ export function Viewport() {
       cursor3d,
       snap,
     });
-    if (mode !== 'sculpt') r.setBrushCursor(null, null, sculpt.radius);
+    if (mode !== 'sculpt' && mode !== 'terrain') r.setBrushCursor(null, null, sculpt.radius);
   }, [mode, tool, shading, showOverlays, showGrid, cameraView, orthographic, activeCameraId, selection, transformSpace, pivotMode, cursor3d, snap, sculpt.radius]);
 
   const playableTargets = useMemo(() => {
@@ -280,24 +282,43 @@ export function Viewport() {
     }
   };
 
-  const handleImportFilesAt = async (files: FileList | File[], dropWorldPoint?: Vec3) => {
+  const handleImportFilesAt = async (
+    files: FileList | File[],
+    dropWorldPoint?: Vec3,
+    hitObjectId?: string | null,
+    forceSceneAsset = false,
+  ) => {
     const arr = Array.from(files);
     if (!arr.length) return;
     const st = useStudio.getState();
     const p = st.project;
     if (!p) return;
-    if (resolveEngineMode(p) === '2d') {
-      const images = arr.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
-      if (images.length) {
-        handleImage2dFilesAt(images, dropWorldPoint);
-      } else {
-        show('Modelos 3D não podem ser soltos na cena 2D. Solte imagens PNG/JPG/WebP ou alterne para o modo 3D.', { title: 'Modo 2D isolado', variant: 'info' });
-      }
-      return;
-    }
     const imageFiles = arr.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
     const modelFiles = arr.filter((f) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3ds|mtl|bin)$/i.test(f.name));
+    if (resolveEngineMode(p) === '2d' && imageFiles.length > 0 && modelFiles.length === 0) {
+      handleImage2dFilesAt(imageFiles, dropWorldPoint);
+      return;
+    }
     if (imageFiles.length > 0 && modelFiles.length === 0) {
+      const hitObj = hitObjectId ? p.objects.find((o) => o.id === hitObjectId && o.kind === 'mesh' && !o.isSprite2d) : null;
+      if (hitObj && !forceSceneAsset && imageFiles.length === 1) {
+        const file = imageFiles[0];
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result);
+          const img = new Image();
+          const apply = (w: number, h: number) => {
+            st.applyTextureToObjectPart(hitObj.id, 'textureId', file.name, dataUrl, w, h);
+            st.setSelection([hitObj.id]);
+            show(`Textura aplicada isoladamente em "${hitObj.name}".`, { title: 'Parte texturizada', variant: 'success' });
+          };
+          img.onload = () => apply(img.naturalWidth || img.width, img.naturalHeight || img.height);
+          img.onerror = () => apply(512, 512);
+          img.src = dataUrl;
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
       for (const file of imageFiles) {
         const reader = new FileReader();
         reader.onload = () => {
@@ -559,6 +580,20 @@ export function Viewport() {
       return;
     }
 
+    if (st.mode === 'terrain') {
+      const selectedTerrain = st.project?.objects.find((o) => st.selection.objectIds.includes(o.id) && o.kind === 'terrain');
+      const fallbackTerrain = st.project?.objects.find((o) => o.kind === 'terrain');
+      const targetTerrain = selectedTerrain ?? fallbackTerrain;
+      if (!targetTerrain) return;
+      if (!st.selection.objectIds.includes(targetTerrain.id)) st.setSelection([targetTerrain.id]);
+      const hit = r.raycastObject(targetTerrain.id, e.clientX, e.clientY) ?? r.raycastScene(e.clientX, e.clientY);
+      if (!hit || hit.objectId !== targetTerrain.id) return;
+      st.pushHistory();
+      applyTerrainBrushAtPoint(targetTerrain.id, hit.point.x, hit.point.z);
+      dragRef.current = { kind: 'terrain', objectId: targetTerrain.id };
+      return;
+    }
+
     if (st.mode === 'pose') {
       if (!st.selection.boneId) return;
       let armObj = st.project?.objects.find((o) => o.id === st.selection.objectIds[0]);
@@ -572,6 +607,16 @@ export function Viewport() {
         startX: e.clientX, startY: e.clientY,
         startPose: [...(armObj.armature.pose[st.selection.boneId] ?? [0, 0, 0])],
       };
+    }
+  };
+
+  const applyTerrainBrushAtPoint = (terrainId: string, worldX: number, worldZ: number) => {
+    const st = useStudio.getState();
+    const b = st.terrainBrush;
+    if (b.tool === 'raise' || b.tool === 'lower' || b.tool === 'smooth' || b.tool === 'flatten' || b.tool === 'noise') {
+      st.sculptTerrain(terrainId, worldX, worldZ, b.tool, b.radius, b.strength);
+    } else {
+      st.paintTerrain(terrainId, worldX, worldZ, b.tool, b.radius, b.strength, b.paintColor);
     }
   };
 
@@ -611,6 +656,15 @@ export function Viewport() {
         const scale = rt ? Math.max(rt.group.scale.x, rt.group.scale.y, rt.group.scale.z) : 1;
         r.setBrushCursor(hit.point, hit.normal, st.sculpt.radius * scale);
       } else r.setBrushCursor(null, null, 0);
+    } else if (st.mode === 'terrain') {
+      const selectedTerrain = st.project?.objects.find((o) => st.selection.objectIds.includes(o.id) && o.kind === 'terrain');
+      const targetTerrain = selectedTerrain ?? st.project?.objects.find((o) => o.kind === 'terrain');
+      const hit = targetTerrain ? r.raycastObject(targetTerrain.id, e.clientX, e.clientY) : null;
+      if (hit) {
+        r.setBrushCursor(hit.point, hit.normal, st.terrainBrush.radius);
+      } else {
+        r.setBrushCursor(null, null, 0);
+      }
     }
     const drag = dragRef.current;
     if (!drag) return;
@@ -638,6 +692,13 @@ export function Viewport() {
       if (hit) {
         applySculpt(drag.objectId, hit.localPoint, hit.point, dx, dy);
         drag.point = hit.point;
+      }
+    }
+    if (drag.kind === 'terrain') {
+      const hit = r.raycastObject(drag.objectId, e.clientX, e.clientY);
+      if (hit) {
+        applyTerrainBrushAtPoint(drag.objectId, hit.point.x, hit.point.z);
+        r.setBrushCursor(hit.point, hit.normal, st.terrainBrush.radius);
       }
     }
     if (drag.kind === 'pose') {
@@ -745,16 +806,15 @@ export function Viewport() {
         setDragOverScene(false);
         const r = rendererRef.current;
         if (!r) return;
+        const hit = r.raycastScene(e.clientX, e.clientY);
         const worldPoint = r.pickGroundOrSurface(e.clientX, e.clientY);
         const primitive = e.dataTransfer.getData(ORVIA_DRAG_PRIMITIVE_MIME);
         if (primitive) {
-          if (resolveEngineMode(useStudio.getState().project) !== '2d') {
-            useStudio.getState().addPrimitive(primitive, worldPoint);
-          }
+          useStudio.getState().addPrimitive(primitive, worldPoint);
           return;
         }
         if (e.dataTransfer.files?.length) {
-          void handleImportFilesAt(e.dataTransfer.files, worldPoint);
+          void handleImportFilesAt(e.dataTransfer.files, worldPoint, hit?.objectId ?? null, e.shiftKey);
         }
       }}
     >
@@ -893,6 +953,86 @@ export function Viewport() {
           </div>
         )}
 
+        {playStatus === 'stopped' && mode === 'terrain' && (() => {
+          const isSculptTool = ['raise', 'lower', 'smooth', 'flatten', 'noise'].includes(terrainBrush.tool);
+          const sculptTools: Array<[TerrainBrushTool, string]> = [
+            ['raise', 'Elevar'],
+            ['lower', 'Rebaixar'],
+            ['smooth', 'Suavizar'],
+            ['flatten', 'Aplainar'],
+            ['noise', 'Ruído'],
+          ];
+          const paintTools: Array<[TerrainBrushTool, string]> = [
+            ['paintGrass', 'Relva'],
+            ['paintRock', 'Rocha'],
+            ['paintSand', 'Areia'],
+            ['paintSnow', 'Neve'],
+            ['paintColor', 'Cor Livre'],
+            ['erasePaint', 'Limpar'],
+          ];
+          return (
+            <div className="tool-options">
+              <h4><Mountain size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />Editor de Terreno</h4>
+              <div className="vp-modes" style={{ marginBottom: 8 }}>
+                <button
+                  type="button"
+                  className={isSculptTool ? 'active' : ''}
+                  onClick={() => { if (!isSculptTool) setTerrainBrush({ tool: 'raise' }); }}
+                >
+                  Escultura
+                </button>
+                <button
+                  type="button"
+                  className={!isSculptTool ? 'active' : ''}
+                  onClick={() => { if (isSculptTool) setTerrainBrush({ tool: 'paintGrass' }); }}
+                >
+                  Pintura
+                </button>
+              </div>
+              <div className="row" style={{ marginBottom: 7, flexWrap: 'wrap', gap: 4 }}>
+                {(isSculptTool ? sculptTools : paintTools).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`btn small${terrainBrush.tool === id ? ' active' : ''}`}
+                    onClick={() => setTerrainBrush({ tool: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="slider-row" style={{ marginBottom: 6 }}>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={18}
+                  step={0.25}
+                  value={terrainBrush.radius}
+                  onChange={(e) => setTerrainBrush({ radius: Number(e.target.value) })}
+                />
+                <span className="mono" style={{ fontSize: 10 }}>R {terrainBrush.radius.toFixed(1)}m</span>
+              </div>
+              <div className="slider-row" style={{ marginBottom: 6 }}>
+                <input
+                  type="range"
+                  min={0.05}
+                  max={1.5}
+                  step={0.05}
+                  value={terrainBrush.strength}
+                  onChange={(e) => setTerrainBrush({ strength: Number(e.target.value) })}
+                />
+                <span className="mono" style={{ fontSize: 10 }}>F {terrainBrush.strength.toFixed(2)}</span>
+              </div>
+              {terrainBrush.tool === 'paintColor' && (
+                <div style={{ marginBottom: 6 }}>
+                  <ColorField value={terrainBrush.paintColor} onChange={(v) => setTerrainBrush({ paintColor: v })} />
+                </div>
+              )}
+              <div className="hint">Clique e arraste no terreno para esculpir ou pintar camadas PBR. Meio orbita.</div>
+            </div>
+          );
+        })()}
+
         {playStatus === 'stopped' && mode === 'pose' && (
           <div className="tool-options">
             <h4>Pose</h4>
@@ -943,6 +1083,8 @@ export function Viewport() {
                 <>Edição de malha · Botão direito: opções · <b>Tab</b> alterna modo</>
               ) : mode === 'sculpt' ? (
                 <>Pincel ativo · ajuste pincel, raio e força no painel</>
+              ) : mode === 'terrain' ? (
+                <>Editor de Terreno · clique/arraste no relevo · meio orbita · roda zoom</>
               ) : (
                 <>Pose · clique no osso · arraste para girar</>
               )}

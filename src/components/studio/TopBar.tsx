@@ -5,7 +5,7 @@ import {
   ChevronLeft, ChevronRight, Circle, Clapperboard, Component, Copy, CopyPlus, Crosshair,
   Eye, EyeOff, Film, FlipHorizontal2, Focus, FolderOpen, Grid2x2, HelpCircle,
   Image as ImageIcon, Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Magnet,
-  Maximize2, Minimize2, MoreVertical, MousePointer2, Move3d, Package, PaintBucket, Palette,
+  Maximize2, Minimize2, MoreVertical, Mountain, MousePointer2, Move3d, Package, PaintBucket, Palette,
   Pause, Play, Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scan, Scissors,
   Settings, SlidersHorizontal, Square, SquareDashed,
   SquareDashedMousePointer, Sun, Terminal, Trash2, Undo2, Unlock, Upload, UserRound,
@@ -177,6 +177,7 @@ export function TopBar({
   const duplicateAction = useStudio((s) => s.duplicateAction);
   const selection = useStudio((s) => s.selection);
   const setMode = useStudio((s) => s.setMode);
+  const enterTerrainMode = useStudio((s) => s.enterTerrainMode);
   const mode = useStudio((s) => s.mode);
   const tool = useStudio((s) => s.tool);
   const setTool = useStudio((s) => s.setTool);
@@ -348,9 +349,10 @@ export function TopBar({
     }
   };
 
-  const selectModeTarget = (m: 'object' | 'edit' | 'sculpt' | 'pose') => {
+  const selectModeTarget = (m: 'object' | 'edit' | 'sculpt' | 'pose' | 'terrain') => {
     if (m === 'sculpt') setWorkspace('sculpt');
     else if (m === 'pose') setWorkspace('rig');
+    else if (m === 'terrain') enterTerrainMode();
     else setMode(m);
   };
 
@@ -383,15 +385,14 @@ export function TopBar({
           <>
             <Row label="Save project" kbd="Ctrl+S" icon={Save} onClick={() => run(onSave)} />
             <div className="menu-sep" />
-            {is2d ? (
-              <Row label="Importar Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
-            ) : (
+            {!is2d && (
               <>
                 <Row label="Model & Asset Browser" icon={Package} onClick={() => run(() => setModelBrowserOpen(true))} />
                 <Row label="Import model" icon={Upload} onClick={() => run(onImportModel)} />
                 <Row label="Import skybox" icon={Sun} onClick={() => run(onImportSkybox)} />
               </>
             )}
+            <Row label="Importar Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
             <div className="menu-sep" />
             <Row label="Exportar projeto" icon={Package} onClick={() => run(() => onOpenExportDialog?.())} />
             <Row label={t('settings')} icon={Settings} onClick={() => run(() => setSettingsOpen(true))} />
@@ -493,6 +494,14 @@ export function TopBar({
                 <Row label="Particles" icon={Wind} onClick={() => run(addParticles)} />
                 <Row label="Cloth" icon={Layers} onClick={() => run(addCloth)} />
                 <Row label="Hair" icon={Wind} onClick={() => run(addHair)} />
+                <div className="menu-sep" />
+                <div className="menu-title">2D &amp; Interface UI</div>
+                <Row label="Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
+                <Row label="Label (Texto 2D)" icon={Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />
+                <Row label="Button (Botão 2D)" icon={Square} onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))} />
+                <Row label="ProgressBar (2D)" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
+                <Row label="TextureRect (Imagem UI)" icon={ImageIcon} onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))} />
+                <Row label="Panel (Painel 2D)" icon={LayoutDashboard} onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))} />
               </>
             )}
           </>
@@ -505,6 +514,7 @@ export function TopBar({
               <>
                 <Row label="Edit mode" kbd="Tab" icon={mode === 'edit' ? Check : SquareDashed} onClick={() => run(() => setMode('edit'))} />
                 <Row label="Sculpt mode" icon={Brush} onClick={() => run(() => setWorkspace('sculpt'))} />
+                <Row label="Editor de Terreno" icon={mode === 'terrain' ? Check : Mountain} onClick={() => run(enterTerrainMode)} />
               </>
             )}
             <div className="menu-sep" />
@@ -835,6 +845,15 @@ export function TopBar({
               >
                 <Bone size={12} />
                 <span>Pose</span>
+              </button>
+              <button
+                type="button"
+                className={mode === 'terrain' ? 'active' : ''}
+                title="Editor de Terreno (Escultura e Pintura)"
+                onClick={() => selectModeTarget('terrain')}
+              >
+                <Mountain size={12} />
+                <span>Terreno</span>
               </button>
             </>
           )}

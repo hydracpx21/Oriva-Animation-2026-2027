@@ -580,7 +580,7 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
 }
 
 export interface CompiledMaterial {
-  material: THREE.MeshStandardMaterial;
+  material: THREE.MeshPhysicalMaterial;
   textures: THREE.Texture[];
 }
 
@@ -588,22 +588,39 @@ export function compileMaterial(
   mat: MaterialData,
   textureAssets: TextureAsset[],
   imageCache: Map<string, THREE.Texture>,
+  maxAnisotropy = 8,
 ): CompiledMaterial {
+  const isTransparent = mat.transparent || mat.opacity < 0.995;
+  const transmissionVal = Math.max(0, Math.min(1, mat.transmission ?? 0));
+  const phys = new THREE.MeshPhysicalMaterial({
+    color: mat.color,
+    roughness: mat.roughness,
+    metalness: mat.metallic,
+    emissive: mat.emissive,
+    emissiveIntensity: mat.emissiveIntensity,
+    opacity: mat.opacity,
+    transparent: isTransparent,
+    depthWrite: !isTransparent && transmissionVal < 0.02,
+    side: mat.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
+    flatShading: mat.flatShading,
+    wireframe: mat.wireframe,
+    vertexColors: Boolean(mat.vertexColors),
+    clearcoat: Math.max(0, Math.min(1, mat.clearcoat ?? 0)),
+    clearcoatRoughness: Math.max(0, Math.min(1, mat.clearcoatRoughness ?? 0.08)),
+    transmission: transmissionVal,
+    ior: Math.max(1.0, Math.min(2.5, mat.ior ?? 1.5)),
+    thickness: Math.max(0, Math.min(10, mat.thickness ?? 0.4)),
+    sheen: Math.max(0, Math.min(1, mat.sheen ?? 0)),
+    sheenRoughness: Math.max(0, Math.min(1, mat.sheenRoughness ?? 0.5)),
+    sheenColor: new THREE.Color(mat.sheenColor ?? '#ffffff'),
+    anisotropy: Math.max(0, Math.min(1, mat.anisotropy ?? 0)),
+    iridescence: Math.max(0, Math.min(1, mat.iridescence ?? 0)),
+    specularIntensity: Math.max(0, Math.min(1, mat.specularIntensity ?? 1)),
+    envMapIntensity: Math.max(0, Math.min(3, mat.envMapIntensity ?? 1)),
+  });
+
   const out: CompiledMaterial = {
-    material: new THREE.MeshStandardMaterial({
-      color: mat.color,
-      roughness: mat.roughness,
-      metalness: mat.metallic,
-      emissive: mat.emissive,
-      emissiveIntensity: mat.emissiveIntensity,
-      opacity: mat.opacity,
-      transparent: mat.transparent || mat.opacity < 0.995,
-      depthWrite: !(mat.transparent || mat.opacity < 0.995),
-      side: mat.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-      flatShading: mat.flatShading,
-      wireframe: mat.wireframe,
-      vertexColors: Boolean(mat.vertexColors),
-    }),
+    material: phys,
     textures: [],
   };
 
@@ -645,7 +662,7 @@ export function compileMaterial(
           m.emissiveIntensity = emisStr.scalar ?? 0;
           m.opacity = alpha.scalar ?? 1;
           m.transparent = mat.transparent || m.opacity < 0.995;
-          m.depthWrite = !m.transparent;
+          m.depthWrite = !m.transparent && transmissionVal < 0.02;
           if (normalLink) {
             const nv = sourceValue(ctx, normalLink);
             if (nv.texture) { m.normalMap = nv.texture; out.textures.push(nv.texture); }
@@ -654,6 +671,7 @@ export function compileMaterial(
       }
     }
   } else {
+    const aniso = Math.max(1, Math.min(16, maxAnisotropy));
     const loadAsset = (id: ID | null | undefined, srgb: boolean): THREE.Texture | null => {
       if (!id) return null;
       const asset = textureAssets.find((t) => t.id === id);
@@ -670,7 +688,7 @@ export function compileMaterial(
         tex.generateMipmaps = true;
         tex.minFilter = THREE.LinearMipmapLinearFilter;
         tex.magFilter = THREE.LinearFilter;
-        tex.anisotropy = 4;
+        tex.anisotropy = aniso;
         imageCache.set(key, tex);
       }
       const clone = tex.clone();
@@ -679,7 +697,7 @@ export function compileMaterial(
       clone.generateMipmaps = true;
       clone.minFilter = THREE.LinearMipmapLinearFilter;
       clone.magFilter = THREE.LinearFilter;
-      clone.anisotropy = 4;
+      clone.anisotropy = aniso;
       clone.repeat.set(
         mat.textureRepeat?.[0] ?? mat.textureScale,
         mat.textureRepeat?.[1] ?? mat.textureScale,
@@ -699,7 +717,12 @@ export function compileMaterial(
     const normal = loadAsset(mat.normalTextureId, false);
     if (normal) {
       out.material.normalMap = normal;
-      out.material.normalScale.setScalar(Math.min(1.5, Math.max(0, mat.normalScale ?? 1)));
+      out.material.normalScale.setScalar(Math.min(2.5, Math.max(0, mat.normalScale ?? 1)));
+    }
+    const bump = loadAsset(mat.bumpTextureId, false);
+    if (bump) {
+      out.material.bumpMap = bump;
+      out.material.bumpScale = Math.max(0, Math.min(2, mat.bumpScale ?? 0.05));
     }
     const roughness = loadAsset(mat.roughnessTextureId, false);
     if (roughness) out.material.roughnessMap = roughness;
@@ -713,7 +736,10 @@ export function compileMaterial(
       out.material.transparent = true;
     }
     const ao = loadAsset(mat.aoTextureId, false);
-    if (ao) out.material.aoMap = ao;
+    if (ao) {
+      out.material.aoMap = ao;
+      out.material.aoMapIntensity = 1.0;
+    }
   }
   if (mat.alphaTest && mat.alphaTest > 0) {
     out.material.alphaTest = mat.alphaTest;

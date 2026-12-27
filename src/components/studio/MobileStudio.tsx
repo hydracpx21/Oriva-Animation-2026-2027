@@ -14,7 +14,6 @@ import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
 import { VisualScriptingEditor } from './VisualScriptingEditor';
-import { ModelComponentEditor } from './ModelComponentEditor';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
 import { SettingsMenu } from '../settings/SettingsMenu';
@@ -197,8 +196,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
             {!isPlayingUi && compactLeft && <Outliner />}
             {!isPlayingUi && compactFiles && (
               <FilesSidePanel
-                onImportModel={engineMode === '3d' ? () => fileRef.current?.click() : undefined}
-                onAddImage2D={engineMode === '2d' ? () => image2dRef.current?.click() : undefined}
+                onImportModel={() => fileRef.current?.click()}
+                onAddImage2D={() => image2dRef.current?.click()}
               />
             )}
             {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
@@ -283,7 +282,6 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
       <VisualScriptingEditor />
-      <ModelComponentEditor />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
       <SettingsMenu hideTrigger onCloseApp={back} />

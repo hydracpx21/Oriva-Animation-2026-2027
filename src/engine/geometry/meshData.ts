@@ -678,6 +678,9 @@ export function toBufferGeometry(m: MeshData, flat = false, useImportedNormals =
   if (useImportedNormals && m.normals && m.normals.length === m.positions.length) {
     g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(m.normals), 3));
   }
+  if (useImportedNormals && m.tangents && m.tangents.length === (m.positions.length / 3) * 4) {
+    g.setAttribute('tangent', new THREE.BufferAttribute(new Float32Array(m.tangents), 4));
+  }
   const hidden = m.hiddenFaces?.length ? new Set(m.hiddenFaces) : null;
   const visibleFaces = hidden ? m.faces.filter((_, fi) => !hidden.has(fi)) : m.faces;
   g.setIndex(triangulate(visibleFaces));
@@ -691,6 +694,13 @@ export function toBufferGeometry(m: MeshData, flat = false, useImportedNormals =
       return ng;
     }
     g.computeVertexNormals();
+  }
+  if (!g.getAttribute('tangent') && g.getIndex() && g.getAttribute('uv') && g.getAttribute('normal')) {
+    try {
+      g.computeTangents();
+    } catch {
+      // Degenerate UVs or non-manifold topology safely skip tangent generation
+    }
   }
   g.computeBoundingSphere();
   g.computeBoundingBox();
