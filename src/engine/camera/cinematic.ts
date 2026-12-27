@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { CameraAspect, CameraData, CameraGuide, ID, Project, SceneObject, Vec3 } from '../../types';
 import { bounds } from '../geometry/meshData';
+import { isObjectCompatibleWithMode, resolveEngineMode } from '../scene/modeIsolation';
 
 export const SENSOR_WIDTH_MM = 36;
 export const ASPECT_VALUES: Record<Exclude<CameraAspect, 'auto'>, number> = {
@@ -213,4 +214,66 @@ export function aimRotationAt(cameraObj: SceneObject, target: SceneObject): Vec3
   const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), dir);
   const e = new THREE.Euler().setFromQuaternion(quat, 'XYZ');
   return [e.x, e.y, e.z];
+}
+
+export function isCameraDataValid(camera?: Partial<CameraData> | null): boolean {
+  if (!camera) return false;
+  const c = resolveCamera(camera);
+  if (!Number.isFinite(c.near) || !Number.isFinite(c.far)) return false;
+  if (c.projection === 'orthographic') {
+    return Number.isFinite(c.orthoSize) && c.orthoSize > 0.001 && c.far > c.near;
+  }
+  return c.near > 0 && c.far > c.near && Number.isFinite(c.fov) && c.fov > 0.5 && c.fov < 179;
+}
+
+export function isObjectHierarchyVisible(project: Project, obj: SceneObject): boolean {
+  if (obj.visible === false) return false;
+  const col = project.collections.find((c) => c.id === obj.collectionId);
+  if (col && col.visible === false) return false;
+  let curParentId = obj.parentId;
+  const visited = new Set<string>([obj.id]);
+  while (curParentId) {
+    if (visited.has(curParentId)) break;
+    visited.add(curParentId);
+    const parent = project.objects.find((o) => o.id === curParentId);
+    if (!parent) break;
+    if (parent.visible === false) return false;
+    const parentCol = project.collections.find((c) => c.id === parent.collectionId);
+    if (parentCol && parentCol.visible === false) return false;
+    curParentId = parent.parentId;
+  }
+  return true;
+}
+
+/**
+ * Resolves the active, valid, visible camera used by Play Mode and Standalone Runtime.
+ * Returns null if the scene has no valid configured camera.
+ */
+export function resolveValidPlayCamera(
+  project: Project | null | undefined,
+  preferredId?: ID | null,
+  overrideId?: ID | null,
+): SceneObject | null {
+  if (!project) return null;
+  const engineMode = resolveEngineMode(project);
+  const isEligible = (o: SceneObject | undefined | null): o is SceneObject => {
+    if (!o || o.kind !== 'camera' || !o.camera) return false;
+    if (!isCameraDataValid(o.camera)) return false;
+    if (!isObjectCompatibleWithMode(o, engineMode, project.objects)) return false;
+    if (!isObjectHierarchyVisible(project, o)) return false;
+    return true;
+  };
+  if (overrideId) {
+    const over = project.objects.find((o) => o.id === overrideId);
+    if (isEligible(over)) return over;
+  }
+  if (preferredId) {
+    const pref = project.objects.find((o) => o.id === preferredId);
+    if (isEligible(pref)) return pref;
+  }
+  if (project.activeCameraId && project.activeCameraId !== preferredId) {
+    const act = project.objects.find((o) => o.id === project.activeCameraId);
+    if (isEligible(act)) return act;
+  }
+  return project.objects.find((o) => isEligible(o)) ?? null;
 }

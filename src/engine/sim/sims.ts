@@ -1,5 +1,17 @@
 import * as THREE from 'three';
-import type { ClothData, HairData, ParticleData, SceneObject, Vec3 } from '../../types';
+import type {
+  ClothData,
+  ColliderComponentKind,
+  ColliderData,
+  ColliderShape,
+  HairData,
+  ParticleData,
+  PhysicsBodyType,
+  SceneObject,
+  TerrainData,
+  Transform,
+  Vec3,
+} from '../../types';
 import { hexToRgb } from '../../lib/utils';
 
 const rng = (seed: number) => {
@@ -372,12 +384,30 @@ export class HairSim {
 }
 
 /* ------------------------------------------------------------------ */
-/* Rigid bodies & Colliders                                            */
+/* Rigid bodies & Colliders (Godot 4-inspired 2D & 3D Physics)         */
 /* ------------------------------------------------------------------ */
 
-import type { ColliderShape, TerrainData, Transform } from '../../types';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { engineEvents } from '../core/EventBus';
+
+export interface BodyColliderShape {
+  id: string;
+  componentKind: ColliderComponentKind;
+  enabled: boolean;
+  shape: ColliderShape;
+  isTrigger: boolean;
+  oneWay: boolean;
+  offset: Vec3;
+  rotation: Vec3;
+  halfExtents: Vec3;
+  radius: number;
+  height: number;
+  points: Array<[number, number]>;
+  convexParts: Array<Array<[number, number]>>;
+  extrudeHalfZ: number;
+  collisionLayer: number;
+  collisionMask: number;
+}
 
 export interface BodyState {
   id: string;
@@ -392,14 +422,23 @@ export interface BodyState {
   halfZ: number;
   mass: number;
   useGravity: boolean;
+  gravityScale: number;
+  restitution: number;
+  friction: number;
+  lockRotation: boolean;
+  bodyType: PhysicsBodyType;
   isStatic: boolean;
   isTrigger: boolean;
   shape: ColliderShape;
+  shapes: BodyColliderShape[];
+  collidingWith: Set<string>;
+  triggeringWith: Set<string>;
   is2d: boolean;
   grounded: boolean;
   base: Vec3;
   baseRot: Vec3;
   rest: number;
+  suspendGravity?: boolean;
   terrain?: { data: TerrainData; transform: Transform };
 }
 
@@ -411,9 +450,15 @@ export interface AddBodyOptions {
   halfZ?: number;
   mass?: number;
   useGravity?: boolean;
+  gravityScale?: number;
+  restitution?: number;
+  friction?: number;
+  lockRotation?: boolean;
+  bodyType?: PhysicsBodyType;
   isStatic?: boolean;
   isTrigger?: boolean;
   shape?: ColliderShape;
+  shapes?: BodyColliderShape[];
   is2d?: boolean;
   terrain?: { data: TerrainData; transform: Transform };
 }
@@ -425,18 +470,906 @@ export interface RaycastHit {
   normal: Vec3;
 }
 
+export interface MoveCollideResult {
+  hit: boolean;
+  otherId: string;
+  normal: Vec3;
+  point: Vec3;
+  grounded: boolean;
+  wall: boolean;
+  ceiling: boolean;
+  deltaMoved: Vec3;
+}
+
+/* --------------------- Polygon & Geometry Helpers ------------------ */
+
+export function polygonSignedArea2D(pts: ReadonlyArray<[number, number]>): number {
+  let a = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    a += x1 * y2 - x2 * y1;
+  }
+  return a * 0.5;
+}
+
+function pointInTriangle2D(px: number, py: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number): boolean {
+  const c1 = (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+  const c2 = (cx - bx) * (py - by) - (cy - by) * (px - bx);
+  const c3 = (ax - cx) * (py - cy) - (ay - cy) * (px - cx);
+  return c1 >= -1e-6 && c2 >= -1e-6 && c3 >= -1e-6;
+}
+
+/** Ear-clipping 2D triangulator producing CCW triangles for convex and concave polygons. */
+export function triangulatePolygon2D(rawPts: ReadonlyArray<[number, number]>): Array<Array<[number, number]>> {
+  const pts: Array<[number, number]> = [];
+  for (const p of rawPts) {
+    if (!pts.length || Math.hypot(p[0] - pts[pts.length - 1][0], p[1] - pts[pts.length - 1][1]) > 1e-5) {
+      pts.push([p[0], p[1]]);
+    }
+  }
+  if (pts.length > 2 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) < 1e-5) {
+    pts.pop();
+  }
+  if (pts.length < 3) {
+    return [[[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5]], [[-0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]];
+  }
+  if (polygonSignedArea2D(pts) < 0) pts.reverse();
+  if (pts.length === 3) return [pts];
+
+  const remaining = pts.map((_, i) => i);
+  const tris: Array<Array<[number, number]>> = [];
+  let guard = 0;
+  while (remaining.length > 3 && guard < 256) {
+    guard++;
+    let clipped = false;
+    const n = remaining.length;
+    for (let i = 0; i < n; i++) {
+      const i0 = remaining[(i - 1 + n) % n];
+      const i1 = remaining[i];
+      const i2 = remaining[(i + 1) % n];
+      const a = pts[i0], b = pts[i1], c = pts[i2];
+      const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+      if (cross <= 1e-7) continue;
+      let containsOther = false;
+      for (let j = 0; j < n; j++) {
+        const idx = remaining[j];
+        if (idx === i0 || idx === i1 || idx === i2) continue;
+        if (pointInTriangle2D(pts[idx][0], pts[idx][1], a[0], a[1], b[0], b[1], c[0], c[1])) {
+          containsOther = true;
+          break;
+        }
+      }
+      if (!containsOther) {
+        tris.push([a, b, c]);
+        remaining.splice(i, 1);
+        clipped = true;
+        break;
+      }
+    }
+    if (!clipped) break;
+  }
+  if (remaining.length === 3) {
+    tris.push([pts[remaining[0]], pts[remaining[1]], pts[remaining[2]]]);
+  }
+  if (tris.length === 0) {
+    for (let i = 1; i < pts.length - 1; i++) {
+      tris.push([pts[0], pts[i], pts[i + 1]]);
+    }
+  }
+  return tris;
+}
+
+export function buildBodyColliderShape(
+  raw: ColliderData | undefined,
+  fallback: {
+    id?: string;
+    shape: ColliderShape;
+    halfX: number;
+    halfY: number;
+    halfZ: number;
+    radius: number;
+    height?: number;
+    center?: Vec3;
+    isTrigger?: boolean;
+    scale?: Vec3;
+  },
+): BodyColliderShape {
+  const sc = fallback.scale ?? [1, 1, 1];
+  const sx = Math.max(0.05, Math.abs(sc[0]));
+  const sy = Math.max(0.05, Math.abs(sc[1]));
+  const sz = Math.max(0.05, Math.abs(sc[2]));
+  const shape: ColliderShape = raw?.shape ?? fallback.shape ?? 'auto';
+  const componentKind: ColliderComponentKind = raw?.componentKind
+    ?? (shape === 'polygon' ? 'CollisionPolygon' : 'CollisionShape');
+
+  const baseSize = raw?.size;
+  const hx = Math.max(0.04, baseSize ? Math.abs(baseSize[0]) * 0.5 * sx : fallback.halfX);
+  let hy = Math.max(0.02, baseSize ? Math.abs(baseSize[1]) * 0.5 * sy : fallback.halfY);
+  const hz = Math.max(0.04, baseSize ? Math.abs(baseSize[2]) * 0.5 * sz : fallback.halfZ);
+  if (shape === 'plane') hy = Math.max(0.04, hy);
+
+  const radius = Math.max(0.04, (raw?.radius !== undefined ? raw.radius * Math.max(sx, sz) : fallback.radius));
+  const height = Math.max(radius * 2, (raw?.height !== undefined ? raw.height * sy : (fallback.height ?? Math.max(hy * 2, radius * 2))));
+
+  const rawCenter = raw?.center ?? fallback.center ?? [0, 0, 0];
+  const offset: Vec3 = [rawCenter[0] * sx, rawCenter[1] * sy, rawCenter[2] * sz];
+  if (shape === 'plane' && !raw?.center) {
+    offset[1] -= hy;
+  }
+
+  const rawPts = raw?.points && raw.points.length >= 3
+    ? raw.points
+    : ([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] as Array<[number, number]>);
+  const scaledPts: Array<[number, number]> = rawPts.map(([px, py]) => [px * sx, py * sy]);
+  const convexParts = shape === 'polygon' ? triangulatePolygon2D(scaledPts) : [];
+  const extrudeHalfZ = Math.max(0.05, ((raw?.extrudeDepth ?? 1) * 0.5) * sz);
+
+  return {
+    id: raw?.id ?? fallback.id ?? 'col_0',
+    componentKind,
+    enabled: raw?.enabled !== false,
+    shape,
+    isTrigger: Boolean(raw?.isTrigger ?? fallback.isTrigger),
+    oneWay: Boolean(raw?.oneWay),
+    offset,
+    rotation: raw?.rotation ? [...raw.rotation] : [0, 0, 0],
+    halfExtents: [hx, hy, hz],
+    radius,
+    height,
+    points: scaledPts,
+    convexParts,
+    extrudeHalfZ,
+    collisionLayer: raw?.collisionLayer ?? 1,
+    collisionMask: raw?.collisionMask ?? 1,
+  };
+}
+
+/* --------------------- Zero-Alloc Math Scratch --------------------- */
+
+const _eTmp = new THREE.Euler(0, 0, 0, 'XYZ');
+const _qBody = new THREE.Quaternion();
+const _qShape = new THREE.Quaternion();
+const _qWorld = new THREE.Quaternion();
+const _qInv = new THREE.Quaternion();
+const _vOff = new THREE.Vector3();
+const _vCenterA = new THREE.Vector3();
+const _vCenterB = new THREE.Vector3();
+const _vTmp1 = new THREE.Vector3();
+const _vTmp2 = new THREE.Vector3();
+const _vTmp3 = new THREE.Vector3();
+const _vSegA0 = new THREE.Vector3();
+const _vSegA1 = new THREE.Vector3();
+const _vSegB0 = new THREE.Vector3();
+const _vSegB1 = new THREE.Vector3();
+const _axA0 = new THREE.Vector3();
+const _axA1 = new THREE.Vector3();
+const _axA2 = new THREE.Vector3();
+const _axB0 = new THREE.Vector3();
+const _axB1 = new THREE.Vector3();
+const _axB2 = new THREE.Vector3();
+const _satAxes: THREE.Vector3[] = Array.from({ length: 24 }, () => new THREE.Vector3());
+const _vertsA: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());
+const _vertsB: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());
+
+interface Contact {
+  nx: number;
+  ny: number;
+  nz: number;
+  depth: number;
+  px: number;
+  py: number;
+  pz: number;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
+}
+
+function layersCanCollide(a: BodyColliderShape, b: BodyColliderShape): boolean {
+  if (!a.enabled || !b.enabled) return false;
+  return (a.collisionLayer & b.collisionMask) !== 0 || (b.collisionLayer & a.collisionMask) !== 0;
+}
+
+function computeShapeWorldPose(body: BodyState, shape: BodyColliderShape, outCenter: THREE.Vector3, outQuat: THREE.Quaternion, is2d: boolean) {
+  if (is2d) {
+    _eTmp.set(0, 0, body.rot[2], 'XYZ');
+    _qBody.setFromEuler(_eTmp);
+    _eTmp.set(0, 0, shape.rotation[2], 'XYZ');
+    _qShape.setFromEuler(_eTmp);
+    outQuat.multiplyQuaternions(_qBody, _qShape);
+    _vOff.set(shape.offset[0], shape.offset[1], 0).applyQuaternion(_qBody);
+    outCenter.set(body.pos[0] + _vOff.x, body.pos[1] + _vOff.y, body.base[2]);
+  } else {
+    _eTmp.set(body.rot[0], body.rot[1], body.rot[2], 'XYZ');
+    _qBody.setFromEuler(_eTmp);
+    _eTmp.set(shape.rotation[0], shape.rotation[1], shape.rotation[2], 'XYZ');
+    _qShape.setFromEuler(_eTmp);
+    outQuat.multiplyQuaternions(_qBody, _qShape);
+    _vOff.set(shape.offset[0], shape.offset[1], shape.offset[2]).applyQuaternion(_qBody);
+    outCenter.set(body.pos[0] + _vOff.x, body.pos[1] + _vOff.y, body.pos[2] + _vOff.z);
+  }
+}
+
+function closestPointsSegments(
+  p1: THREE.Vector3, q1: THREE.Vector3,
+  p2: THREE.Vector3, q2: THREE.Vector3,
+  c1: THREE.Vector3, c2: THREE.Vector3,
+) {
+  const d1x = q1.x - p1.x, d1y = q1.y - p1.y, d1z = q1.z - p1.z;
+  const d2x = q2.x - p2.x, d2y = q2.y - p2.y, d2z = q2.z - p2.z;
+  const rx = p1.x - p2.x, ry = p1.y - p2.y, rz = p1.z - p2.z;
+  const a = d1x * d1x + d1y * d1y + d1z * d1z;
+  const e = d2x * d2x + d2y * d2y + d2z * d2z;
+  const f = d2x * rx + d2y * ry + d2z * rz;
+  let s = 0, t = 0;
+
+  if (a <= 1e-8 && e <= 1e-8) {
+    c1.copy(p1); c2.copy(p2); return;
+  }
+  if (a <= 1e-8) {
+    t = clamp(f / e, 0, 1);
+  } else {
+    const c = d1x * rx + d1y * ry + d1z * rz;
+    if (e <= 1e-8) {
+      s = clamp(-c / a, 0, 1);
+    } else {
+      const b = d1x * d2x + d1y * d2y + d1z * d2z;
+      const denom = a * e - b * b;
+      s = denom !== 0 ? clamp((b * f - c * e) / denom, 0, 1) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = clamp(-c / a, 0, 1);
+      } else if (t > 1) {
+        t = 1;
+        s = clamp((b - c) / a, 0, 1);
+      }
+    }
+  }
+  c1.set(p1.x + d1x * s, p1.y + d1y * s, p1.z + d1z * s);
+  c2.set(p2.x + d2x * t, p2.y + d2y * t, p2.z + d2z * t);
+}
+
+function closestPointSegmentToPoint(p0: THREE.Vector3, p1: THREE.Vector3, pt: THREE.Vector3, out: THREE.Vector3) {
+  const dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+  const lenSq = dx * dx + dy * dy + dz * dz;
+  if (lenSq <= 1e-8) {
+    out.copy(p0);
+    return;
+  }
+  const t = clamp(((pt.x - p0.x) * dx + (pt.y - p0.y) * dy + (pt.z - p0.z) * dz) / lenSq, 0, 1);
+  out.set(p0.x + dx * t, p0.y + dy * t, p0.z + dz * t);
+}
+
+function closestPointTriangle2D(
+  px: number, py: number,
+  ax: number, ay: number,
+  bx: number, by: number,
+  cx: number, cy: number,
+): { qx: number; qy: number; inside: boolean } {
+  const abx = bx - ax, aby = by - ay;
+  const acx = cx - ax, acy = cy - ay;
+  const apx = px - ax, apy = py - ay;
+  const d1 = abx * apx + aby * apy;
+  const d2 = acx * apx + acy * apy;
+  if (d1 <= 0 && d2 <= 0) return { qx: ax, qy: ay, inside: false };
+
+  const bpx = px - bx, bpy = py - by;
+  const d3 = abx * bpx + aby * bpy;
+  const d4 = acx * bpx + acy * bpy;
+  if (d3 >= 0 && d4 <= d3) return { qx: bx, qy: by, inside: false };
+
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    return { qx: ax + v * abx, qy: ay + v * aby, inside: false };
+  }
+
+  const cpx = px - cx, cpy = py - cy;
+  const d5 = abx * cpx + aby * cpy;
+  const d6 = acx * cpx + acy * cpy;
+  if (d6 >= 0 && d5 <= d6) return { qx: cx, qy: cy, inside: false };
+
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    return { qx: ax + w * acx, qy: ay + w * acy, inside: false };
+  }
+
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    return { qx: bx + w * (cx - bx), qy: by + w * (cy - by), inside: false };
+  }
+
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  return { qx: ax + abx * v + acx * w, qy: ay + aby * v + acy * w, inside: true };
+}
+
+function collideSphereOBB(
+  sCenter: THREE.Vector3, sRadius: number,
+  bCenter: THREE.Vector3, bQuat: THREE.Quaternion, bHalf: Vec3,
+  is2d: boolean,
+): Contact | null {
+  _qInv.copy(bQuat).invert();
+  _vTmp1.subVectors(sCenter, bCenter).applyQuaternion(_qInv);
+  if (is2d) _vTmp1.z = 0;
+
+  const hx = bHalf[0], hy = bHalf[1], hz = is2d ? 1e6 : bHalf[2];
+  const lx = _vTmp1.x, ly = _vTmp1.y, lz = is2d ? 0 : _vTmp1.z;
+  const cx = clamp(lx, -hx, hx);
+  const cy = clamp(ly, -hy, hy);
+  const cz = is2d ? 0 : clamp(lz, -hz, hz);
+
+  const dx = lx - cx, dy = ly - cy, dz = is2d ? 0 : lz - cz;
+  const distSq = dx * dx + dy * dy + dz * dz;
+
+  let locNx = 0, locNy = 0, locNz = 0, depth = 0;
+  if (distSq > 1e-10) {
+    const dist = Math.sqrt(distSq);
+    if (dist >= sRadius) return null;
+    depth = sRadius - dist;
+    locNx = -dx / dist;
+    locNy = -dy / dist;
+    locNz = -dz / dist;
+  } else {
+    // Sphere center inside box — push out shortest face
+    const px = hx - Math.abs(lx);
+    const py = hy - Math.abs(ly);
+    const pz = is2d ? Infinity : hz - Math.abs(lz);
+    if (px <= py && px <= pz) {
+      locNx = lx >= 0 ? -1 : 1;
+      depth = px + sRadius;
+    } else if (py <= pz) {
+      locNy = ly >= 0 ? -1 : 1;
+      depth = py + sRadius;
+    } else {
+      locNz = lz >= 0 ? -1 : 1;
+      depth = pz + sRadius;
+    }
+  }
+
+  _vTmp2.set(locNx, locNy, locNz).applyQuaternion(bQuat).normalize();
+  if (is2d) _vTmp2.z = 0;
+  _vTmp3.set(cx, cy, is2d ? 0 : cz).applyQuaternion(bQuat).add(bCenter);
+  return {
+    nx: _vTmp2.x, ny: _vTmp2.y, nz: _vTmp2.z,
+    depth,
+    px: _vTmp3.x, py: _vTmp3.y, pz: _vTmp3.z,
+  };
+}
+
+function collideSpherePolygon(
+  sCenter: THREE.Vector3, sRadius: number,
+  pCenter: THREE.Vector3, pQuat: THREE.Quaternion, poly: BodyColliderShape,
+  is2d: boolean,
+): Contact | null {
+  _qInv.copy(pQuat).invert();
+  _vTmp1.subVectors(sCenter, pCenter).applyQuaternion(_qInv);
+  const lx = _vTmp1.x, ly = _vTmp1.y;
+  const lz = is2d ? 0 : _vTmp1.z;
+  const hz = poly.extrudeHalfZ;
+  if (!is2d && Math.abs(lz) > hz + sRadius) return null;
+
+  let bestDistSq = Infinity;
+  let bestQx = lx, bestQy = ly;
+  let insideAny = false;
+
+  for (const tri of poly.convexParts) {
+    const res = closestPointTriangle2D(
+      lx, ly,
+      tri[0][0], tri[0][1],
+      tri[1][0], tri[1][1],
+      tri[2][0], tri[2][1],
+    );
+    if (res.inside) {
+      insideAny = true;
+      break;
+    }
+    const d2 = (lx - res.qx) * (lx - res.qx) + (ly - res.qy) * (ly - res.qy);
+    if (d2 < bestDistSq) {
+      bestDistSq = d2;
+      bestQx = res.qx;
+      bestQy = res.qy;
+    }
+  }
+
+  let locNx = 0, locNy = 0, locNz = 0, depth = 0;
+  let contactLx = bestQx, contactLy = bestQy, contactLz = is2d ? 0 : clamp(lz, -hz, hz);
+
+  if (insideAny) {
+    // Compute nearest boundary edge of the polygon outline for smooth push-out
+    let minEdgeDist = Infinity;
+    let ex = 0, ey = 0, enx = 0, eny = 1;
+    const pts = poly.points;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      const abx = b[0] - a[0], aby = b[1] - a[1];
+      const lenSq = abx * abx + aby * aby;
+      if (lenSq < 1e-8) continue;
+      const t = clamp(((lx - a[0]) * abx + (ly - a[1]) * aby) / lenSq, 0, 1);
+      const qx = a[0] + abx * t, qy = a[1] + aby * t;
+      const d = Math.hypot(lx - qx, ly - qy);
+      if (d < minEdgeDist) {
+        minEdgeDist = d;
+        ex = qx; ey = qy;
+        const nLen = Math.sqrt(lenSq);
+        enx = aby / nLen; eny = -abx / nLen; // outward normal for CCW edge
+      }
+    }
+    const dzPen = is2d ? Infinity : (hz - Math.abs(lz));
+    if (!is2d && dzPen < minEdgeDist && Math.abs(lz) <= hz) {
+      locNz = lz >= 0 ? -1 : 1;
+      depth = dzPen + sRadius;
+      contactLx = lx; contactLy = ly; contactLz = lz >= 0 ? hz : -hz;
+    } else if (!is2d && Math.abs(lz) > hz) {
+      const d = Math.abs(lz) - hz;
+      if (d >= sRadius) return null;
+      locNz = lz >= 0 ? -1 : 1;
+      depth = sRadius - d;
+      contactLx = lx; contactLy = ly; contactLz = lz >= 0 ? hz : -hz;
+    } else {
+      // Sphere center inside polygon: normal points FROM sphere (A) TOWARD polygon center (negative outward normal)
+      locNx = -enx; locNy = -eny;
+      depth = minEdgeDist + sRadius;
+      contactLx = ex; contactLy = ey;
+    }
+  } else {
+    const dx = lx - bestQx, dy = ly - bestQy;
+    const dz = is2d ? 0 : lz - contactLz;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= sRadius * sRadius) return null;
+    const dist = Math.sqrt(Math.max(1e-12, d2));
+    depth = sRadius - dist;
+    locNx = -dx / dist;
+    locNy = -dy / dist;
+    locNz = -dz / dist;
+  }
+
+  _vTmp2.set(locNx, locNy, is2d ? 0 : locNz).applyQuaternion(pQuat).normalize();
+  if (is2d) _vTmp2.z = 0;
+  _vTmp3.set(contactLx, contactLy, contactLz).applyQuaternion(pQuat).add(pCenter);
+  return {
+    nx: _vTmp2.x, ny: _vTmp2.y, nz: _vTmp2.z,
+    depth,
+    px: _vTmp3.x, py: _vTmp3.y, pz: _vTmp3.z,
+  };
+}
+
+function projectVerts(verts: THREE.Vector3[], count: number, axis: THREE.Vector3): [number, number] {
+  let mn = verts[0].dot(axis);
+  let mx = mn;
+  for (let i = 1; i < count; i++) {
+    const d = verts[i].dot(axis);
+    if (d < mn) mn = d;
+    if (d > mx) mx = d;
+  }
+  return [mn, mx];
+}
+
+function collideConvexVerts3D(
+  vertsA: THREE.Vector3[], countA: number,
+  vertsB: THREE.Vector3[], countB: number,
+  axes: THREE.Vector3[], axisCount: number,
+  centerA: THREE.Vector3, centerB: THREE.Vector3,
+  is2d: boolean,
+): Contact | null {
+  let minOverlap = Infinity;
+  let bestNx = 0, bestNy = 1, bestNz = 0;
+
+  for (let i = 0; i < axisCount; i++) {
+    const ax = axes[i];
+    if (is2d) ax.z = 0;
+    const lenSq = ax.lengthSq();
+    if (lenSq < 1e-8) continue;
+    const invL = 1 / Math.sqrt(lenSq);
+    const nx = ax.x * invL, ny = ax.y * invL, nz = ax.z * invL;
+    ax.set(nx, ny, nz);
+
+    const [minA, maxA] = projectVerts(vertsA, countA, ax);
+    const [minB, maxB] = projectVerts(vertsB, countB, ax);
+    const overlap = Math.min(maxA, maxB) - Math.max(minA, minB);
+    if (overlap <= 0) return null;
+    if (overlap < minOverlap) {
+      minOverlap = overlap;
+      bestNx = nx; bestNy = ny; bestNz = nz;
+    }
+  }
+
+  if (!Number.isFinite(minOverlap)) return null;
+  const dirX = centerB.x - centerA.x;
+  const dirY = centerB.y - centerA.y;
+  const dirZ = is2d ? 0 : (centerB.z - centerA.z);
+  if (dirX * bestNx + dirY * bestNy + dirZ * bestNz < 0) {
+    bestNx = -bestNx; bestNy = -bestNy; bestNz = -bestNz;
+  }
+
+  return {
+    nx: bestNx, ny: bestNy, nz: is2d ? 0 : bestNz,
+    depth: minOverlap,
+    px: (centerA.x + centerB.x) * 0.5,
+    py: (centerA.y + centerB.y) * 0.5,
+    pz: is2d ? centerA.z : (centerA.z + centerB.z) * 0.5,
+  };
+}
+
+function fillBoxVerts(center: THREE.Vector3, quat: THREE.Quaternion, half: Vec3, out: THREE.Vector3[], ax0: THREE.Vector3, ax1: THREE.Vector3, ax2: THREE.Vector3) {
+  ax0.set(1, 0, 0).applyQuaternion(quat);
+  ax1.set(0, 1, 0).applyQuaternion(quat);
+  ax2.set(0, 0, 1).applyQuaternion(quat);
+  const hx = half[0], hy = half[1], hz = half[2];
+  let idx = 0;
+  for (const sx of [-1, 1]) {
+    for (const sy of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        out[idx++].set(
+          center.x + ax0.x * sx * hx + ax1.x * sy * hy + ax2.x * sz * hz,
+          center.y + ax0.y * sx * hx + ax1.y * sy * hy + ax2.y * sz * hz,
+          center.z + ax0.z * sx * hx + ax1.z * sy * hy + ax2.z * sz * hz,
+        );
+      }
+    }
+  }
+}
+
+function fillTriPrismVerts(
+  center: THREE.Vector3, quat: THREE.Quaternion,
+  tri: Array<[number, number]>, halfZ: number,
+  out: THREE.Vector3[], ax0: THREE.Vector3, ax1: THREE.Vector3, ax2: THREE.Vector3,
+  edgeAxes: THREE.Vector3[],
+) {
+  ax0.set(1, 0, 0).applyQuaternion(quat);
+  ax1.set(0, 1, 0).applyQuaternion(quat);
+  ax2.set(0, 0, 1).applyQuaternion(quat);
+  let idx = 0;
+  for (const zSign of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const lx = tri[i][0], ly = tri[i][1], lz = zSign * halfZ;
+      out[idx++].set(
+        center.x + ax0.x * lx + ax1.x * ly + ax2.x * lz,
+        center.y + ax0.y * lx + ax1.y * ly + ax2.y * lz,
+        center.z + ax0.z * lx + ax1.z * ly + ax2.z * lz,
+      );
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = tri[i], b = tri[(i + 1) % 3];
+    const ex = b[0] - a[0], ey = b[1] - a[1];
+    // Outward 2D normal in XY -> local (ey, -ex, 0) rotated into world
+    edgeAxes[i].set(
+      ax0.x * ey - ax1.x * ex,
+      ax0.y * ey - ax1.y * ex,
+      ax0.z * ey - ax1.z * ex,
+    );
+  }
+}
+
+function effectiveKind(s: BodyColliderShape): 'sphere' | 'capsule' | 'box' | 'polygon' {
+  if (s.shape === 'sphere' || s.shape === 'capsule' || s.shape === 'polygon') return s.shape;
+  return 'box'; // 'auto', 'box', 'plane'
+}
+
+const _qWorldA = new THREE.Quaternion();
+const _qWorldB = new THREE.Quaternion();
+const _triNormA = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const _triNormB = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const _triEdgeDirA = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const _triEdgeDirB = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+
+function collideShapes(
+  bodyA: BodyState, shapeA: BodyColliderShape,
+  bodyB: BodyState, shapeB: BodyColliderShape,
+  is2d: boolean,
+): Contact | null {
+  if (!layersCanCollide(shapeA, shapeB)) return null;
+  if (shapeA.shape === 'terrain' || shapeB.shape === 'terrain') return null;
+
+  computeShapeWorldPose(bodyA, shapeA, _vCenterA, _qWorldA, is2d);
+  computeShapeWorldPose(bodyB, shapeB, _vCenterB, _qWorldB, is2d);
+
+  const kindA = effectiveKind(shapeA);
+  const kindB = effectiveKind(shapeB);
+
+  // Normalize order when symmetrical helpers apply
+  const flipContact = (c: Contact | null): Contact | null =>
+    c ? { nx: -c.nx, ny: -c.ny, nz: -c.nz, depth: c.depth, px: c.px, py: c.py, pz: c.pz } : null;
+
+  // 1. Sphere vs Sphere
+  if (kindA === 'sphere' && kindB === 'sphere') {
+    const dx = _vCenterB.x - _vCenterA.x;
+    const dy = _vCenterB.y - _vCenterA.y;
+    const dz = is2d ? 0 : (_vCenterB.z - _vCenterA.z);
+    const dist = Math.hypot(dx, dy, dz);
+    const minD = shapeA.radius + shapeB.radius;
+    if (dist >= minD) return null;
+    const nx = dist > 1e-6 ? dx / dist : 0;
+    const ny = dist > 1e-6 ? dy / dist : 1;
+    const nz = dist > 1e-6 ? dz / dist : 0;
+    return {
+      nx, ny, nz,
+      depth: minD - dist,
+      px: _vCenterA.x + nx * shapeA.radius,
+      py: _vCenterA.y + ny * shapeA.radius,
+      pz: is2d ? _vCenterA.z : _vCenterA.z + nz * shapeA.radius,
+    };
+  }
+
+  // 2. Sphere vs Capsule (or vice versa)
+  if ((kindA === 'sphere' && kindB === 'capsule') || (kindA === 'capsule' && kindB === 'sphere')) {
+    const isFlip = kindA === 'capsule';
+    const sCenter = isFlip ? _vCenterB : _vCenterA;
+    const sRad = isFlip ? shapeB.radius : shapeA.radius;
+    const cCenter = isFlip ? _vCenterA : _vCenterB;
+    const cQuat = isFlip ? _qWorldA : _qWorldB;
+    const cShape = isFlip ? shapeA : shapeB;
+    const halfSeg = Math.max(0, cShape.height * 0.5 - cShape.radius);
+    _axA1.set(0, halfSeg, 0).applyQuaternion(cQuat);
+    _vSegB0.subVectors(cCenter, _axA1);
+    _vSegB1.addVectors(cCenter, _axA1);
+    closestPointSegmentToPoint(_vSegB0, _vSegB1, sCenter, _vTmp1);
+    const dx = _vTmp1.x - sCenter.x;
+    const dy = _vTmp1.y - sCenter.y;
+    const dz = is2d ? 0 : (_vTmp1.z - sCenter.z);
+    const dist = Math.hypot(dx, dy, dz);
+    const minD = sRad + cShape.radius;
+    if (dist >= minD) return null;
+    const nx = dist > 1e-6 ? dx / dist : 0;
+    const ny = dist > 1e-6 ? dy / dist : 1;
+    const nz = dist > 1e-6 ? dz / dist : 0;
+    const contact: Contact = {
+      nx, ny, nz,
+      depth: minD - dist,
+      px: sCenter.x + nx * sRad,
+      py: sCenter.y + ny * sRad,
+      pz: is2d ? sCenter.z : sCenter.z + nz * sRad,
+    };
+    return isFlip ? flipContact(contact) : contact;
+  }
+
+  // 3. Capsule vs Capsule
+  if (kindA === 'capsule' && kindB === 'capsule') {
+    const halfSegA = Math.max(0, shapeA.height * 0.5 - shapeA.radius);
+    const halfSegB = Math.max(0, shapeB.height * 0.5 - shapeB.radius);
+    _axA1.set(0, halfSegA, 0).applyQuaternion(_qWorldA);
+    _axB1.set(0, halfSegB, 0).applyQuaternion(_qWorldB);
+    _vSegA0.subVectors(_vCenterA, _axA1); _vSegA1.addVectors(_vCenterA, _axA1);
+    _vSegB0.subVectors(_vCenterB, _axB1); _vSegB1.addVectors(_vCenterB, _axB1);
+    closestPointsSegments(_vSegA0, _vSegA1, _vSegB0, _vSegB1, _vTmp1, _vTmp2);
+    const dx = _vTmp2.x - _vTmp1.x;
+    const dy = _vTmp2.y - _vTmp1.y;
+    const dz = is2d ? 0 : (_vTmp2.z - _vTmp1.z);
+    const dist = Math.hypot(dx, dy, dz);
+    const minD = shapeA.radius + shapeB.radius;
+    if (dist >= minD) return null;
+    const nx = dist > 1e-6 ? dx / dist : 0;
+    const ny = dist > 1e-6 ? dy / dist : 1;
+    const nz = dist > 1e-6 ? dz / dist : 0;
+    return {
+      nx, ny, nz,
+      depth: minD - dist,
+      px: _vTmp1.x + nx * shapeA.radius,
+      py: _vTmp1.y + ny * shapeA.radius,
+      pz: is2d ? _vCenterA.z : _vTmp1.z + nz * shapeA.radius,
+    };
+  }
+
+  // 4. Sphere vs Box
+  if (kindA === 'sphere' && kindB === 'box') {
+    return collideSphereOBB(_vCenterA, shapeA.radius, _vCenterB, _qWorldB, shapeB.halfExtents, is2d);
+  }
+  if (kindA === 'box' && kindB === 'sphere') {
+    return flipContact(collideSphereOBB(_vCenterB, shapeB.radius, _vCenterA, _qWorldA, shapeA.halfExtents, is2d));
+  }
+
+  // 5. Capsule vs Box
+  if ((kindA === 'capsule' && kindB === 'box') || (kindA === 'box' && kindB === 'capsule')) {
+    const isFlip = kindA === 'box';
+    const capCenter = isFlip ? _vCenterB : _vCenterA;
+    const capQuat = isFlip ? _qWorldB : _qWorldA;
+    const capShape = isFlip ? shapeB : shapeA;
+    const boxCenter = isFlip ? _vCenterA : _vCenterB;
+    const boxQuat = isFlip ? _qWorldA : _qWorldB;
+    const boxHalf = isFlip ? shapeA.halfExtents : shapeB.halfExtents;
+    const halfSeg = Math.max(0, capShape.height * 0.5 - capShape.radius);
+    _axA1.set(0, halfSeg, 0).applyQuaternion(capQuat);
+    _vSegA0.subVectors(capCenter, _axA1);
+    _vSegA1.addVectors(capCenter, _axA1);
+
+    let deepest: Contact | null = null;
+    for (let s = 0; s <= 4; s++) {
+      const t = s / 4;
+      _vTmp1.lerpVectors(_vSegA0, _vSegA1, t);
+      const hit = collideSphereOBB(_vTmp1, capShape.radius, boxCenter, boxQuat, boxHalf, is2d);
+      if (hit && (!deepest || hit.depth > deepest.depth)) deepest = hit;
+    }
+    return isFlip ? flipContact(deepest) : deepest;
+  }
+
+  // 6. Sphere vs Polygon
+  if (kindA === 'sphere' && kindB === 'polygon') {
+    return collideSpherePolygon(_vCenterA, shapeA.radius, _vCenterB, _qWorldB, shapeB, is2d);
+  }
+  if (kindA === 'polygon' && kindB === 'sphere') {
+    return flipContact(collideSpherePolygon(_vCenterB, shapeB.radius, _vCenterA, _qWorldA, shapeA, is2d));
+  }
+
+  // 7. Capsule vs Polygon
+  if ((kindA === 'capsule' && kindB === 'polygon') || (kindA === 'polygon' && kindB === 'capsule')) {
+    const isFlip = kindA === 'polygon';
+    const capCenter = isFlip ? _vCenterB : _vCenterA;
+    const capQuat = isFlip ? _qWorldB : _qWorldA;
+    const capShape = isFlip ? shapeB : shapeA;
+    const polyCenter = isFlip ? _vCenterA : _vCenterB;
+    const polyQuat = isFlip ? _qWorldA : _qWorldB;
+    const polyShape = isFlip ? shapeA : shapeB;
+    const halfSeg = Math.max(0, capShape.height * 0.5 - capShape.radius);
+    _axA1.set(0, halfSeg, 0).applyQuaternion(capQuat);
+    _vSegA0.subVectors(capCenter, _axA1);
+    _vSegA1.addVectors(capCenter, _axA1);
+
+    let deepest: Contact | null = null;
+    for (let s = 0; s <= 4; s++) {
+      const t = s / 4;
+      _vTmp1.lerpVectors(_vSegA0, _vSegA1, t);
+      const hit = collideSpherePolygon(_vTmp1, capShape.radius, polyCenter, polyQuat, polyShape, is2d);
+      if (hit && (!deepest || hit.depth > deepest.depth)) deepest = hit;
+    }
+    return isFlip ? flipContact(deepest) : deepest;
+  }
+
+  // 8. Box vs Box (SAT)
+  if (kindA === 'box' && kindB === 'box') {
+    fillBoxVerts(_vCenterA, _qWorldA, shapeA.halfExtents, _vertsA, _axA0, _axA1, _axA2);
+    fillBoxVerts(_vCenterB, _qWorldB, shapeB.halfExtents, _vertsB, _axB0, _axB1, _axB2);
+    let ac = 0;
+    if (is2d) {
+      _satAxes[ac++].copy(_axA0);
+      _satAxes[ac++].copy(_axA1);
+      _satAxes[ac++].copy(_axB0);
+      _satAxes[ac++].copy(_axB1);
+      return collideConvexVerts3D(_vertsA, 4, _vertsB, 4, _satAxes, ac, _vCenterA, _vCenterB, true);
+    }
+    _satAxes[ac++].copy(_axA0);
+    _satAxes[ac++].copy(_axA1);
+    _satAxes[ac++].copy(_axA2);
+    _satAxes[ac++].copy(_axB0);
+    _satAxes[ac++].copy(_axB1);
+    _satAxes[ac++].copy(_axB2);
+    const arrA = [_axA0, _axA1, _axA2];
+    const arrB = [_axB0, _axB1, _axB2];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 3; j++) {
+        _satAxes[ac++].crossVectors(arrA[i], arrB[j]);
+      }
+    }
+    return collideConvexVerts3D(_vertsA, 8, _vertsB, 8, _satAxes, ac, _vCenterA, _vCenterB, false);
+  }
+
+  // 9. Polygon vs Box
+  if ((kindA === 'polygon' && kindB === 'box') || (kindA === 'box' && kindB === 'polygon')) {
+    const isFlip = kindA === 'box';
+    const polyShape = isFlip ? shapeB : shapeA;
+    const polyCenter = isFlip ? _vCenterB : _vCenterA;
+    const polyQuat = isFlip ? _qWorldB : _qWorldA;
+    const boxShape = isFlip ? shapeA : shapeB;
+    const boxCenter = isFlip ? _vCenterA : _vCenterB;
+    const boxQuat = isFlip ? _qWorldA : _qWorldB;
+    fillBoxVerts(boxCenter, boxQuat, boxShape.halfExtents, _vertsB, _axB0, _axB1, _axB2);
+    let deepest: Contact | null = null;
+    for (const tri of polyShape.convexParts) {
+      fillTriPrismVerts(polyCenter, polyQuat, tri, polyShape.extrudeHalfZ, _vertsA, _axA0, _axA1, _axA2, _triNormA);
+      let ac = 0;
+      _satAxes[ac++].copy(_triNormA[0]);
+      _satAxes[ac++].copy(_triNormA[1]);
+      _satAxes[ac++].copy(_triNormA[2]);
+      _satAxes[ac++].copy(_axB0);
+      _satAxes[ac++].copy(_axB1);
+      if (!is2d) {
+        _satAxes[ac++].copy(_axA2);
+        _satAxes[ac++].copy(_axB2);
+        for (let i = 0; i < 3; i++) {
+          const t0 = tri[i], t1 = tri[(i + 1) % 3];
+          _triEdgeDirA[i].set(
+            _axA0.x * (t1[0] - t0[0]) + _axA1.x * (t1[1] - t0[1]),
+            _axA0.y * (t1[0] - t0[0]) + _axA1.y * (t1[1] - t0[1]),
+            _axA0.z * (t1[0] - t0[0]) + _axA1.z * (t1[1] - t0[1]),
+          );
+          _satAxes[ac++].crossVectors(_triEdgeDirA[i], _axB0);
+          _satAxes[ac++].crossVectors(_triEdgeDirA[i], _axB1);
+          _satAxes[ac++].crossVectors(_triEdgeDirA[i], _axB2);
+        }
+        _satAxes[ac++].crossVectors(_axA2, _axB0);
+        _satAxes[ac++].crossVectors(_axA2, _axB1);
+        _satAxes[ac++].crossVectors(_axA2, _axB2);
+      }
+      const c = collideConvexVerts3D(_vertsA, is2d ? 3 : 6, _vertsB, is2d ? 4 : 8, _satAxes, ac, polyCenter, boxCenter, is2d);
+      if (c && (!deepest || c.depth > deepest.depth)) deepest = c;
+    }
+    return isFlip ? flipContact(deepest) : deepest;
+  }
+
+  // 10. Polygon vs Polygon
+  if (kindA === 'polygon' && kindB === 'polygon') {
+    let deepest: Contact | null = null;
+    for (const triA of shapeA.convexParts) {
+      fillTriPrismVerts(_vCenterA, _qWorldA, triA, shapeA.extrudeHalfZ, _vertsA, _axA0, _axA1, _axA2, _triNormA);
+      for (const triB of shapeB.convexParts) {
+        fillTriPrismVerts(_vCenterB, _qWorldB, triB, shapeB.extrudeHalfZ, _vertsB, _axB0, _axB1, _axB2, _triNormB);
+        let ac = 0;
+        _satAxes[ac++].copy(_triNormA[0]);
+        _satAxes[ac++].copy(_triNormA[1]);
+        _satAxes[ac++].copy(_triNormA[2]);
+        _satAxes[ac++].copy(_triNormB[0]);
+        _satAxes[ac++].copy(_triNormB[1]);
+        _satAxes[ac++].copy(_triNormB[2]);
+        if (!is2d) {
+          _satAxes[ac++].copy(_axA2);
+          _satAxes[ac++].copy(_axB2);
+          for (let i = 0; i < 3; i++) {
+            const ta0 = triA[i], ta1 = triA[(i + 1) % 3];
+            _triEdgeDirA[i].set(
+              _axA0.x * (ta1[0] - ta0[0]) + _axA1.x * (ta1[1] - ta0[1]),
+              _axA0.y * (ta1[0] - ta0[0]) + _axA1.y * (ta1[1] - ta0[1]),
+              _axA0.z * (ta1[0] - ta0[0]) + _axA1.z * (ta1[1] - ta0[1]),
+            );
+            const tb0 = triB[i], tb1 = triB[(i + 1) % 3];
+            _triEdgeDirB[i].set(
+              _axB0.x * (tb1[0] - tb0[0]) + _axB1.x * (tb1[1] - tb0[1]),
+              _axB0.y * (tb1[0] - tb0[0]) + _axB1.y * (tb1[1] - tb0[1]),
+              _axB0.z * (tb1[0] - tb0[0]) + _axB1.z * (tb1[1] - tb0[1]),
+            );
+          }
+          for (let i = 0; i < 3; i++) {
+            for (let j = 0; j < 3; j++) {
+              _satAxes[ac++].crossVectors(_triEdgeDirA[i], _triEdgeDirB[j]);
+            }
+          }
+          _satAxes[ac++].crossVectors(_axA2, _axB0);
+          _satAxes[ac++].crossVectors(_axA2, _axB1);
+        }
+        const c = collideConvexVerts3D(_vertsA, is2d ? 3 : 6, _vertsB, is2d ? 3 : 6, _satAxes, ac, _vCenterA, _vCenterB, is2d);
+        if (c && (!deepest || c.depth > deepest.depth)) deepest = c;
+      }
+    }
+    return deepest;
+  }
+
+  return null;
+}
+
+/* ---------------------------- PhysicsSim --------------------------- */
+
 export class PhysicsSim {
   bodies: BodyState[] = [];
   private initial = new Map<string, { pos: Vec3; rot: Vec3 }>();
-  private activeTriggers = new Set<string>();
+  private activeTriggers = new Map<string, { trigId: string; otherId: string }>();
   private lastCollisionEmit = new Map<string, number>();
 
   add(id: string, pos: Vec3, rot: Vec3, opts: number | AddBodyOptions) {
     const o: AddBodyOptions = typeof opts === 'number' ? { radius: opts } : opts;
     const radius = Math.max(0.05, o.radius);
-    const halfX = Math.max(0.05, o.halfX ?? radius * 0.7);
-    const halfY = Math.max(0.05, o.halfY ?? Math.max(o.bottomOffset ?? radius, radius * 0.7));
-    const halfZ = Math.max(0.05, o.halfZ ?? radius * 0.7);
+    const halfX = Math.max(0.04, o.halfX ?? radius * 0.7);
+    const halfY = Math.max(0.04, o.halfY ?? Math.max(o.bottomOffset ?? radius, radius * 0.7));
+    const halfZ = Math.max(0.04, o.halfZ ?? radius * 0.7);
+    const bodyType: PhysicsBodyType = o.bodyType ?? (o.isStatic ? 'static' : 'dynamic');
+    const isStatic = bodyType === 'static' || Boolean(o.isStatic);
+    const shapes = o.shapes && o.shapes.length > 0
+      ? o.shapes
+      : [buildBodyColliderShape(undefined, {
+          id: `${id}_col0`,
+          shape: o.shape ?? 'auto',
+          halfX,
+          halfY,
+          halfZ,
+          radius,
+          height: halfY * 2,
+          isTrigger: Boolean(o.isTrigger),
+        })];
+    const allTriggers = shapes.every((s) => s.isTrigger);
+
     this.bodies.push({
       id,
       pos: [...pos],
@@ -444,20 +1377,28 @@ export class PhysicsSim {
       rot: [...rot],
       spin: [0, 0, 0],
       radius,
-      bottomOffset: o.bottomOffset ?? radius,
+      bottomOffset: o.bottomOffset ?? halfY,
       halfX,
       halfY,
       halfZ,
       mass: Math.max(0.05, o.mass ?? 1),
-      useGravity: o.useGravity ?? true,
-      isStatic: o.isStatic ?? false,
-      isTrigger: Boolean(o.isTrigger),
-      shape: o.shape ?? 'auto',
+      useGravity: isStatic ? false : (o.useGravity ?? true),
+      gravityScale: o.gravityScale ?? 1,
+      restitution: o.restitution ?? 0.25,
+      friction: o.friction ?? 0.6,
+      lockRotation: Boolean(o.lockRotation),
+      bodyType,
+      isStatic,
+      isTrigger: Boolean(o.isTrigger) || (shapes.length > 0 && allTriggers),
+      shape: shapes[0]?.shape ?? o.shape ?? 'auto',
+      shapes,
+      collidingWith: new Set(),
+      triggeringWith: new Set(),
       is2d: Boolean(o.is2d),
       grounded: false,
       base: [...pos],
       baseRot: [...rot],
-      rest: 0.35,
+      rest: o.restitution ?? 0.35,
       terrain: o.terrain,
     });
     this.initial.set(id, { pos: [...pos], rot: [...rot] });
@@ -472,6 +1413,8 @@ export class PhysicsSim {
       b.vel = [0, 0, 0];
       b.spin = [0, 0, 0];
       b.grounded = false;
+      b.collidingWith.clear();
+      b.triggeringWith.clear();
     }
   }
 
@@ -517,8 +1460,10 @@ export class PhysicsSim {
     b.vel[0] += vx;
     b.vel[1] += vy;
     b.vel[2] += b.is2d ? 0 : vz;
-    b.spin[0] += b.is2d ? 0 : spinX;
-    b.spin[2] += spinZ;
+    if (!b.lockRotation) {
+      b.spin[0] += b.is2d ? 0 : spinX;
+      b.spin[2] += spinZ;
+    }
     if (vy > 0.1) b.grounded = false;
     return true;
   }
@@ -538,13 +1483,50 @@ export class PhysicsSim {
     return b ? [...b.vel] : [0, 0, 0];
   }
 
-  setBodyProperties(id: string, patch: { useGravity?: boolean; isStatic?: boolean; mass?: number }): boolean {
+  setBodyProperties(id: string, patch: { useGravity?: boolean; isStatic?: boolean; mass?: number; gravityScale?: number; lockRotation?: boolean; bodyType?: PhysicsBodyType }): boolean {
     const b = this.getBody(id);
     if (!b) return false;
+    if (patch.bodyType !== undefined) {
+      b.bodyType = patch.bodyType;
+      b.isStatic = patch.bodyType === 'static';
+    }
+    if (patch.isStatic !== undefined) {
+      b.isStatic = patch.isStatic;
+      if (patch.isStatic) b.bodyType = 'static';
+    }
     if (patch.useGravity !== undefined) b.useGravity = patch.useGravity;
-    if (patch.isStatic !== undefined) b.isStatic = patch.isStatic;
     if (patch.mass !== undefined) b.mass = Math.max(0.05, patch.mass);
+    if (patch.gravityScale !== undefined) b.gravityScale = patch.gravityScale;
+    if (patch.lockRotation !== undefined) b.lockRotation = patch.lockRotation;
     return true;
+  }
+
+  setColliderProps(
+    bodyId: string,
+    colliderIndexOrId: number | string,
+    patch: { enabled?: boolean; isTrigger?: boolean; collisionLayer?: number; collisionMask?: number },
+  ): boolean {
+    const b = this.getBody(bodyId);
+    if (!b) return false;
+    const targets = colliderIndexOrId === '*' || colliderIndexOrId === -1
+      ? b.shapes
+      : b.shapes.filter((s, idx) => (typeof colliderIndexOrId === 'number' ? idx === colliderIndexOrId : s.id === colliderIndexOrId));
+    const list = targets.length > 0 ? targets : b.shapes.slice(0, 1);
+    for (const s of list) {
+      if (patch.enabled !== undefined) s.enabled = patch.enabled;
+      if (patch.isTrigger !== undefined) s.isTrigger = patch.isTrigger;
+      if (patch.collisionLayer !== undefined) s.collisionLayer = patch.collisionLayer;
+      if (patch.collisionMask !== undefined) s.collisionMask = patch.collisionMask;
+    }
+    b.isTrigger = b.shapes.length > 0 && b.shapes.every((s) => s.isTrigger);
+    return true;
+  }
+
+  isColliding(bodyId: string, otherId?: string): boolean {
+    const b = this.getBody(bodyId);
+    if (!b) return false;
+    if (otherId) return b.collidingWith.has(otherId) || b.triggeringWith.has(otherId);
+    return b.collidingWith.size > 0 || b.triggeringWith.size > 0;
   }
 
   removeBody(id: string): boolean {
@@ -555,8 +1537,132 @@ export class PhysicsSim {
     return true;
   }
 
-  /** Raycasts against all active colliders (box, sphere, capsule, terrain). */
-  raycast(origin: Vec3, direction: Vec3, maxDistance = 100, excludeId?: string): RaycastHit | null {
+  /** Continuous swept character/kinematic/rigid movement with real narrowphase collision resolution & sliding. */
+  moveAndCollide(id: string, dx: number, dy: number, dz: number, slide = true): MoveCollideResult {
+    const b = this.getBody(id);
+    if (!b) {
+      return {
+        hit: false, otherId: '', normal: [0, 0, 0], point: [0, 0, 0],
+        grounded: false, wall: false, ceiling: false, deltaMoved: [0, 0, 0],
+      };
+    }
+    const startX = b.pos[0], startY = b.pos[1], startZ = b.pos[2];
+    const reqDz = b.is2d ? 0 : dz;
+    const dist = Math.hypot(dx, dy, reqDz);
+    const substeps = Math.max(1, Math.min(8, Math.ceil(dist / 0.25)));
+    const sx = dx / substeps, sy = dy / substeps, sz = reqDz / substeps;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
+    let hit = false;
+    let otherId = '';
+    let lastNormal: Vec3 = [0, 0, 0];
+    let lastPoint: Vec3 = [...b.pos];
+    let grounded = false;
+    let wall = false;
+    let ceiling = false;
+
+    for (let stepIdx = 0; stepIdx < substeps; stepIdx++) {
+      b.pos[0] += sx;
+      b.pos[1] += sy;
+      if (!b.is2d) b.pos[2] += sz;
+
+      // Terrain floor resolution
+      const terrainY = this.sampleTerrainAtBody(b);
+      if (terrainY !== null) {
+        const curBottom = b.pos[1] - b.bottomOffset;
+        if (curBottom <= terrainY + 0.002) {
+          b.pos[1] = terrainY + b.bottomOffset;
+          if (b.vel[1] < 0) b.vel[1] = 0;
+          grounded = true;
+          b.grounded = true;
+        }
+      }
+
+      for (const other of this.bodies) {
+        if (other.id === b.id) continue;
+        if (other.shape === 'terrain') continue;
+        for (const sA of b.shapes) {
+          if (!sA.enabled) continue;
+          for (const sB of other.shapes) {
+            if (!sB.enabled) continue;
+            const c = collideShapes(b, sA, other, sB, b.is2d || other.is2d);
+            if (!c) continue;
+
+            if (sA.isTrigger || sB.isTrigger) {
+              b.triggeringWith.add(other.id);
+              other.triggeringWith.add(b.id);
+              continue;
+            }
+
+            // One-way platform check (only block downward crossing)
+            if (sB.oneWay) {
+              if (-c.ny < 0.35 || sy > 0.01) continue;
+            }
+
+            hit = true;
+            otherId = other.id;
+            // Push b along -c.normal
+            const nx = -c.nx, ny = -c.ny, nz = b.is2d ? 0 : -c.nz;
+            b.pos[0] += nx * c.depth;
+            b.pos[1] += ny * c.depth;
+            if (!b.is2d) b.pos[2] += nz * c.depth;
+
+            lastNormal = [nx, ny, nz];
+            lastPoint = [c.px, c.py, c.pz];
+            if (ny > 0.55) {
+              grounded = true;
+              b.grounded = true;
+              if (b.vel[1] < 0) b.vel[1] = 0;
+            } else if (ny < -0.55) {
+              ceiling = true;
+              if (b.vel[1] > 0) b.vel[1] = 0;
+            } else {
+              wall = true;
+            }
+
+            if (slide) {
+              const vDot = b.vel[0] * nx + b.vel[1] * ny + b.vel[2] * nz;
+              if (vDot < 0) {
+                b.vel[0] -= nx * vDot;
+                b.vel[1] -= ny * vDot;
+                if (!b.is2d) b.vel[2] -= nz * vDot;
+              }
+            }
+
+            b.collidingWith.add(other.id);
+            other.collidingWith.add(b.id);
+
+            const cKey = b.id < other.id ? `${b.id}|${other.id}` : `${other.id}|${b.id}`;
+            const prevAt = this.lastCollisionEmit.get(cKey) ?? 0;
+            if (nowMs - prevAt > 60) {
+              this.lastCollisionEmit.set(cKey, nowMs);
+              engineEvents.emit('collision', {
+                aId: b.id,
+                bId: other.id,
+                normal: [nx, ny, nz],
+                point: [c.px, c.py, c.pz],
+                impulse: Math.max(0.1, dist / Math.max(0.001, 0.016)),
+              });
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      hit,
+      otherId,
+      normal: lastNormal,
+      point: lastPoint,
+      grounded,
+      wall,
+      ceiling,
+      deltaMoved: [b.pos[0] - startX, b.pos[1] - startY, b.pos[2] - startZ],
+    };
+  }
+
+  /** Raycasts against all active colliders (box/OBB, sphere, capsule, polygon, plane, terrain). */
+  raycast(origin: Vec3, direction: Vec3, maxDistance = 100, excludeId?: string, layerMask = 0xffffffff): RaycastHit | null {
     const dl = Math.hypot(direction[0], direction[1], direction[2]) || 1;
     const dx = direction[0] / dl;
     const dy = direction[1] / dl;
@@ -577,12 +1683,7 @@ export class PhysicsSim {
           const th = sampleTerrainHeight(b.terrain.data, b.terrain.transform, px, pz);
           if (th !== null && py <= th) {
             if (!best || dist < best.distance) {
-              best = {
-                bodyId: b.id,
-                distance: dist,
-                point: [px, th, pz],
-                normal: [0, 1, 0],
-              };
+              best = { bodyId: b.id, distance: dist, point: [px, th, pz], normal: [0, 1, 0] };
             }
             break;
           }
@@ -590,84 +1691,91 @@ export class PhysicsSim {
         continue;
       }
 
-      if (b.shape === 'sphere' || b.shape === 'capsule') {
-        const cx = b.pos[0];
-        const cy = b.pos[1] - b.bottomOffset + b.halfY;
-        const cz = b.pos[2];
-        const r = Math.max(0.05, Math.min(b.radius, Math.max(b.halfX, b.halfZ)));
-        const ocx = origin[0] - cx;
-        const ocy = origin[1] - cy;
-        const ocz = origin[2] - cz;
-        const half = ocx * dx + ocy * dy + ocz * dz;
-        const c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
-        const disc = half * half - c;
-        if (disc >= 0) {
-          const dist = -half - Math.sqrt(disc);
-          if (dist >= 0 && dist <= maxDistance && (!best || dist < best.distance)) {
-            const px = origin[0] + dx * dist;
-            const py = origin[1] + dy * dist;
-            const pz = origin[2] + dz * dist;
-            const nl = Math.hypot(px - cx, py - cy, pz - cz) || 1;
-            best = {
-              bodyId: b.id,
-              distance: dist,
-              point: [px, py, pz],
-              normal: [(px - cx) / nl, (py - cy) / nl, (pz - cz) / nl],
-            };
+      for (const sh of b.shapes) {
+        if (!sh.enabled) continue;
+        if ((sh.collisionLayer & layerMask) === 0) continue;
+
+        computeShapeWorldPose(b, sh, _vCenterB, _qWorldB, b.is2d);
+        const kind = effectiveKind(sh);
+
+        if (kind === 'sphere' || kind === 'capsule') {
+          const r = sh.radius;
+          const ocx = origin[0] - _vCenterB.x;
+          const ocy = origin[1] - _vCenterB.y;
+          const ocz = origin[2] - _vCenterB.z;
+          const half = ocx * dx + ocy * dy + ocz * dz;
+          const radEff = kind === 'capsule' ? Math.max(r, sh.height * 0.5) : r;
+          const c = ocx * ocx + ocy * ocy + ocz * ocz - radEff * radEff;
+          const disc = half * half - c;
+          if (disc >= 0) {
+            const dist = -half - Math.sqrt(disc);
+            if (dist >= 0 && dist <= maxDistance && (!best || dist < best.distance)) {
+              const px = origin[0] + dx * dist;
+              const py = origin[1] + dy * dist;
+              const pz = origin[2] + dz * dist;
+              const nl = Math.hypot(px - _vCenterB.x, py - _vCenterB.y, pz - _vCenterB.z) || 1;
+              best = {
+                bodyId: b.id,
+                distance: dist,
+                point: [px, py, pz],
+                normal: [(px - _vCenterB.x) / nl, (py - _vCenterB.y) / nl, (pz - _vCenterB.z) / nl],
+              };
+            }
+          }
+          continue;
+        }
+
+        // Transform ray into shape's OBB local space for box, plane, or polygon bounds
+        _qInv.copy(_qWorldB).invert();
+        _vTmp1.set(origin[0] - _vCenterB.x, origin[1] - _vCenterB.y, origin[2] - _vCenterB.z).applyQuaternion(_qInv);
+        _vTmp2.set(dx, dy, dz).applyQuaternion(_qInv).normalize();
+
+        let minX = -sh.halfExtents[0], maxX = sh.halfExtents[0];
+        let minY = -sh.halfExtents[1], maxY = sh.halfExtents[1];
+        let minZ = -sh.halfExtents[2], maxZ = sh.halfExtents[2];
+        if (kind === 'polygon' && sh.points.length >= 3) {
+          minX = Infinity; maxX = -Infinity; minY = Infinity; maxY = -Infinity;
+          for (const [px, py] of sh.points) {
+            if (px < minX) minX = px;
+            if (px > maxX) maxX = px;
+            if (py < minY) minY = py;
+            if (py > maxY) maxY = py;
+          }
+          minZ = -sh.extrudeHalfZ;
+          maxZ = sh.extrudeHalfZ;
+        }
+
+        let tmin = 0;
+        let tmax = maxDistance;
+        let locNormal: Vec3 = [0, 1, 0];
+        const slabs: Array<[number, number, number, number, Vec3, Vec3]> = [
+          [_vTmp1.x, _vTmp2.x, minX, maxX, [-1, 0, 0], [1, 0, 0]],
+          [_vTmp1.y, _vTmp2.y, minY, maxY, [0, -1, 0], [0, 1, 0]],
+          [_vTmp1.z, _vTmp2.z, minZ, maxZ, [0, 0, -1], [0, 0, 1]],
+        ];
+        let missed = false;
+        for (const [oVal, dVal, bMin, bMax, nLow, nHigh] of slabs) {
+          if (Math.abs(dVal) < 1e-8) {
+            if (oVal < bMin || oVal > bMax) { missed = true; break; }
+          } else {
+            let t1 = (bMin - oVal) / dVal;
+            let t2 = (bMax - oVal) / dVal;
+            let n = nLow;
+            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; n = nHigh; }
+            if (t1 > tmin) { tmin = t1; locNormal = n; }
+            tmax = Math.min(tmax, t2);
+            if (tmin > tmax) { missed = true; break; }
           }
         }
-        continue;
-      }
-
-      // Slab AABB intersection
-      const minX = b.pos[0] - b.halfX;
-      const maxX = b.pos[0] + b.halfX;
-      const minY = b.pos[1] - b.bottomOffset;
-      const maxY = b.pos[1] - b.bottomOffset + b.halfY * 2;
-      const minZ = b.pos[2] - b.halfZ;
-      const maxZ = b.pos[2] + b.halfZ;
-      let tmin = 0;
-      let tmax = maxDistance;
-      let hitNormal: Vec3 = [0, 1, 0];
-
-      const slabs: Array<[number, number, number, number, Vec3, Vec3]> = [
-        [origin[0], dx, minX, maxX, [-1, 0, 0], [1, 0, 0]],
-        [origin[1], dy, minY, maxY, [0, -1, 0], [0, 1, 0]],
-        [origin[2], dz, minZ, maxZ, [0, 0, -1], [0, 0, 1]],
-      ];
-      let missed = false;
-      for (const [oVal, dVal, bMin, bMax, nLow, nHigh] of slabs) {
-        if (Math.abs(dVal) < 1e-8) {
-          if (oVal < bMin || oVal > bMax) {
-            missed = true;
-            break;
-          }
-        } else {
-          let t1 = (bMin - oVal) / dVal;
-          let t2 = (bMax - oVal) / dVal;
-          let n = nLow;
-          if (t1 > t2) {
-            const tmp = t1; t1 = t2; t2 = tmp;
-            n = nHigh;
-          }
-          if (t1 > tmin) {
-            tmin = t1;
-            hitNormal = n;
-          }
-          tmax = Math.min(tmax, t2);
-          if (tmin > tmax) {
-            missed = true;
-            break;
-          }
+        if (!missed && tmin >= 0 && tmin <= maxDistance && (!best || tmin < best.distance)) {
+          _vTmp3.set(locNormal[0], locNormal[1], locNormal[2]).applyQuaternion(_qWorldB).normalize();
+          best = {
+            bodyId: b.id,
+            distance: tmin,
+            point: [origin[0] + dx * tmin, origin[1] + dy * tmin, origin[2] + dz * tmin],
+            normal: [_vTmp3.x, _vTmp3.y, _vTmp3.z],
+          };
         }
-      }
-      if (!missed && tmin >= 0 && tmin <= maxDistance && (!best || tmin < best.distance)) {
-        best = {
-          bodyId: b.id,
-          distance: tmin,
-          point: [origin[0] + dx * tmin, origin[1] + dy * tmin, origin[2] + dz * tmin],
-          normal: hitNormal,
-        };
       }
     }
 
@@ -703,10 +1811,16 @@ export class PhysicsSim {
       }
     }
 
-    const nextTriggers = new Set<string>();
+    for (const b of this.bodies) {
+      b.collidingWith.clear();
+      b.triggeringWith.clear();
+    }
+
+    const nextTriggers = new Map<string, { trigId: string; otherId: string }>();
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     for (let s = 0; s < steps; s++) {
+      // 1. Integrate velocities and positions
       for (const b of this.bodies) {
         if (b.isStatic || b.isTrigger) continue;
         if (b.pos[1] <= -5000) {
@@ -715,18 +1829,25 @@ export class PhysicsSim {
           continue;
         }
         const prevBottom = b.pos[1] - b.bottomOffset;
-        if (b.useGravity) b.vel[1] -= gravity * h;
+        if (b.useGravity && !b.suspendGravity) {
+          b.vel[1] -= gravity * (b.gravityScale ?? 1) * h;
+        }
         b.pos[0] += b.vel[0] * h;
         b.pos[1] += b.vel[1] * h;
         if (!b.is2d) {
           b.pos[2] += b.vel[2] * h;
-          b.rot[0] += b.spin[0] * h;
-          b.rot[1] += b.spin[1] * h;
+          if (!b.lockRotation) {
+            b.rot[0] += b.spin[0] * h;
+            b.rot[1] += b.spin[1] * h;
+            b.rot[2] += b.spin[2] * h;
+          }
         } else {
           b.vel[2] = 0;
           b.pos[2] = b.base[2];
+          if (!b.lockRotation) {
+            b.rot[2] += b.spin[2] * h;
+          }
         }
-        b.rot[2] += b.spin[2] * h;
 
         const terrainY = this.sampleTerrainAtBody(b);
         const rayY = sampleGroundY ? (cachedSurface.get(b.id) ?? null) : null;
@@ -740,136 +1861,158 @@ export class PhysicsSim {
           prevBottom >= surfaceY - Math.max(0.08, Math.abs(b.vel[1] * h) + 0.08)
         ) {
           b.pos[1] = surfaceY + b.bottomOffset;
+          const bRest = Math.max(0, Math.min(1, b.restitution ?? restitution));
+          const bFric = Math.max(0, Math.min(1, b.friction ?? friction));
           if (b.vel[1] < 0) {
-            const bounce = -b.vel[1] * restitution;
+            const bounce = -b.vel[1] * bRest;
             b.vel[1] = bounce < 0.45 ? 0 : bounce;
-            if (Math.abs(b.vel[1]) > 0.2 && !b.is2d) {
+            if (!b.lockRotation && Math.abs(b.vel[1]) > 0.2 && !b.is2d) {
               b.spin[0] += b.vel[2] * 0.06;
               b.spin[2] -= b.vel[0] * 0.06;
             }
           }
-          const damp = Math.max(0, 1 - friction * 0.45);
+          const damp = Math.max(0, 1 - bFric * 0.35);
           b.vel[0] *= damp;
           if (!b.is2d) b.vel[2] *= damp;
-          b.spin[0] *= Math.max(0, 1 - friction * 0.28);
-          b.spin[1] *= Math.max(0, 1 - friction * 0.28);
-          b.spin[2] *= Math.max(0, 1 - friction * 0.28);
+          b.spin[0] *= Math.max(0, 1 - bFric * 0.28);
+          b.spin[1] *= Math.max(0, 1 - bFric * 0.28);
+          b.spin[2] *= Math.max(0, 1 - bFric * 0.28);
           b.grounded = b.vel[1] === 0;
         } else {
           b.grounded = false;
         }
       }
 
-      // Pairwise narrowphase collision + trigger dispatch
+      // 2. Pairwise multi-shape narrowphase collision + trigger dispatch
       for (let i = 0; i < this.bodies.length; i++) {
         for (let j = i + 1; j < this.bodies.length; j++) {
           const a = this.bodies[i];
           const b = this.bodies[j];
           if (a.isStatic && b.isStatic) continue;
           if (a.shape === 'terrain' || b.shape === 'terrain') continue;
-          const aIsFloorPlane = a.isStatic && !a.isTrigger && a.shape === 'plane' || (a.isStatic && !a.isTrigger && a.bottomOffset < 0.08 && (a.halfX > 1.5 || a.halfZ > 1.5));
-          const bIsFloorPlane = b.isStatic && !b.isTrigger && b.shape === 'plane' || (b.isStatic && !b.isTrigger && b.bottomOffset < 0.08 && (b.halfX > 1.5 || b.halfZ > 1.5));
-          if (aIsFloorPlane || bIsFloorPlane) continue;
+          const is2dPair = a.is2d || b.is2d;
 
-          const aBottom = a.pos[1] - a.bottomOffset;
-          const aTop = a.pos[1] + Math.max(a.bottomOffset, a.halfY);
-          const bBottom = b.pos[1] - b.bottomOffset;
-          const bTop = b.pos[1] + Math.max(b.bottomOffset, b.halfY);
+          for (const sA of a.shapes) {
+            if (!sA.enabled) continue;
+            for (const sB of b.shapes) {
+              if (!sB.enabled) continue;
+              const contact = collideShapes(a, sA, b, sB, is2dPair);
+              if (!contact) continue;
 
-          let nx = 0;
-          let ny = 0;
-          let nz = 0;
-          let overlap = 0;
+              const { nx, ny, nz, depth, px, py, pz } = contact;
 
-          if (a.shape === 'sphere' && b.shape === 'sphere') {
-            const acy = (aBottom + aTop) * 0.5;
-            const bcy = (bBottom + bTop) * 0.5;
-            const dx = b.pos[0] - a.pos[0];
-            const dy = bcy - acy;
-            const dz = a.is2d || b.is2d ? 0 : b.pos[2] - a.pos[2];
-            const dist = Math.hypot(dx, dy, dz);
-            const minD = Math.min(a.radius, Math.max(a.halfX, a.halfY)) + Math.min(b.radius, Math.max(b.halfX, b.halfY));
-            if (dist >= minD) continue;
-            overlap = minD - dist;
-            if (dist > 1e-5) {
-              nx = dx / dist; ny = dy / dist; nz = dz / dist;
-            } else {
-              ny = 1;
-            }
-          } else {
-            const ox = (a.halfX + b.halfX) - Math.abs(b.pos[0] - a.pos[0]);
-            const oz = (a.is2d || b.is2d) ? 1 : ((a.halfZ + b.halfZ) - Math.abs(b.pos[2] - a.pos[2]));
-            const oy = Math.min(aTop, bTop) - Math.max(aBottom, bBottom);
-            if (ox <= 0 || oy <= 0 || oz <= 0) continue;
+              if (sA.isTrigger || sB.isTrigger) {
+                const trigId = sA.isTrigger ? a.id : b.id;
+                const otherId = sA.isTrigger ? b.id : a.id;
+                const key = `${trigId}|${otherId}`;
+                a.triggeringWith.add(b.id);
+                b.triggeringWith.add(a.id);
+                if (!nextTriggers.has(key)) {
+                  nextTriggers.set(key, { trigId, otherId });
+                  if (s === steps - 1 || !this.activeTriggers.has(key)) {
+                    engineEvents.emit('trigger', {
+                      aId: trigId,
+                      bId: otherId,
+                      type: !this.activeTriggers.has(key) ? 'enter' : 'stay',
+                    });
+                  }
+                }
+                continue;
+              }
 
-            const aCenterY = (aBottom + aTop) * 0.5;
-            const bCenterY = (bBottom + bTop) * 0.5;
-            if (oy <= ox && oy <= oz) {
-              ny = bCenterY >= aCenterY ? 1 : -1;
-              overlap = oy;
-            } else if (ox <= oz) {
-              nx = b.pos[0] >= a.pos[0] ? 1 : -1;
-              overlap = ox;
-            } else {
-              nz = b.pos[2] >= a.pos[2] ? 1 : -1;
-              overlap = oz;
-            }
-          }
+              // One-way platform check
+              if (sA.oneWay && b.bodyType !== 'static') {
+                if (ny < 0.35 || b.vel[1] > 0.15) continue;
+              }
+              if (sB.oneWay && a.bodyType !== 'static') {
+                if (ny > -0.35 || a.vel[1] > 0.15) continue;
+              }
 
-          if (a.isTrigger || b.isTrigger) {
-            const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-            const trigId = a.isTrigger ? a.id : b.id;
-            const otherId = a.isTrigger ? b.id : a.id;
-            nextTriggers.add(key);
-            engineEvents.emit('trigger', {
-              aId: trigId,
-              bId: otherId,
-              type: !this.activeTriggers.has(key) ? 'enter' : 'stay',
-            });
-            continue;
-          }
+              a.collidingWith.add(b.id);
+              b.collidingWith.add(a.id);
 
-          const invA = a.isStatic ? 0 : 1 / a.mass;
-          const invB = b.isStatic ? 0 : 1 / b.mass;
-          const invSum = invA + invB || 1;
-          a.pos[0] -= nx * overlap * (invA / invSum);
-          a.pos[1] -= ny * overlap * (invA / invSum);
-          if (!a.is2d) a.pos[2] -= nz * overlap * (invA / invSum);
-          b.pos[0] += nx * overlap * (invB / invSum);
-          b.pos[1] += ny * overlap * (invB / invSum);
-          if (!b.is2d) b.pos[2] += nz * overlap * (invB / invSum);
+              const invA = a.isStatic ? 0 : (a.bodyType === 'kinematic' ? 0.05 / a.mass : 1 / a.mass);
+              const invB = b.isStatic ? 0 : (b.bodyType === 'kinematic' ? 0.05 / b.mass : 1 / b.mass);
+              const invSum = invA + invB;
+              if (invSum <= 0) continue;
 
-          if (ny > 0.5 && !b.isStatic && b.vel[1] <= 0.15) b.grounded = true;
-          if (ny < -0.5 && !a.isStatic && a.vel[1] <= 0.15) a.grounded = true;
+              a.pos[0] -= nx * depth * (invA / invSum);
+              a.pos[1] -= ny * depth * (invA / invSum);
+              if (!a.is2d) a.pos[2] -= nz * depth * (invA / invSum);
+              b.pos[0] += nx * depth * (invB / invSum);
+              b.pos[1] += ny * depth * (invB / invSum);
+              if (!b.is2d) b.pos[2] += nz * depth * (invB / invSum);
 
-          const rel = (b.vel[0] - a.vel[0]) * nx + (b.vel[1] - a.vel[1]) * ny + (b.vel[2] - a.vel[2]) * nz;
-          if (rel < 0) {
-            const e = ny !== 0 && Math.abs(rel) < 0.7 ? 0 : restitution;
-            const imp = (-(1 + e) * rel) / invSum;
-            a.vel[0] -= nx * imp * invA;
-            a.vel[1] -= ny * imp * invA;
-            if (!a.is2d) a.vel[2] -= nz * imp * invA;
-            b.vel[0] += nx * imp * invB;
-            b.vel[1] += ny * imp * invB;
-            if (!b.is2d) b.vel[2] += nz * imp * invB;
+              if (ny > 0.5 && !b.isStatic && b.vel[1] <= 0.15) b.grounded = true;
+              if (ny < -0.5 && !a.isStatic && a.vel[1] <= 0.15) a.grounded = true;
 
-            const cKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-            const prevAt = this.lastCollisionEmit.get(cKey) ?? 0;
-            if (nowMs - prevAt > 60) {
-              this.lastCollisionEmit.set(cKey, nowMs);
-              engineEvents.emit('collision', {
-                aId: a.id,
-                bId: b.id,
-                impulse: Math.abs(imp),
-                normal: [nx, ny, nz],
-              });
+              const rvx = b.vel[0] - a.vel[0];
+              const rvy = b.vel[1] - a.vel[1];
+              const rvz = is2dPair ? 0 : (b.vel[2] - a.vel[2]);
+              const rel = rvx * nx + rvy * ny + rvz * nz;
+
+              if (rel < 0) {
+                const effRest = Math.min(1, Math.max(0, (a.restitution + b.restitution) * 0.5 || restitution));
+                const e = Math.abs(ny) > 0.5 && Math.abs(rel) < 0.7 ? 0 : effRest;
+                const imp = (-(1 + e) * rel) / invSum;
+
+                a.vel[0] -= nx * imp * invA;
+                a.vel[1] -= ny * imp * invA;
+                if (!a.is2d) a.vel[2] -= nz * imp * invA;
+                b.vel[0] += nx * imp * invB;
+                b.vel[1] += ny * imp * invB;
+                if (!b.is2d) b.vel[2] += nz * imp * invB;
+
+                // Tangential friction impulse
+                const effFric = Math.max(0, Math.min(1, (a.friction + b.friction) * 0.5 || friction));
+                const tx = rvx - rel * nx;
+                const ty = rvy - rel * ny;
+                const tz = rvz - rel * nz;
+                const tLen = Math.hypot(tx, ty, tz);
+                if (tLen > 1e-5 && effFric > 0) {
+                  const ux = tx / tLen, uy = ty / tLen, uz = tz / tLen;
+                  const fricImp = Math.min(tLen / invSum, Math.abs(imp) * effFric);
+                  a.vel[0] += ux * fricImp * invA;
+                  a.vel[1] += uy * fricImp * invA;
+                  if (!a.is2d) a.vel[2] += uz * fricImp * invA;
+                  b.vel[0] -= ux * fricImp * invB;
+                  b.vel[1] -= uy * fricImp * invB;
+                  if (!b.is2d) b.vel[2] -= uz * fricImp * invB;
+                }
+
+                const cKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+                const prevAt = this.lastCollisionEmit.get(cKey) ?? 0;
+                if (nowMs - prevAt > 60) {
+                  this.lastCollisionEmit.set(cKey, nowMs);
+                  engineEvents.emit('collision', {
+                    aId: a.id,
+                    bId: b.id,
+                    impulse: Math.abs(imp),
+                    normal: [nx, ny, nz],
+                    point: [px, py, pz],
+                  });
+                }
+              }
             }
           }
         }
       }
     }
 
+    // Emit trigger 'exit' events for triggers left during this step
+    for (const [key, info] of this.activeTriggers.entries()) {
+      if (!nextTriggers.has(key)) {
+        engineEvents.emit('trigger', {
+          aId: info.trigId,
+          bId: info.otherId,
+          type: 'exit',
+        });
+      }
+    }
     this.activeTriggers = nextTriggers;
+    for (const b of this.bodies) {
+      b.suspendGravity = false;
+    }
   }
 }
 

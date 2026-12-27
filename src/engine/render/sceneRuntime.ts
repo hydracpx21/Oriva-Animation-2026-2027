@@ -9,8 +9,8 @@ import { bounds, cloneMeshData, edgesOf, toBufferGeometry, triangulate, visibleT
 import { compileCustomShaderMaterial, compileMaterial } from '../materials/nodegraph';
 import { ArmatureRuntime, buildSkin, deformSkin, type SkinRT } from './armatureRuntime';
 import {
-  ClothSim, HairSim, ParticleSystem, PhysicsSim, bodyRadius, particleMaterial,
-  type BodyState,
+  ClothSim, HairSim, ParticleSystem, PhysicsSim, bodyRadius, buildBodyColliderShape, particleMaterial,
+  type BodyColliderShape, type BodyState, type MoveCollideResult,
 } from '../sim/sims';
 import { CrowdGroupRuntime } from '../sim/crowd';
 import { evaluateTrack } from '../anim/anim';
@@ -29,10 +29,10 @@ import {
   syncStylizedMaterial,
 } from '../style/stylizedShader';
 import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation';
-import { getLiveUi2DViewportSize, resolveUi2DRect, ui2dPixelsPerUnit } from '../scene/ui2dSync';
-import { getUi2DRenderSignature, renderUi2DToCanvas } from './ui2dTexture';
 import { buildTerrainGeometry, createDefaultTerrainData, updateTerrainGeometryInPlace } from '../terrain/TerrainSystem';
 import { assetManager } from '../core/AssetManager';
+import { stepMobileControls } from '../input/mobileControlsState';
+import { isMobileDevice } from '../../lib/uiMode';
 
 function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -112,9 +112,6 @@ export interface Runtime {
   kind: SceneObject['kind'];
   group: THREE.Group;
   mesh?: THREE.Mesh;
-  ui2dMesh?: THREE.Mesh;
-  ui2dTex?: THREE.CanvasTexture;
-  ui2dCanvas?: HTMLCanvasElement;
   terrainMesh?: THREE.Mesh;
   outlineMesh?: THREE.Mesh;
   outlineMat?: THREE.ShaderMaterial;
@@ -149,6 +146,7 @@ export interface Runtime {
   clothMesh?: THREE.Mesh;
   hair?: HairSim;
   hairLines?: THREE.LineSegments;
+  colliderHelpers?: THREE.Group;
   sigs: Record<string, string>;
   exprOverride?: Partial<ExpressionWeights>;
 }
@@ -550,7 +548,7 @@ export class SceneRuntime {
     scene.add(this.keyLight.target);
   }
 
-  private isVisibleInHierarchy(obj: THREE.Object3D): boolean {
+  isVisibleInHierarchy(obj: THREE.Object3D): boolean {
     let cur: THREE.Object3D | null = obj;
     while (cur) {
       if (!cur.visible) return false;
@@ -581,6 +579,7 @@ export class SceneRuntime {
       if (rt.lightIcon) rt.lightIcon.visible = visible && objVis;
       if (rt.lightPickSphere) rt.lightPickSphere.visible = visible && objVis;
       if (rt.lightGizmo) rt.lightGizmo.visible = visible && objVis;
+      if (rt.colliderHelpers) rt.colliderHelpers.visible = visible && objVis;
       for (const child of rt.group.children) {
         if (
           child.userData?.helper &&
@@ -1338,91 +1337,7 @@ export class SceneRuntime {
         }
       }
     }
-    this.syncUi2DMesh(rt, obj, project);
-  }
-
-  private syncUi2DMesh(rt: Runtime, obj: SceneObject, project: Project) {
-    const d = obj.ui2d;
-    if (!d) {
-      if (rt.ui2dMesh) {
-        rt.ui2dMesh.geometry.dispose();
-        (rt.ui2dMesh.material as THREE.Material).dispose();
-        rt.ui2dMesh.removeFromParent();
-        rt.ui2dMesh = undefined;
-      }
-      if (rt.ui2dTex) {
-        rt.ui2dTex.dispose();
-        rt.ui2dTex = undefined;
-      }
-      rt.ui2dCanvas = undefined;
-      delete rt.sigs.ui2d;
-      delete rt.sigs.ui2dDim;
-      return;
-    }
-
-    const viewSize = getLiveUi2DViewportSize();
-    const rect = resolveUi2DRect(obj, project.objects, viewSize);
-    const ppu = ui2dPixelsPerUnit(viewSize);
-    const wPx = Math.max(16, rect?.width ?? d.width ?? 160);
-    const hPx = Math.max(16, rect?.height ?? d.height ?? 40);
-    const worldW = Math.max(0.08, wPx / ppu);
-    const worldH = Math.max(0.08, hPx / ppu);
-    const dimSig = `${Math.round(wPx)}x${Math.round(hPx)}@${ppu.toFixed(2)}`;
-
-    if (!rt.ui2dMesh) {
-      const canvas = document.createElement('canvas');
-      const tex = new THREE.CanvasTexture(canvas);
-      tex.colorSpace = THREE.SRGBColorSpace;
-      tex.generateMipmaps = true;
-      tex.minFilter = THREE.LinearMipmapLinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.anisotropy = Math.min(8, this.rendererRef?.capabilities.getMaxAnisotropy() ?? 4);
-      const mat = new THREE.MeshBasicMaterial({
-        map: tex,
-        transparent: true,
-        opacity: Math.max(0, Math.min(1, d.opacity ?? 1)),
-        side: THREE.DoubleSide,
-        toneMapped: false,
-        alphaTest: 0.01,
-        depthWrite: false,
-      });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(worldW, worldH), mat);
-      mesh.name = 'ui2dSurface';
-      mesh.userData.objectId = obj.id;
-      mesh.castShadow = false;
-      mesh.receiveShadow = false;
-      rt.group.add(mesh);
-      rt.ui2dCanvas = canvas;
-      rt.ui2dTex = tex;
-      rt.ui2dMesh = mesh;
-      rt.sigs.ui2dDim = dimSig;
-    } else if (rt.sigs.ui2dDim !== dimSig) {
-      rt.sigs.ui2dDim = dimSig;
-      rt.ui2dMesh.geometry.dispose();
-      rt.ui2dMesh.geometry = new THREE.PlaneGeometry(worldW, worldH);
-    }
-
-    const sig = getUi2DRenderSignature(obj, project, wPx, hPx);
-    if (rt.sigs.ui2d !== sig && rt.ui2dCanvas && rt.ui2dTex) {
-      rt.sigs.ui2d = sig;
-      const texRef = rt.ui2dTex;
-      const canvasRef = rt.ui2dCanvas;
-      const redraw = () => {
-        renderUi2DToCanvas(canvasRef, obj, project, wPx, hPx, () => {
-          renderUi2DToCanvas(canvasRef, obj, project, wPx, hPx);
-          texRef.needsUpdate = true;
-          this.reflectionDirty = true;
-        });
-        texRef.needsUpdate = true;
-      };
-      redraw();
-    }
-
-    const mat = rt.ui2dMesh.material as THREE.MeshBasicMaterial;
-    mat.opacity = Math.max(0, Math.min(1, d.opacity ?? 1));
-    rt.ui2dMesh.userData.objectId = obj.id;
-    rt.ui2dMesh.renderOrder = 4 + Math.max(0, d.zIndex ?? 0);
-    rt.ui2dMesh.visible = !this.is2dMode || this.renderingOutput;
+    this.syncColliderGizmos(rt, obj, resolveEngineMode(project) === '2d');
   }
 
   private rebuildMesh(rt: Runtime, obj: SceneObject, project: Project) {
@@ -1939,7 +1854,7 @@ export class SceneRuntime {
     if (rt.cameraIcon) updateCameraFrustum(rt.cameraIcon, data);
   }
 
-  private measureBodyBounds(rt: Runtime, obj: SceneObject): { radius: number; bottomOffset: number; halfX: number; halfZ: number } {
+  private measureBodyBounds(rt: Runtime, obj: SceneObject): { radius: number; bottomOffset: number; halfX: number; halfY: number; halfZ: number } {
     rt.group.updateWorldMatrix(true, true);
     const box = new THREE.Box3();
     const tmp = new THREE.Box3();
@@ -1947,7 +1862,7 @@ export class SceneRuntime {
       let cur: THREE.Object3D | null = node;
       while (cur) {
         if (cur.userData?.helper) return true;
-        if (cur.name === 'outlineMesh' || cur.name === 'cameraBody' || cur.name === 'lightIcon') return true;
+        if (cur.name === 'outlineMesh' || cur.name === 'cameraBody' || cur.name === 'lightIcon' || cur.name === 'colliderHelpers') return true;
         cur = cur.parent;
       }
       return false;
@@ -1980,71 +1895,281 @@ export class SceneRuntime {
     rt.group.getWorldPosition(worldPos);
     if (box.isEmpty()) {
       const r = bodyRadius(obj);
-      return { radius: r, bottomOffset: obj.kind === 'armature' ? 0 : r, halfX: r * 0.7, halfZ: r * 0.7 };
+      const halfY = obj.kind === 'armature' ? Math.max(0.75, r * 1.4) : Math.max(0.15, r * 0.7);
+      return { radius: Math.max(0.2, r), bottomOffset: obj.kind === 'armature' ? 0 : halfY, halfX: Math.max(0.2, r * 0.7), halfY, halfZ: Math.max(0.2, r * 0.7) };
     }
     const size = new THREE.Vector3();
     box.getSize(size);
     const bottomOffset = worldPos.y - box.min.y;
     const halfX = Math.max(0.05, size.x * 0.5);
+    const halfY = Math.max(0.05, size.y * 0.5);
     const halfZ = Math.max(0.05, size.z * 0.5);
     const radius = Math.max(0.05, Math.min(8, Math.hypot(size.x, size.y, size.z) * 0.5));
-    return { radius, bottomOffset, halfX, halfZ };
+    return { radius, bottomOffset, halfX, halfY, halfZ };
+  }
+
+  private resolveObjectShapes(obj: SceneObject, rt: Runtime | undefined): {
+    boundsInfo: { radius: number; bottomOffset: number; halfX: number; halfY: number; halfZ: number };
+    shapes: BodyColliderShape[];
+    defaultShape: BodyState['shape'];
+  } {
+    const boundsInfo = rt
+      ? this.measureBodyBounds(rt, obj)
+      : {
+          radius: bodyRadius(obj),
+          bottomOffset: obj.kind === 'armature' ? 0 : bodyRadius(obj) * 0.7,
+          halfX: bodyRadius(obj) * 0.7,
+          halfY: obj.kind === 'armature' ? 0.85 : bodyRadius(obj) * 0.7,
+          halfZ: bodyRadius(obj) * 0.7,
+        };
+    const isFlatMesh = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+    const defaultShape = obj.physics?.collider?.shape
+      ?? (isFlatMesh ? 'plane' : obj.mesh?.primitive === 'sphere' ? 'sphere' : obj.mesh?.primitive === 'capsule' || obj.kind === 'armature' ? 'capsule' : 'auto');
+    const rawCols = obj.physics?.colliders?.length
+      ? obj.physics.colliders
+      : (obj.physics?.collider ? [obj.physics.collider] : []);
+    const armCenterY = obj.kind === 'armature' ? boundsInfo.halfY : 0;
+    const fallback = {
+      id: 'col_0',
+      shape: defaultShape,
+      halfX: boundsInfo.halfX,
+      halfY: boundsInfo.halfY,
+      halfZ: boundsInfo.halfZ,
+      radius: obj.kind === 'armature' ? Math.max(0.28, Math.min(boundsInfo.halfX, boundsInfo.halfZ)) : boundsInfo.radius,
+      height: obj.kind === 'armature' ? Math.max(0.8, boundsInfo.halfY * 2) : Math.max(boundsInfo.halfY * 2, boundsInfo.radius * 2),
+      center: [0, armCenterY, 0] as Vec3,
+      isTrigger: Boolean(obj.physics?.collider?.isTrigger),
+      scale: obj.transform.scale,
+    };
+    const shapes = rawCols.length > 0
+      ? rawCols.map((c, idx) => buildBodyColliderShape(c, { ...fallback, id: c.id || `col_${idx}`, shape: c.shape ?? defaultShape }))
+      : [buildBodyColliderShape(undefined, fallback)];
+    return { boundsInfo, shapes, defaultShape };
+  }
+
+  private disposeColliderGizmos(rt: Runtime) {
+    if (!rt.colliderHelpers) return;
+    rt.colliderHelpers.traverse((child) => {
+      const l = child as THREE.LineSegments;
+      l.geometry?.dispose?.();
+      if (Array.isArray(l.material)) l.material.forEach((m) => m?.dispose?.());
+      else l.material?.dispose?.();
+    });
+    rt.colliderHelpers.removeFromParent();
+    rt.colliderHelpers = undefined;
+  }
+
+  private syncColliderGizmos(rt: Runtime, obj: SceneObject, is2d: boolean) {
+    const rawCols = obj.physics?.colliders?.length
+      ? obj.physics.colliders
+      : (obj.physics?.collider ? [obj.physics.collider] : []);
+    const hasPhysics = Boolean(obj.physics?.enabled || obj.physics?.isStatic || rawCols.length > 0);
+    if (!hasPhysics || obj.kind === 'camera' || obj.kind === 'light' || obj.kind === 'terrain') {
+      if (rt.colliderHelpers) {
+        this.disposeColliderGizmos(rt);
+        delete rt.sigs.colliders;
+      }
+      return;
+    }
+
+    const sig = JSON.stringify({
+      is2d,
+      enabled: obj.physics?.enabled,
+      isStatic: obj.physics?.isStatic,
+      bodyType: obj.physics?.bodyType,
+      col: obj.physics?.collider,
+      cols: obj.physics?.colliders,
+      scale: obj.transform.scale,
+      meshSig: rt.meshSig ?? '',
+    });
+    if (rt.sigs.colliders === sig && rt.colliderHelpers) {
+      rt.colliderHelpers.visible = !this.playHelpersHidden && !this.renderingOutput && this.helperGroup.visible && this.isVisibleInHierarchy(rt.group);
+      return;
+    }
+    rt.sigs.colliders = sig;
+    this.disposeColliderGizmos(rt);
+
+    const { shapes } = this.resolveObjectShapes(obj, rt);
+    const holder = new THREE.Group();
+    holder.name = 'colliderHelpers';
+    holder.userData.helper = true;
+    // Counteract rt.group.scale so gizmos match 1:1 world collision dimensions in PhysicsSim
+    const invS = (v: number) => (Math.abs(v) > 1e-4 ? 1 / v : 1);
+    holder.scale.set(invS(obj.transform.scale[0]), invS(obj.transform.scale[1]), invS(obj.transform.scale[2]));
+
+    for (const s of shapes) {
+      const colorHex = !s.enabled
+        ? 0x64748b
+        : s.isTrigger
+          ? 0xfbbf24
+          : (s.componentKind === 'CollisionPolygon' || s.shape === 'polygon')
+            ? 0x34d399
+            : 0x38bdf8;
+      const mat = new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: s.enabled ? 0.85 : 0.35,
+        depthTest: false,
+      });
+      const pts: THREE.Vector3[] = [];
+      const pushSeg = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
+        pts.push(new THREE.Vector3(ax, ay, az), new THREE.Vector3(bx, by, bz));
+      };
+      const addCircle = (r: number, axis: 'xy' | 'xz' | 'yz', yOff = 0, startAng = 0, endAng = Math.PI * 2, segs = 24) => {
+        for (let i = 0; i < segs; i++) {
+          const a0 = startAng + (i / segs) * (endAng - startAng);
+          const a1 = startAng + ((i + 1) / segs) * (endAng - startAng);
+          const c0 = Math.cos(a0) * r, s0 = Math.sin(a0) * r;
+          const c1 = Math.cos(a1) * r, s1 = Math.sin(a1) * r;
+          if (axis === 'xy') pushSeg(c0, s0 + yOff, 0, c1, s1 + yOff, 0);
+          else if (axis === 'xz') pushSeg(c0, yOff, s0, c1, yOff, s1);
+          else pushSeg(0, s0 + yOff, c0, 0, s1 + yOff, c1);
+        }
+      };
+
+      if (s.shape === 'sphere') {
+        addCircle(s.radius, 'xy', 0, 0, Math.PI * 2, 28);
+        if (!is2d) {
+          addCircle(s.radius, 'xz', 0, 0, Math.PI * 2, 28);
+          addCircle(s.radius, 'yz', 0, 0, Math.PI * 2, 28);
+        }
+      } else if (s.shape === 'capsule') {
+        const r = s.radius;
+        const halfShaft = Math.max(0, s.height * 0.5 - r);
+        addCircle(r, 'xy', halfShaft, 0, Math.PI, 14);
+        addCircle(r, 'xy', -halfShaft, Math.PI, Math.PI * 2, 14);
+        pushSeg(-r, -halfShaft, 0, -r, halfShaft, 0);
+        pushSeg(r, -halfShaft, 0, r, halfShaft, 0);
+        if (!is2d) {
+          addCircle(r, 'xz', halfShaft, 0, Math.PI * 2, 20);
+          addCircle(r, 'xz', -halfShaft, 0, Math.PI * 2, 20);
+          addCircle(r, 'yz', halfShaft, 0, Math.PI, 14);
+          addCircle(r, 'yz', -halfShaft, Math.PI, Math.PI * 2, 14);
+          pushSeg(0, -halfShaft, -r, 0, halfShaft, -r);
+          pushSeg(0, -halfShaft, r, 0, halfShaft, r);
+        }
+      } else if (s.shape === 'polygon' && s.points.length >= 3) {
+        const hz = is2d ? 0 : s.extrudeHalfZ;
+        for (let i = 0; i < s.points.length; i++) {
+          const [ax, ay] = s.points[i];
+          const [bx, by] = s.points[(i + 1) % s.points.length];
+          pushSeg(ax, ay, hz, bx, by, hz);
+          if (!is2d) {
+            pushSeg(ax, ay, -hz, bx, by, -hz);
+            pushSeg(ax, ay, -hz, ax, ay, hz);
+          }
+        }
+      } else {
+        const [hx, hy, hzRaw] = s.halfExtents;
+        const hz = is2d ? 0 : hzRaw;
+        if (is2d) {
+          pushSeg(-hx, -hy, 0, hx, -hy, 0);
+          pushSeg(hx, -hy, 0, hx, hy, 0);
+          pushSeg(hx, hy, 0, -hx, hy, 0);
+          pushSeg(-hx, hy, 0, -hx, -hy, 0);
+        } else {
+          pushSeg(-hx, -hy, -hz, hx, -hy, -hz);
+          pushSeg(hx, -hy, -hz, hx, -hy, hz);
+          pushSeg(hx, -hy, hz, -hx, -hy, hz);
+          pushSeg(-hx, -hy, hz, -hx, -hy, -hz);
+          pushSeg(-hx, hy, -hz, hx, hy, -hz);
+          pushSeg(hx, hy, -hz, hx, hy, hz);
+          pushSeg(hx, hy, hz, -hx, hy, hz);
+          pushSeg(-hx, hy, hz, -hx, hy, -hz);
+          pushSeg(-hx, -hy, -hz, -hx, hy, -hz);
+          pushSeg(hx, -hy, -hz, hx, hy, -hz);
+          pushSeg(hx, -hy, hz, hx, hy, hz);
+          pushSeg(-hx, -hy, hz, -hx, hy, hz);
+        }
+      }
+
+      const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      const lines = new THREE.LineSegments(geo, mat);
+      lines.position.set(s.offset[0], s.offset[1], is2d ? 0.02 : s.offset[2]);
+      lines.rotation.set(is2d ? 0 : s.rotation[0], is2d ? 0 : s.rotation[1], s.rotation[2], 'XYZ');
+      lines.userData.helper = true;
+      lines.renderOrder = 9;
+      holder.add(lines);
+    }
+
+    holder.visible = !this.playHelpersHidden && !this.renderingOutput && this.helperGroup.visible && this.isVisibleInHierarchy(rt.group);
+    rt.group.add(holder);
+    rt.colliderHelpers = holder;
+  }
+
+  private registerPhysicsBody(obj: SceneObject, rt: Runtime | undefined, project: Project) {
+    if (obj.ui2d) return;
+    const mode = resolveEngineMode(project);
+    const is2d = mode === '2d';
+    const eligibleKinds = new Set<SceneObject['kind']>(['mesh', 'armature', 'empty', 'group', 'terrain']);
+    if (!eligibleKinds.has(obj.kind)) return;
+
+    if (obj.kind === 'terrain' && obj.terrain) {
+      this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
+        radius: Math.max(obj.terrain.width, obj.terrain.depth) * 0.5,
+        bottomOffset: 0,
+        halfX: obj.terrain.width * 0.5,
+        halfY: obj.terrain.maxHeight * 0.5,
+        halfZ: obj.terrain.depth * 0.5,
+        mass: 0,
+        useGravity: false,
+        bodyType: 'static',
+        isStatic: true,
+        shape: 'terrain',
+        is2d: false,
+        terrain: { data: obj.terrain, transform: obj.transform },
+      });
+      this.physicsIds.add(obj.id);
+      return;
+    }
+
+    const rawCols = obj.physics?.colliders?.length
+      ? obj.physics.colliders
+      : (obj.physics?.collider ? [obj.physics.collider] : []);
+    const hasColliders = rawCols.length > 0;
+    const bodyType = obj.physics?.bodyType ?? (obj.physics?.isStatic ? 'static' : 'dynamic');
+    const isStatic = bodyType === 'static' || Boolean(obj.physics?.isStatic);
+    const allTriggers = hasColliders
+      ? rawCols.every((c) => Boolean(c.isTrigger))
+      : Boolean(obj.physics?.collider?.isTrigger);
+    const enabled = Boolean(obj.physics?.enabled) || isStatic || hasColliders;
+    if (!enabled) return;
+
+    const useGravity = (isStatic || allTriggers)
+      ? false
+      : Boolean(obj.physics?.gravity && (obj.physics?.enabled || bodyType === 'dynamic' || bodyType === 'kinematic'));
+
+    const { boundsInfo, shapes, defaultShape } = this.resolveObjectShapes(obj, rt);
+    const lockRotation = obj.physics?.lockRotation !== undefined
+      ? Boolean(obj.physics.lockRotation)
+      : (obj.kind === 'armature' || Boolean(obj.aiAgent?.enabled) || bodyType === 'kinematic' || is2d);
+
+    this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
+      ...boundsInfo,
+      mass: isStatic ? 0 : Math.max(0.05, obj.physics?.mass ?? 1),
+      useGravity,
+      gravityScale: obj.physics?.gravityScale ?? 1,
+      restitution: obj.physics?.restitution ?? project.physics.restitution ?? 0.35,
+      friction: obj.physics?.friction ?? project.physics.friction ?? 0.6,
+      lockRotation,
+      bodyType,
+      isStatic,
+      isTrigger: allTriggers,
+      shape: defaultShape,
+      shapes,
+      is2d: is2d || Boolean(obj.isSprite2d),
+    });
+    this.physicsIds.add(obj.id);
   }
 
   private rebuildPhysics(project: Project) {
     this.physics = new PhysicsSim();
     this.physicsIds.clear();
     const mode = resolveEngineMode(project);
-    const is2d = mode === '2d';
-    const eligibleKinds = new Set<SceneObject['kind']>(['mesh', 'armature', 'empty', 'group', 'terrain']);
     const modeObjects = filterObjectsForMode(project.objects, mode);
     for (const obj of modeObjects) {
       if (obj.parentId) continue;
-      if (!eligibleKinds.has(obj.kind)) continue;
-      if (obj.kind === 'terrain' && obj.terrain) {
-        this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
-          radius: Math.max(obj.terrain.width, obj.terrain.depth) * 0.5,
-          bottomOffset: 0,
-          halfX: obj.terrain.width * 0.5,
-          halfY: obj.terrain.maxHeight * 0.5,
-          halfZ: obj.terrain.depth * 0.5,
-          mass: 0,
-          useGravity: false,
-          isStatic: true,
-          shape: 'terrain',
-          is2d: false,
-          terrain: { data: obj.terrain, transform: obj.transform },
-        });
-        this.physicsIds.add(obj.id);
-        continue;
-      }
-      const isTrigger = Boolean(obj.physics?.collider?.isTrigger);
-      const isStatic = Boolean(obj.physics?.isStatic);
-      const enabled = isStatic || isTrigger ? true : Boolean(obj.physics?.enabled);
-      const useGravity = isStatic || isTrigger ? false : Boolean(obj.physics?.gravity && enabled);
-      if (!enabled && !isStatic && !isTrigger) continue;
-      const rt = this.runtimes.get(obj.id);
-      const boundsInfo = rt
-        ? this.measureBodyBounds(rt, obj)
-        : {
-            radius: bodyRadius(obj),
-            bottomOffset: obj.kind === 'armature' ? 0 : bodyRadius(obj),
-            halfX: bodyRadius(obj) * 0.7,
-            halfZ: bodyRadius(obj) * 0.7,
-          };
-      const isFlatMesh = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
-      const colShape = obj.physics?.collider?.shape
-        ?? (isFlatMesh ? 'plane' : obj.mesh?.primitive === 'sphere' ? 'sphere' : obj.mesh?.primitive === 'capsule' ? 'capsule' : 'auto');
-      this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
-        ...boundsInfo,
-        mass: isStatic ? 0 : Math.max(0.05, obj.physics?.mass ?? 1),
-        useGravity,
-        isStatic,
-        isTrigger,
-        shape: colShape,
-        is2d: is2d || Boolean(obj.isSprite2d || obj.ui2d),
-      });
-      this.physicsIds.add(obj.id);
+      this.registerPhysicsBody(obj, this.runtimes.get(obj.id), project);
     }
   }
 
@@ -2478,24 +2603,47 @@ export class SceneRuntime {
     this.spawnedRuntimeIds.add(cloneId);
     this.setShading(this.shading);
 
-    if (cloneObj.physics?.enabled || cloneObj.physics?.collider?.isTrigger) {
-      const b = this.measureBodyBounds(rt, cloneObj);
-      const is2d = resolveEngineMode(this.project) === '2d';
-      const isStatic = Boolean(cloneObj.physics?.isStatic);
-      const isTrigger = Boolean(cloneObj.physics?.collider?.isTrigger);
-      this.physics.add(cloneId, cloneObj.transform.position, cloneObj.transform.rotation, {
-        ...b,
-        mass: isStatic ? 0 : Math.max(0.05, cloneObj.physics?.mass ?? 1),
-        useGravity: !isStatic && !isTrigger && Boolean(cloneObj.physics?.gravity ?? true),
-        isStatic,
-        isTrigger,
-        shape: cloneObj.physics?.collider?.shape ?? 'auto',
-        is2d,
-      });
-      this.physicsIds.add(cloneId);
-    }
+    this.registerPhysicsBody(cloneObj, rt, this.project);
     this.reflectionDirty = true;
     return cloneId;
+  }
+
+  moveWithCollision(id: string, dx: number, dy: number, dz: number, slide = true): MoveCollideResult {
+    const rt = this.runtimes.get(id);
+    const body = this.physics.getBody(id);
+    if (body) {
+      const res = this.physics.moveAndCollide(id, dx, dy, dz, slide);
+      if (rt) rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
+      return res;
+    }
+    if (rt) {
+      rt.group.position.x += dx;
+      rt.group.position.y += dy;
+      rt.group.position.z += dz;
+      return {
+        hit: false,
+        otherId: '',
+        normal: [0, 0, 0],
+        point: [rt.group.position.x, rt.group.position.y, rt.group.position.z],
+        grounded: false,
+        wall: false,
+        ceiling: false,
+        deltaMoved: [dx, dy, dz],
+      };
+    }
+    return { hit: false, otherId: '', normal: [0, 0, 0], point: [0, 0, 0], grounded: false, wall: false, ceiling: false, deltaMoved: [0, 0, 0] };
+  }
+
+  syncPhysicsTransformsToScene() {
+    for (const body of this.physics.bodies) {
+      if (body.isStatic || this.animatedTransformIds.has(body.id)) continue;
+      const rt = this.runtimes.get(body.id);
+      if (!rt) continue;
+      rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
+      if (!body.lockRotation) {
+        rt.group.rotation.set(body.rot[0], body.rot[1], body.rot[2], 'XYZ');
+      }
+    }
   }
 
   destroyRuntimeObject(id: string): boolean {
@@ -2631,7 +2779,9 @@ export class SceneRuntime {
         const rt = this.runtimes.get(body.id);
         if (!rt) continue;
         rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
-        rt.group.rotation.set(body.rot[0], body.rot[1], body.rot[2], 'XYZ');
+        if (!body.lockRotation) {
+          rt.group.rotation.set(body.rot[0], body.rot[1], body.rot[2], 'XYZ');
+        }
       }
     }
   }
@@ -2671,7 +2821,10 @@ export class SceneRuntime {
       if (rt.mesh.userData?.helper) continue;
       if (this.isRelatedHierarchy(excludeId, rt.id)) continue;
       const obj = objById.get(rt.id);
-      if (obj?.physics?.collider?.isTrigger) continue;
+      const rawCols = obj?.physics?.colliders?.length
+        ? obj.physics.colliders
+        : (obj?.physics?.collider ? [obj.physics.collider] : []);
+      if (rawCols.length > 0 && rawCols.every((c) => c.enabled === false || c.isTrigger)) continue;
       const otherBody = this.physics.getBody(rt.id);
       // Dynamic bodies collide pairwise in PhysicsSim; raycast support only checks real static/world geometry.
       if (otherBody && !otherBody.isStatic) continue;
@@ -2682,6 +2835,7 @@ export class SceneRuntime {
   }
 
   private sampleBodySurfaceY(body: BodyState): number | null {
+    if (body.is2d) return null;
     const candidates = this.collectSurfaceCandidates(body.id);
     if (!candidates.length) return null;
     const hx = Math.min(0.45, body.halfX * 0.55);
@@ -2773,32 +2927,75 @@ export class SceneRuntime {
   }
 
   stepPlayControls(dt: number, targetId: string | null, keys: Set<string>, camera: THREE.Camera, enabled = false) {
-    if (!enabled || !targetId || dt <= 0) return;
-    const rt = this.runtimes.get(targetId);
+    if (!enabled || dt <= 0) return;
+    const mobile = isMobileDevice() ? stepMobileControls(dt) : null;
+    const effTargetId = (mobile?.active && mobile.targetObjectId) ? mobile.targetObjectId : targetId;
+    if (!effTargetId) return;
+    const rt = this.runtimes.get(effTargetId);
     if (!rt) return;
 
     const down = (codes: string[]) => codes.some((c) => keys.has(c));
-    const fwd = (down(['KeyW', 'w', 'ArrowUp']) ? 1 : 0) - (down(['KeyS', 's', 'ArrowDown']) ? 1 : 0);
-    const strafe = (down(['KeyD', 'd', 'ArrowRight']) ? 1 : 0) - (down(['KeyA', 'a', 'ArrowLeft']) ? 1 : 0);
-    const wantsJump = down(['Space', ' ']);
+    const keyFwd = (down(['KeyW', 'w', 'ArrowUp']) ? 1 : 0) - (down(['KeyS', 's', 'ArrowDown']) ? 1 : 0);
+    const keyStrafe = (down(['KeyD', 'd', 'ArrowRight']) ? 1 : 0) - (down(['KeyA', 'a', 'ArrowLeft']) ? 1 : 0);
+    const joyX = mobile ? mobile.joyX : 0;
+    const joyY = mobile ? mobile.joyY : 0;
+    const axisX = mobile ? mobile.axisX : 0;
+    const axisY = mobile ? mobile.axisY : 0;
+    const axisZ = mobile ? mobile.axisZ : 0;
+    const vertMobile = mobile ? mobile.vertical : 0;
+    const speedScale = mobile?.active ? Math.max(0.2, mobile.speedScale) : 1;
 
-    const ps = this.ensurePlayState(targetId);
-    const body = this.physics.getBody(targetId);
+    const fwd = Math.max(-1, Math.min(1, keyFwd + joyY));
+    const strafe = Math.max(-1, Math.min(1, keyStrafe + joyX));
+    const verticalInput = Math.max(-1, Math.min(1, vertMobile + axisY));
+    const wantsJump = down(['Space', ' ']) || Boolean(mobile?.jumpRequested);
+
+    const ps = this.ensurePlayState(effTargetId);
+    const body = this.physics.getBody(effTargetId);
     const is2d = this.project?.engineMode === '2d';
-    const moveSpeed = this.playerMoveSpeed;
+    const moveSpeed = this.playerMoveSpeed * speedScale;
 
     if (is2d) {
-      const vx = strafe * moveSpeed;
-      const vy = fwd * moveSpeed;
-      if (Math.abs(vx) > 0.001 || Math.abs(vy) > 0.001) {
-        rt.group.position.x += vx * dt;
-        rt.group.position.y += vy * dt;
-        this.physics.setBodyPosition(targetId, rt.group.position.x, rt.group.position.y, rt.group.position.z);
+      const total2dX = Math.max(-1, Math.min(1, strafe + axisX));
+      const total2dY = Math.max(-1, Math.min(1, fwd + verticalInput));
+      const hasExplicitVert = Math.abs(verticalInput) > 1e-4;
+      if (body && !body.isStatic) {
+        if (body.useGravity && !hasExplicitVert) {
+          const dx = total2dX * moveSpeed * dt;
+          if ((wantsJump || fwd > 0.35) && body.grounded) {
+            this.physics.applyImpulse(effTargetId, 0, this.playerJumpForce, 0, 0, 0);
+          }
+          if (Math.abs(dx) > 1e-5) {
+            this.physics.moveAndCollide(effTargetId, dx, 0, 0, true);
+            rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
+          }
+        } else {
+          const dx = total2dX * moveSpeed * dt;
+          const dy = total2dY * moveSpeed * dt;
+          if (hasExplicitVert && body.useGravity) {
+            body.suspendGravity = true;
+            body.vel[1] = 0;
+            body.grounded = false;
+          }
+          if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5) {
+            this.physics.moveAndCollide(effTargetId, dx, dy, 0, true);
+            rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
+          }
+        }
+      } else {
+        const vx = total2dX * moveSpeed;
+        const vy = total2dY * moveSpeed;
+        if (Math.abs(vx) > 0.001 || Math.abs(vy) > 0.001) {
+          rt.group.position.x += vx * dt;
+          rt.group.position.y += vy * dt;
+          this.physics.setBodyPosition(effTargetId, rt.group.position.x, rt.group.position.y, rt.group.position.z);
+        }
       }
+      this.reflectionDirty = true;
       return;
     }
 
-    // Compute planar movement vector relative to camera
+    // Compute camera-relative planar basis
     const camFwd = new THREE.Vector3();
     camera.getWorldDirection(camFwd);
     camFwd.y = 0;
@@ -2806,14 +3003,36 @@ export class SceneRuntime {
     camFwd.normalize();
     const camRight = new THREE.Vector3().crossVectors(camFwd, new THREE.Vector3(0, 1, 0)).normalize();
 
-    const move = new THREE.Vector3()
+    // Joystick & keyboard planar movement preserving Godot 4 analog magnitude [0..1]
+    const joyVec = new THREE.Vector3()
       .addScaledVector(camFwd, fwd)
       .addScaledVector(camRight, strafe);
-    if (move.lengthSq() > 1e-6) {
-      move.normalize();
-      rt.group.position.x += move.x * moveSpeed * dt;
-      rt.group.position.z += move.z * moveSpeed * dt;
-      const targetYaw = Math.atan2(move.x, move.z);
+    const joyLen = joyVec.length();
+    if (joyLen > 1) joyVec.multiplyScalar(1 / joyLen);
+
+    // Axis XYZ control horizontal vector (world-space XYZ or camera-space)
+    const axisVec = new THREE.Vector3();
+    if (Math.abs(axisX) > 1e-4 || Math.abs(axisZ) > 1e-4) {
+      if (mobile?.axisSpace === 'camera') {
+        axisVec.addScaledVector(camRight, axisX).addScaledVector(camFwd, axisZ);
+      } else {
+        axisVec.set(axisX, 0, axisZ);
+      }
+      if (axisVec.length() > 1) axisVec.normalize();
+    }
+
+    const combined = joyVec.clone().add(axisVec);
+    if (combined.length() > 1) combined.normalize();
+    const dx = combined.x * moveSpeed * dt;
+    const dz = combined.z * moveSpeed * dt;
+    const dy = verticalInput * moveSpeed * dt;
+    const hasVerticalControl = Math.abs(verticalInput) > 1e-4;
+
+    const shouldRotate =
+      (joyVec.lengthSq() > 1e-4 || (mobile?.rotateToMovement ?? false)) &&
+      (Math.abs(dx) > 1e-5 || Math.abs(dz) > 1e-5);
+    if (shouldRotate) {
+      const targetYaw = Math.atan2(dx, dz);
       let diff = targetYaw - rt.group.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -2821,24 +3040,46 @@ export class SceneRuntime {
     }
 
     if (body && !body.isStatic) {
-      if (wantsJump && body.grounded) {
-        this.physics.applyImpulse(targetId, 0, this.playerJumpForce, 0, 0, 0);
+      if (wantsJump && body.grounded && !hasVerticalControl) {
+        this.physics.applyImpulse(effTargetId, 0, this.playerJumpForce, 0, 0, 0);
       }
-      // Update only horizontal position & rotation so vertical gravity/jump velocity is preserved.
-      this.physics.moveBodyHorizontal(targetId, rt.group.position.x, rt.group.position.z);
-      this.physics.setBodyRotation(targetId, rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z);
+      if (hasVerticalControl && body.useGravity) {
+        body.suspendGravity = true;
+        body.vel[1] = 0;
+        body.grounded = false;
+      }
+      this.physics.setBodyRotation(effTargetId, rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z);
+      if (Math.abs(dx) > 1e-5 || Math.abs(dy) > 1e-5 || Math.abs(dz) > 1e-5) {
+        this.physics.moveAndCollide(effTargetId, dx, dy, dz, true);
+        rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
+      }
     } else {
-      const obj = this.project?.objects.find((o) => o.id === targetId);
+      rt.group.position.x += dx;
+      rt.group.position.z += dz;
+      const obj = this.project?.objects.find((o) => o.id === effTargetId);
       const gravityEnabled = Boolean(
         this.project?.physics.enabled &&
         obj?.physics?.enabled &&
         obj?.physics?.gravity &&
         !obj?.physics?.isStatic,
       );
-      if (gravityEnabled && obj) {
+      if (hasVerticalControl) {
+        rt.group.position.y += dy;
+        ps.velY = 0;
+        ps.grounded = false;
+        if (obj) {
+          const bounds = this.measureBodyBounds(rt, obj);
+          const curBottom = rt.group.position.y - bounds.bottomOffset;
+          const supportY = this.sampleSupportY(rt.group.position.x, curBottom, rt.group.position.z, effTargetId, 0.15);
+          if (supportY !== null && curBottom <= supportY + 0.005) {
+            rt.group.position.y = supportY + bounds.bottomOffset;
+            ps.grounded = true;
+          }
+        }
+      } else if (gravityEnabled && obj) {
         const bounds = this.measureBodyBounds(rt, obj);
         const curBottom = rt.group.position.y - bounds.bottomOffset;
-        const supportY = this.sampleSupportY(rt.group.position.x, curBottom, rt.group.position.z, targetId, 0.15);
+        const supportY = this.sampleSupportY(rt.group.position.x, curBottom, rt.group.position.z, effTargetId, 0.15);
         if (wantsJump && ps.grounded) {
           ps.velY = this.playerJumpForce;
           ps.grounded = false;
@@ -2896,6 +3137,7 @@ export class SceneRuntime {
         if (rt.lightIcon) rt.lightIcon.visible = false;
         if (rt.lightPickSphere) rt.lightPickSphere.visible = false;
         if (rt.lightGizmo) rt.lightGizmo.visible = false;
+        if (rt.colliderHelpers) rt.colliderHelpers.visible = false;
         if (rt.armature) {
           rt.armature.lines.visible = false;
           rt.armature.joints.visible = false;
@@ -2918,6 +3160,7 @@ export class SceneRuntime {
         if (rt.lightIcon) rt.lightIcon.visible = objVis;
         if (rt.lightPickSphere) rt.lightPickSphere.visible = objVis;
         if (rt.lightGizmo) rt.lightGizmo.visible = objVis;
+        if (rt.colliderHelpers) rt.colliderHelpers.visible = objVis;
         if (rt.armature) {
           rt.armature.lines.visible = true;
           rt.armature.joints.visible = true;
@@ -2949,6 +3192,7 @@ export class SceneRuntime {
       if (rt.lightIcon) rt.lightIcon.visible = vis;
       if (rt.lightPickSphere) rt.lightPickSphere.visible = vis;
       if (rt.lightGizmo) rt.lightGizmo.visible = vis;
+      if (rt.colliderHelpers) rt.colliderHelpers.visible = vis;
     }
   }
 
@@ -2983,12 +3227,12 @@ export class SceneRuntime {
     this.grid.visible = false;
     this.ground.visible = !is2d && (this.project?.environment.groundVisible ?? true);
     for (const rt of this.runtimes.values()) {
-      if (rt.ui2dMesh) rt.ui2dMesh.visible = true;
       if (rt.lightHelper) rt.lightHelper.visible = false;
       if (rt.cameraIcon) rt.cameraIcon.visible = false;
       if (rt.lightIcon) rt.lightIcon.visible = false;
       if (rt.lightPickSphere) rt.lightPickSphere.visible = false;
       if (rt.lightGizmo) rt.lightGizmo.visible = false;
+      if (rt.colliderHelpers) rt.colliderHelpers.visible = false;
       if (rt.armature) {
         rt.armature.lines.visible = false;
         rt.armature.joints.visible = false;
@@ -3004,7 +3248,6 @@ export class SceneRuntime {
     this.grid.visible = (this.gridEnabled && (this.project?.environment.gridVisible ?? true)) || (!is2d && (this.project?.environment.groundVisible ?? true));
     this.setHelpersVisible(true);
     for (const rt of this.runtimes.values()) {
-      if (rt.ui2dMesh) rt.ui2dMesh.visible = !this.is2dMode;
       if (rt.armature) {
         rt.armature.lines.visible = true;
         rt.armature.joints.visible = true;
@@ -3014,9 +3257,6 @@ export class SceneRuntime {
 
   disposeRuntime(rt: Runtime) {
     rt.mesh?.geometry.dispose();
-    rt.ui2dMesh?.geometry.dispose();
-    (rt.ui2dMesh?.material as THREE.Material | undefined)?.dispose?.();
-    rt.ui2dTex?.dispose();
     if (rt.terrainMesh && rt.terrainMesh !== rt.mesh) {
       rt.terrainMesh.geometry.dispose();
     }
@@ -3061,7 +3301,6 @@ export class SceneRuntime {
     for (const rt of this.runtimes.values()) {
       if (!this.isVisibleInHierarchy(rt.group)) continue;
       if (rt.mesh && rt.mesh.visible) list.push(rt.mesh);
-      if (rt.ui2dMesh && rt.ui2dMesh.visible) list.push(rt.ui2dMesh);
       if (rt.cameraIcon && rt.cameraIcon.visible) list.push(rt.cameraIcon);
       if (rt.lightPickSphere && rt.lightPickSphere.visible && this.helperGroup.visible) list.push(rt.lightPickSphere);
       if (rt.lightIcon && rt.lightIcon.visible && this.helperGroup.visible) list.push(rt.lightIcon);

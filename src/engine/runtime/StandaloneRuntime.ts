@@ -9,7 +9,9 @@ import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { BlueprintRunner, type BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
 import { audioEngine } from '../audio/audioEngine';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
-import { resolveEngineMode } from '../scene/modeIsolation';
+import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../camera/cinematic';
+import { StandaloneUi2DOverlay } from './ui2dOverlayDom';
+import { clearAllMobileControls, peekMobileControls } from '../input/mobileControlsState';
 
 export interface StandaloneRuntimeOptions {
   canvas: HTMLCanvasElement;
@@ -49,6 +51,7 @@ export class StandaloneRuntime {
   private shakeIntensity = 0;
   private shakeDuration = 0;
   private shakeTimeLeft = 0;
+  private uiOverlay: StandaloneUi2DOverlay;
 
   constructor(opts: StandaloneRuntimeOptions) {
     this.project = opts.project;
@@ -90,6 +93,7 @@ export class StandaloneRuntime {
     this.blueprintRunner = new BlueprintRunner();
 
     this.aiSystem.reset(this.project);
+    this.uiOverlay = new StandaloneUi2DOverlay(opts.canvas, this.project);
     this.bindEvents();
   }
 
@@ -131,18 +135,17 @@ export class StandaloneRuntime {
     this.orthoCamera.bottom = -orthoHalf;
     this.orthoCamera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    const camObj = resolveValidPlayCamera(this.project, this.project.activeCameraId, this.bpCameraOverrideId);
+    const aspectRatio = camObj?.camera ? aspectValue(resolveCamera(camObj.camera).aspect) : null;
+    this.uiOverlay.resize(w, h, aspectRatio);
   }
 
-  private activeRenderCamera(): THREE.Camera {
-    const wantedCamId = this.bpCameraOverrideId ?? this.project.activeCameraId;
-    if (wantedCamId) {
-      const rt = this.runtime.runtimes.get(wantedCamId);
-      if (rt?.camera) return rt.camera;
-    }
-    if (resolveEngineMode(this.project) === '2d') {
-      return this.orthoCamera;
-    }
-    return this.camera;
+  private activeRenderCamera(): THREE.Camera | null {
+    const camObj = resolveValidPlayCamera(this.project, this.project.activeCameraId, this.bpCameraOverrideId);
+    if (!camObj) return null;
+    const rt = this.runtime.runtimes.get(camObj.id);
+    if (!rt?.camera || !this.runtime.isVisibleInHierarchy(rt.group)) return null;
+    return rt.camera;
   }
 
   start() {
@@ -183,11 +186,10 @@ export class StandaloneRuntime {
       const activeAction = this.project.actions.find((a) => a.id === this.project.activeActionId) ?? this.project.actions[0];
       this.runtime.applyAnimation(activeAction, this.frame);
     }
-    this.runtime.stepSims(dt, true, true);
-
+    this.runtime.syncPhysicsTransformsToScene();
     const renderCam = this.activeRenderCamera();
     if (this.enablePlayerControls) {
-      this.runtime.stepPlayControls(dt, this.playerTargetId, this.keys, renderCam, true);
+      this.runtime.stepPlayControls(dt, this.playerTargetId, this.keys, renderCam ?? this.camera, true);
     }
 
     // AI step
@@ -204,8 +206,14 @@ export class StandaloneRuntime {
             rt.group.position.set(x, y, z);
             this.runtime.physics.setBodyPosition(obj.id, x, y, z);
           },
+          moveWithCollision: (dx, dy, dz) => {
+            this.runtime.moveWithCollision(obj.id, dx, dy, dz, true);
+          },
           getRotationY: () => rt.group.rotation.y,
-          setRotationY: (ry) => rt.group.rotation.y = ry,
+          setRotationY: (ry) => {
+            rt.group.rotation.y = ry;
+            this.runtime.physics.setBodyRotation(obj.id, rt.group.rotation.x, ry, rt.group.rotation.z);
+          },
         });
       }
       const terrains = this.project.objects.filter((o) => o.visible && o.kind === 'terrain' && o.terrain);
@@ -218,6 +226,8 @@ export class StandaloneRuntime {
         return highest;
       });
     }
+
+    this.runtime.stepSims(dt, true, true);
 
     // Blueprint Visual Scripting runtime
     const bpHost: BlueprintExecutionHost = {
@@ -253,18 +263,27 @@ export class StandaloneRuntime {
       setPhysicsProps: (id, patch) => {
         this.runtime.physics.setBodyProperties(id, patch);
       },
+      moveAndCollide: (id, dx, dy, dz, slide) => this.runtime.moveWithCollision(id, dx, dy, dz, slide),
+      setColliderProps: (id, idx, patch) => {
+        this.runtime.physics.setColliderProps(id, idx, patch);
+      },
+      isColliding: (id, otherId) => this.runtime.physics.isColliding(id, otherId),
       isGrounded: (id) => Boolean(this.runtime.physics.getBody(id)?.grounded),
       raycast: (origin, direction, maxDistance, excludeId) => {
         const hit = this.runtime.physics.raycast(origin, direction, maxDistance, excludeId);
         if (!hit) return null;
-        return { bodyId: hit.bodyId, point: hit.point, distance: hit.distance };
+        return { bodyId: hit.bodyId, point: hit.point, normal: hit.normal, distance: hit.distance };
       },
-      setVisible: (id, v) => this.runtime.setLiveVisible(id, v),
+      setVisible: (id, v) => {
+        this.runtime.setLiveVisible(id, v);
+        this.uiOverlay.setUiVisible(id, v);
+      },
       spawnObject: (templateId, pos) => this.runtime.spawnRuntimeClone(templateId, pos),
       destroyObject: (id) => {
         this.runtime.destroyRuntimeObject(id);
       },
       getPlayerId: () => this.playerTargetId ?? '',
+      getMobileInput: () => peekMobileControls(),
       setPlayerController: (id, speed, jumpForce) => {
         if (id) this.playerTargetId = id;
         this.runtime.setPlayerMovementParams(speed, jumpForce);
@@ -358,6 +377,11 @@ export class StandaloneRuntime {
         this.shakeDuration = dur;
         this.shakeTimeLeft = Math.max(this.shakeTimeLeft, dur);
       },
+      setUiText: (id, text) => this.uiOverlay.setUiText(id, text),
+      setUiValue: (id, value) => this.uiOverlay.setUiValue(id, value),
+      setUiVisible: (id, visible) => this.uiOverlay.setUiVisible(id, visible),
+      getUiText: (id) => this.uiOverlay.getUiText(id),
+      getUiValue: (id) => this.uiOverlay.getUiValue(id),
       isKeyDown: (k) => this.keys.has(k) || this.keys.has(k.toLowerCase()),
     };
 
@@ -367,6 +391,17 @@ export class StandaloneRuntime {
     this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
     const size = this.renderer.getSize(new THREE.Vector2());
     const finalCam = this.activeRenderCamera();
+    this.uiOverlay.setVisible(Boolean(finalCam));
+    this.uiOverlay.flush();
+    if (!finalCam) {
+      this.renderer.setScissorTest(false);
+      this.renderer.setViewport(0, 0, Math.max(1, size.x), Math.max(1, size.y));
+      this.renderer.setClearColor(0x07090d, 1);
+      this.renderer.clear(true, true, true);
+      engineProfiler.captureRenderer(this.renderer);
+      engineProfiler.endFrame(dt);
+      return;
+    }
     const shouldShake = this.shakeTimeLeft > 0 && this.shakeDuration > 0;
     const savedCamPos = shouldShake ? finalCam.position.clone() : null;
     if (shouldShake) {
@@ -417,6 +452,8 @@ export class StandaloneRuntime {
     this.bpBloomOverride = null;
     this.bpExposureOverride = null;
     this.shakeTimeLeft = 0;
+    clearAllMobileControls();
+    this.uiOverlay.dispose();
     this.blueprintRunner.dispose();
     this.engineCore.stopSession(this.project.id);
     this.postPipeline.dispose();

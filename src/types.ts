@@ -215,15 +215,28 @@ export interface TerrainData {
   };
 }
 
-export type ColliderShape = 'auto' | 'box' | 'sphere' | 'capsule' | 'plane' | 'terrain';
+export type ColliderShape = 'auto' | 'box' | 'sphere' | 'capsule' | 'polygon' | 'plane' | 'terrain';
+export type ColliderComponentKind = 'CollisionShape' | 'CollisionPolygon';
+export type PhysicsBodyType = 'dynamic' | 'static' | 'kinematic';
 
 export interface ColliderData {
+  id?: ID;
+  name?: string;
+  componentKind?: ColliderComponentKind;
+  enabled?: boolean;
   shape: ColliderShape;
   isTrigger?: boolean;
+  oneWay?: boolean;
   center?: Vec3;
+  rotation?: Vec3;
   size?: Vec3;
   radius?: number;
   height?: number;
+  /** Local 2D vertices [x, y] for CollisionPolygon (used in 2D and extruded Z-prism in 3D). */
+  points?: Array<[number, number]>;
+  extrudeDepth?: number;
+  collisionLayer?: number;
+  collisionMask?: number;
 }
 
 export type AIState = 'idle' | 'patrol' | 'chase' | 'attack' | 'flee';
@@ -269,10 +282,16 @@ export interface SceneObject {
   expressions?: ExpressionWeights;
   physics?: {
     enabled: boolean;
+    bodyType?: PhysicsBodyType;
     mass: number;
     gravity?: boolean;
+    gravityScale?: number;
+    restitution?: number;
+    friction?: number;
+    lockRotation?: boolean;
     isStatic?: boolean;
     collider?: ColliderData;
+    colliders?: ColliderData[];
   };
   aiAgent?: AIAgentData;
   motionStyle?: ObjectMotionStyle;
@@ -296,7 +315,10 @@ export type Ui2DKind =
   | 'margin'
   | 'line_edit'
   | 'check_box'
-  | 'slider';
+  | 'slider'
+  | 'mobile_joystick'
+  | 'mobile_axis_pad'
+  | 'mobile_vertical';
 
 export type Ui2DAnchorPreset =
   | 'top_left'
@@ -346,6 +368,19 @@ export interface Ui2DData {
   borderWidth?: number;
   borderRadius?: number;
   disabled?: boolean;
+  // Mobile-only touch controls (Joystick, Axis XYZ Pad, Vertical Subir/Descer)
+  deadzone?: number;
+  sensitivity?: number;
+  smoothing?: number;
+  knobScale?: number;
+  knobColor?: string;
+  showDirectionArrows?: boolean;
+  verticalMode?: 'move' | 'jump';
+  axisSpace?: 'world' | 'camera';
+  rotateToMovement?: boolean;
+  invertY?: boolean;
+  invertZ?: boolean;
+  targetObjectId?: ID | null;
 }
 
 export type BlueprintPinType = 'exec' | 'boolean' | 'number' | 'string' | 'vec3' | 'object';

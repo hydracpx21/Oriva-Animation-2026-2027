@@ -1,11 +1,23 @@
 import { create } from 'zustand';
 import { clock } from './clock';
 import { audioEngine } from '../engine/audio/audioEngine';
+import { resolveValidPlayCamera } from '../engine/camera/cinematic';
 import { getViewportRenderer } from '../engine/render/bridge';
 import { useStudio } from './studioStore';
 import type { EditMode, SelectionState, Workspace } from '../types';
 
 export type PlayModeStatus = 'stopped' | 'playing' | 'paused';
+
+export interface Ui2DRuntimeOverride {
+  text?: string;
+  value?: number;
+  checked?: boolean;
+  visible?: boolean;
+  bgColor?: string;
+  fillColor?: string;
+  textColor?: string;
+  opacity?: number;
+}
 
 interface PlayModeState {
   status: PlayModeStatus;
@@ -21,6 +33,7 @@ interface PlayModeState {
   cleanViewport: boolean;
   speed: number;
   liveFps: number;
+  ui2dOverrides: Record<string, Ui2DRuntimeOverride>;
   play: () => void;
   pause: () => void;
   togglePlayPause: () => void;
@@ -32,15 +45,13 @@ interface PlayModeState {
   setUseActiveCamera: (value: boolean) => void;
   setCleanViewport: (value: boolean) => void;
   setLiveFps: (fps: number) => void;
+  setUi2DOverride: (id: string, patch: Ui2DRuntimeOverride) => void;
+  clearUi2DOverrides: () => void;
 }
 
 function projectHasCamera(): boolean {
   const p = useStudio.getState().project;
-  if (!p) return false;
-  if (p.activeCameraId && p.objects.some((o) => o.id === p.activeCameraId && o.kind === 'camera')) {
-    return true;
-  }
-  return p.objects.some((o) => o.kind === 'camera');
+  return Boolean(resolveValidPlayCamera(p));
 }
 
 export const usePlayMode = create<PlayModeState>((set, get) => ({
@@ -57,6 +68,7 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
   cleanViewport: true,
   speed: 1,
   liveFps: 0,
+  ui2dOverrides: {},
 
   play: () => {
     const { status, speed } = get();
@@ -98,6 +110,7 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
       savedSelection,
       useActiveCamera,
       cleanViewport: true,
+      ...(isFreshStart ? { ui2dOverrides: {} } : {}),
     });
     clock.play();
     const project = useStudio.getState().project;
@@ -155,6 +168,7 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
       savedSelection: null,
       useActiveCamera: false,
       liveFps: 0,
+      ui2dOverrides: {},
     });
   },
 
@@ -195,6 +209,7 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
       savedSelection,
       useActiveCamera,
       cleanViewport: true,
+      ui2dOverrides: {},
     });
     clock.play();
     const project = useStudio.getState().project;
@@ -221,4 +236,13 @@ export const usePlayMode = create<PlayModeState>((set, get) => ({
   setCleanViewport: (cleanViewport) => set({ cleanViewport }),
 
   setLiveFps: (liveFps) => set({ liveFps }),
+
+  setUi2DOverride: (id, patch) => set((s) => ({
+    ui2dOverrides: {
+      ...s.ui2dOverrides,
+      [id]: { ...(s.ui2dOverrides[id] ?? {}), ...patch },
+    },
+  })),
+
+  clearUi2DOverrides: () => set({ ui2dOverrides: {} }),
 }));

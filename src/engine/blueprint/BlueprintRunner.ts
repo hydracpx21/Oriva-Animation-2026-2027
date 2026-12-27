@@ -1,6 +1,7 @@
 import type { BlueprintGraph, BlueprintLink, BlueprintNode, ExpressionWeights, PostProcessingSettings, Project, Vec3 } from '../../types';
 import { engineEvents } from '../core/EventBus';
 import { BLUEPRINT_NODE_DEFS } from './blueprintNodes';
+import type { MergedMobileInput } from '../input/mobileControlsState';
 
 export interface BlueprintExecutionHost {
   getPosition: (id: string) => Vec3;
@@ -16,10 +17,13 @@ export interface BlueprintExecutionHost {
   applyImpulse: (id: string, vx: number, vy: number, vz: number) => void;
   setVelocity?: (id: string, vx: number, vy: number, vz: number) => void;
   getVelocity?: (id: string) => Vec3;
-  setPhysicsProps?: (id: string, patch: { useGravity?: boolean; isStatic?: boolean; mass?: number }) => void;
+  setPhysicsProps?: (id: string, patch: { useGravity?: boolean; isStatic?: boolean; mass?: number; gravityScale?: number; lockRotation?: boolean }) => void;
+  moveAndCollide?: (id: string, dx: number, dy: number, dz: number, slide?: boolean) => { hit: boolean; otherId: string; normal: Vec3; point: Vec3; grounded: boolean };
+  setColliderProps?: (id: string, colliderIdx: number, patch: { enabled?: boolean; isTrigger?: boolean; collisionLayer?: number; collisionMask?: number }) => void;
+  isColliding?: (id: string, otherId?: string) => boolean;
   isGrounded?: (id: string) => boolean;
   getTerrainHeightAt?: (x: number, z: number) => number;
-  raycast?: (origin: Vec3, direction: Vec3, maxDistance: number, excludeId?: string) => { bodyId: string; point: Vec3; distance: number } | null;
+  raycast?: (origin: Vec3, direction: Vec3, maxDistance: number, excludeId?: string) => { bodyId: string; point: Vec3; normal?: Vec3; distance: number } | null;
   setVisible: (id: string, visible: boolean) => void;
   spawnObject?: (templateId: string, pos: Vec3) => string | null;
   destroyObject?: (id: string) => void;
@@ -61,7 +65,13 @@ export interface BlueprintExecutionHost {
   setActiveCamera?: (cameraId: string) => void;
   setCameraFov?: (cameraId: string, fov: number) => void;
   cameraShake?: (intensity: number, duration: number) => void;
+  setUiText?: (id: string, text: string) => void;
+  setUiValue?: (id: string, value: number) => void;
+  setUiVisible?: (id: string, visible: boolean) => void;
+  getUiText?: (id: string) => string;
+  getUiValue?: (id: string) => number;
   isKeyDown: (key: string) => boolean;
+  getMobileInput?: () => MergedMobileInput;
   onLog?: (entry: { blueprintId: string; blueprintName: string; message: string; level: 'info' | 'warn' | 'error' }) => void;
 }
 
@@ -123,8 +133,8 @@ function matchKey(host: BlueprintExecutionHost, key: string): boolean {
  */
 export class BlueprintRunner {
   private states = new Map<string, BlueprintInstanceState>();
-  private collisionQueue: Array<{ aId: string; bId: string; impulse: number }> = [];
-  private triggerQueue: Array<{ aId: string; bId: string }> = [];
+  private collisionQueue: Array<{ aId: string; bId: string; impulse: number; normal: Vec3; point: Vec3 }> = [];
+  private triggerQueue: Array<{ aId: string; bId: string; type: 'enter' | 'stay' | 'exit' }> = [];
   private aiStateQueue: Array<{ objectId: string; from: string; to: string }> = [];
   private customEventQueue: Array<{ name: string; payload?: unknown }> = [];
   private elapsedSec = 0;
@@ -138,11 +148,17 @@ export class BlueprintRunner {
     this.dispose();
     this.unsubscribes.push(
       engineEvents.on('collision', (ev) => {
-        this.collisionQueue.push({ aId: ev.aId, bId: ev.bId, impulse: ev.impulse });
+        this.collisionQueue.push({
+          aId: ev.aId,
+          bId: ev.bId,
+          impulse: ev.impulse,
+          normal: ev.normal ?? [0, 1, 0],
+          point: ev.point ?? [0, 0, 0],
+        });
         if (this.collisionQueue.length > 64) this.collisionQueue.shift();
       }),
       engineEvents.on('trigger', (ev) => {
-        this.triggerQueue.push({ aId: ev.aId, bId: ev.bId });
+        this.triggerQueue.push({ aId: ev.aId, bId: ev.bId, type: ev.type ?? 'enter' });
         if (this.triggerQueue.length > 64) this.triggerQueue.shift();
       }),
       engineEvents.on('ai:state', (ev) => {
@@ -272,8 +288,8 @@ export class BlueprintRunner {
     ownerId: string | null,
     dt: number,
     host: BlueprintExecutionHost,
-    collisions: Array<{ aId: string; bId: string; impulse: number }>,
-    triggers: Array<{ aId: string; bId: string }>,
+    collisions: Array<{ aId: string; bId: string; impulse: number; normal: Vec3; point: Vec3 }>,
+    triggers: Array<{ aId: string; bId: string; type: 'enter' | 'stay' | 'exit' }>,
     aiChanges: Array<{ objectId: string; from: string; to: string }>,
     customEvents: Array<{ name: string; payload?: unknown }>,
   ) {
@@ -404,6 +420,12 @@ export class BlueprintRunner {
           result = tgt ? Boolean(host.isGrounded?.(tgt)) : false;
           break;
         }
+        case 'pure_is_colliding': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId), visiting) ?? '');
+          const other = String(evalInput(node, 'other', node.params.otherId ?? '', visiting) ?? '');
+          result = tgt ? Boolean(host.isColliding?.(tgt, other || undefined)) : false;
+          break;
+        }
         case 'pure_terrain_height': {
           const x = toNumber(evalInput(node, 'x', node.params.x ?? 0, visiting), 0);
           const z = toNumber(evalInput(node, 'z', node.params.z ?? 0, visiting), 0);
@@ -421,20 +443,47 @@ export class BlueprintRunner {
         case 'pure_get_active_camera':
           result = host.getActiveCameraId?.() ?? '';
           break;
+        case 'pure_get_ui_value': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId), visiting) ?? '');
+          result = tgt ? (host.getUiValue?.(tgt) ?? 0) : 0;
+          break;
+        }
+        case 'pure_get_ui_text': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId), visiting) ?? '');
+          result = tgt ? (host.getUiText?.(tgt) ?? '') : '';
+          break;
+        }
         case 'pure_is_key_down':
           result = matchKey(host, String(node.params.key ?? 'Space'));
           break;
         case 'pure_input_axis': {
           const axis = String(node.params.axis ?? 'horizontal');
+          const mob = host.getMobileInput?.();
           if (axis === 'vertical') {
             const pos = matchKey(host, 'KeyW') || matchKey(host, 'ArrowUp') ? 1 : 0;
             const neg = matchKey(host, 'KeyS') || matchKey(host, 'ArrowDown') ? 1 : 0;
-            result = pos - neg;
+            result = Math.max(-1, Math.min(1, pos - neg + (mob?.joyY ?? 0)));
+          } else if (axis === 'vertical_y') {
+            result = Math.max(-1, Math.min(1, (mob?.vertical ?? 0) + (mob?.axisY ?? 0)));
+          } else if (axis === 'axis_z') {
+            result = Math.max(-1, Math.min(1, mob?.axisZ ?? 0));
           } else {
             const pos = matchKey(host, 'KeyD') || matchKey(host, 'ArrowRight') ? 1 : 0;
             const neg = matchKey(host, 'KeyA') || matchKey(host, 'ArrowLeft') ? 1 : 0;
-            result = pos - neg;
+            result = Math.max(-1, Math.min(1, pos - neg + (mob?.joyX ?? 0) + (mob?.axisX ?? 0)));
           }
+          break;
+        }
+        case 'pure_mobile_input': {
+          const mob = host.getMobileInput?.();
+          if (pinKey === 'joyX') result = mob?.joyX ?? 0;
+          else if (pinKey === 'joyY') result = mob?.joyY ?? 0;
+          else if (pinKey === 'vertical') result = mob?.vertical ?? 0;
+          else if (pinKey === 'axisX') result = mob?.axisX ?? 0;
+          else if (pinKey === 'axisY') result = mob?.axisY ?? 0;
+          else if (pinKey === 'axisZ') result = mob?.axisZ ?? 0;
+          else if (pinKey === 'active') result = Boolean(mob?.active);
+          else result = 0;
           break;
         }
         case 'pure_distance': {
@@ -816,6 +865,42 @@ export class BlueprintRunner {
           followExec(nodeId, 'exec', depth);
           break;
         }
+        case 'fn_move_and_collide': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const delta = toVec3(evalInput(node, 'delta', node.params.delta ?? [1, 0, 0]));
+          const slide = Boolean(evalInput(node, 'slide', node.params.slide ?? true));
+          const mul = node.params.useDeltaTime === false ? 1 : dt;
+          const res = tgt && host.moveAndCollide
+            ? host.moveAndCollide(tgt, delta[0] * mul, delta[1] * mul, delta[2] * mul, slide)
+            : { hit: false, otherId: '', normal: [0, 0, 0] as Vec3, point: [0, 0, 0] as Vec3, grounded: false };
+          st.transientOutputs.set(nodeId, {
+            hit: res.hit,
+            otherObject: res.otherId,
+            hitNormal: res.normal,
+            hitPoint: res.point,
+            grounded: res.grounded,
+          });
+          pureMemo.delete(`${nodeId}:hit`);
+          pureMemo.delete(`${nodeId}:otherObject`);
+          pureMemo.delete(`${nodeId}:hitNormal`);
+          pureMemo.delete(`${nodeId}:hitPoint`);
+          pureMemo.delete(`${nodeId}:grounded`);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_collider': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const colliderIndex = Math.max(0, Math.round(toNumber(node.params.colliderIndex ?? 0, 0)));
+          const enabled = Boolean(evalInput(node, 'enabled', node.params.enabled ?? true));
+          const isTrigger = Boolean(evalInput(node, 'isTrigger', node.params.isTrigger ?? false));
+          const collisionLayer = Math.max(0, Math.round(toNumber(evalInput(node, 'layer', node.params.layer ?? 1), 1)));
+          const collisionMask = Math.max(0, Math.round(toNumber(evalInput(node, 'mask', node.params.mask ?? 1), 1)));
+          if (tgt) {
+            host.setColliderProps?.(tgt, colliderIndex, { enabled, isTrigger, collisionLayer, collisionMask });
+          }
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
         case 'fn_raycast': {
           const origin = toVec3(evalInput(node, 'origin', node.params.origin ?? [0, 1, 0]));
           const direction = toVec3(evalInput(node, 'direction', node.params.direction ?? [0, 0, -1]), [0, 0, -1]);
@@ -825,11 +910,13 @@ export class BlueprintRunner {
           st.transientOutputs.set(nodeId, {
             hitObject: hit?.bodyId ?? '',
             hitPoint: hit?.point ?? [0, 0, 0],
+            hitNormal: hit?.normal ?? [0, 0, 0],
             distance: hit?.distance ?? maxDistance,
             didHit: Boolean(hit),
           });
           pureMemo.delete(`${nodeId}:hitObject`);
           pureMemo.delete(`${nodeId}:hitPoint`);
+          pureMemo.delete(`${nodeId}:hitNormal`);
           pureMemo.delete(`${nodeId}:distance`);
           pureMemo.delete(`${nodeId}:didHit`);
           followExec(nodeId, hit ? 'hitExec' : 'missExec', depth);
@@ -1008,6 +1095,33 @@ export class BlueprintRunner {
           followExec(nodeId, 'exec', depth);
           break;
         }
+        case 'fn_set_ui_text': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const rawText = evalInput(node, 'text', node.params.text ?? '');
+          const text = Array.isArray(rawText)
+            ? `[${rawText.map((v) => (typeof v === 'number' ? v.toFixed(2) : String(v))).join(', ')}]`
+            : String(rawText ?? '');
+          if (tgt) host.setUiText?.(tgt, text);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_ui_value': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const value = toNumber(evalInput(node, 'value', node.params.value ?? 0), 0);
+          if (tgt) host.setUiValue?.(tgt, value);
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
+        case 'fn_set_ui_visible': {
+          const tgt = String(evalInput(node, 'target', resolveTargetId(node, ownerId)) ?? '');
+          const vis = Boolean(evalInput(node, 'visible', node.params.visible ?? true));
+          if (tgt) {
+            if (host.setUiVisible) host.setUiVisible(tgt, vis);
+            else host.setVisible(tgt, vis);
+          }
+          followExec(nodeId, 'exec', depth);
+          break;
+        }
         case 'fn_print_string': {
           const rawMsg = evalInput(node, 'message', node.params.message ?? '');
           const msg = Array.isArray(rawMsg)
@@ -1103,8 +1217,17 @@ export class BlueprintRunner {
         const listenId = resolveTargetId(node, ownerId);
         for (const col of collisions) {
           if (!listenId || col.aId === listenId || col.bId === listenId) {
-            const other = col.aId === listenId ? col.bId : col.aId;
-            st.transientOutputs.set(node.id, { otherObject: other, impulse: col.impulse });
+            const isB = col.bId === listenId;
+            const other = isB ? col.aId : col.bId;
+            const normal: Vec3 = isB
+              ? [-col.normal[0], -col.normal[1], -col.normal[2]]
+              : [...col.normal];
+            st.transientOutputs.set(node.id, {
+              otherObject: other,
+              impulse: col.impulse,
+              hitNormal: normal,
+              hitPoint: [...col.point],
+            });
             markActive(node.id);
             followExec(node.id, 'exec', 0);
           }
@@ -1112,12 +1235,14 @@ export class BlueprintRunner {
       }
     }
 
-    // 5. Overlap / Trigger Events
+    // 5. Overlap / Trigger Enter & Exit Events
     if (triggers.length > 0) {
       for (const node of graph.nodes) {
-        if (node.type !== 'event_trigger') continue;
+        if (node.type !== 'event_trigger' && node.type !== 'event_trigger_exit') continue;
+        const wantExit = node.type === 'event_trigger_exit';
         const listenId = resolveTargetId(node, ownerId);
         for (const tr of triggers) {
+          if (wantExit ? tr.type !== 'exit' : tr.type !== 'enter') continue;
           if (!listenId || tr.aId === listenId || tr.bId === listenId) {
             const other = tr.aId === listenId ? tr.bId : tr.aId;
             st.transientOutputs.set(node.id, { otherObject: other });
@@ -1143,15 +1268,28 @@ export class BlueprintRunner {
       }
     }
 
-    // 7. Custom Events
+    // 7. Custom Events & UI Button Events
     if (customEvents.length > 0) {
       for (const node of graph.nodes) {
-        if (node.type !== 'event_custom') continue;
-        const targetEv = String(node.params.eventName ?? '').trim();
-        for (const ce of customEvents) {
-          if (targetEv && ce.name === targetEv) {
-            markActive(node.id);
-            followExec(node.id, 'exec', 0);
+        if (node.type === 'event_custom') {
+          const targetEv = String(node.params.eventName ?? '').trim();
+          for (const ce of customEvents) {
+            if (targetEv && ce.name === targetEv) {
+              markActive(node.id);
+              followExec(node.id, 'exec', 0);
+            }
+          }
+        } else if (node.type === 'event_ui_button') {
+          const listenId = resolveTargetId(node, ownerId);
+          for (const ce of customEvents) {
+            if (ce.name === '__ui_button_pressed__') {
+              const payload = (ce.payload ?? {}) as { id?: string; name?: string };
+              if (!listenId || payload.id === listenId || payload.name === listenId) {
+                st.transientOutputs.set(node.id, { buttonObject: payload.id ?? '' });
+                markActive(node.id);
+                followExec(node.id, 'exec', 0);
+              }
+            }
           }
         }
       }

@@ -373,6 +373,24 @@ function buildRuntimeSceneSummary(project: Project) {
       .map((o) => ({ ...o.blueprint!, targetObjectId: o.blueprint!.targetObjectId || o.id })),
   ];
 
+  const colVis = new Map(project.collections.map((c) => [c.id, c.visible]));
+  const uiNodes = project.objects
+    .filter((o) => Boolean(o.ui2d) && (colVis.get(o.collectionId) ?? true))
+    .map((o) => ({
+      id: o.id,
+      name: o.name,
+      parentId: o.parentId ?? null,
+      visible: o.visible !== false,
+      rotationZ: o.transform.rotation?.[2] ?? 0,
+      scaleX: o.transform.scale?.[0] ?? 1,
+      scaleY: o.transform.scale?.[1] ?? 1,
+      ui2d: { ...o.ui2d! },
+    }));
+  const usedTexIds = new Set(uiNodes.map((n) => n.ui2d.textureId).filter((x): x is string => Boolean(x)));
+  const uiTextures = project.textures
+    .filter((t) => usedTexIds.has(t.id))
+    .map((t) => ({ id: t.id, dataUrl: t.dataUrl }));
+
   return {
     name: project.name,
     engineMode: project.engineMode === '2d' ? '2d' : '3d',
@@ -390,6 +408,8 @@ function buildRuntimeSceneSummary(project: Project) {
     lights,
     particles,
     objects,
+    uiNodes,
+    uiTextures,
   };
 }
 
@@ -433,13 +453,33 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     html, body { width: 100%; height: 100%; background: ${bg}; color: #eef2f6; overflow: hidden; font-family: system-ui, sans-serif; }
     body { display: grid; place-items: center; }
     canvas { display: block; touch-action: none; background: ${bg}; ${canvasStyle} }
-    .hud { position: fixed; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: rgba(9,12,18,0.68); border: 1px solid rgba(255,255,255,0.12); font-size: 12px; pointer-events: none; }
-    .fs-btn { position: fixed; top: 12px; right: 12px; height: 32px; padding: 0 11px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2); background: rgba(9,12,18,0.72); color: #f8fafc; font-size: 11.5px; cursor: pointer; }
-    .touch-hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); padding: 5px 10px; border-radius: 6px; background: rgba(9,12,18,0.6); font-size: 11px; color: #cbd5e1; pointer-events: none; }
+    .hud { position: fixed; top: 12px; left: 12px; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: rgba(9,12,18,0.68); border: 1px solid rgba(255,255,255,0.12); font-size: 12px; pointer-events: none; z-index: 12; }
+    .fs-btn { position: fixed; top: 12px; right: 12px; height: 32px; padding: 0 11px; border-radius: 6px; border: 1px solid rgba(255,255,255,0.2); background: rgba(9,12,18,0.72); color: #f8fafc; font-size: 11.5px; cursor: pointer; z-index: 15; }
+    .touch-hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); padding: 5px 10px; border-radius: 6px; background: rgba(9,12,18,0.6); font-size: 11px; color: #cbd5e1; pointer-events: none; z-index: 12; }
+    #ui2d-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
+    #ui2d-stage { position: absolute; pointer-events: none; overflow: hidden; transform-origin: top left; }
+    .ui2d-joystick { position: relative; width: 100%; height: 100%; border-radius: 9999px; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 20px rgba(0,0,0,0.45); touch-action: none; user-select: none; }
+    .ui2d-joystick-inner-ring { position: absolute; inset: 4px; border-radius: 9999px; border: 2px solid rgba(255,255,255,0.9); pointer-events: none; }
+    .ui2d-joystick-arrow { position: absolute; width: 0; height: 0; pointer-events: none; opacity: 0.88; }
+    .ui2d-joystick-arrow.is-up { top: 10%; left: 50%; transform: translateX(-50%); border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 10px solid #fff; }
+    .ui2d-joystick-arrow.is-down { bottom: 10%; left: 50%; transform: translateX(-50%); border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid #fff; }
+    .ui2d-joystick-arrow.is-left { left: 10%; top: 50%; transform: translateY(-50%); border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-right: 10px solid #fff; }
+    .ui2d-joystick-arrow.is-right { right: 10%; top: 50%; transform: translateY(-50%); border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-left: 10px solid #fff; }
+    .ui2d-joystick-arrow.is-active { opacity: 1; filter: drop-shadow(0 0 6px rgba(255,255,255,0.85)); }
+    .ui2d-joystick-knob { position: relative; border-radius: 9999px; border: 2px solid rgba(226,232,240,0.65); box-shadow: 0 4px 12px rgba(0,0,0,0.55); pointer-events: none; }
+    .ui2d-vertical-pad { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 8px; touch-action: none; user-select: none; }
+    .ui2d-vertical-btn { position: relative; width: 100%; flex: 1 1 0; min-height: 24px; border-radius: 9999px; border: none; padding: 0; display: flex; align-items: center; justify-content: center; background: rgba(24,26,32,0.9); box-shadow: 0 4px 14px rgba(0,0,0,0.45); touch-action: none; }
+    .ui2d-vertical-btn::after { content: ''; position: absolute; inset: 3px; border-radius: 9999px; border: 2px solid rgba(255,255,255,0.92); pointer-events: none; }
+    .ui2d-vertical-btn.is-active { transform: scale(0.93); filter: brightness(1.25); }
+    .ui2d-vertical-tri-up { width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent; border-bottom: 16px solid #fff; margin-bottom: 2px; }
+    .ui2d-vertical-tri-down { width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent; border-top: 16px solid #fff; margin-top: 2px; }
+    .ui2d-axis-pad { position: relative; width: 100%; height: 100%; border-radius: 9999px; touch-action: none; user-select: none; }
+    .ui2d-axis-svg { width: 100%; height: 100%; display: block; overflow: visible; }
   </style>
 </head>
 <body>
   <canvas id="game"></canvas>
+  <div id="ui2d-layer"><div id="ui2d-stage"></div></div>
   ${build.showHud ? `<div class="hud"><strong>${title}</strong><span>· ${project.engineMode === '2d' ? '2D' : '3D'}</span></div>` : ''}
   ${preset.web.fullscreenButton ? `<button class="fs-btn" id="fs">Tela cheia</button>` : ''}
   ${preset.web.touchControls ? `<div class="touch-hint">Arraste para girar/mover · Roda/pinça para zoom · WASD para câmera</div>` : ''}
@@ -449,11 +489,313 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     ${swScript}
     const canvas = document.getElementById('game');
     const ctx = canvas.getContext('2d');
+    const uiLayer = document.getElementById('ui2d-layer');
+    const uiStage = document.getElementById('ui2d-stage');
+    const uiById = new Map((SCENE.uiNodes || []).map((n) => [n.id, n]));
+    const uiTexMap = new Map((SCENE.uiTextures || []).map((t) => [t.id, t.dataUrl]));
+    const uiButtonEvents = [];
+    let uiDirty = true;
+
+    function isMobileDevice() {
+      const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+      const hasTouch = (navigator.maxTouchPoints || 0) > 0;
+      const hasFineMouse = window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
+      const mobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent || '');
+      return Boolean(coarse || mobileUa || (hasTouch && !hasFineMouse));
+    }
+    function isMobileOnlyUiKind(k) {
+      return k === 'mobile_joystick' || k === 'mobile_axis_pad' || k === 'mobile_vertical';
+    }
+    function applyGodotDeadzone(rx, ry, dz) {
+      const d = Math.max(0, Math.min(0.6, dz ?? 0.12));
+      const len = Math.hypot(rx, ry);
+      if (len <= d || len < 1e-6) return { x: 0, y: 0 };
+      const sc = Math.min(1, (len - d) / Math.max(1e-4, 1 - d));
+      const cv = Math.pow(sc, 1.15);
+      return { x: (rx / len) * cv, y: (ry / len) * cv };
+    }
+    const mobileSamples = new Map();
+    const mobileInput = { joyX: 0, joyY: 0, axisX: 0, axisY: 0, axisZ: 0, vertical: 0, jumpRequested: false, axisSpace: 'world', rotateToMovement: true, speedScale: 1, targetObjectId: null, active: false };
+    let mobileJumpPulse = false;
+    function dampMob(cur, tgt, sm, dt) {
+      const s = Math.max(0, Math.min(0.95, sm));
+      const rate = s <= 0.01 ? 60 : Math.max(6, (1 - s) * 34);
+      const next = cur + (tgt - cur) * (1 - Math.exp(-rate * Math.max(0.001, dt)));
+      return Math.abs(tgt) < 1e-4 && Math.abs(next) < 0.004 ? 0 : next;
+    }
+    function stepMobileControls(dt) {
+      if (!isMobileDevice()) { mobileSamples.clear(); mobileInput.active = false; return mobileInput; }
+      let tJX = 0, tJY = 0, tAX = 0, tAY = 0, tAZ = 0, tV = 0, spd = 1, sm = 0.18, spc = 'world', rot = true, tgt = null, hasAct = false;
+      for (const s of mobileSamples.values()) {
+        if (s.active) hasAct = true;
+        tJX += s.joyX * s.speedScale; tJY += s.joyY * s.speedScale;
+        tAX += s.axisX * s.speedScale; tAY += s.axisY * s.speedScale; tAZ += s.axisZ * s.speedScale;
+        if (s.verticalMode !== 'jump' || s.vertical < 0) tV += s.vertical * s.speedScale;
+        sm = Math.max(sm, s.smoothing ?? 0.18);
+        if (s.axisSpace) spc = s.axisSpace;
+        if (s.rotateToMovement !== undefined) rot = s.rotateToMovement;
+        spd = Math.max(spd, s.speedScale || 1);
+        if (s.targetObjectId) tgt = s.targetObjectId;
+      }
+      mobileInput.joyX = dampMob(mobileInput.joyX, tJX, sm, dt);
+      mobileInput.joyY = dampMob(mobileInput.joyY, tJY, sm, dt);
+      mobileInput.axisX = dampMob(mobileInput.axisX, Math.max(-1, Math.min(1, tAX)), sm, dt);
+      mobileInput.axisY = dampMob(mobileInput.axisY, Math.max(-1, Math.min(1, tAY)), sm, dt);
+      mobileInput.axisZ = dampMob(mobileInput.axisZ, Math.max(-1, Math.min(1, tAZ)), sm, dt);
+      mobileInput.vertical = dampMob(mobileInput.vertical, Math.max(-1, Math.min(1, tV)), sm, dt);
+      mobileInput.axisSpace = spc; mobileInput.rotateToMovement = rot; mobileInput.speedScale = spd; mobileInput.targetObjectId = tgt;
+      mobileInput.jumpRequested = mobileJumpPulse; mobileJumpPulse = false;
+      mobileInput.active = hasAct || Math.abs(mobileInput.joyX) > 1e-3 || Math.abs(mobileInput.joyY) > 1e-3 || Math.abs(mobileInput.axisX) > 1e-3 || Math.abs(mobileInput.axisY) > 1e-3 || Math.abs(mobileInput.axisZ) > 1e-3 || Math.abs(mobileInput.vertical) > 1e-3;
+      return mobileInput;
+    }
+
     const fsBtn = document.getElementById('fs');
     if (fsBtn) fsBtn.addEventListener('click', () => {
       if (document.fullscreenElement) document.exitFullscreen?.();
       else document.documentElement.requestFullscreen?.();
     });
+
+    function findUiTarget(idOrName) {
+      return uiById.get(idOrName) || (SCENE.uiNodes || []).find((n) => n.name === idOrName) || null;
+    }
+
+    function syncUiStageLayout() {
+      if (!uiLayer || !uiStage) return;
+      const r = canvas.getBoundingClientRect();
+      uiLayer.style.left = r.left + 'px';
+      uiLayer.style.top = r.top + 'px';
+      uiLayer.style.width = r.width + 'px';
+      uiLayer.style.height = r.height + 'px';
+      const w = Math.max(1, r.width);
+      const h = Math.max(1, r.height);
+      const scale = Math.max(0.5, Math.min(2.25, Math.min(w / 1024, h / 640)));
+      uiStage.style.left = '0px';
+      uiStage.style.top = '0px';
+      uiStage.style.width = (w / scale) + 'px';
+      uiStage.style.height = (h / scale) + 'px';
+      uiStage.style.transform = 'scale(' + scale + ')';
+    }
+
+    function renderUiOverlay() {
+      if (!uiDirty || !uiStage) return;
+      uiDirty = false;
+      uiStage.innerHTML = '';
+      const onMobile = isMobileDevice();
+      const visibleNodes = (SCENE.uiNodes || []).filter((n) => n.visible !== false && (!isMobileOnlyUiKind(n.ui2d?.kind) || onMobile));
+      if (!visibleNodes.length) return;
+      const idSet = new Set(visibleNodes.map((n) => n.id));
+      const byParent = new Map();
+      for (const n of visibleNodes) {
+        const pk = n.parentId && idSet.has(n.parentId) ? n.parentId : '__root__';
+        const arr = byParent.get(pk) || [];
+        arr.push(n);
+        byParent.set(pk, arr);
+      }
+      for (const arr of byParent.values()) arr.sort((a, b) => (a.ui2d.zIndex || 0) - (b.ui2d.zIndex || 0));
+      const containers = new Set(['panel', 'vbox', 'hbox', 'grid', 'center', 'margin']);
+      const cssAlign = (v) => (v === 'start' ? 'flex-start' : v === 'end' ? 'flex-end' : (v || 'stretch'));
+      const cssJust = (v) => (v === 'start' ? 'flex-start' : v === 'end' ? 'flex-end' : v === 'between' ? 'space-between' : (v || 'flex-start'));
+
+      const buildNode = (n, inCont, parentKind) => {
+        const d = n.ui2d;
+        const isFlexChild = inCont && parentKind !== 'panel';
+        const wrap = document.createElement('div');
+        const interactive = d.kind === 'button' || d.kind === 'line_edit' || d.kind === 'check_box' || d.kind === 'slider' || isMobileOnlyUiKind(d.kind);
+        wrap.style.boxSizing = 'border-box';
+        wrap.style.userSelect = 'none';
+        wrap.style.pointerEvents = interactive ? 'auto' : 'none';
+        wrap.style.zIndex = String(d.zIndex ?? 1);
+        wrap.style.opacity = String(d.opacity ?? 1);
+        wrap.style.backgroundColor = d.bgColor || 'transparent';
+        const bw = d.borderWidth || 0;
+        wrap.style.borderStyle = bw > 0 ? 'solid' : 'none';
+        wrap.style.borderWidth = bw + 'px';
+        wrap.style.borderColor = d.borderColor || 'transparent';
+        wrap.style.borderRadius = (d.borderRadius || 0) + 'px';
+        wrap.style.color = d.textColor || '#f1f5f9';
+        wrap.style.fontSize = (d.fontSize || 14) + 'px';
+        wrap.style.fontWeight = String(d.fontWeight || 500);
+        const w = Math.max(16, d.width || 160), h = Math.max(16, d.height || 40);
+        const ox = d.offsetX || 0, oy = d.offsetY || 0;
+        if (isFlexChild) {
+          wrap.style.position = 'relative';
+          wrap.style.width = (parentKind === 'grid' || parentKind === 'vbox') ? '100%' : w + 'px';
+          wrap.style.height = h + 'px';
+          wrap.style.flexShrink = '0';
+        } else {
+          wrap.style.position = 'absolute';
+          if (d.anchor === 'top_right') { wrap.style.right = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
+          else if (d.anchor === 'bottom_left') { wrap.style.left = ox + 'px'; wrap.style.bottom = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
+          else if (d.anchor === 'bottom_right') { wrap.style.right = ox + 'px'; wrap.style.bottom = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
+          else if (d.anchor === 'center') { wrap.style.left = '50%'; wrap.style.top = '50%'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; wrap.style.transform = 'translate(calc(-50% + ' + ox + 'px), calc(-50% + ' + oy + 'px))'; }
+          else if (d.anchor === 'top_wide') { wrap.style.left = ox + 'px'; wrap.style.right = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.height = h + 'px'; }
+          else if (d.anchor === 'bottom_wide') { wrap.style.left = ox + 'px'; wrap.style.right = ox + 'px'; wrap.style.bottom = oy + 'px'; wrap.style.height = h + 'px'; }
+          else if (d.anchor === 'full_rect') { wrap.style.left = ox + 'px'; wrap.style.right = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.bottom = oy + 'px'; }
+          else { wrap.style.left = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
+        }
+        if (containers.has(d.kind)) {
+          const pad = Math.max(0, d.padding ?? 8), gap = Math.max(0, d.separation ?? 8);
+          wrap.style.padding = pad + 'px'; wrap.style.overflow = 'hidden';
+          if (d.kind === 'vbox') { wrap.style.display = 'flex'; wrap.style.flexDirection = 'column'; wrap.style.gap = gap + 'px'; wrap.style.alignItems = cssAlign(d.alignItems); wrap.style.justifyContent = cssJust(d.justifyContent); }
+          else if (d.kind === 'hbox') { wrap.style.display = 'flex'; wrap.style.flexDirection = 'row'; wrap.style.gap = gap + 'px'; wrap.style.alignItems = cssAlign(d.alignItems || 'center'); wrap.style.justifyContent = cssJust(d.justifyContent); }
+          else if (d.kind === 'grid') { wrap.style.display = 'grid'; wrap.style.gridTemplateColumns = 'repeat(' + Math.max(1, Math.round(d.columns || 2)) + ', minmax(0, 1fr))'; wrap.style.gap = gap + 'px'; }
+          else if (d.kind === 'center') { wrap.style.display = 'flex'; wrap.style.alignItems = 'center'; wrap.style.justifyContent = 'center'; }
+          else if (d.kind === 'margin') { wrap.style.display = 'flex'; wrap.style.flexDirection = 'column'; }
+        }
+        const mn = d.min ?? 0, mx = d.max ?? 100, val = d.value ?? 0;
+        const pct = mx > mn ? Math.max(0, Math.min(100, ((val - mn) / (mx - mn)) * 100)) : 0;
+        if (d.kind === 'label') {
+          const el = document.createElement('div');
+          el.style.cssText = 'display:flex;align-items:center;width:100%;height:100%;padding:0 4px;';
+          el.style.justifyContent = d.textAlign === 'center' ? 'center' : d.textAlign === 'right' ? 'flex-end' : 'flex-start';
+          el.textContent = d.text ?? 'Texto';
+          wrap.appendChild(el);
+        } else if (d.kind === 'button') {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.style.cssText = 'width:100%;height:100%;border:none;background:transparent;color:inherit;font:inherit;cursor:pointer;';
+          b.textContent = d.text ?? 'Botão';
+          b.addEventListener('click', (ev) => { ev.stopPropagation(); uiButtonEvents.push({ id: n.id, name: n.name }); });
+          wrap.appendChild(b);
+        } else if (d.kind === 'progress_bar') {
+          const bar = document.createElement('div');
+          bar.style.cssText = 'position:relative;width:100%;height:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;';
+          const fill = document.createElement('div');
+          fill.style.cssText = 'position:absolute;left:0;top:0;bottom:0;';
+          fill.style.width = pct + '%'; fill.style.backgroundColor = d.fillColor || '#22c55e';
+          bar.appendChild(fill);
+          if (d.showPercentage !== false) { const sp = document.createElement('span'); sp.style.cssText = 'position:relative;z-index:2;font-weight:700;'; sp.textContent = Math.round(pct) + '%'; bar.appendChild(sp); }
+          wrap.appendChild(bar);
+        } else if (d.kind === 'texture_rect' && d.textureId && uiTexMap.get(d.textureId)) {
+          const img = document.createElement('img');
+          img.src = uiTexMap.get(d.textureId); img.alt = n.name; img.draggable = false;
+          img.style.cssText = 'width:100%;height:100%;display:block;object-fit:' + (d.objectFit || 'contain') + ';';
+          wrap.appendChild(img);
+        } else if (d.kind === 'line_edit') {
+          const inp = document.createElement('input');
+          inp.type = 'text'; inp.value = d.text || ''; inp.placeholder = d.placeholder || 'Digite aqui...';
+          inp.style.cssText = 'width:100%;height:100%;border:none;outline:none;background:transparent;color:inherit;font:inherit;padding:0 ' + (d.padding ?? 10) + 'px;';
+          inp.addEventListener('input', () => { d.text = inp.value; });
+          wrap.appendChild(inp);
+        } else if (d.kind === 'check_box') {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;height:100%;cursor:pointer;padding:0 4px;';
+          const box = document.createElement('span');
+          box.style.cssText = 'width:16px;height:16px;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800;';
+          box.style.border = '1.5px solid ' + (d.checked ? (d.fillColor || '#6366f1') : '#64748b');
+          box.style.backgroundColor = d.checked ? (d.fillColor || '#6366f1') : 'rgba(15,23,42,0.75)';
+          box.textContent = d.checked ? '✓' : '';
+          const txt = document.createElement('span'); txt.textContent = d.text || 'Ativado';
+          row.append(box, txt);
+          row.addEventListener('click', () => { d.checked = !d.checked; uiDirty = true; });
+          wrap.appendChild(row);
+        } else if (d.kind === 'slider') {
+          const rng = document.createElement('input');
+          rng.type = 'range'; rng.min = String(mn); rng.max = String(mx); rng.value = String(val);
+          rng.style.cssText = 'width:100%;margin:auto;accent-color:' + (d.fillColor || '#6366f1') + ';';
+          rng.addEventListener('input', () => { d.value = Number(rng.value); });
+          wrap.appendChild(rng);
+        } else if (d.kind === 'mobile_joystick') {
+          const joy = document.createElement('div'); joy.className = 'ui2d-joystick'; joy.style.backgroundColor = d.bgColor || 'rgba(22,24,30,0.88)';
+          const ring = document.createElement('div'); ring.className = 'ui2d-joystick-inner-ring'; ring.style.borderColor = d.borderColor || 'rgba(255,255,255,0.9)'; joy.appendChild(ring);
+          const showArr = d.showDirectionArrows !== false;
+          const aUp = document.createElement('div'); aUp.className = 'ui2d-joystick-arrow is-up';
+          const aDn = document.createElement('div'); aDn.className = 'ui2d-joystick-arrow is-down';
+          const aLt = document.createElement('div'); aLt.className = 'ui2d-joystick-arrow is-left';
+          const aRt = document.createElement('div'); aRt.className = 'ui2d-joystick-arrow is-right';
+          if (showArr) joy.append(aUp, aDn, aLt, aRt);
+          const ks = Math.max(0.24, Math.min(0.68, d.knobScale ?? 0.44));
+          const knob = document.createElement('div'); knob.className = 'ui2d-joystick-knob';
+          knob.style.width = Math.round(ks * 100) + '%'; knob.style.height = Math.round(ks * 100) + '%'; knob.style.backgroundColor = d.knobColor || '#4a4e57';
+          joy.appendChild(knob);
+          let pid = null;
+          const upd = (cx, cy) => {
+            const rc = joy.getBoundingClientRect();
+            const maxR = Math.max(12, Math.min(rc.width, rc.height) * 0.5 * (1 - ks * 0.68));
+            const dx = cx - (rc.left + rc.width * 0.5), dy = cy - (rc.top + rc.height * 0.5);
+            const dist = Math.hypot(dx, dy), cl = Math.min(maxR, dist), ang = Math.atan2(dy, dx);
+            const kx = dist > 1e-4 ? Math.cos(ang) * cl : 0, ky = dist > 1e-4 ? Math.sin(ang) * cl : 0;
+            const f = applyGodotDeadzone(kx / maxR, -ky / maxR, d.deadzone ?? 0.12);
+            knob.style.transform = 'translate(' + (((kx / Math.max(1, rc.width)) * 100) * 2.2) + '%, ' + (((ky / Math.max(1, rc.height)) * 100) * 2.2) + '%)';
+            if (showArr) { aUp.classList.toggle('is-active', f.y > 0.25); aDn.classList.toggle('is-active', f.y < -0.25); aLt.classList.toggle('is-active', f.x < -0.25); aRt.classList.toggle('is-active', f.x > 0.25); }
+            mobileSamples.set(n.id, { joyX: f.x, joyY: f.y, axisX: 0, axisY: 0, axisZ: 0, vertical: 0, rotateToMovement: d.rotateToMovement !== false, speedScale: d.sensitivity ?? 1, smoothing: d.smoothing ?? 0.18, targetObjectId: d.targetObjectId || null, active: true });
+          };
+          const rst = () => { pid = null; knob.style.transform = ''; if (showArr) [aUp, aDn, aLt, aRt].forEach((a) => a.classList.remove('is-active')); mobileSamples.delete(n.id); };
+          joy.addEventListener('pointerdown', (e) => { e.stopPropagation(); pid = e.pointerId; try { joy.setPointerCapture(e.pointerId); } catch {} upd(e.clientX, e.clientY); });
+          joy.addEventListener('pointermove', (e) => { if (pid === e.pointerId) { e.stopPropagation(); upd(e.clientX, e.clientY); } });
+          joy.addEventListener('pointerup', (e) => { if (pid === e.pointerId) { e.stopPropagation(); rst(); } });
+          joy.addEventListener('pointercancel', rst);
+          wrap.appendChild(joy);
+        } else if (d.kind === 'mobile_vertical') {
+          const pad = document.createElement('div'); pad.className = 'ui2d-vertical-pad';
+          const mkBtn = (dir, cls, lbl) => {
+            const b = document.createElement('button'); b.type = 'button'; b.className = 'ui2d-vertical-btn'; b.setAttribute('aria-label', lbl);
+            b.style.backgroundColor = d.bgColor || 'rgba(24,26,32,0.9)';
+            const tr = document.createElement('span'); tr.className = cls; b.appendChild(tr);
+            let pid = null;
+            b.addEventListener('pointerdown', (e) => {
+              e.stopPropagation(); pid = e.pointerId; b.classList.add('is-active'); try { b.setPointerCapture(e.pointerId); } catch {}
+              if (d.verticalMode === 'jump' && dir > 0) mobileJumpPulse = true;
+              mobileSamples.set(n.id, { joyX: 0, joyY: 0, axisX: 0, axisY: 0, axisZ: 0, vertical: dir, verticalMode: d.verticalMode || 'move', speedScale: d.sensitivity ?? 1, smoothing: d.smoothing ?? 0.16, targetObjectId: d.targetObjectId || null, active: true });
+            });
+            const stop = (e) => { if (!e || pid === e.pointerId) { pid = null; b.classList.remove('is-active'); mobileSamples.delete(n.id); } };
+            b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', () => stop());
+            return b;
+          };
+          pad.append(mkBtn(1, 'ui2d-vertical-tri-up', 'Subir'), mkBtn(-1, 'ui2d-vertical-tri-down', 'Descer'));
+          wrap.appendChild(pad);
+        } else if (d.kind === 'mobile_axis_pad') {
+          const pad = document.createElement('div'); pad.className = 'ui2d-axis-pad';
+          const ns = 'http://www.w3.org/2000/svg';
+          const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('class', 'ui2d-axis-svg');
+          const poles = [
+            { k: '+y', x: 50, y: 17, c: '#84cc16', s: '#a3e635', l: 'Y', v: [0, 1, 0] },
+            { k: '-y', x: 50, y: 83, c: 'rgba(101,163,13,0.56)', s: '#84cc16', v: [0, -1, 0] },
+            { k: '+x', x: 80, y: 63, c: '#ef4444', s: '#f87171', l: 'X', v: [1, 0, 0] },
+            { k: '-x', x: 20, y: 37, c: 'rgba(185,28,28,0.56)', s: '#ef4444', v: [-1, 0, 0] },
+            { k: '+z', x: 20, y: 63, c: '#3b82f6', s: '#60a5fa', l: 'Z', v: [0, 0, 1] },
+            { k: '-z', x: 80, y: 37, c: 'rgba(37,99,235,0.56)', s: '#3b82f6', v: [0, 0, -1] },
+          ];
+          for (const p of poles.filter((x) => !x.l)) {
+            const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', String(p.x)); c.setAttribute('cy', String(p.y)); c.setAttribute('r', '9.5'); c.setAttribute('fill', p.c); c.setAttribute('stroke', p.s); c.setAttribute('stroke-width', '1.6'); svg.appendChild(c);
+          }
+          for (const st of [[50, 17, '#84cc16'], [80, 63, '#ef4444'], [20, 63, '#3b82f6']]) {
+            const ln = document.createElementNS(ns, 'line'); ln.setAttribute('x1', '50'); ln.setAttribute('y1', '50'); ln.setAttribute('x2', String(st[0])); ln.setAttribute('y2', String(st[1])); ln.setAttribute('stroke', String(st[2])); ln.setAttribute('stroke-width', '3.2'); ln.setAttribute('stroke-linecap', 'round'); svg.appendChild(ln);
+          }
+          for (const p of poles.filter((x) => x.l)) {
+            const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', String(p.x)); c.setAttribute('cy', String(p.y)); c.setAttribute('r', '10.5'); c.setAttribute('fill', p.c); c.setAttribute('stroke', p.s);
+            const tx = document.createElementNS(ns, 'text'); tx.setAttribute('x', String(p.x)); tx.setAttribute('y', String(p.y + 0.8)); tx.setAttribute('text-anchor', 'middle'); tx.setAttribute('dominant-baseline', 'central'); tx.setAttribute('fill', '#0b0f17'); tx.setAttribute('font-size', '11.5'); tx.setAttribute('font-weight', '700'); tx.textContent = p.l;
+            svg.append(c, tx);
+          }
+          pad.appendChild(svg);
+          let pid = null, lock = 'free';
+          const hnd = (cx, cy, down) => {
+            const rc = pad.getBoundingClientRect();
+            const nx = ((cx - rc.left) / Math.max(1, rc.width)) * 100, ny = ((cy - rc.top) / Math.max(1, rc.height)) * 100;
+            if (down) { lock = 'free'; let bd = 17; for (const p of poles) { const dd = Math.hypot(nx - p.x, ny - p.y); if (dd < bd) { bd = dd; lock = p.k; } } }
+            let ax = 0, ay = 0, az = 0;
+            if (lock !== 'free') { const p = poles.find((x) => x.k === lock); ax = p.v[0]; ay = p.v[1]; az = p.v[2]; }
+            else {
+              const dz = applyGodotDeadzone(Math.max(-1, Math.min(1, (nx - 50) / 36)), Math.max(-1, Math.min(1, -(ny - 50) / 36)), d.deadzone ?? 0.1);
+              ax = dz.x; if (Math.abs(dz.y) > Math.abs(dz.x) * 0.45) ay = dz.y; else az = -dz.x * 0.35 - dz.y * 0.65;
+              const mm = Math.max(1, Math.hypot(ax, ay, az)); ax /= mm; ay /= mm; az /= mm;
+            }
+            mobileSamples.set(n.id, { joyX: 0, joyY: 0, axisX: ax, axisY: d.invertY ? -ay : ay, axisZ: d.invertZ ? -az : az, vertical: 0, axisSpace: d.axisSpace || 'world', rotateToMovement: Boolean(d.rotateToMovement), speedScale: d.sensitivity ?? 1, smoothing: d.smoothing ?? 0.18, targetObjectId: d.targetObjectId || null, active: true });
+          };
+          const rst = () => { pid = null; lock = 'free'; mobileSamples.delete(n.id); };
+          pad.addEventListener('pointerdown', (e) => { e.stopPropagation(); pid = e.pointerId; try { pad.setPointerCapture(e.pointerId); } catch {} hnd(e.clientX, e.clientY, true); });
+          pad.addEventListener('pointermove', (e) => { if (pid === e.pointerId) { e.stopPropagation(); hnd(e.clientX, e.clientY, false); } });
+          pad.addEventListener('pointerup', (e) => { if (pid === e.pointerId) { e.stopPropagation(); rst(); } });
+          pad.addEventListener('pointercancel', rst);
+          wrap.appendChild(pad);
+        }
+        if (containers.has(d.kind)) {
+          for (const ch of (byParent.get(n.id) || [])) wrap.appendChild(buildNode(ch, true, d.kind));
+        }
+        return wrap;
+      };
+      for (const root of (byParent.get('__root__') || [])) uiStage.appendChild(buildNode(root, false));
+    }
 
     function resize() {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -461,6 +803,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       canvas.width = Math.max(1, Math.round(r.width * dpr));
       canvas.height = Math.max(1, Math.round(r.height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      syncUiStageLayout();
     }
     window.addEventListener('resize', resize);
     resize();
@@ -634,7 +977,32 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             const t = resolveTarget(src, depth + 1);
             return t?.aiAgent?.state || 'idle';
           }
+          if (src.type === 'pure_get_ui_value') {
+            const u = findUiTarget(String(evalInput(src.id, 'target', depth + 1) || src.params?.targetId || bp.targetObjectId || ''));
+            return u?.ui2d?.value ?? 0;
+          }
+          if (src.type === 'pure_get_ui_text') {
+            const u = findUiTarget(String(evalInput(src.id, 'target', depth + 1) || src.params?.targetId || bp.targetObjectId || ''));
+            return u?.ui2d?.text ?? '';
+          }
           if (src.type === 'pure_is_key_down') return matchBpKey(src.params?.key);
+          if (src.type === 'pure_input_axis') {
+            const ax = String(src.params?.axis || 'horizontal');
+            if (ax === 'vertical') return Math.max(-1, Math.min(1, (matchBpKey('KeyW') || matchBpKey('ArrowUp') ? 1 : 0) - (matchBpKey('KeyS') || matchBpKey('ArrowDown') ? 1 : 0) + mobileInput.joyY));
+            if (ax === 'vertical_y') return Math.max(-1, Math.min(1, mobileInput.vertical + mobileInput.axisY));
+            if (ax === 'axis_z') return Math.max(-1, Math.min(1, mobileInput.axisZ));
+            return Math.max(-1, Math.min(1, (matchBpKey('KeyD') || matchBpKey('ArrowRight') ? 1 : 0) - (matchBpKey('KeyA') || matchBpKey('ArrowLeft') ? 1 : 0) + mobileInput.joyX + mobileInput.axisX));
+          }
+          if (src.type === 'pure_mobile_input') {
+            if (link.fromPin === 'joyX') return mobileInput.joyX;
+            if (link.fromPin === 'joyY') return mobileInput.joyY;
+            if (link.fromPin === 'vertical') return mobileInput.vertical;
+            if (link.fromPin === 'axisX') return mobileInput.axisX;
+            if (link.fromPin === 'axisY') return mobileInput.axisY;
+            if (link.fromPin === 'axisZ') return mobileInput.axisZ;
+            if (link.fromPin === 'active') return mobileInput.active;
+            return 0;
+          }
           if (src.type === 'pure_time') return bpElapsed;
           if (src.type === 'pure_wave') {
             const tm = Number(evalInput(src.id, 'time', depth + 1) ?? bpElapsed);
@@ -778,8 +1146,21 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
                 const v = velMap.get(t.id) || [0, 0, 0];
                 v[0] += Number(imp[0] ?? 0); v[1] += Number(imp[1] ?? 0); v[2] += Number(imp[2] ?? 0);
                 velMap.set(t.id, v);
-              } else if (n.type === 'fn_set_visible' && t) {
-                t.visible = Boolean(evalInput(n.id, 'visible') ?? true);
+              } else if (n.type === 'fn_set_visible') {
+                const vis = Boolean(evalInput(n.id, 'visible') ?? true);
+                const rawTarget = String(evalInput(n.id, 'target') || n.params?.targetId || bp.targetObjectId || '');
+                const uiT = findUiTarget(rawTarget);
+                if (uiT) { uiT.visible = vis; uiDirty = true; }
+                else if (t) t.visible = vis;
+              } else if (n.type === 'fn_set_ui_text') {
+                const u = findUiTarget(String(evalInput(n.id, 'target') || n.params?.targetId || bp.targetObjectId || ''));
+                if (u) { u.ui2d.text = String(evalInput(n.id, 'text') ?? ''); uiDirty = true; }
+              } else if (n.type === 'fn_set_ui_value') {
+                const u = findUiTarget(String(evalInput(n.id, 'target') || n.params?.targetId || bp.targetObjectId || ''));
+                if (u) { u.ui2d.value = Number(evalInput(n.id, 'value') ?? 0); uiDirty = true; }
+              } else if (n.type === 'fn_set_ui_visible') {
+                const u = findUiTarget(String(evalInput(n.id, 'target') || n.params?.targetId || bp.targetObjectId || ''));
+                if (u) { u.visible = Boolean(evalInput(n.id, 'visible') ?? true); uiDirty = true; }
               } else if (n.type === 'fn_set_ai_state' && t?.aiAgent) {
                 t.aiAgent.state = String(evalInput(n.id, 'state') ?? n.params?.state ?? 'chase');
               } else if (n.type === 'fn_set_ai_target' && t?.aiAgent) {
@@ -897,23 +1278,88 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             const down = matchBpKey(k);
             if (down && !st.prevKeys.has(k)) follow(n.id, 'exec');
             if (down) st.prevKeys.add(k); else st.prevKeys.delete(k);
+          } else if (n.type === 'event_ui_button') {
+            const listen = String(n.params?.targetId || bp.targetObjectId || '');
+            for (const ev of uiButtonEvents) {
+              if (!listen || ev.id === listen || ev.name === listen) {
+                st.out.set(n.id, { buttonObject: ev.id });
+                follow(n.id, 'exec');
+              }
+            }
           }
         }
       }
+      uiButtonEvents.length = 0;
     }
 
     function stepRuntime(dt) {
       const g = SCENE.physics && SCENE.physics.enabled ? (SCENE.physics.gravity || 9.81) : 0;
       const byId = new Map(SCENE.objects.map((o) => [o.id, o]));
+      const mob = stepMobileControls(dt);
+      let suspendGravId = null;
+
+      if (mob.active) {
+        const tgtId = mob.targetObjectId || bpPlayerId;
+        const pObj = tgtId ? byId.get(tgtId) : null;
+        if (pObj) {
+          const pSpeed = 5.5 * Math.max(0.2, mob.speedScale);
+          const vIn = Math.max(-1, Math.min(1, mob.vertical + mob.axisY));
+          if (SCENE.engineMode === '2d') {
+            const dx2 = Math.max(-1, Math.min(1, mob.joyX + mob.axisX)) * pSpeed * dt;
+            const dy2 = Math.max(-1, Math.min(1, mob.joyY + vIn)) * pSpeed * dt;
+            pObj.position[0] += dx2;
+            pObj.position[1] += dy2;
+            if (Math.abs(vIn) > 1e-4) {
+              suspendGravId = pObj.id;
+              const pv = velMap.get(pObj.id);
+              if (pv) pv[1] = 0;
+            }
+          } else {
+            const sy = Math.sin(yaw), cy = Math.cos(yaw);
+            const fwdX = -sy, fwdZ = -cy, rgtX = cy, rgtZ = -sy;
+            let mx = fwdX * mob.joyY + rgtX * mob.joyX;
+            let mz = fwdZ * mob.joyY + rgtZ * mob.joyX;
+            const jLen = Math.hypot(mx, mz);
+            if (jLen > 1) { mx /= jLen; mz /= jLen; }
+            if (Math.abs(mob.axisX) > 1e-4 || Math.abs(mob.axisZ) > 1e-4) {
+              if (mob.axisSpace === 'camera') {
+                mx += rgtX * mob.axisX + fwdX * mob.axisZ;
+                mz += rgtZ * mob.axisX + fwdZ * mob.axisZ;
+              } else {
+                mx += mob.axisX;
+                mz += mob.axisZ;
+              }
+            }
+            const cLen = Math.hypot(mx, mz);
+            if (cLen > 1) { mx /= cLen; mz /= cLen; }
+            pObj.position[0] += mx * pSpeed * dt;
+            pObj.position[2] += mz * pSpeed * dt;
+            if (Math.abs(vIn) > 1e-4) {
+              pObj.position[1] += vIn * pSpeed * dt;
+              suspendGravId = pObj.id;
+              const pv = velMap.get(pObj.id);
+              if (pv) pv[1] = 0;
+            } else if (mob.jumpRequested) {
+              const pv = velMap.get(pObj.id) || [0, 0, 0];
+              pv[1] = Math.max(pv[1], 6.5);
+              velMap.set(pObj.id, pv);
+            }
+            if (mob.rotateToMovement && (Math.abs(mx) > 1e-4 || Math.abs(mz) > 1e-4)) {
+              pObj.rotation[1] = Math.atan2(mx, mz);
+            }
+          }
+        }
+      }
 
       stepBlueprints(dt, byId);
+      renderUiOverlay();
       started = true;
 
       // Physics & Gravity + Terrain Height Collision
       for (const o of SCENE.objects) {
         if (o.physics && o.physics.enabled && !o.physics.isStatic && !o.terrain) {
           const v = velMap.get(o.id) || [0, 0, 0];
-          if (o.physics.gravity !== false) v[1] -= g * dt;
+          if (o.physics.gravity !== false && suspendGravId !== o.id) v[1] -= g * dt;
           o.position[0] += v[0] * dt;
           o.position[1] += v[1] * dt;
           o.position[2] += v[2] * dt;

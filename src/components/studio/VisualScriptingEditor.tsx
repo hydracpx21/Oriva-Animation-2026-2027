@@ -887,11 +887,12 @@ export function VisualScriptingEditor() {
     }, coalesce);
   };
 
-  const renderObjectOptions = (filterKind?: 'camera' | 'light' | 'particles') => {
+  const renderObjectOptions = (filterKind?: 'camera' | 'light' | 'particles' | 'ui2d') => {
     const objs = project.objects.filter((o) => {
       if (filterKind === 'camera') return o.kind === 'camera';
       if (filterKind === 'light') return o.kind === 'light';
       if (filterKind === 'particles') return Boolean(o.particles);
+      if (filterKind === 'ui2d') return Boolean(o.ui2d);
       return true;
     });
     return objs.map((o) => (
@@ -959,8 +960,10 @@ export function VisualScriptingEditor() {
             value={String(p.axis ?? 'horizontal')}
             onChange={(e) => updateNodeParam(node.id, 'axis', e.target.value, false)}
           >
-            <option value="horizontal">Horizontal (A/D)</option>
-            <option value="vertical">Vertical (W/S)</option>
+            <option value="horizontal">Horizontal (A/D · Joystick X)</option>
+            <option value="vertical">Vertical (W/S · Joystick Y)</option>
+            <option value="vertical_y">Subir / Descer (Eixo Y)</option>
+            <option value="axis_z">Profundidade (Eixo Z)</option>
           </select>
         </div>,
       );
@@ -1178,7 +1181,16 @@ export function VisualScriptingEditor() {
         ? 'light'
         : node.type === 'fn_vfx_particles'
           ? 'particles'
-          : undefined;
+          : (
+              node.type === 'event_ui_button' ||
+              node.type === 'fn_set_ui_text' ||
+              node.type === 'fn_set_ui_value' ||
+              node.type === 'fn_set_ui_visible' ||
+              node.type === 'pure_get_ui_value' ||
+              node.type === 'pure_get_ui_text'
+            )
+            ? 'ui2d'
+            : undefined;
       fields.push(
         <div className="ovs-field" key="targetId">
           <span className="ovs-field-lbl">Objeto Alvo</span>
@@ -1312,6 +1324,22 @@ export function VisualScriptingEditor() {
       );
     }
 
+    if (Object.prototype.hasOwnProperty.call(def.defaults, 'otherId')) {
+      fields.push(
+        <div className="ovs-field" key="otherId">
+          <span className="ovs-field-lbl">Outro Objeto (Opcional)</span>
+          <select
+            className="ovs-select"
+            value={String(p.otherId ?? '')}
+            onChange={(e) => updateNodeParam(node.id, 'otherId', e.target.value, false)}
+          >
+            <option value="">(Qualquer colisor)</option>
+            {renderObjectOptions()}
+          </select>
+        </div>,
+      );
+    }
+
     if (Object.prototype.hasOwnProperty.call(def.defaults, 'useDeltaTime')) {
       fields.push(
         <div className="ovs-field-row" key="useDeltaTime">
@@ -1327,7 +1355,7 @@ export function VisualScriptingEditor() {
 
     // Generic pin defaults for unconnected editable inputs
     const handledKeys = new Set([
-      'targetId', 'varId', 'funcId', 'query', 'findMode', 'expression', 'state',
+      'targetId', 'otherId', 'varId', 'funcId', 'query', 'findMode', 'expression', 'state',
       'templateId', 'chaseTargetId', 'useDeltaTime', 'objectId', 'cameraId', 'actionId', 'clipId',
       'key', 'axis', 'eventName', 'op', 'x', 'y', 'z',
     ]);

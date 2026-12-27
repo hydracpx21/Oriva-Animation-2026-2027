@@ -32,15 +32,71 @@ export interface Ui2DComputedRect {
   flowManaged: boolean;
 }
 
+export interface AdaptiveUiFrame {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  scale: number;
+  logicalWidth: number;
+  logicalHeight: number;
+}
+
+/**
+ * Computes an adaptive virtual CanvasLayer stage fitted cleanly inside the active
+ * viewport or camera aspect frame (similar to Godot 4 canvas_items + expand).
+ */
+export function computeAdaptiveUiFrame(
+  containerW: number,
+  containerH: number,
+  aspectRatio: number | null = null,
+): AdaptiveUiFrame {
+  const cw = Math.max(1, containerW || UI2D_DEFAULT_VIEW.width);
+  const ch = Math.max(1, containerH || UI2D_DEFAULT_VIEW.height);
+  let left = 0;
+  let top = 0;
+  let width = cw;
+  let height = ch;
+  if (aspectRatio && aspectRatio > 0) {
+    const viewAspect = cw / ch;
+    if (aspectRatio > viewAspect) {
+      width = cw;
+      height = cw / aspectRatio;
+      top = (ch - height) * 0.5;
+    } else {
+      height = ch;
+      width = ch * aspectRatio;
+      left = (cw - width) * 0.5;
+    }
+  }
+  const rawScale = Math.min(width / UI2D_DEFAULT_VIEW.width, height / UI2D_DEFAULT_VIEW.height);
+  const scale = Math.max(0.5, Math.min(2.25, rawScale));
+  return {
+    left,
+    top,
+    width,
+    height,
+    scale,
+    logicalWidth: width / scale,
+    logicalHeight: height / scale,
+  };
+}
+
 export function getLiveUi2DViewportSize(): Ui2DViewportSize {
   if (typeof document === 'undefined') return { ...UI2D_DEFAULT_VIEW };
+  const stage = document.querySelector('.ui2d-stage') as HTMLElement | null;
+  if (stage && stage.clientWidth >= 120 && stage.clientHeight >= 120) {
+    return { width: stage.clientWidth, height: stage.clientHeight };
+  }
   const layer = document.querySelector('.ui2d-layer') as HTMLElement | null;
   if (layer && layer.clientWidth >= 120 && layer.clientHeight >= 120) {
-    return { width: layer.clientWidth, height: layer.clientHeight };
+    const frame = computeAdaptiveUiFrame(layer.clientWidth, layer.clientHeight);
+    return { width: frame.logicalWidth, height: frame.logicalHeight };
   }
   const canvas = document.querySelector('.viewport canvas') as HTMLElement | null;
   if (canvas && canvas.clientWidth >= 120 && canvas.clientHeight >= 120) {
-    return { width: canvas.clientWidth, height: canvas.clientHeight };
+    const frame = computeAdaptiveUiFrame(canvas.clientWidth, canvas.clientHeight);
+    return { width: frame.logicalWidth, height: frame.logicalHeight };
   }
   return { ...UI2D_DEFAULT_VIEW };
 }

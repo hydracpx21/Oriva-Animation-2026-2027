@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Activity, ArrowUpFromLine, AudioLines, Bone, Box, Brush, Camera, Check,
   ChevronLeft, ChevronRight, Circle, Clapperboard, Component, Copy, CopyPlus, Crosshair,
-  Eye, EyeOff, Film, FlipHorizontal2, Focus, FolderOpen, Grid2x2, HelpCircle,
+  Eye, EyeOff, Film, FlipHorizontal2, Focus, FolderOpen, Gamepad2, Grid2x2, HelpCircle,
   Image as ImageIcon, Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Magnet,
   Maximize2, Minimize2, MoreVertical, Mountain, MousePointer2, Move3d, Package, PaintBucket, Palette,
   Pause, Play, Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scan, Scissors,
@@ -17,6 +17,7 @@ import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { getViewportRenderer, openViewportContextMenu } from '../../engine/render/bridge';
 import { filterObjectsForMode } from '../../engine/scene/modeIsolation';
+import { useIsMobileDevice } from '../../lib/uiMode';
 import { useSettings } from '../../settings/settingsStore';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
@@ -161,6 +162,7 @@ export function TopBar({
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
   const addUi2D = useStudio((s) => s.addUi2D);
+  const isMobileDev = useIsMobileDevice();
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
@@ -456,6 +458,15 @@ export function TopBar({
                 <Row label="GridContainer" icon={Grid2x2} onClick={() => run(() => addUi2D('grid', selection.objectIds[0] ?? null))} />
                 <Row label="CenterContainer" icon={LayoutDashboard} onClick={() => run(() => addUi2D('center', selection.objectIds[0] ?? null))} />
                 <Row label="MarginContainer" icon={SquareDashed} onClick={() => run(() => addUi2D('margin', selection.objectIds[0] ?? null))} />
+                {isMobileDev && (
+                  <>
+                    <div className="menu-sep" />
+                    <div className="menu-title">Controles Mobile (Touch)</div>
+                    <Row label="Joystick Direcional (Mobile)" icon={Gamepad2} onClick={() => run(() => addUi2D('mobile_joystick', selection.objectIds[0] ?? null))} />
+                    <Row label="Controle Eixos XYZ (Mobile)" icon={Move3d} onClick={() => run(() => addUi2D('mobile_axis_pad', selection.objectIds[0] ?? null))} />
+                    <Row label="Botões Subir / Descer (Mobile)" icon={ArrowUpFromLine} onClick={() => run(() => addUi2D('mobile_vertical', selection.objectIds[0] ?? null))} />
+                  </>
+                )}
                 <div className="menu-sep" />
                 <div className="menu-title">Elementos 2D</div>
                 <Row label="Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
@@ -502,6 +513,15 @@ export function TopBar({
                 <Row label="ProgressBar (2D)" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
                 <Row label="TextureRect (Imagem UI)" icon={ImageIcon} onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))} />
                 <Row label="Panel (Painel 2D)" icon={LayoutDashboard} onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))} />
+                {isMobileDev && (
+                  <>
+                    <div className="menu-sep" />
+                    <div className="menu-title">Controles Mobile (Touch)</div>
+                    <Row label="Joystick Direcional (Mobile)" icon={Gamepad2} onClick={() => run(() => addUi2D('mobile_joystick', selection.objectIds[0] ?? null))} />
+                    <Row label="Controle Eixos XYZ (Mobile)" icon={Move3d} onClick={() => run(() => addUi2D('mobile_axis_pad', selection.objectIds[0] ?? null))} />
+                    <Row label="Botões Subir / Descer (Mobile)" icon={ArrowUpFromLine} onClick={() => run(() => addUi2D('mobile_vertical', selection.objectIds[0] ?? null))} />
+                  </>
+                )}
               </>
             )}
           </>
@@ -1133,7 +1153,7 @@ export function TopBar({
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <HelpCircle size={18} color="var(--accent-fg)" />
               <div>
-                <b style={{ fontSize: 13.5 }}>Orvia Animation</b>
+                <b style={{ fontSize: 13.5 }}>ORVIA ENGINE</b>
                 <div className="muted">Engine profissional para desenvolvimento de jogos 2D e 3D com Visual Scripting em Blueprints e animação por keyframes.</div>
               </div>
             </div>

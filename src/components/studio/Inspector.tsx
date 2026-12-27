@@ -4,7 +4,10 @@ import {
   Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Lock, Mountain, Package, Palette, Plus, Replace,
   RotateCcw, Scissors, Shirt, SlidersHorizontal, Sparkles, Sun, Trash2, Unlink, Unlock, Upload, Video, Wind, Workflow,
 } from 'lucide-react';
-import type { AIState, ColliderShape, ExpressionWeights, ModifierData, ObjectKind, SceneObject } from '../../types';
+import type {
+  AIState, ColliderComponentKind, ColliderData, ColliderShape, ExpressionWeights,
+  ModifierData, ObjectKind, PhysicsBodyType, SceneObject, Vec3,
+} from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { notify } from '../../store/toastStore';
@@ -14,7 +17,7 @@ import { applyHandPose, boneLabel, HAND_POSES } from '../../engine/rig/humanoid'
 import { MODIFIER_LABELS } from '../../engine/modifiers/modifiers';
 import { computeMeshBounds } from '../../engine/edit/meshOps';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
-import { createDefaultTerrainData } from '../../engine/terrain/TerrainSystem';
+import { createBlankTerrainData } from '../../engine/terrain/TerrainSystem';
 import { DEFAULT_CUSTOM_FRAGMENT_SHADER, DEFAULT_CUSTOM_VERTEX_SHADER } from '../../engine/materials/nodegraph';
 import { SUPPORTED_SKYBOX_ACCEPT, importSkyboxFile } from '../../engine/io/modelIO';
 import {
@@ -95,9 +98,12 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const toggleLock = useStudio((s) => s.toggleLock);
   const setObjectPhysics = useStudio((s) => s.setObjectPhysics);
   const setObjectCollider = useStudio((s) => s.setObjectCollider);
+  const addObjectCollider = useStudio((s) => s.addObjectCollider);
+  const updateObjectCollider = useStudio((s) => s.updateObjectCollider);
+  const removeObjectCollider = useStudio((s) => s.removeObjectCollider);
   const setObjectAI = useStudio((s) => s.setObjectAI);
   const updateTerrain = useStudio((s) => s.updateTerrain);
-  const regenerateTerrain = useStudio((s) => s.regenerateTerrain);
+  const flattenTerrain = useStudio((s) => s.flattenTerrain);
   const sculptTerrain = useStudio((s) => s.sculptTerrain);
   const addModifier = useStudio((s) => s.addModifier);
   const updateModifier = useStudio((s) => s.updateModifier);
@@ -592,13 +598,13 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             })()}
 
             {!is2d && obj.kind === 'terrain' && (() => {
-              const t = obj.terrain ?? createDefaultTerrainData();
+              const t = obj.terrain ?? createBlankTerrainData();
               return (
                 <Section
-                  title="Terreno Procedural (Heightmap)"
+                  title="Terreno (Heightmap)"
                   right={
-                    <button type="button" className="btn tiny" onClick={() => regenerateTerrain(obj.id)}>
-                      <RotateCcw size={10} /> Regenerar
+                    <button type="button" className="btn tiny" onClick={() => flattenTerrain(obj.id)}>
+                      <RotateCcw size={10} /> Aplainar
                     </button>
                   }
                 >
@@ -606,14 +612,15 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <Field label="Largura (m)"><NumberField value={t.width} min={8} max={240} step={2} onChange={(v) => updateTerrain(obj.id, { width: Math.max(8, v) }, false)} /></Field>
                     <Field label="Comp. (m)"><NumberField value={t.depth} min={8} max={240} step={2} onChange={(v) => updateTerrain(obj.id, { depth: Math.max(8, v) }, false)} /></Field>
                   </div>
-                  <SliderField label="Altura Máxima" value={t.maxHeight} min={1} max={32} step={0.5} onChange={(v) => updateTerrain(obj.id, { maxHeight: v })} />
-                  <SliderField label="Escala Ruído" value={t.noiseScale} min={0.01} max={0.3} step={0.005} format={(v) => v.toFixed(3)} onChange={(v) => updateTerrain(obj.id, { noiseScale: v })} />
-                  <SliderField label="Oitavas FBM" value={t.octaves} min={1} max={6} step={1} format={(v) => String(Math.round(v))} onChange={(v) => updateTerrain(obj.id, { octaves: Math.round(v) })} />
+                  <div className="pro-two-col">
+                    <Field label="Segmentos X"><NumberField value={t.segmentsX} min={8} max={128} step={8} precision={0} onChange={(v) => updateTerrain(obj.id, { segmentsX: Math.max(8, Math.min(128, Math.round(v))) }, false)} /></Field>
+                    <Field label="Segmentos Z"><NumberField value={t.segmentsZ} min={8} max={128} step={8} precision={0} onChange={(v) => updateTerrain(obj.id, { segmentsZ: Math.max(8, Math.min(128, Math.round(v))) }, false)} /></Field>
+                  </div>
+                  <SliderField label="Altura Ref. PBR" value={t.maxHeight} min={1} max={32} step={0.5} onChange={(v) => updateTerrain(obj.id, { maxHeight: v })} />
                   <SliderField label="Nível Água" value={t.waterLevel} min={-4} max={8} step={0.1} onChange={(v) => updateTerrain(obj.id, { waterLevel: v })} />
-                  <Field label="Seed"><NumberField value={t.seed} step={1} precision={0} onChange={(v) => updateTerrain(obj.id, { seed: Math.round(v) }, false)} /></Field>
                   <div className="inspector-subtle-note">Pincéis rápidos no centro do terreno:</div>
                   <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
-                    <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'raise', 5, 0.8)}>Elevar Pico</button>
+                    <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'raise', 5, 0.8)}>Elevar</button>
                     <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'lower', 5, 0.8)}>Rebaixar</button>
                     <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'smooth', 6, 0.7)}>Suavizar</button>
                     <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'flatten', 6, 0.8)}>Aplainar</button>
@@ -627,60 +634,419 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
 
             {!obj.parentId && ['mesh', 'armature', 'empty', 'group', 'terrain'].includes(obj.kind) && (() => {
               const isFloor = obj.kind === 'terrain' || (obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid'));
-              const isStatic = Boolean(obj.physics?.isStatic ?? isFloor);
+              const bodyType: PhysicsBodyType = obj.physics?.bodyType ?? (obj.physics?.isStatic ?? isFloor ? 'static' : 'dynamic');
+              const isStatic = bodyType === 'static' || Boolean(obj.physics?.isStatic);
               const gravityOn = Boolean(obj.physics?.gravity && !isStatic);
               const rigidOn = Boolean(obj.physics?.enabled && !isStatic);
               const massVal = obj.physics?.mass ?? (isStatic ? 0 : 1);
-              const colliderShape = obj.physics?.collider?.shape ?? (obj.kind === 'terrain' ? 'terrain' : 'auto');
-              const isTrigger = Boolean(obj.physics?.collider?.isTrigger);
+              const gravityScaleVal = obj.physics?.gravityScale ?? 1;
+              const restitutionVal = obj.physics?.restitution ?? 0.35;
+              const frictionVal = obj.physics?.friction ?? 0.6;
+              const lockRot = obj.physics?.lockRotation ?? (obj.kind === 'armature' || Boolean(obj.aiAgent?.enabled) || is2d);
+              const cols: ColliderData[] = obj.physics?.colliders?.length
+                ? obj.physics.colliders
+                : (obj.physics?.collider ? [obj.physics.collider] : []);
+
+              const polyPresets: Array<{ label: string; points: Array<[number, number]> }> = [
+                { label: 'Retângulo', points: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] },
+                { label: 'Triângulo', points: [[-0.5, -0.5], [0.5, -0.5], [0, 0.5]] },
+                { label: 'Rampa Esq', points: [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5]] },
+                { label: 'Rampa Dir', points: [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5]] },
+                { label: 'Losango', points: [[0, -0.6], [0.55, 0], [0, 0.6], [-0.55, 0]] },
+                {
+                  label: 'Hexágono',
+                  points: Array.from({ length: 6 }, (_, k) => {
+                    const a = (k / 6) * Math.PI * 2;
+                    return [Number((Math.cos(a) * 0.55).toFixed(2)), Number((Math.sin(a) * 0.55).toFixed(2))] as [number, number];
+                  }),
+                },
+              ];
+
+              const layerMaskGrid = (label: string, maskVal: number, onChangeMask: (next: number) => void) => (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                  <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>{label}</span>
+                  <div style={{ display: 'flex', gap: 3 }}>
+                    {[1, 2, 3, 4, 5, 6, 7, 8].map((bitNum) => {
+                      const bit = 1 << (bitNum - 1);
+                      const active = (maskVal & bit) !== 0;
+                      return (
+                        <button
+                          key={bitNum}
+                          type="button"
+                          onClick={() => onChangeMask(active ? (maskVal & ~bit) : (maskVal | bit))}
+                          style={{
+                            width: 19,
+                            height: 19,
+                            fontSize: 10,
+                            borderRadius: 4,
+                            border: '1px solid rgba(255,255,255,0.12)',
+                            background: active ? 'rgba(56, 189, 248, 0.28)' : 'rgba(255,255,255,0.04)',
+                            color: active ? '#e0f2fe' : 'var(--muted)',
+                            cursor: 'pointer',
+                            padding: 0,
+                          }}
+                          title={`${label} ${bitNum}`}
+                        >
+                          {bitNum}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+
               return (
-                <Section title={is2d ? 'Física 2D & Colisor' : 'Física & Colisores'}>
-                  <ToggleRow
-                    label="Gravidade"
-                    hint={isStatic ? 'Desativada em objeto estático' : 'Cai até colidir com uma superfície'}
-                    on={gravityOn}
-                    onChange={(v) => setObjectPhysics(obj.id, { gravity: v })}
-                  />
-                  <ToggleRow
-                    label="Estático (chão / colisão)"
-                    hint="Não cai e serve de superfície"
-                    on={isStatic}
-                    onChange={(v) => setObjectPhysics(obj.id, { isStatic: v })}
-                  />
-                  <ToggleRow
-                    label="Corpo rígido (física)"
-                    hint="Colisão e impulsos"
-                    on={rigidOn}
-                    onChange={(v) => setObjectPhysics(obj.id, { enabled: v })}
-                  />
-                  <Field label="Formato Colisor">
+                <Section title={is2d ? 'Física 2D & Colisores' : 'Física & Colisores'}>
+                  <Field label="Tipo de Corpo">
                     <SelectField
-                      value={colliderShape}
-                      onChange={(v) => setObjectCollider(obj.id, { shape: v as ColliderShape })}
+                      value={bodyType}
+                      onChange={(v) => {
+                        const bt = v as PhysicsBodyType;
+                        setObjectPhysics(obj.id, {
+                          bodyType: bt,
+                          isStatic: bt === 'static',
+                          enabled: bt !== 'static',
+                          gravity: bt === 'static' ? false : obj.physics?.gravity ?? (bt === 'dynamic'),
+                        });
+                      }}
                       options={[
-                        { value: 'auto', label: 'Automático (Bounds)' },
-                        { value: 'box', label: 'Caixa (Box)' },
-                        { value: 'sphere', label: 'Esfera (Sphere)' },
-                        { value: 'capsule', label: 'Cápsula (Capsule)' },
-                        { value: 'terrain', label: 'Terreno (Heightfield)' },
+                        { value: 'dynamic', label: 'Dynamic (RigidBody)' },
+                        { value: 'kinematic', label: 'Kinematic (CharacterBody)' },
+                        { value: 'static', label: 'Static (StaticBody)' },
                       ]}
                     />
                   </Field>
                   <ToggleRow
-                    label="Sensor (Trigger)"
-                    hint="Dispara eventos sem bloquear movimento"
-                    on={isTrigger}
-                    onChange={(v) => setObjectCollider(obj.id, { isTrigger: v })}
+                    label="Física ativa"
+                    hint="Colisões, impulsos e resposta física"
+                    on={rigidOn}
+                    onChange={(v) => setObjectPhysics(obj.id, { enabled: v })}
                   />
                   {!isStatic && (
-                    <SliderField
-                      label="Massa"
-                      value={Math.max(0.1, massVal)}
-                      min={0.1}
-                      max={50}
-                      step={0.1}
-                      onChange={(v) => setObjectPhysics(obj.id, { mass: v }, true)}
-                    />
+                    <>
+                      <ToggleRow
+                        label="Gravidade"
+                        hint="Cai até colidir com plataformas, chão ou terreno"
+                        on={gravityOn}
+                        onChange={(v) => setObjectPhysics(obj.id, { gravity: v, enabled: v ? true : obj.physics?.enabled })}
+                      />
+                      {gravityOn && (
+                        <SliderField
+                          label="Escala Gravidade"
+                          value={gravityScaleVal}
+                          min={0}
+                          max={4}
+                          step={0.05}
+                          onChange={(v) => setObjectPhysics(obj.id, { gravityScale: v }, true)}
+                        />
+                      )}
+                      <ToggleRow
+                        label="Travar rotação"
+                        hint="Ideal para Player, NPCs e plataformas 2D"
+                        on={lockRot}
+                        onChange={(v) => setObjectPhysics(obj.id, { lockRotation: v })}
+                      />
+                      <SliderField
+                        label="Massa"
+                        value={Math.max(0.1, massVal)}
+                        min={0.1}
+                        max={50}
+                        step={0.1}
+                        onChange={(v) => setObjectPhysics(obj.id, { mass: v }, true)}
+                      />
+                      <SliderField
+                        label="Restituição (Quique)"
+                        value={restitutionVal}
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        onChange={(v) => setObjectPhysics(obj.id, { restitution: v }, true)}
+                      />
+                      <SliderField
+                        label="Atrito"
+                        value={frictionVal}
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        onChange={(v) => setObjectPhysics(obj.id, { friction: v }, true)}
+                      />
+                    </>
+                  )}
+
+                  {obj.kind !== 'terrain' && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          style={{ flex: 1 }}
+                          onClick={() => addObjectCollider(obj.id, 'CollisionShape', obj.kind === 'armature' ? 'capsule' : 'box')}
+                        >
+                          <Plus size={11} /> CollisionShape
+                        </button>
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          style={{ flex: 1 }}
+                          onClick={() => addObjectCollider(obj.id, 'CollisionPolygon', 'polygon')}
+                        >
+                          <Plus size={11} /> CollisionPolygon
+                        </button>
+                      </div>
+
+                      {cols.length === 0 && (
+                        <div className="inspector-subtle-note">
+                          Nenhum colisor explícito. Adicione CollisionShape (Box, Sphere, Capsule) ou CollisionPolygon para colisões precisas.
+                        </div>
+                      )}
+
+                      {cols.map((col, idx) => {
+                        const colKey = col.id ?? idx;
+                        const compKind: ColliderComponentKind = col.componentKind ?? (col.shape === 'polygon' ? 'CollisionPolygon' : 'CollisionShape');
+                        const isPoly = col.shape === 'polygon';
+                        const colEnabled = col.enabled !== false;
+                        const colCenter: Vec3 = col.center ?? [0, obj.kind === 'armature' ? 0.85 : 0, 0];
+                        const colRotDeg: Vec3 = [
+                          deg(col.rotation?.[0] ?? 0),
+                          deg(col.rotation?.[1] ?? 0),
+                          deg(col.rotation?.[2] ?? 0),
+                        ];
+                        const colSize: Vec3 = col.size ?? [1, 1, 1];
+                        const pts: Array<[number, number]> = col.points?.length
+                          ? col.points
+                          : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+
+                        return (
+                          <div
+                            key={String(colKey)}
+                            style={{
+                              border: '1px solid rgba(255,255,255,0.09)',
+                              borderRadius: 8,
+                              padding: 8,
+                              background: 'rgba(255,255,255,0.025)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 6,
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                              <span
+                                style={{
+                                  fontSize: 10.5,
+                                  fontWeight: 600,
+                                  color: col.isTrigger ? '#fbbf24' : isPoly ? '#34d399' : '#38bdf8',
+                                  flex: 1,
+                                }}
+                              >
+                                {col.name || `${compKind} #${idx + 1}`}
+                              </span>
+                              <button
+                                type="button"
+                                className={`mini${!colEnabled ? ' is-off' : ''}`}
+                                title={colEnabled ? 'Desativar colisor' : 'Ativar colisor'}
+                                onClick={() => updateObjectCollider(obj.id, colKey, { enabled: !colEnabled })}
+                              >
+                                {colEnabled ? <Eye size={11} /> : <EyeOff size={11} />}
+                              </button>
+                              <button
+                                type="button"
+                                className="mini danger-hover"
+                                title="Remover colisor"
+                                onClick={() => removeObjectCollider(obj.id, colKey)}
+                              >
+                                <Trash2 size={11} />
+                              </button>
+                            </div>
+
+                            <Field label="Formato">
+                              <SelectField
+                                value={col.shape ?? 'box'}
+                                onChange={(v) => {
+                                  const nextShape = v as ColliderShape;
+                                  const patch: Partial<ColliderData> = {
+                                    shape: nextShape,
+                                    componentKind: nextShape === 'polygon' ? 'CollisionPolygon' : 'CollisionShape',
+                                  };
+                                  if (nextShape === 'polygon' && !col.points?.length) {
+                                    patch.points = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+                                    patch.extrudeDepth = 1;
+                                  }
+                                  updateObjectCollider(obj.id, colKey, patch);
+                                }}
+                                options={[
+                                  { value: 'box', label: 'Box (Caixa / Retângulo)' },
+                                  { value: 'sphere', label: 'Sphere (Esfera / Círculo)' },
+                                  { value: 'capsule', label: 'Capsule (Cápsula)' },
+                                  { value: 'polygon', label: 'Polygon (Polígono)' },
+                                  { value: 'plane', label: 'Plane (Plano)' },
+                                  { value: 'auto', label: 'Automático (Bounds)' },
+                                ]}
+                              />
+                            </Field>
+
+                            <ToggleRow
+                              label="Sensor (Trigger)"
+                              hint="Dispara eventos Enter/Exit sem bloquear"
+                              on={Boolean(col.isTrigger)}
+                              onChange={(v) => updateObjectCollider(obj.id, colKey, { isTrigger: v })}
+                            />
+
+                            <ToggleRow
+                              label="Plataforma One-Way"
+                              hint="Permite atravessar por baixo e pousar por cima"
+                              on={Boolean(col.oneWay)}
+                              onChange={(v) => updateObjectCollider(obj.id, colKey, { oneWay: v })}
+                            />
+
+                            <Field label="Offset" col>
+                              <Vec3Field
+                                value={colCenter}
+                                step={0.05}
+                                onChange={(v) => updateObjectCollider(obj.id, colKey, { center: v }, true)}
+                              />
+                            </Field>
+
+                            <Field label="Rotação (°)" col>
+                              <Vec3Field
+                                value={colRotDeg}
+                                step={1}
+                                precision={1}
+                                onChange={(v) => updateObjectCollider(obj.id, colKey, { rotation: [rad(v[0]), rad(v[1]), rad(v[2])] }, true)}
+                              />
+                            </Field>
+
+                            {(col.shape === 'box' || col.shape === 'auto' || col.shape === 'plane') && (
+                              <Field label="Tamanho" col>
+                                <Vec3Field
+                                  value={colSize}
+                                  step={0.05}
+                                  onChange={(v) => updateObjectCollider(obj.id, colKey, {
+                                    size: [Math.max(0.05, v[0]), Math.max(0.05, v[1]), Math.max(0.05, v[2])],
+                                  }, true)}
+                                />
+                              </Field>
+                            )}
+
+                            {col.shape === 'sphere' && (
+                              <Field label="Raio">
+                                <NumberField
+                                  value={col.radius ?? 0.5}
+                                  min={0.05}
+                                  step={0.05}
+                                  onChange={(v) => updateObjectCollider(obj.id, colKey, { radius: Math.max(0.05, v) }, true)}
+                                />
+                              </Field>
+                            )}
+
+                            {col.shape === 'capsule' && (
+                              <>
+                                <Field label="Raio">
+                                  <NumberField
+                                    value={col.radius ?? 0.35}
+                                    min={0.05}
+                                    step={0.05}
+                                    onChange={(v) => updateObjectCollider(obj.id, colKey, { radius: Math.max(0.05, v) }, true)}
+                                  />
+                                </Field>
+                                <Field label="Altura">
+                                  <NumberField
+                                    value={col.height ?? 1.7}
+                                    min={0.1}
+                                    step={0.05}
+                                    onChange={(v) => updateObjectCollider(obj.id, colKey, { height: Math.max(0.1, v) }, true)}
+                                  />
+                                </Field>
+                              </>
+                            )}
+
+                            {isPoly && (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                  {polyPresets.map((pr) => (
+                                    <button
+                                      key={pr.label}
+                                      type="button"
+                                      className="btn tiny"
+                                      onClick={() => updateObjectCollider(obj.id, colKey, { points: pr.points.map(([x, y]) => [x, y]) })}
+                                    >
+                                      {pr.label}
+                                    </button>
+                                  ))}
+                                </div>
+                                {!is2d && (
+                                  <Field label="Profundidade Z">
+                                    <NumberField
+                                      value={col.extrudeDepth ?? 1}
+                                      min={0.05}
+                                      step={0.05}
+                                      onChange={(v) => updateObjectCollider(obj.id, colKey, { extrudeDepth: Math.max(0.05, v) }, true)}
+                                    />
+                                  </Field>
+                                )}
+                                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                                  <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>Vértices ({pts.length})</span>
+                                  <button
+                                    type="button"
+                                    className="btn tiny"
+                                    onClick={() => {
+                                      const last = pts[pts.length - 1] ?? [0, 0];
+                                      const first = pts[0] ?? [0, 0];
+                                      const mid: [number, number] = [
+                                        Number(((last[0] + first[0]) * 0.5).toFixed(2)),
+                                        Number(((last[1] + first[1]) * 0.5 + 0.2).toFixed(2)),
+                                      ];
+                                      updateObjectCollider(obj.id, colKey, { points: [...pts, mid] });
+                                    }}
+                                  >
+                                    <Plus size={10} /> Vértice
+                                  </button>
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' }}>
+                                  {pts.map((pt, pIdx) => (
+                                    <div key={pIdx} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                      <span style={{ fontSize: 10, color: 'var(--muted)', width: 16 }}>#{pIdx + 1}</span>
+                                      <NumberField
+                                        value={pt[0]}
+                                        step={0.05}
+                                        precision={2}
+                                        onChange={(vx) => {
+                                          const next = pts.map((p, k) => (k === pIdx ? [vx, p[1]] as [number, number] : p));
+                                          updateObjectCollider(obj.id, colKey, { points: next }, true);
+                                        }}
+                                      />
+                                      <NumberField
+                                        value={pt[1]}
+                                        step={0.05}
+                                        precision={2}
+                                        onChange={(vy) => {
+                                          const next = pts.map((p, k) => (k === pIdx ? [p[0], vy] as [number, number] : p));
+                                          updateObjectCollider(obj.id, colKey, { points: next }, true);
+                                        }}
+                                      />
+                                      <button
+                                        type="button"
+                                        className="mini danger-hover"
+                                        disabled={pts.length <= 3}
+                                        title="Remover vértice"
+                                        onClick={() => {
+                                          if (pts.length <= 3) return;
+                                          updateObjectCollider(obj.id, colKey, { points: pts.filter((_, k) => k !== pIdx) });
+                                        }}
+                                      >
+                                        <Trash2 size={10} />
+                                      </button>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                            {layerMaskGrid('Layer', col.collisionLayer ?? 1, (v) => updateObjectCollider(obj.id, colKey, { collisionLayer: v }))}
+                            {layerMaskGrid('Mask', col.collisionMask ?? 1, (v) => updateObjectCollider(obj.id, colKey, { collisionMask: v }))}
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
                 </Section>
               );
@@ -2357,15 +2723,13 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            {!is2d && (
-              <Section title="Física">
-                <ToggleRow label="Simulação ativa" on={project.physics.enabled} onChange={(v) => updatePhysics({ enabled: v })} />
-                <SliderField label="Gravidade" value={project.physics.gravity} min={0} max={30} step={0.1} onChange={(v) => updatePhysics({ gravity: v }, true)} />
-                <SliderField label="Restituição" value={project.physics.restitution} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ restitution: v }, true)} />
-                <SliderField label="Atrito" value={project.physics.friction} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ friction: v }, true)} />
-                <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com uma superfície real da cena. Sem superfície abaixo, continuam caindo até sair da área.</div>
-              </Section>
-            )}
+            <Section title={is2d ? 'Física 2D' : 'Física'}>
+              <ToggleRow label="Simulação ativa" on={project.physics.enabled} onChange={(v) => updatePhysics({ enabled: v })} />
+              <SliderField label="Gravidade" value={project.physics.gravity} min={0} max={30} step={0.1} onChange={(v) => updatePhysics({ gravity: v }, true)} />
+              <SliderField label="Restituição" value={project.physics.restitution} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ restitution: v }, true)} />
+              <SliderField label="Atrito" value={project.physics.friction} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ friction: v }, true)} />
+              <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com plataformas, colisores ou terreno da cena.</div>
+            </Section>
 
             <Section title="Coleções" right={<button className="btn tiny" onClick={() => addCollection()}><Plus size={10} /></button>}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>

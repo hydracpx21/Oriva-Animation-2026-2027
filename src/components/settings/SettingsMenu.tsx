@@ -19,7 +19,6 @@ import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
 
 type SettingsTab = 'appearance' | 'engine' | 'system';
-type ChannelFilter = 'all' | 'lts' | 'stable' | 'beta';
 
 const THEMES: ThemeId[] = ['dark', 'midnight', 'graphite', 'light', 'system'];
 
@@ -45,7 +44,6 @@ export function SettingsMenu({
   const open = useSettings((s) => s.open);
   const setOpen = useSettings((s) => s.setOpen);
   const [tab, setTab] = useState<SettingsTab>('appearance');
-  const [channelFilter, setChannelFilter] = useState<ChannelFilter>('all');
   const [saved, setSaved] = useState(false);
 
   const engineVersion = useSettings((s) => s.engineVersion);
@@ -79,17 +77,7 @@ export function SettingsMenu({
 
   const close = () => setOpen(false);
 
-  const activeRelease = useMemo(
-    () => ENGINE_VERSIONS.find((v) => v.id === engineVersion) ?? ENGINE_VERSIONS[0],
-    [engineVersion],
-  );
-
-  const filteredVersions = useMemo(
-    () => channelFilter === 'all'
-      ? ENGINE_VERSIONS
-      : ENGINE_VERSIONS.filter((v) => v.channel === channelFilter),
-    [channelFilter],
-  );
+  const activeRelease = ENGINE_VERSIONS[0];
 
   const languageOptions: SelectOption[] = useMemo(
     () => LANGUAGES.map((item) => ({
@@ -106,12 +94,7 @@ export function SettingsMenu({
     { id: 'system', label: t('session'), icon: MonitorCog },
   ];
 
-  const channelLabel = (ch: 'lts' | 'stable' | 'beta') =>
-    ch === 'lts'
-      ? t('engineVersionChannelLts')
-      : ch === 'stable'
-        ? t('engineVersionChannelStable')
-        : t('engineVersionChannelBeta');
+  const channelLabel = (_ch: 'lts') => t('engineVersionChannelLts');
 
   return (
     <>
@@ -301,7 +284,6 @@ export function SettingsMenu({
                     <p>{t('engineVersionDesc')}</p>
                   </div>
 
-                  {/* Unity Hub-style active version summary */}
                   <div className="hub-active-banner">
                     <div className="hub-active-meta">
                       <span className="hub-version-num">{activeRelease.version}</span>
@@ -313,26 +295,9 @@ export function SettingsMenu({
                     <span className="hub-active-flag">{t('engineVersionSelected')}</span>
                   </div>
 
-                  {/* Channel filter bar */}
-                  <div className="settings-segment" style={{ marginBottom: 12 }}>
-                    {(['all', 'lts', 'stable', 'beta'] as ChannelFilter[]).map((ch) => (
-                      <button
-                        key={ch}
-                        type="button"
-                        className={channelFilter === ch ? 'active' : ''}
-                        onClick={() => setChannelFilter(ch)}
-                      >
-                        {ch === 'all'
-                          ? t('engineVersionChannelAll')
-                          : channelLabel(ch)}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Organized version list */}
                   <div className="hub-version-list" role="radiogroup" aria-label={t('engineVersion')}>
-                    {filteredVersions.map((ver) => {
-                      const isActive = ver.id === engineVersion;
+                    {ENGINE_VERSIONS.map((ver) => {
+                      const isActive = ver.id === engineVersion || ENGINE_VERSIONS.length === 1;
                       return (
                         <button
                           key={ver.id}
@@ -359,13 +324,7 @@ export function SettingsMenu({
                             <div className="hub-row-desc">{t(ver.summaryKey)}</div>
                           </div>
                           <span className={`hub-row-action${isActive ? ' is-selected' : ''}`}>
-                            {isActive ? (
-                              <>
-                                <Check size={12} /> {t('engineVersionSelected')}
-                              </>
-                            ) : (
-                              t('engineVersionSelectBtn')
-                            )}
+                            <Check size={12} /> {t('engineVersionSelected')}
                           </span>
                         </button>
                       );

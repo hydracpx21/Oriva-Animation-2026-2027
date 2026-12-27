@@ -6,7 +6,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
       </div>
       <div className="word">
         <b>ORVIA</b>
-        <span>ANIMATION</span>
+        <span>ENGINE</span>
       </div>
     </div>
   );

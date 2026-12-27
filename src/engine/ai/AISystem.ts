@@ -74,22 +74,52 @@ export class NavGrid {
       if (!o.visible) continue;
       if (o.kind === 'terrain' && o.terrain) {
         terrains.push({ data: o.terrain, transform: o.transform });
-      } else if (
-        o.kind === 'mesh'
-        && o.physics?.isStatic
-        && !o.physics?.collider?.isTrigger
-        && o.mesh?.primitive !== 'plane'
-        && o.mesh?.primitive !== 'grid'
-      ) {
-        const halfX = Math.max(0.35, Math.abs(o.transform.scale[0] || 1) * 0.65) + agentRadius;
-        const halfZ = Math.max(0.35, Math.abs(o.transform.scale[2] || 1) * 0.65) + agentRadius;
-        obstacles.push({
-          minX: o.transform.position[0] - halfX,
-          maxX: o.transform.position[0] + halfX,
-          minZ: o.transform.position[2] - halfZ,
-          maxZ: o.transform.position[2] + halfZ,
-        });
+        continue;
       }
+      const isStaticBody = Boolean(o.physics?.isStatic || o.physics?.bodyType === 'static');
+      if (!isStaticBody) continue;
+      if (o.mesh?.primitive === 'plane' || o.mesh?.primitive === 'grid') continue;
+      const cols = o.physics?.colliders?.length
+        ? o.physics.colliders
+        : (o.physics?.collider ? [o.physics.collider] : []);
+      if (cols.length > 0 && cols.every((c) => c.enabled === false || c.isTrigger)) continue;
+
+      const sx = Math.abs(o.transform.scale[0] || 1);
+      const sz = Math.abs(o.transform.scale[2] || 1);
+      let halfX = Math.max(0.35, sx * 0.65);
+      let halfZ = Math.max(0.35, sz * 0.65);
+      let ox = o.transform.position[0];
+      let oz = o.transform.position[2];
+      const primary = cols.find((c) => c.enabled !== false && !c.isTrigger);
+      if (primary) {
+        if (primary.shape === 'plane') continue;
+        if (primary.center) {
+          ox += primary.center[0] * sx;
+          oz += primary.center[2] * sz;
+        }
+        if (primary.size) {
+          halfX = Math.max(0.2, Math.abs(primary.size[0]) * 0.5 * sx);
+          halfZ = Math.max(0.2, Math.abs(primary.size[2]) * 0.5 * sz);
+        } else if (primary.radius !== undefined) {
+          const r = Math.max(0.2, primary.radius * Math.max(sx, sz));
+          halfX = r;
+          halfZ = r;
+        } else if (primary.shape === 'polygon' && primary.points?.length) {
+          let minPX = Infinity, maxPX = -Infinity;
+          for (const [px] of primary.points) {
+            if (px < minPX) minPX = px;
+            if (px > maxPX) maxPX = px;
+          }
+          halfX = Math.max(0.2, (maxPX - minPX) * 0.5 * sx);
+          halfZ = Math.max(0.2, ((primary.extrudeDepth ?? 1) * 0.5) * sz);
+        }
+      }
+      obstacles.push({
+        minX: ox - halfX - agentRadius,
+        maxX: ox + halfX + agentRadius,
+        minZ: oz - halfZ - agentRadius,
+        maxZ: oz + halfZ + agentRadius,
+      });
     }
 
     const minNormalY = Math.cos((maxSlopeDeg * Math.PI) / 180);
@@ -254,6 +284,7 @@ export interface AgentAdapter {
   id: string;
   getPosition: () => Vec3;
   setPosition: (x: number, y: number, z: number) => void;
+  moveWithCollision?: (dx: number, dy: number, dz: number) => void;
   getRotationY: () => number;
   setRotationY: (ry: number) => void;
 }
@@ -353,14 +384,17 @@ export class AISystem {
     const agents = project.objects.filter((o) => o.visible && o.aiAgent?.enabled);
     if (!agents.length) return;
 
-    const obstacles = project.objects.filter((o) =>
-      o.visible
-      && o.kind === 'mesh'
-      && o.physics?.isStatic
-      && !o.physics?.collider?.isTrigger
-      && o.mesh?.primitive !== 'plane'
-      && o.mesh?.primitive !== 'grid',
-    );
+    const obstacles = project.objects.filter((o) => {
+      if (!o.visible) return false;
+      if (!(o.physics?.isStatic || o.physics?.bodyType === 'static')) return false;
+      if (o.mesh?.primitive === 'plane' || o.mesh?.primitive === 'grid') return false;
+      const cols = o.physics?.colliders?.length
+        ? o.physics.colliders
+        : (o.physics?.collider ? [o.physics.collider] : []);
+      if (cols.some((c) => c.shape === 'plane' && c.enabled !== false)) return false;
+      if (cols.length > 0 && cols.every((c) => c.enabled === false || c.isTrigger)) return false;
+      return true;
+    });
 
     for (const obj of agents) {
       const cfg: AIAgentData = obj.aiAgent!;
@@ -513,11 +547,19 @@ export class AISystem {
 
       const effSpeed = this.runtimeSpeeds.get(obj.id) ?? cfg.speed;
       const stepDist = Math.min(dist, Math.max(0.1, effSpeed) * dt);
-      const nextX = pos[0] + dirX * stepDist;
-      const nextY = is2d ? pos[1] + dirY * stepDist : (sampleTerrainAt?.(nextX, pos[2] + dirZ * stepDist) ?? pos[1]);
-      const nextZ = is2d ? pos[2] : pos[2] + dirZ * stepDist;
+      const stepX = dirX * stepDist;
+      const stepZ = is2d ? 0 : dirZ * stepDist;
 
-      adapter.setPosition(nextX, nextY, nextZ);
+      if (adapter.moveWithCollision) {
+        const hasGravity = Boolean(obj.physics?.gravity && (obj.physics?.enabled || obj.physics?.bodyType !== 'static'));
+        const stepY = is2d ? (hasGravity ? 0 : dirY * stepDist) : 0;
+        adapter.moveWithCollision(stepX, stepY, stepZ);
+      } else {
+        const nextX = pos[0] + stepX;
+        const nextY = is2d ? pos[1] + dirY * stepDist : (sampleTerrainAt?.(nextX, pos[2] + stepZ) ?? pos[1]);
+        const nextZ = pos[2] + stepZ;
+        adapter.setPosition(nextX, nextY, nextZ);
+      }
       if (!is2d) {
         const yaw = Math.atan2(dirX, dirZ);
         let diff = yaw - adapter.getRotationY();

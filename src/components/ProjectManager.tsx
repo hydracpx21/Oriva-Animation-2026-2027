@@ -350,7 +350,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
             id: 'rascunho' as const,
             title: 'Compatibilidade',
             target: 'Web e hardware leve · Rápido',
-            detail: 'Baixo consumo gráfico, ideal para navegadores, 2D e protótipos ágeis.',
+            detail: 'Baixo consumo gráfico, ideal para navegadores, jogos 2D e projetos ágeis.',
             Icon: Globe,
           },
         ];

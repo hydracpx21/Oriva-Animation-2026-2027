@@ -2,8 +2,8 @@ export type EngineEventMap = {
   'scene:awake': { projectId: string };
   'scene:start': { projectId: string };
   'scene:stop': { projectId: string };
-  collision: { aId: string; bId: string; normal: [number, number, number]; impulse: number };
-  trigger: { aId: string; bId: string; type: 'enter' | 'stay' };
+  collision: { aId: string; bId: string; normal: [number, number, number]; point?: [number, number, number]; impulse: number };
+  trigger: { aId: string; bId: string; type: 'enter' | 'stay' | 'exit' };
   'ai:state': { objectId: string; from: string; to: string };
   'blueprint:log': { blueprintId: string; source: string; message: string; level: 'info' | 'warn' | 'error' };
   'blueprint:error': { blueprintId: string; source: string; error: string };

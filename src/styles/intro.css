@@ -137,6 +137,7 @@
     filter 0.72s ease;
 }
 
+.stage-1 .ci-brand-lockup,
 .stage-2 .ci-brand-lockup,
 .stage-3 .ci-brand-lockup {
   opacity: 1;

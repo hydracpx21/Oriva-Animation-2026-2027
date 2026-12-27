@@ -4,7 +4,7 @@ import { TransformControls } from 'three/examples/jsm/controls/TransformControls
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { AIState, BlueprintGraph, CameraData, ExpressionWeights, MeshData, PivotMode, PostProcessingSettings, Project, SelectionState, Transform, Vec3 } from '../../types';
-import { aspectValue, exposureFactor, fitAspect, focalToFov, verticalFov } from '../camera/cinematic';
+import { aspectValue, exposureFactor, fitAspect, focalToFov, resolveValidPlayCamera, verticalFov } from '../camera/cinematic';
 import { SceneRuntime } from './sceneRuntime';
 import { cloneMeshData, edgesOf, visibleVertices } from '../geometry/meshData';
 import { clock } from '../../store/clock';
@@ -14,11 +14,15 @@ import { getLiveKeys } from '../input/keyboardState';
 import { BlueprintRunner, type BlueprintDebugSnapshot, type BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
 import { audioEngine } from '../audio/audioEngine';
 import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
+import { computeAdaptiveUiFrame, resolveUi2DRect, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
+import { renderUi2DToCanvas } from './ui2dTexture';
 import { PostPipeline } from './PostPipeline';
 import { engineProfiler } from '../core/Profiler';
 import { EngineCore } from '../core/EngineCore';
 import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
+import { clearAllMobileControls, peekMobileControls } from '../input/mobileControlsState';
+import { isMobileOnlyUiKind } from '../../lib/uiMode';
 
 RectAreaLightUniformsLib.init();
 
@@ -482,7 +486,7 @@ export class EditorRenderer {
     const hits: string[] = [];
 
     for (const obj of this.project.objects) {
-      if (obj.locked || !obj.visible) continue;
+      if (obj.locked || !obj.visible || obj.ui2d) continue;
       const rt = this.runtime.runtimes.get(obj.id);
       if (!rt || !this.isVisibleInHierarchy(rt.group)) continue;
       rt.group.updateWorldMatrix(true, false);
@@ -701,6 +705,7 @@ export class EditorRenderer {
 
     if (opts.status === 'stopped') {
       this.playKeys.clear();
+      clearAllMobileControls();
       this.fpsFrames = 0;
       this.fpsLastAt = 0;
       this.bpCameraOverrideId = null;
@@ -716,6 +721,7 @@ export class EditorRenderer {
       this.blueprintRunner.reset();
       this.engineCore.stopSession(this.project?.id ?? 'editor');
     } else if (prevStatus === 'stopped') {
+      clearAllMobileControls();
       this.bpCameraOverrideId = null;
       this.bpPlayerOverrideId = null;
       this.bpActionOverride = null;
@@ -774,6 +780,7 @@ export class EditorRenderer {
     this.shakeIntensity = 0;
     this.shakeDuration = 0;
     this.blueprintRunner.reset();
+    usePlayMode.getState().clearUi2DOverrides();
     if (this.project) this.aiSystem.reset(this.project);
     this.runtime.resetPlayState();
     if (this.project) {
@@ -856,7 +863,7 @@ export class EditorRenderer {
     if (!this.project || this.selection.objectIds.length === 0) return null;
     const id = this.selection.objectIds[0];
     const obj = this.project.objects.find((o) => o.id === id);
-    if (!obj || obj.locked) return null;
+    if (!obj || obj.locked || obj.ui2d) return null;
     const rt = this.runtime.runtimes.get(id);
     if (!rt?.group?.parent) return null;
     if (!this.isVisibleInHierarchy(rt.group)) return null;
@@ -978,6 +985,8 @@ export class EditorRenderer {
     this.runtime.setSelectedIds(this.selection.objectIds);
 
     for (const id of this.selection.objectIds) {
+      const obj = this.project?.objects.find((o) => o.id === id);
+      if (obj?.ui2d) continue;
       const rt = this.runtime.runtimes.get(id);
       if (!rt) continue;
       if (rt.kind !== 'light') {
@@ -1400,16 +1409,14 @@ export class EditorRenderer {
 
   private activeCameraRuntime(preferProjectActive = false) {
     if (!this.project) return null;
-    const wanted = preferProjectActive
+    const preferred = preferProjectActive
       ? (this.project.activeCameraId ?? null)
-      : (this.playStatus !== 'stopped' && this.bpCameraOverrideId
-        ? this.bpCameraOverrideId
-        : (this.activeCameraId ?? this.project.activeCameraId ?? null));
-    let obj = wanted ? this.project.objects.find((o) => o.id === wanted && o.kind === 'camera') : null;
-    if (!obj) obj = this.project.objects.find((o) => o.kind === 'camera') ?? null;
+      : (this.activeCameraId ?? this.project.activeCameraId ?? null);
+    const override = this.playStatus !== 'stopped' ? this.bpCameraOverrideId : null;
+    const obj = resolveValidPlayCamera(this.project, preferred, override);
     if (!obj?.camera) return null;
     const rt = this.runtime.runtimes.get(obj.id);
-    if (!rt?.camera) return null;
+    if (!rt?.camera || !this.runtime.isVisibleInHierarchy(rt.group)) return null;
     return { obj, rt, camera: rt.camera };
   }
 
@@ -1481,21 +1488,49 @@ export class EditorRenderer {
   private resolveRenderView(forOutput: boolean) {
     const w = forOutput ? this.outputSize.width : (this.canvas.clientWidth || this.canvas.width || 1);
     const h = forOutput ? this.outputSize.height : (this.canvas.clientHeight || this.canvas.height || 1);
-    const useCam = forOutput || this.cameraView || (this.playStatus !== 'stopped' && (this.playUseActiveCam || Boolean(this.bpCameraOverrideId)));
+    const isPlaying = !forOutput && this.playStatus !== 'stopped';
+    const useCam = forOutput || this.cameraView || isPlaying;
     if (!useCam) {
-      return { camera: this.camera, data: null as CameraData | null, rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) } };
+      return {
+        camera: this.camera,
+        data: null as CameraData | null,
+        rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) },
+        missingPlayCamera: false,
+      };
     }
-    const active = this.activeCameraRuntime(forOutput);
+    const active = this.activeCameraRuntime(forOutput || isPlaying);
     if (!active) {
-      return { camera: this.camera, data: null as CameraData | null, rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) } };
+      if (isPlaying) {
+        return {
+          camera: this.camera,
+          data: null as CameraData | null,
+          rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) },
+          missingPlayCamera: true,
+        };
+      }
+      return {
+        camera: this.camera,
+        data: null as CameraData | null,
+        rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) },
+        missingPlayCamera: false,
+      };
     }
     const data = this.cameraDataFor(active.rt, active.obj);
     const rect = this.viewRect(w, h, data);
     this.applyCameraLens(active.camera, data, rect.aspect);
-    return { camera: active.camera, data, rect };
+    return { camera: active.camera, data, rect, missingPlayCamera: false };
   }
 
-  private stepPlaySubsystems(simDt: number, camera: THREE.Camera) {
+  private clearEmptyPlayScreen() {
+    const w = this.canvas.clientWidth || this.canvas.width || 1;
+    const h = this.canvas.clientHeight || this.canvas.height || 1;
+    this.renderer.setScissorTest(false);
+    this.renderer.setViewport(0, 0, w, h);
+    this.renderer.setClearColor(0x07090d, 1);
+    this.renderer.clear(true, true, true);
+  }
+
+  private stepPlaySubsystems(simDt: number, camera: THREE.Camera | null) {
     if (!this.project) return;
     const proj = this.project;
     this.playElapsedSec += simDt;
@@ -1523,15 +1558,14 @@ export class EditorRenderer {
 
     const activePlayerId = this.bpPlayerOverrideId ?? this.playTargetId;
     const physT = performance.now();
-    this.runtime.stepSims(simDt, true, false);
+    this.runtime.syncPhysicsTransformsToScene();
     this.runtime.stepPlayControls(
       simDt,
       activePlayerId,
       getLiveKeys(),
-      camera,
+      camera ?? this.camera,
       usePlayMode.getState().playerMovementEnabled,
     );
-    engineProfiler.addTiming('physicsMs', performance.now() - physT);
 
     // AI Navigation & FSM agents
     const aiT = performance.now();
@@ -1547,6 +1581,9 @@ export class EditorRenderer {
           setPosition: (x, y, z) => {
             rt.group.position.set(x, y, z);
             this.runtime.physics.setBodyPosition(obj.id, x, y, z);
+          },
+          moveWithCollision: (dx, dy, dz) => {
+            this.runtime.moveWithCollision(obj.id, dx, dy, dz, true);
           },
           getRotationY: () => rt.group.rotation.y,
           setRotationY: (ry) => {
@@ -1566,6 +1603,9 @@ export class EditorRenderer {
       });
     }
     engineProfiler.addTiming('aiMs', performance.now() - aiT);
+
+    this.runtime.stepSims(simDt, true, false);
+    engineProfiler.addTiming('physicsMs', performance.now() - physT);
 
     // UE5-style Blueprint Visual Scripting runtime
     const bpT = performance.now();
@@ -1611,6 +1651,11 @@ export class EditorRenderer {
       setPhysicsProps: (id, patch) => {
         this.runtime.physics.setBodyProperties(id, patch);
       },
+      moveAndCollide: (id, dx, dy, dz, slide) => this.runtime.moveWithCollision(id, dx, dy, dz, slide),
+      setColliderProps: (id, idx, patch) => {
+        this.runtime.physics.setColliderProps(id, idx, patch);
+      },
+      isColliding: (id, otherId) => this.runtime.physics.isColliding(id, otherId),
       isGrounded: (id) => Boolean(this.runtime.physics.getBody(id)?.grounded),
       getTerrainHeightAt: (x, z) => {
         let best: number | null = null;
@@ -1624,16 +1669,20 @@ export class EditorRenderer {
       raycast: (origin, direction, maxDistance, excludeId) => {
         const hit = this.runtime.physics.raycast(origin, direction, maxDistance, excludeId);
         if (!hit) return null;
-        return { bodyId: hit.bodyId, point: hit.point, distance: hit.distance };
+        return { bodyId: hit.bodyId, point: hit.point, normal: hit.normal, distance: hit.distance };
       },
       setVisible: (id, v) => {
         this.runtime.setLiveVisible(id, v);
+        if (proj.objects.some((o) => o.id === id && Boolean(o.ui2d))) {
+          usePlayMode.getState().setUi2DOverride(id, { visible: v });
+        }
       },
       spawnObject: (templateId, pos) => this.runtime.spawnRuntimeClone(templateId, pos),
       destroyObject: (id) => {
         this.runtime.destroyRuntimeObject(id);
       },
       getPlayerId: () => this.bpPlayerOverrideId ?? this.playTargetId ?? '',
+      getMobileInput: () => peekMobileControls(),
       setPlayerController: (id, speed, jumpForce) => {
         if (id) this.bpPlayerOverrideId = id;
         this.runtime.setPlayerMovementParams(speed, jumpForce);
@@ -1734,6 +1783,30 @@ export class EditorRenderer {
         this.shakeDuration = dur;
         this.shakeTimeLeft = Math.max(this.shakeTimeLeft, dur);
       },
+      setUiText: (id, text) => {
+        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        if (target) usePlayMode.getState().setUi2DOverride(target.id, { text });
+      },
+      setUiValue: (id, value) => {
+        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        if (target) usePlayMode.getState().setUi2DOverride(target.id, { value });
+      },
+      setUiVisible: (id, visible) => {
+        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        if (target) usePlayMode.getState().setUi2DOverride(target.id, { visible });
+      },
+      getUiText: (id) => {
+        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        if (!target?.ui2d) return '';
+        const ov = usePlayMode.getState().ui2dOverrides[target.id];
+        return ov?.text ?? target.ui2d.text ?? '';
+      },
+      getUiValue: (id) => {
+        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        if (!target?.ui2d) return 0;
+        const ov = usePlayMode.getState().ui2dOverrides[target.id];
+        return ov?.value ?? target.ui2d.value ?? 0;
+      },
       isKeyDown: (k) => (
         liveKeys.has(k) ||
         liveKeys.has(k.toLowerCase()) ||
@@ -1814,14 +1887,15 @@ export class EditorRenderer {
     const dt = this.lastTime ? Math.min(0.1, (now - this.lastTime) / 1000) : 0.016;
     this.lastTime = now;
 
-    const view = this.resolveRenderView(false);
+    let view = this.resolveRenderView(false);
     const hidePlayHelpers = this.playStatus !== 'stopped';
 
     if (this.project) {
       const action = this.activeAction();
       if (this.playStatus === 'playing') {
         const simDt = dt * Math.max(0.1, Math.min(4, clock.speed));
-        this.stepPlaySubsystems(simDt, view.camera);
+        this.stepPlaySubsystems(simDt, view.missingPlayCamera ? null : view.camera);
+        view = this.resolveRenderView(false);
         this.lastFrame = clock.frame;
         this.fpsFrames += 1;
         if (!this.fpsLastAt) this.fpsLastAt = now;
@@ -1851,6 +1925,13 @@ export class EditorRenderer {
         this.runtime.resetSims();
         this.lastFrame = clock.frame;
       }
+    }
+
+    if (hidePlayHelpers && view.missingPlayCamera) {
+      this.clearEmptyPlayScreen();
+      engineProfiler.captureRenderer(this.renderer);
+      engineProfiler.endFrame(dt);
+      return;
     }
 
     if (hidePlayHelpers) {
@@ -1905,7 +1986,7 @@ export class EditorRenderer {
       ...this.boxes.values(),
       ...this.selectionEdges.values(),
     ]);
-    const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && (this.playUseActiveCam || Boolean(this.bpCameraOverrideId)));
+    const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && !view.missingPlayCamera);
     this.runtime.updateGrid(view.camera, activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target);
     const baseExposure = view.data
       ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
@@ -1973,10 +2054,19 @@ export class EditorRenderer {
     this.resize();
   }
 
-  private applyOutputCompositor(width: number, height: number): HTMLCanvasElement {
+  private applyOutputCompositor(
+    width: number,
+    height: number,
+    viewRect: { x: number; y: number; width: number; height: number } = { x: 0, y: 0, width, height },
+  ): HTMLCanvasElement {
     const glCanvas = this.renderer.domElement;
     const comp = this.project?.compositor;
-    if (!comp || !hasActiveCompositor(comp)) return glCanvas;
+    const hasComp = Boolean(comp && hasActiveCompositor(comp));
+    const uiNodes = (this.project?.objects ?? []).filter(
+      (o) => Boolean(o.ui2d) && o.visible && !isMobileOnlyUiKind(o.ui2d?.kind),
+    );
+    if (!hasComp && uiNodes.length === 0) return glCanvas;
+
     if (!this.compCanvas) this.compCanvas = document.createElement('canvas');
     if (this.compCanvas.width !== width || this.compCanvas.height !== height) {
       this.compCanvas.width = width;
@@ -1984,7 +2074,57 @@ export class EditorRenderer {
     }
     const ctx = this.compCanvas.getContext('2d');
     if (!ctx) return glCanvas;
-    composeFrameToCanvas(ctx, width, height, glCanvas, comp, this.compImageCache);
+
+    if (hasComp && comp) {
+      composeFrameToCanvas(ctx, width, height, glCanvas, comp, this.compImageCache);
+    } else {
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(glCanvas, 0, 0, width, height);
+    }
+
+    if (this.project && uiNodes.length > 0) {
+      const frame = computeAdaptiveUiFrame(viewRect.width, viewRect.height);
+      const viewSize = { width: frame.logicalWidth, height: frame.logicalHeight };
+      const byParent = new Map<string, typeof uiNodes>();
+      const idSet = new Set(uiNodes.map((n) => n.id));
+      for (const n of uiNodes) {
+        const pk = n.parentId && idSet.has(n.parentId) ? n.parentId : '__root__';
+        const arr = byParent.get(pk) ?? [];
+        arr.push(n);
+        byParent.set(pk, arr);
+      }
+      for (const arr of byParent.values()) {
+        arr.sort((a, b) => (a.ui2d?.zIndex ?? 0) - (b.ui2d?.zIndex ?? 0));
+      }
+      const scratch = document.createElement('canvas');
+      const drawTree = (obj: typeof uiNodes[number], originX: number, originY: number) => {
+        if (!obj.ui2d) return;
+        const rect = resolveUi2DRect(obj, this.project!.objects, viewSize);
+        if (!rect) return;
+        const left = originX + (rect.centerX - rect.width * 0.5);
+        const top = originY + (rect.centerY - rect.height * 0.5);
+        renderUi2DToCanvas(scratch, obj, this.project!, rect.width, rect.height);
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, obj.ui2d.opacity ?? 1));
+        ctx.drawImage(
+          scratch,
+          viewRect.x + left * frame.scale,
+          viewRect.y + top * frame.scale,
+          rect.width * frame.scale,
+          rect.height * frame.scale,
+        );
+        ctx.restore();
+        if (UI2D_CONTAINER_SET.has(obj.ui2d.kind)) {
+          for (const child of byParent.get(obj.id) ?? []) {
+            drawTree(child, left, top);
+          }
+        }
+      };
+      for (const root of byParent.get('__root__') ?? []) {
+        drawTree(root, 0, 0);
+      }
+    }
+
     return this.compCanvas;
   }
 
@@ -2010,7 +2150,7 @@ export class EditorRenderer {
         ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
         : this.runtime.globalExposure;
       this.renderScene(view.camera, view.rect, view.data, timeSec);
-      const outCanvas = this.applyOutputCompositor(size.width, size.height);
+      const outCanvas = this.applyOutputCompositor(size.width, size.height, view.rect);
       return outCanvas.toDataURL('image/png');
     } finally {
       this.endOutput();
@@ -2030,8 +2170,11 @@ export class EditorRenderer {
       height: Math.max(2, Math.floor(rawSized.height / 2) * 2),
     };
     await this.runtime.waitForAssets();
-    const useComp = Boolean(this.project?.compositor && hasActiveCompositor(this.project.compositor));
-    if (useComp && this.project?.compositor) {
+    const hasUiOverlay = Boolean(
+      this.project?.objects.some((o) => Boolean(o.ui2d) && o.visible && !isMobileOnlyUiKind(o.ui2d?.kind)),
+    );
+    const useComp = Boolean((this.project?.compositor && hasActiveCompositor(this.project.compositor)) || hasUiOverlay);
+    if (this.project?.compositor && hasActiveCompositor(this.project.compositor)) {
       await preloadCompositorImages(this.project.compositor, this.compImageCache);
     }
     this.beginOutput(sized.width, sized.height);
@@ -2199,6 +2342,7 @@ export class EditorRenderer {
     this.gizmo.dispose();
     this.orbit.dispose();
     this.postPipeline.dispose();
+    clearAllMobileControls();
     this.blueprintRunner.dispose();
     this.engineCore.stopSession(this.project?.id ?? 'editor');
     this.runtime.dispose();

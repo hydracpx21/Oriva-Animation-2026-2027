@@ -135,7 +135,7 @@ export function CinematicIntro({ mode, onComplete }: Props) {
     <div
       className={`cine-intro mode-${mode} stage-${stage}${exiting ? ' is-exiting' : ''}`}
       role="region"
-      aria-label="Orvia Animation"
+      aria-label="ORVIA ENGINE"
     >
       <div className="ci-backdrop" aria-hidden="true" />
       <div className="ci-grid-floor" aria-hidden="true" />

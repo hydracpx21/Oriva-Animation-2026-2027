@@ -20,7 +20,8 @@ import {
 import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
 import { SUPPORTED_MODEL_ACCEPT, importModelFiles } from '../../engine/io/modelIO';
 import { isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
-import { ColorField, Toast, useToast } from '../ui/controls';
+import { resolveValidPlayCamera } from '../../engine/camera/cinematic';
+import { ColorField, Field, NumberField, Toast, useToast } from '../ui/controls';
 
 export function Viewport() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -46,6 +47,8 @@ export function Viewport() {
   const setTool = useStudio((s) => s.setTool);
   const setSculpt = useStudio((s) => s.setSculpt);
   const setTerrainBrush = useStudio((s) => s.setTerrainBrush);
+  const addTerrain = useStudio((s) => s.addTerrain);
+  const flattenTerrain = useStudio((s) => s.flattenTerrain);
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
   const hideSelected = useStudio((s) => s.hideSelected);
@@ -70,6 +73,9 @@ export function Viewport() {
   const setOrbitLocked = useStudio((s) => s.setOrbitLocked);
   const [stats, setStats] = useState({ tris: 0, verts: 0, objects: 0 });
   const [amount, setAmount] = useState(0.22);
+  const [newTerrainW, setNewTerrainW] = useState(40);
+  const [newTerrainD, setNewTerrainD] = useState(40);
+  const [newTerrainSegs, setNewTerrainSegs] = useState(64);
   const [dragOverScene, setDragOverScene] = useState(false);
   const [marquee, setMarquee] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(null);
   const [ctxMenu, setCtxMenu] = useState<{
@@ -97,14 +103,15 @@ export function Viewport() {
     () => project?.objects.find((o) => o.id === selection.objectIds[0] && isObjectCompatibleWithMode(o, engineMode, project.objects)) ?? null,
     [project, selection.objectIds, engineMode],
   );
+  const validPlayCamera = useMemo(
+    () => resolveValidPlayCamera(project, project?.activeCameraId),
+    [project],
+  );
   const activeCameraId = useMemo(() => {
-    const projectActive = project?.activeCameraId
-      ? project.objects.find((o) => o.id === project.activeCameraId && o.kind === 'camera')
-      : null;
-    if (projectActive) return projectActive.id;
+    if (validPlayCamera) return validPlayCamera.id;
     if (selectedObj?.kind === 'camera') return selectedObj.id;
     return project?.objects.find((o) => o.kind === 'camera')?.id ?? null;
-  }, [project, selectedObj]);
+  }, [project, selectedObj, validPlayCamera]);
 
   useEffect(() => {
     if (!canvasRef.current) return;
@@ -848,7 +855,7 @@ export function Viewport() {
           e.target.value = '';
         }}
       />
-      {is2d && project && <Ui2DOverlay />}
+      {project && ((is2d && playStatus === 'stopped') || (playStatus !== 'stopped' && Boolean(validPlayCamera))) && <Ui2DOverlay />}
       {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
       {dragOverScene && (
         <div className="vp-drop-overlay" aria-hidden="true">
@@ -856,7 +863,7 @@ export function Viewport() {
           <span>{is2d ? 'Solte imagens 2D na cena' : 'Solte modelos 3D ou imagens na cena'}</span>
         </div>
       )}
-      {(cameraView || (playStatus !== 'stopped' && (playUseActiveCam || Boolean(activeCameraId)))) && project && (
+      {(cameraView || (playStatus !== 'stopped' && Boolean(validPlayCamera))) && project && (
         <CameraGuides project={project} framingOnly={playStatus !== 'stopped'} />
       )}
       <div className="viewport-overlay">
@@ -954,6 +961,48 @@ export function Viewport() {
         )}
 
         {playStatus === 'stopped' && mode === 'terrain' && (() => {
+          const activeTerrain =
+            project?.objects.find((o) => selection.objectIds.includes(o.id) && o.kind === 'terrain') ??
+            project?.objects.find((o) => o.kind === 'terrain') ??
+            null;
+
+          if (!activeTerrain) {
+            return (
+              <div className="tool-options">
+                <h4><Mountain size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />Editor de Terreno</h4>
+                <div className="hint" style={{ marginBottom: 8 }}>
+                  Nenhum terreno na cena. Defina o tamanho e crie um terreno vazio para começar a esculpir e pintar.
+                </div>
+                <div className="pro-two-col" style={{ marginBottom: 6 }}>
+                  <Field label="Largura (m)">
+                    <NumberField value={newTerrainW} min={8} max={240} step={2} onChange={(v) => setNewTerrainW(Math.max(8, v))} />
+                  </Field>
+                  <Field label="Comp. (m)">
+                    <NumberField value={newTerrainD} min={8} max={240} step={2} onChange={(v) => setNewTerrainD(Math.max(8, v))} />
+                  </Field>
+                </div>
+                <div style={{ marginBottom: 8 }}>
+                  <Field label="Resolução">
+                    <NumberField value={newTerrainSegs} min={8} max={128} step={8} precision={0} onChange={(v) => setNewTerrainSegs(Math.max(8, Math.min(128, Math.round(v))))} />
+                  </Field>
+                </div>
+                <button
+                  type="button"
+                  className="btn small primary"
+                  style={{ width: '100%' }}
+                  onClick={() => addTerrain(undefined, {
+                    width: newTerrainW,
+                    depth: newTerrainD,
+                    segmentsX: newTerrainSegs,
+                    segmentsZ: newTerrainSegs,
+                  })}
+                >
+                  <Mountain size={12} /> Criar Terreno Vazio
+                </button>
+              </div>
+            );
+          }
+
           const isSculptTool = ['raise', 'lower', 'smooth', 'flatten', 'noise'].includes(terrainBrush.tool);
           const sculptTools: Array<[TerrainBrushTool, string]> = [
             ['raise', 'Elevar'],
@@ -1028,6 +1077,14 @@ export function Viewport() {
                   <ColorField value={terrainBrush.paintColor} onChange={(v) => setTerrainBrush({ paintColor: v })} />
                 </div>
               )}
+              <button
+                type="button"
+                className="btn small"
+                style={{ width: '100%', marginBottom: 6 }}
+                onClick={() => flattenTerrain(activeTerrain.id)}
+              >
+                Aplainar Tudo (Zerar)
+              </button>
               <div className="hint">Clique e arraste no terreno para esculpir ou pintar camadas PBR. Meio orbita.</div>
             </div>
           );

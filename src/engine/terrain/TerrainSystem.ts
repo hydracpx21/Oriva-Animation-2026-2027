@@ -21,54 +21,50 @@ function smoothNoise(x: number, z: number, seed: number): number {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
-function fbm(
-  x: number,
-  z: number,
-  data: Pick<TerrainData, 'seed' | 'noiseScale' | 'octaves' | 'persistence' | 'lacunarity'>,
-): number {
-  let total = 0;
-  let amplitude = 1;
-  let frequency = Math.max(0.005, data.noiseScale);
-  let maxAmp = 0;
-  const octaves = Math.max(1, Math.min(8, Math.round(data.octaves)));
-  for (let i = 0; i < octaves; i++) {
-    total += smoothNoise(x * frequency, z * frequency, data.seed + i * 31) * amplitude;
-    maxAmp += amplitude;
-    amplitude *= data.persistence;
-    frequency *= data.lacunarity;
-  }
-  return maxAmp > 0 ? total / maxAmp : 0;
-}
-
-export function generateTerrainHeights(data: Omit<TerrainData, 'heights'>): number[] {
-  const cols = Math.max(2, Math.floor(data.segmentsX) + 1);
-  const rows = Math.max(2, Math.floor(data.segmentsZ) + 1);
-  const heights = new Array<number>(cols * rows);
-  for (let iz = 0; iz < rows; iz++) {
-    const wz = (iz / (rows - 1) - 0.5) * data.depth;
-    for (let ix = 0; ix < cols; ix++) {
-      const wx = (ix / (cols - 1) - 0.5) * data.width;
-      const n = fbm(wx, wz, data);
-      const shaped = Math.pow(Math.max(0, n), 1.35) * data.maxHeight;
-      heights[iz * cols + ix] = Number.isFinite(shaped) ? shaped : 0;
+export function resizeTerrainHeights(
+  prev: Pick<TerrainData, 'segmentsX' | 'segmentsZ' | 'heights'>,
+  nextSegmentsX: number,
+  nextSegmentsZ: number,
+): number[] {
+  const prevCols = Math.max(2, Math.floor(prev.segmentsX) + 1);
+  const prevRows = Math.max(2, Math.floor(prev.segmentsZ) + 1);
+  const nextCols = Math.max(2, Math.floor(nextSegmentsX) + 1);
+  const nextRows = Math.max(2, Math.floor(nextSegmentsZ) + 1);
+  const out = new Array<number>(nextCols * nextRows).fill(0);
+  if (!prev.heights.length) return out;
+  for (let iz = 0; iz < nextRows; iz++) {
+    const v = (iz / (nextRows - 1)) * (prevRows - 1);
+    const iz0 = Math.max(0, Math.min(prevRows - 2, Math.floor(v)));
+    const tz = v - iz0;
+    for (let ix = 0; ix < nextCols; ix++) {
+      const u = (ix / (nextCols - 1)) * (prevCols - 1);
+      const ix0 = Math.max(0, Math.min(prevCols - 2, Math.floor(u)));
+      const tx = u - ix0;
+      const h00 = prev.heights[iz0 * prevCols + ix0] ?? 0;
+      const h10 = prev.heights[iz0 * prevCols + ix0 + 1] ?? 0;
+      const h01 = prev.heights[(iz0 + 1) * prevCols + ix0] ?? 0;
+      const h11 = prev.heights[(iz0 + 1) * prevCols + ix0 + 1] ?? 0;
+      const hx0 = h00 + (h10 - h00) * tx;
+      const hx1 = h01 + (h11 - h01) * tx;
+      out[iz * nextCols + ix] = hx0 + (hx1 - hx0) * tz;
     }
   }
-  return heights;
+  return out;
 }
 
-export function createDefaultTerrainData(opts: Partial<Omit<TerrainData, 'heights'>> = {}): TerrainData {
+export function createBlankTerrainData(opts: Partial<Omit<TerrainData, 'heights'>> = {}): TerrainData {
   const base: Omit<TerrainData, 'heights'> = {
     width: opts.width ?? 40,
     depth: opts.depth ?? 40,
     segmentsX: opts.segmentsX ?? 64,
     segmentsZ: opts.segmentsZ ?? 64,
-    maxHeight: opts.maxHeight ?? 6,
-    seed: opts.seed ?? 42,
+    maxHeight: opts.maxHeight ?? 8,
+    seed: opts.seed ?? 1,
     noiseScale: opts.noiseScale ?? 0.08,
     octaves: opts.octaves ?? 4,
     persistence: opts.persistence ?? 0.5,
     lacunarity: opts.lacunarity ?? 2.05,
-    waterLevel: opts.waterLevel ?? 0.65,
+    waterLevel: opts.waterLevel ?? -1,
     colors: opts.colors ?? {
       low: '#c8b382',
       mid: '#4d7f46',
@@ -76,10 +72,16 @@ export function createDefaultTerrainData(opts: Partial<Omit<TerrainData, 'height
       peak: '#e8eef5',
     },
   };
+  const cols = Math.max(2, Math.floor(base.segmentsX) + 1);
+  const rows = Math.max(2, Math.floor(base.segmentsZ) + 1);
   return {
     ...base,
-    heights: generateTerrainHeights(base),
+    heights: new Array<number>(cols * rows).fill(0),
   };
+}
+
+export function createDefaultTerrainData(opts: Partial<Omit<TerrainData, 'heights'>> = {}): TerrainData {
+  return createBlankTerrainData(opts);
 }
 
 function hexToRgbVec(hex: string, fallback: [number, number, number]): [number, number, number] {

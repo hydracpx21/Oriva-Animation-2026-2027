@@ -3,15 +3,15 @@ import { isSupportedLanguage, normalizeLanguage, type LanguageCode, type TKey } 
 
 export type ThemeId = 'dark' | 'midnight' | 'graphite' | 'light' | 'system';
 export type Density = 'comfortable' | 'compact';
-export type EngineVersionId = '2026.1.0-lts' | '2026.1.1' | '2025.3.4-lts' | '2026.2.0-b1';
+export type EngineVersionId = '2026.1.0-lts';
 
 export interface EngineVersionInfo {
   id: EngineVersionId;
   version: string;
-  channel: 'lts' | 'stable' | 'beta';
+  channel: 'lts';
   releasedAt: string;
   recommended?: boolean;
-  summaryKey: 'engineSummary2026Lts' | 'engineSummary2026Patch' | 'engineSummary2025Lts' | 'engineSummary2026Beta';
+  summaryKey: 'engineSummary2026Lts';
 }
 
 export const ENGINE_VERSIONS: EngineVersionInfo[] = [
@@ -22,27 +22,6 @@ export const ENGINE_VERSIONS: EngineVersionInfo[] = [
     releasedAt: '2026-11',
     recommended: true,
     summaryKey: 'engineSummary2026Lts',
-  },
-  {
-    id: '2026.1.1',
-    version: '2026.1.1f1',
-    channel: 'stable',
-    releasedAt: '2026-12',
-    summaryKey: 'engineSummary2026Patch',
-  },
-  {
-    id: '2025.3.4-lts',
-    version: '2025.3.4 LTS',
-    channel: 'lts',
-    releasedAt: '2026-06',
-    summaryKey: 'engineSummary2025Lts',
-  },
-  {
-    id: '2026.2.0-b1',
-    version: '2026.2.0b1',
-    channel: 'beta',
-    releasedAt: '2026-12',
-    summaryKey: 'engineSummary2026Beta',
   },
 ];
 

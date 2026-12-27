@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
-  ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
+  ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectStyleSettings,
   SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
   Ui2DData, Ui2DKind, Vec3, Workspace,
@@ -11,6 +11,7 @@ import { getViewportRenderer } from '../engine/render/bridge';
 import {
   baseObject, clamp, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
 } from '../lib/utils';
+import { isMobileDevice, isMobileOnlyUiKind } from '../lib/uiMode';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
 import { bounds, cloneMeshData, createPrimitive, getVertex, visibleVertices } from '../engine/geometry/meshData';
 import {
@@ -31,9 +32,9 @@ import { groundObjectsToFloor } from '../engine/io/modelIO';
 import { resolveEngineMode } from '../engine/scene/modeIsolation';
 import { getLiveUi2DViewportSize, syncTransformToUi2D, syncUi2DToTransform } from '../engine/scene/ui2dSync';
 import {
-  createDefaultTerrainData,
-  generateTerrainHeights,
+  createBlankTerrainData,
   paintTerrainAt,
+  resizeTerrainHeights,
   sculptTerrainAt,
   type TerrainBrushMode,
 } from '../engine/terrain/TerrainSystem';
@@ -128,9 +129,9 @@ interface StudioState {
   setMultiTransforms: (updates: Array<{ id: ID; transform: Transform }>) => void;
   addObject: (obj: SceneObject, label?: string) => void;
   addPrimitive: (kind: string, atPosition?: Vec3) => void;
-  addTerrain: (atPosition?: Vec3) => void;
+  addTerrain: (atPosition?: Vec3, opts?: Partial<Omit<TerrainData, 'heights'>>) => void;
   updateTerrain: (id: ID, patch: Partial<TerrainData>, coalesce?: boolean) => void;
-  regenerateTerrain: (id: ID) => void;
+  flattenTerrain: (id: ID) => void;
   sculptTerrain: (id: ID, worldX: number, worldZ: number, mode: TerrainBrushMode, radius?: number, strength?: number) => void;
   paintTerrain: (
     id: ID,
@@ -165,6 +166,9 @@ interface StudioState {
   togglePhysics: (id: ID) => void;
   setObjectPhysics: (id: ID, patch: Partial<NonNullable<SceneObject['physics']>>, coalesce?: boolean) => void;
   setObjectCollider: (id: ID, patch: Partial<ColliderData>, coalesce?: boolean) => void;
+  addObjectCollider: (id: ID, componentKind?: ColliderComponentKind, shape?: ColliderShape) => void;
+  updateObjectCollider: (id: ID, colliderId: ID | number, patch: Partial<ColliderData>, coalesce?: boolean) => void;
+  removeObjectCollider: (id: ID, colliderId: ID | number) => void;
   setObjectAI: (id: ID, patch: Partial<AIAgentData>, coalesce?: boolean) => void;
 
   setObjectOrigin: (id: ID, mode: 'geometryCenter' | 'boundsCenter' | 'bottom' | 'cursor' | 'world') => void;
@@ -465,21 +469,13 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!p || resolveEngineMode(p) === '2d') return;
     const selectedTerrain = p.objects.find((o) => st.selection.objectIds.includes(o.id) && o.kind === 'terrain');
     const anyTerrain = selectedTerrain ?? p.objects.find((o) => o.kind === 'terrain');
-    if (anyTerrain) {
-      set({
-        workspace: 'layout',
-        mode: 'terrain',
-        selection: { ...emptySelection(), objectIds: [anyTerrain.id] },
-      });
-      return;
-    }
-    st.addTerrain();
-    const after = get();
-    const created = after.project?.objects.find((o) => o.kind === 'terrain');
     set({
       workspace: 'layout',
       mode: 'terrain',
-      selection: { ...emptySelection(), objectIds: created ? [created.id] : [] },
+      selection: {
+        ...emptySelection(),
+        objectIds: anyTerrain ? [anyTerrain.id] : [],
+      },
     });
   },
   setTransformSpace: (transformSpace) => set({ transformSpace }),
@@ -641,7 +637,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     notify(`${label} adicionado à cena.`, { title: 'Objeto adicionado', variant: 'success' });
   },
 
-  addTerrain: (atPosition?: Vec3) => {
+  addTerrain: (atPosition?: Vec3, opts?: Partial<Omit<TerrainData, 'heights'>>) => {
     const p = get().project;
     if (!p) return;
     const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
@@ -649,7 +645,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       : p.collections[0]?.id ?? '';
     get().mutate('Adicionar Terreno', (proj) => {
       const obj = baseObject('terrain', nextName(proj, 'Terreno'), collectionId);
-      obj.terrain = createDefaultTerrainData();
+      obj.terrain = createBlankTerrainData(opts);
       obj.transform.position = [
         atPosition ? atPosition[0] : 0,
         proj.physics?.groundY ?? 0,
@@ -665,39 +661,37 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
-    get().log('Terreno procedural adicionado à cena.');
-    notify('Terreno 3D procedural adicionado à cena.', { title: 'Terreno criado', variant: 'success' });
+    get().log('Terreno vazio criado na cena.');
+    notify('Terreno vazio criado. Use os pincéis para esculpir e pintar.', { title: 'Terreno criado', variant: 'success' });
   },
 
   updateTerrain: (id, patch, coalesce = true) => get().mutate('Editar terreno', (p) => {
     const obj = p.objects.find((o) => o.id === id);
     if (!obj || obj.kind !== 'terrain') return;
-    const prev = obj.terrain ?? createDefaultTerrainData();
+    const prev = obj.terrain ?? createBlankTerrainData();
     const next: TerrainData = { ...prev, ...patch };
-    const regenNeeded =
-      patch.width !== undefined ||
-      patch.depth !== undefined ||
-      patch.segmentsX !== undefined ||
-      patch.segmentsZ !== undefined ||
-      patch.maxHeight !== undefined ||
-      patch.seed !== undefined ||
-      patch.noiseScale !== undefined ||
-      patch.octaves !== undefined ||
-      patch.persistence !== undefined ||
-      patch.lacunarity !== undefined;
-    if (regenNeeded && patch.heights === undefined) {
-      next.heights = generateTerrainHeights(next);
+    const segsChanged =
+      (patch.segmentsX !== undefined && Math.floor(patch.segmentsX) !== Math.floor(prev.segmentsX)) ||
+      (patch.segmentsZ !== undefined && Math.floor(patch.segmentsZ) !== Math.floor(prev.segmentsZ));
+    if (segsChanged && patch.heights === undefined) {
+      next.heights = resizeTerrainHeights(prev, next.segmentsX, next.segmentsZ);
     }
     obj.terrain = next;
     obj.meshRev = (obj.meshRev ?? 0) + 1;
   }, coalesce),
 
-  regenerateTerrain: (id) => get().mutate('Regenerar terreno', (p) => {
+  flattenTerrain: (id) => get().mutate('Aplainar terreno', (p) => {
     const obj = p.objects.find((o) => o.id === id);
     if (!obj || obj.kind !== 'terrain') return;
-    const t = obj.terrain ?? createDefaultTerrainData();
-    t.heights = generateTerrainHeights(t);
-    obj.terrain = { ...t };
+    const t = obj.terrain ?? createBlankTerrainData();
+    const cols = Math.max(2, Math.floor(t.segmentsX) + 1);
+    const rows = Math.max(2, Math.floor(t.segmentsZ) + 1);
+    obj.terrain = {
+      ...t,
+      heights: new Array<number>(cols * rows).fill(0),
+      splatWeights: undefined,
+      paintColors: undefined,
+    };
     obj.meshRev = (obj.meshRev ?? 0) + 1;
   }, false),
 
@@ -1100,19 +1094,38 @@ export const useStudio = create<StudioState>((set, get) => ({
     const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
     const prev = obj.physics ?? {
       enabled: false,
-      mass: isFloor ? 0 : 1,
+      bodyType: (isFloor || obj.kind === 'terrain' ? 'static' : 'dynamic') as 'dynamic' | 'static' | 'kinematic',
+      mass: isFloor || obj.kind === 'terrain' ? 0 : 1,
       gravity: false,
-      isStatic: isFloor,
+      gravityScale: 1,
+      restitution: 0.2,
+      friction: 0.6,
+      lockRotation: obj.kind === 'armature' || Boolean(obj.aiAgent?.enabled),
+      isStatic: isFloor || obj.kind === 'terrain',
     };
     const next = { ...prev, ...patch };
-    if (patch.isStatic === true) {
+    if (patch.bodyType === 'static' || patch.isStatic === true) {
+      next.bodyType = 'static';
+      next.isStatic = true;
       next.gravity = false;
       next.enabled = false;
+    } else if (patch.bodyType === 'kinematic') {
+      next.bodyType = 'kinematic';
+      next.isStatic = false;
+      next.enabled = true;
+    } else if (patch.bodyType === 'dynamic') {
+      next.bodyType = 'dynamic';
+      next.isStatic = false;
+      next.enabled = true;
     } else if (patch.gravity === true) {
+      next.bodyType = 'dynamic';
       next.isStatic = false;
       next.enabled = true;
     } else if (patch.enabled === false) {
       next.gravity = false;
+    } else if (patch.enabled === true && !patch.isStatic) {
+      next.isStatic = false;
+      if (!next.bodyType || next.bodyType === 'static') next.bodyType = 'dynamic';
     }
     obj.physics = next;
   }, coalesce),
@@ -1121,21 +1134,165 @@ export const useStudio = create<StudioState>((set, get) => ({
     const obj = p.objects.find((o) => o.id === id);
     if (!obj) return;
     const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+    const isArmature = obj.kind === 'armature' || Boolean(obj.aiAgent?.enabled);
     const prevPhys = obj.physics ?? {
       enabled: false,
-      mass: isFloor ? 0 : 1,
+      bodyType: isFloor || obj.kind === 'terrain' ? 'static' : isArmature ? 'kinematic' : 'dynamic',
+      mass: isFloor || obj.kind === 'terrain' ? 0 : 1,
       gravity: false,
+      gravityScale: 1,
       isStatic: isFloor || obj.kind === 'terrain',
     };
+    const existingList = prevPhys.colliders?.length
+      ? prevPhys.colliders.map((c) => ({ ...c }))
+      : prevPhys.collider
+        ? [{ ...prevPhys.collider }]
+        : [];
+    const defaultShape: ColliderShape = obj.kind === 'terrain'
+      ? 'terrain'
+      : isArmature
+        ? 'capsule'
+        : 'auto';
+    const primary: ColliderData = {
+      enabled: true,
+      collisionLayer: 1,
+      collisionMask: 1,
+      ...existingList[0],
+      ...patch,
+      id: existingList[0]?.id ?? uid('colsh_'),
+      componentKind:
+        patch.componentKind ??
+        existingList[0]?.componentKind ??
+        ((patch.shape ?? existingList[0]?.shape ?? defaultShape) === 'polygon' ? 'CollisionPolygon' : 'CollisionShape'),
+      shape: patch.shape ?? existingList[0]?.shape ?? defaultShape,
+    };
+    if (primary.shape === 'polygon' && (!primary.points || primary.points.length < 3)) {
+      primary.componentKind = 'CollisionPolygon';
+      primary.points = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+      primary.extrudeDepth = primary.extrudeDepth ?? 1;
+    } else if (patch.shape && patch.shape !== 'polygon' && !patch.componentKind) {
+      primary.componentKind = 'CollisionShape';
+    }
+    const nextList = existingList.length ? [primary, ...existingList.slice(1)] : [primary];
     obj.physics = {
       ...prevPhys,
-      collider: {
-        shape: prevPhys.collider?.shape ?? (obj.kind === 'terrain' ? 'terrain' : 'auto'),
-        ...prevPhys.collider,
-        ...patch,
-      },
+      collider: primary,
+      colliders: nextList,
     };
   }, coalesce),
+
+  addObjectCollider: (id, componentKind = 'CollisionShape', shape) => get().mutate('Adicionar colisor', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj) return;
+    const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+    const isArmature = obj.kind === 'armature' || Boolean(obj.aiAgent?.enabled);
+    const prevPhys = obj.physics ?? {
+      enabled: !isFloor && obj.kind !== 'terrain',
+      bodyType: isFloor || obj.kind === 'terrain' ? 'static' : isArmature ? 'kinematic' : 'dynamic',
+      mass: isFloor || obj.kind === 'terrain' ? 0 : 1,
+      gravity: !isFloor && obj.kind !== 'terrain' && obj.kind !== 'empty',
+      gravityScale: 1,
+      restitution: 0.2,
+      friction: 0.6,
+      lockRotation: isArmature,
+      isStatic: isFloor || obj.kind === 'terrain',
+    };
+    const existingList = prevPhys.colliders?.length
+      ? prevPhys.colliders.map((c) => ({ ...c }))
+      : prevPhys.collider
+        ? [{ ...prevPhys.collider }]
+        : [];
+    const resolvedShape: ColliderShape = shape
+      ?? (componentKind === 'CollisionPolygon'
+        ? 'polygon'
+        : obj.kind === 'terrain'
+          ? 'terrain'
+          : isArmature
+            ? 'capsule'
+            : p.engineMode === '2d'
+              ? 'box'
+              : 'box');
+    const idx = existingList.length + 1;
+    const created: ColliderData = {
+      id: uid('colsh_'),
+      name: componentKind === 'CollisionPolygon' ? `CollisionPolygon ${idx}` : `CollisionShape ${idx}`,
+      componentKind,
+      enabled: true,
+      shape: resolvedShape,
+      isTrigger: false,
+      oneWay: false,
+      center: isArmature ? [0, 0.9, 0] : [0, 0, 0],
+      rotation: [0, 0, 0],
+      size: [1, 1, 1],
+      radius: isArmature ? 0.35 : 0.5,
+      height: isArmature ? 1.8 : 1.8,
+      points: resolvedShape === 'polygon'
+        ? [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
+        : undefined,
+      extrudeDepth: resolvedShape === 'polygon' ? 1 : undefined,
+      collisionLayer: 1,
+      collisionMask: 1,
+    };
+    const nextList = [...existingList, created];
+    obj.physics = {
+      ...prevPhys,
+      collider: nextList[0],
+      colliders: nextList,
+    };
+  }),
+
+  updateObjectCollider: (id, colliderId, patch, coalesce = false) => get().mutate('Editar colisor', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj) return;
+    const prevPhys = obj.physics ?? { enabled: false, mass: 1, gravity: false, isStatic: false };
+    const existingList = prevPhys.colliders?.length
+      ? prevPhys.colliders.map((c) => ({ ...c }))
+      : prevPhys.collider
+        ? [{ ...prevPhys.collider }]
+        : [];
+    const targetIdx = typeof colliderId === 'number'
+      ? colliderId
+      : existingList.findIndex((c, i) => (c.id ?? String(i)) === colliderId);
+    if (targetIdx < 0 || targetIdx >= existingList.length) return;
+    const nextItem: ColliderData = { ...existingList[targetIdx], ...patch };
+    if (nextItem.shape === 'polygon') {
+      nextItem.componentKind = 'CollisionPolygon';
+      if (!nextItem.points || nextItem.points.length < 3) {
+        nextItem.points = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+      }
+      if (!nextItem.extrudeDepth || nextItem.extrudeDepth <= 0) {
+        nextItem.extrudeDepth = 1;
+      }
+    } else if (patch.shape && patch.shape !== 'polygon' && !patch.componentKind) {
+      nextItem.componentKind = 'CollisionShape';
+    }
+    existingList[targetIdx] = nextItem;
+    obj.physics = {
+      ...prevPhys,
+      collider: existingList[0],
+      colliders: existingList,
+    };
+  }, coalesce),
+
+  removeObjectCollider: (id, colliderId) => get().mutate('Remover colisor', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj?.physics) return;
+    const existingList = obj.physics.colliders?.length
+      ? obj.physics.colliders.map((c) => ({ ...c }))
+      : obj.physics.collider
+        ? [{ ...obj.physics.collider }]
+        : [];
+    const targetIdx = typeof colliderId === 'number'
+      ? colliderId
+      : existingList.findIndex((c, i) => (c.id ?? String(i)) === colliderId);
+    if (targetIdx < 0) return;
+    const nextList = existingList.filter((_, i) => i !== targetIdx);
+    obj.physics = {
+      ...obj.physics,
+      collider: nextList[0],
+      colliders: nextList,
+    };
+  }),
 
   setObjectAI: (id, patch, coalesce = false) => get().mutate('Configurar Agente IA', (p) => {
     const obj = p.objects.find((o) => o.id === id);
@@ -2323,6 +2480,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   addUi2D: (kind, parentId = null) => {
     const p = get().project;
     if (!p) return null;
+    if (isMobileOnlyUiKind(kind) && !isMobileDevice()) {
+      notify('Controles touch mobile ficam disponíveis exclusivamente em dispositivos móveis.', {
+        title: 'Exclusivo Mobile',
+        variant: 'info',
+      });
+      return null;
+    }
     const defaults: Record<Ui2DKind, { label: string; data: Ui2DData }> = {
       label: {
         label: 'Label',
@@ -2379,6 +2543,78 @@ export const useStudio = create<StudioState>((set, get) => ({
       slider: {
         label: 'HSlider',
         data: { kind: 'slider', anchor: 'top_left', offsetX: 32, offsetY: 296, width: 220, height: 32, zIndex: 10, opacity: 1, value: 50, min: 0, max: 100, fillColor: '#6366f1', bgColor: '#1e293b', borderWidth: 0, borderRadius: 999 },
+      },
+      mobile_joystick: {
+        label: 'Joystick Mobile',
+        data: {
+          kind: 'mobile_joystick',
+          anchor: 'bottom_left',
+          offsetX: 28,
+          offsetY: 28,
+          width: 128,
+          height: 128,
+          zIndex: 25,
+          opacity: 0.96,
+          deadzone: 0.12,
+          sensitivity: 1,
+          smoothing: 0.18,
+          knobScale: 0.44,
+          knobColor: '#4a4e57',
+          showDirectionArrows: true,
+          rotateToMovement: true,
+          targetObjectId: null,
+          bgColor: 'rgba(22, 24, 30, 0.88)',
+          borderColor: '#f1f5f9',
+          borderWidth: 0,
+          borderRadius: 999,
+        },
+      },
+      mobile_vertical: {
+        label: 'Subir / Descer Mobile',
+        data: {
+          kind: 'mobile_vertical',
+          anchor: 'bottom_right',
+          offsetX: 28,
+          offsetY: 28,
+          width: 64,
+          height: 138,
+          zIndex: 25,
+          opacity: 0.96,
+          sensitivity: 1,
+          smoothing: 0.16,
+          verticalMode: 'move',
+          targetObjectId: null,
+          bgColor: 'rgba(22, 24, 30, 0.9)',
+          borderColor: '#f1f5f9',
+          borderWidth: 0,
+          borderRadius: 0,
+          textColor: '#ffffff',
+        },
+      },
+      mobile_axis_pad: {
+        label: 'Controle Eixos XYZ',
+        data: {
+          kind: 'mobile_axis_pad',
+          anchor: 'bottom_right',
+          offsetX: 28,
+          offsetY: 28,
+          width: 148,
+          height: 148,
+          zIndex: 25,
+          opacity: 0.98,
+          deadzone: 0.1,
+          sensitivity: 1,
+          smoothing: 0.18,
+          axisSpace: 'world',
+          rotateToMovement: false,
+          invertY: false,
+          invertZ: false,
+          targetObjectId: null,
+          bgColor: 'rgba(15, 20, 30, 0.28)',
+          borderColor: 'rgba(148, 163, 184, 0.28)',
+          borderWidth: 1,
+          borderRadius: 999,
+        },
       },
     };
     const preset = defaults[kind];

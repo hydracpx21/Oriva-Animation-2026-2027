@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, Download, KeyRound, Play, Square, Upload } from 'lucide-react';
+import { Camera, KeyRound, Play, Square, Upload } from 'lucide-react';
 import { useStudio, activeAction } from '../../../store/studioStore';
 import { notify } from '../../../store/toastStore';
 import { setKeyframe } from '../../../engine/anim/anim';
-import { buildSampleBVH, matchJointToBone, parseBVH, parseMocapJSON, type MocapClip } from '../../../engine/mocap/bvhParser';
+import { matchJointToBone, parseBVH, parseMocapJSON, type MocapClip } from '../../../engine/mocap/bvhParser';
 import { Field, NumberField, SelectField, SliderField } from '../../ui/controls';
 import type { Vec3 } from '../../../types';
 
@@ -224,21 +224,6 @@ export function MotionCapturePanel() {
     }
   };
 
-  const loadSample = () => {
-    const parsed = parseBVH(buildSampleBVH(), 'exemplo_caminhada.bvh');
-    setClip(parsed);
-    notify('Clipe BVH de exemplo carregado (24 frames).', { title: 'Mocap carregado', variant: 'info' });
-  };
-
-  const downloadSample = () => {
-    const blob = new Blob([buildSampleBVH()], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'orvia_exemplo.bvh';
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-
   const bakeClip = () => {
     if (!selectedArm || !clip) return;
     const mapped = Object.entries(boneMap).filter(([, boneId]) => Boolean(boneId));
@@ -342,8 +327,6 @@ export function MotionCapturePanel() {
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <input ref={fileRef} type="file" accept=".bvh,.json" hidden onChange={(e) => onLoadFile(e.target.files?.[0] ?? null)} />
           <button className="btn primary" onClick={() => fileRef.current?.click()}><Upload size={13} /> Carregar BVH / JSON</button>
-          <button className="btn" onClick={loadSample}>Testar exemplo BVH</button>
-          <button className="btn ghost" onClick={downloadSample}><Download size={13} /> Baixar modelo</button>
         </div>
 
         {clip && (
