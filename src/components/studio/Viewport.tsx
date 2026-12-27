@@ -41,6 +41,7 @@ export function Viewport() {
   const snap = useStudio((s) => s.snap);
   const sculpt = useStudio((s) => s.sculpt);
   const setSelectMode = useStudio((s) => s.setSelectMode);
+  const setTool = useStudio((s) => s.setTool);
   const setSculpt = useStudio((s) => s.setSculpt);
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
@@ -828,6 +829,7 @@ export function Viewport() {
               <button className="btn small" onClick={() => applyEditOperation('inset')}>Inserir</button>
               <button className="btn small" onClick={() => applyEditOperation('bevel')}>Chanfro</button>
               <button className="btn small" onClick={() => applyEditOperation('subdivide')}>Subdividir</button>
+              <button className="btn small" onClick={() => applyEditOperation('loopcut')}>Cortar</button>
               <button className="btn small" onClick={() => applyEditOperation('merge')}>Mesclar</button>
               <button className="btn small" onClick={() => applyEditOperation('fill')}>Furo</button>
               <button className="btn small" onClick={() => applyEditOperation('flip')}>Inverter</button>
@@ -845,6 +847,25 @@ export function Viewport() {
         {playStatus === 'stopped' && mode === 'sculpt' && (
           <div className="tool-options">
             <h4>Escultura</h4>
+            <div className="row" style={{ marginBottom: 7, flexWrap: 'wrap' }}>
+              {([
+                ['sculptDraw', 'Desenhar'],
+                ['sculptSmooth', 'Suavizar'],
+                ['sculptInflate', 'Inflar'],
+                ['sculptPinch', 'Pinçar'],
+                ['sculptFlatten', 'Achatar'],
+                ['sculptGrab', 'Puxar'],
+              ] as Array<[ToolId, string]>).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`btn small${tool === id ? ' active' : ''}`}
+                  onClick={() => setTool(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
             <div className="slider-row" style={{ marginBottom: 6 }}>
               <input type="range" min={0.03} max={1.5} step={0.01} value={sculpt.radius} onChange={(e) => setSculpt({ radius: Number(e.target.value) })} />
               <span className="mono" style={{ fontSize: 10 }}>R {sculpt.radius.toFixed(2)}</span>
@@ -857,7 +878,7 @@ export function Viewport() {
               <input type="checkbox" checked={sculpt.symmetryX} onChange={(e) => setSculpt({ symmetryX: e.target.checked })} />
               Simetria no eixo X
             </label>
-            <div className="hint">Pincéis no menu lateral. O cursor indica o raio do pincel.</div>
+            <div className="hint">O cursor indica o raio do pincel.</div>
           </div>
         )}
 
@@ -910,7 +931,7 @@ export function Viewport() {
               ) : mode === 'edit' ? (
                 <>Edição de malha · Botão direito: opções · <b>Tab</b> alterna modo</>
               ) : mode === 'sculpt' ? (
-                <>Pincel ativo · ajuste raio e força à esquerda</>
+                <>Pincel ativo · ajuste pincel, raio e força no painel</>
               ) : (
                 <>Pose · clique no osso · arraste para girar</>
               )}

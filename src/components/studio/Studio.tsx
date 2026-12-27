@@ -5,7 +5,6 @@ import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
-import { ToolRail } from './ToolRail';
 import { Outliner } from './Outliner';
 import { FilesSidePanel } from './FilesSidePanel';
 import { Viewport } from './Viewport';
@@ -14,10 +13,11 @@ import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
-import { ScriptWorkspace } from './ScriptWorkspace';
+import { BlueprintWorkspace } from './BlueprintWorkspace';
 import { ModelComponentEditor } from './ModelComponentEditor';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
+import { SettingsMenu } from '../settings/SettingsMenu';
 import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
 import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
@@ -193,7 +193,6 @@ export function Studio({ onExit }: { onExit?: () => void }) {
         />
       )}
       <div className="studio-body">
-        {!isPlayingUi && <ToolRail />}
         <div className="studio-main">
           <div className="studio-viewport-row">
             {!isPlayingUi && <Outliner />}
@@ -255,10 +254,11 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       )}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
-      <ScriptWorkspace />
+      <BlueprintWorkspace />
       <ModelComponentEditor />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
+      <SettingsMenu hideTrigger onCloseApp={back} />
 
       {showExit && (
         <Modal

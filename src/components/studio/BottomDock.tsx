@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  AudioLines, Clapperboard, Diamond,
+  Activity, AudioLines, Clapperboard, Diamond,
   Terminal, TrendingUp, X,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
@@ -9,14 +9,18 @@ import { Timeline } from './Timeline';
 import { GraphEditor } from './GraphEditor';
 import { AudioLipSyncPanel } from './AudioLipSyncPanel';
 import { ConsolePanel } from './AssetsPanel';
+import { ProfilerPanel } from './ProfilerPanel';
+import { useT } from '../../i18n/useT';
+import type { TKey } from '../../i18n';
 
-const TABS = [
-  { id: 'anim', label: 'Animation Editor', icon: Clapperboard },
-  { id: 'dope', label: 'Dope Sheet', icon: Diamond },
-  { id: 'graph', label: 'Graph Editor', icon: TrendingUp },
-  { id: 'audio', label: 'Áudio & Lip Sync', icon: AudioLines },
-  { id: 'console', label: 'Console', icon: Terminal },
-] as const;
+const TABS: ReadonlyArray<{ id: 'anim' | 'dope' | 'graph' | 'audio' | 'profiler' | 'console'; labelKey: TKey; icon: typeof Clapperboard }> = [
+  { id: 'anim', labelKey: 'dockAnim', icon: Clapperboard },
+  { id: 'dope', labelKey: 'dockDope', icon: Diamond },
+  { id: 'graph', labelKey: 'dockGraph', icon: TrendingUp },
+  { id: 'audio', labelKey: 'dockAudio', icon: AudioLines },
+  { id: 'profiler', labelKey: 'dockProfiler', icon: Activity },
+  { id: 'console', labelKey: 'dockConsole', icon: Terminal },
+];
 
 export function BottomDock({ compact, onClose }: {
   compact?: boolean;
@@ -31,6 +35,7 @@ export function BottomDock({ compact, onClose }: {
   const dragRef = useRef<{ y: number; h: number } | null>(null);
   const audioCount = project?.audioClips?.length ?? 0;
   const actionCount = project?.actions?.length ?? 0;
+  const t = useT();
 
   return (
     <div className="dock" style={{ height }}>
@@ -48,9 +53,9 @@ export function BottomDock({ compact, onClose }: {
       />
       <div className="dock-head">
         <div className="dock-tabs">
-          {TABS.map((t) => (
-            <button key={t.id} className={`dock-tab${tab === t.id ? ' active' : ''}`} onClick={() => setTab(t.id)}>
-              <t.icon size={12} style={{ marginRight: 5, verticalAlign: -2 }} />{t.label}
+          {TABS.map((item) => (
+            <button key={item.id} className={`dock-tab${tab === item.id ? ' active' : ''}`} onClick={() => setTab(item.id)}>
+              <item.icon size={12} style={{ marginRight: 5, verticalAlign: -2 }} />{t(item.labelKey)}
             </button>
           ))}
         </div>
@@ -65,6 +70,7 @@ export function BottomDock({ compact, onClose }: {
         {tab === 'dope' && <Timeline mode="dope" />}
         {tab === 'graph' && <GraphEditor />}
         {tab === 'audio' && <AudioLipSyncPanel />}
+        {tab === 'profiler' && <ProfilerPanel />}
         {tab === 'console' && <ConsolePanel />}
       </div>
     </div>

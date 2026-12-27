@@ -6,7 +6,7 @@ import type {
 } from '../../types';
 import { evaluateModifiers } from '../modifiers/modifiers';
 import { bounds, cloneMeshData, edgesOf, toBufferGeometry, triangulate, visibleTriangleFaceMap } from '../geometry/meshData';
-import { compileMaterial } from '../materials/nodegraph';
+import { compileCustomShaderMaterial, compileMaterial } from '../materials/nodegraph';
 import { ArmatureRuntime, buildSkin, deformSkin, type SkinRT } from './armatureRuntime';
 import {
   ClothSim, HairSim, ParticleSystem, PhysicsSim, bodyRadius, particleMaterial,
@@ -30,18 +30,23 @@ import {
   syncStylizedMaterial,
 } from '../style/stylizedShader';
 import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation';
+import { buildTerrainGeometry, createDefaultTerrainData } from '../terrain/TerrainSystem';
+import { assetManager } from '../core/AssetManager';
 
 export interface Runtime {
   id: string;
   kind: SceneObject['kind'];
   group: THREE.Group;
   mesh?: THREE.Mesh;
+  terrainMesh?: THREE.Mesh;
   outlineMesh?: THREE.Mesh;
   outlineMat?: THREE.ShaderMaterial;
   stylizedMat?: THREE.ShaderMaterial;
   stylizedMapId?: string | null;
   stylizedMatId?: string | null;
   stylizedVertexColors?: boolean;
+  customShaderMat?: THREE.ShaderMaterial;
+  customShaderSig?: string;
   material?: THREE.MeshStandardMaterial;
   baseColor?: THREE.Color;
   meshSig?: string;
@@ -272,7 +277,7 @@ export class SceneRuntime {
   private skyboxEnvTex: THREE.Texture | null = null;
   private skyboxSeq = 0;
   private skyboxPromise: Promise<void> | null = null;
-  private physics = new PhysicsSim();
+  physics = new PhysicsSim();
   private physicsIds = new Set<string>();
   private animatedTransformIds = new Set<string>();
   private crowdRuntimes = new Map<string, CrowdGroupRuntime>();
@@ -291,6 +296,9 @@ export class SceneRuntime {
     grounded: boolean;
     hasOffset: boolean;
   }>();
+  private spawnedRuntimeIds = new Set<string>();
+  private playerMoveSpeed = 4.4;
+  private playerJumpForce = 5.8;
   private playForward = new THREE.Vector3();
   private playRight = new THREE.Vector3();
   private playMove = new THREE.Vector3();
@@ -572,7 +580,10 @@ export class SceneRuntime {
       this.updateRuntime(rt, obj, project);
     }
     for (const [id, rt] of [...this.runtimes]) {
-      if (!alive.has(id)) { this.disposeRuntime(rt); this.runtimes.delete(id); }
+      if (!alive.has(id) && !this.spawnedRuntimeIds.has(id)) {
+        this.disposeRuntime(rt);
+        this.runtimes.delete(id);
+      }
     }
     for (const obj of modeObjects) {
       const rt = this.runtimes.get(obj.id);
@@ -1095,6 +1106,22 @@ export class SceneRuntime {
       group.add(lines);
       rt.hair = sys;
       rt.hairLines = lines;
+    } else if (obj.kind === 'terrain') {
+      const tData = obj.terrain ?? createDefaultTerrainData();
+      const geo = buildTerrainGeometry(tData);
+      const tMat = new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.02,
+      });
+      const tMesh = new THREE.Mesh(geo, tMat);
+      tMesh.castShadow = true;
+      tMesh.receiveShadow = true;
+      tMesh.userData.objectId = obj.id;
+      group.add(tMesh);
+      rt.terrainMesh = tMesh;
+      rt.mesh = tMesh;
+      assetManager.acquireGeometry(`terrain:${obj.id}`, () => geo);
     }
     this.scene.add(group);
     return rt;
@@ -1115,15 +1142,31 @@ export class SceneRuntime {
       const mat = this.getMaterial(obj.mesh.materialId);
       rt.material = mat;
       rt.baseColor = mat.color.clone();
+      const customSig = matData?.customShader?.enabled
+        ? `${matData.id}:${matData.color}:${matData.customShader.intensity ?? 1}:${matData.transparent}:${matData.doubleSided}:${matData.wireframe}:${matData.customShader.vertexCode}:${matData.customShader.fragmentCode}`
+        : '';
+      if (customSig) {
+        if (!rt.customShaderMat || rt.customShaderSig !== customSig) {
+          rt.customShaderMat?.dispose();
+          rt.customShaderMat = compileCustomShaderMaterial(matData!);
+          rt.customShaderSig = customSig;
+        }
+      } else if (rt.customShaderMat) {
+        rt.customShaderMat.dispose();
+        rt.customShaderMat = undefined;
+        rt.customShaderSig = '';
+      }
       this.syncMeshStylizedMaterial(rt, obj, matData, mat);
       const eff = this.effectiveShaderModel(matData);
       rt.mesh.material = this.shading === 'solid'
         ? this.clayMaterial
         : this.shading === 'wireframe'
           ? this.wireMaterial
-          : eff !== 'pbr' && rt.stylizedMat
-            ? rt.stylizedMat
-            : mat;
+          : rt.customShaderMat
+            ? rt.customShaderMat
+            : eff !== 'pbr' && rt.stylizedMat
+              ? rt.stylizedMat
+              : mat;
       if (obj.skin) {
         const armObj = project.objects.find((o) => o.id === obj.skin!.armatureId);
         const armRt = obj.skin ? this.runtimes.get(obj.skin.armatureId) : undefined;
@@ -1139,6 +1182,16 @@ export class SceneRuntime {
         }
       } else {
         rt.skin = undefined;
+      }
+    }
+
+    if (obj.kind === 'terrain' && rt.terrainMesh && obj.terrain) {
+      const tSig = `${obj.meshRev ?? 0}:${obj.terrain.width}x${obj.terrain.depth}:${obj.terrain.segmentsX}x${obj.terrain.segmentsZ}:${obj.terrain.waterLevel}:${obj.terrain.maxHeight}:${obj.terrain.seed}:${obj.terrain.heights.length}:${JSON.stringify(obj.terrain.colors ?? {})}`;
+      if (rt.sigs.terrain !== tSig) {
+        rt.sigs.terrain = tSig;
+        const geo = buildTerrainGeometry(obj.terrain);
+        rt.terrainMesh.geometry.dispose();
+        rt.terrainMesh.geometry = geo;
       }
     }
 
@@ -1337,7 +1390,11 @@ export class SceneRuntime {
 
       const eff = this.effectiveShaderModel(matData);
       if (this.shading === 'material' || this.shading === 'rendered') {
-        if (eff !== 'pbr') {
+        if (rt.customShaderMat) {
+          rt.customShaderMat.uniforms.uTime.value = timeSec;
+          rt.customShaderMat.uniforms.uIntensity.value = matData?.customShader?.intensity ?? 1.0;
+          rt.mesh.material = rt.customShaderMat;
+        } else if (eff !== 'pbr') {
           if (rt.material) this.syncMeshStylizedMaterial(rt, obj, matData, rt.material);
           if (rt.stylizedMat && matData) {
             syncStylizedMaterial(
@@ -1757,16 +1814,36 @@ export class SceneRuntime {
   private rebuildPhysics(project: Project) {
     this.physics = new PhysicsSim();
     this.physicsIds.clear();
-    const eligibleKinds = new Set<SceneObject['kind']>(['mesh', 'armature', 'empty', 'group']);
-    const modeObjects = filterObjectsForMode(project.objects, resolveEngineMode(project));
+    const mode = resolveEngineMode(project);
+    const is2d = mode === '2d';
+    const eligibleKinds = new Set<SceneObject['kind']>(['mesh', 'armature', 'empty', 'group', 'terrain']);
+    const modeObjects = filterObjectsForMode(project.objects, mode);
     for (const obj of modeObjects) {
       if (obj.parentId) continue;
       if (!eligibleKinds.has(obj.kind)) continue;
+      if (obj.kind === 'terrain' && obj.terrain) {
+        this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
+          radius: Math.max(obj.terrain.width, obj.terrain.depth) * 0.5,
+          bottomOffset: 0,
+          halfX: obj.terrain.width * 0.5,
+          halfY: obj.terrain.maxHeight * 0.5,
+          halfZ: obj.terrain.depth * 0.5,
+          mass: 0,
+          useGravity: false,
+          isStatic: true,
+          shape: 'terrain',
+          is2d: false,
+          terrain: { data: obj.terrain, transform: obj.transform },
+        });
+        this.physicsIds.add(obj.id);
+        continue;
+      }
       const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+      const isTrigger = Boolean(obj.physics?.collider?.isTrigger);
       const isStatic = obj.physics?.isStatic ?? isFloor;
-      const enabled = isStatic ? true : Boolean(obj.physics?.enabled);
-      const useGravity = isStatic ? false : Boolean(obj.physics?.gravity && enabled);
-      if (!enabled && !isStatic) continue;
+      const enabled = isStatic || isTrigger ? true : Boolean(obj.physics?.enabled);
+      const useGravity = isStatic || isTrigger ? false : Boolean(obj.physics?.gravity && enabled);
+      if (!enabled && !isStatic && !isTrigger) continue;
       const rt = this.runtimes.get(obj.id);
       const boundsInfo = rt
         ? this.measureBodyBounds(rt, obj)
@@ -1776,11 +1853,16 @@ export class SceneRuntime {
             halfX: bodyRadius(obj) * 0.7,
             halfZ: bodyRadius(obj) * 0.7,
           };
+      const colShape = obj.physics?.collider?.shape
+        ?? (isFloor ? 'plane' : obj.mesh?.primitive === 'sphere' ? 'sphere' : obj.mesh?.primitive === 'capsule' ? 'capsule' : 'auto');
       this.physics.add(obj.id, obj.transform.position, obj.transform.rotation, {
         ...boundsInfo,
         mass: isStatic ? 0 : Math.max(0.05, obj.physics?.mass ?? 1),
         useGravity,
         isStatic,
+        isTrigger,
+        shape: colShape,
+        is2d,
       });
       this.physicsIds.add(obj.id);
     }
@@ -2045,6 +2127,152 @@ export class SceneRuntime {
     return true;
   }
 
+  controlParticles(
+    id: string,
+    opts: { active?: boolean; burst?: number; rate?: number; color?: string; speed?: number },
+  ): boolean {
+    const rt = this.runtimes.get(id);
+    if (!rt?.particles) return false;
+    if (opts.active !== undefined) {
+      rt.particles.paused = !opts.active;
+      if (rt.particlePoints) rt.particlePoints.visible = opts.active || rt.particles.particles.length > 0;
+    }
+    if (opts.rate !== undefined && Number.isFinite(opts.rate)) {
+      rt.particles.data = { ...rt.particles.data, rate: Math.max(0, opts.rate) };
+    }
+    if (opts.speed !== undefined && Number.isFinite(opts.speed)) {
+      rt.particles.data = { ...rt.particles.data, speed: Math.max(0, opts.speed) };
+    }
+    if (opts.color) {
+      rt.particles.data = { ...rt.particles.data, color: opts.color };
+    }
+    if (opts.burst !== undefined && opts.burst > 0) {
+      rt.particles.burst(opts.burst);
+    }
+    if (rt.particlePoints) {
+      rt.particlePoints.geometry.dispose();
+      rt.particlePoints.geometry = rt.particles.buildGeometry();
+    }
+    return true;
+  }
+
+  setLiveCameraFov(id: string, fov: number): boolean {
+    const rt = this.runtimes.get(id);
+    if (!rt?.camera || !(rt.camera instanceof THREE.PerspectiveCamera)) return false;
+    const clamped = Math.max(10, Math.min(140, fov));
+    rt.camera.fov = clamped;
+    rt.camera.userData.animatedFov = clamped;
+    rt.camera.updateProjectionMatrix();
+    return true;
+  }
+
+  lookAtTarget(id: string, targetPos: Vec3): boolean {
+    const rt = this.runtimes.get(id);
+    if (!rt) return false;
+    rt.group.lookAt(targetPos[0], targetPos[1], targetPos[2]);
+    this.physics.setBodyRotation(id, rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z);
+    this.reflectionDirty = true;
+    return true;
+  }
+
+  getObjectPosition(id: string): Vec3 {
+    const rt = this.runtimes.get(id);
+    if (!rt) return [0, 0, 0];
+    return [rt.group.position.x, rt.group.position.y, rt.group.position.z];
+  }
+
+  getObjectRotation(id: string): Vec3 {
+    const rt = this.runtimes.get(id);
+    if (!rt) return [0, 0, 0];
+    return [rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z];
+  }
+
+  getForwardVector(id: string): Vec3 {
+    const rt = this.runtimes.get(id);
+    if (!rt) return [0, 0, -1];
+    const dir = new THREE.Vector3(0, 0, -1).applyEuler(rt.group.rotation).normalize();
+    return [dir.x, dir.y, dir.z];
+  }
+
+  findObjectId(query: string, byTag = false): string {
+    const q = query.trim().toLowerCase();
+    if (!q || !this.project) return '';
+    for (const o of this.project.objects) {
+      if (byTag) {
+        if (o.tags?.some((t) => t.toLowerCase() === q)) return o.id;
+      } else if (o.name.toLowerCase() === q || o.id === query) {
+        return o.id;
+      }
+    }
+    return '';
+  }
+
+  setPlayerMovementParams(speed?: number, jumpForce?: number) {
+    if (speed !== undefined && Number.isFinite(speed)) this.playerMoveSpeed = Math.max(0.2, speed);
+    if (jumpForce !== undefined && Number.isFinite(jumpForce)) this.playerJumpForce = Math.max(0.5, jumpForce);
+  }
+
+  spawnRuntimeClone(templateId: string, pos: Vec3): string | null {
+    if (!this.project || !templateId) return null;
+    if (this.spawnedRuntimeIds.size >= 120) return null; // safety cap
+    const template = this.project.objects.find((o) => o.id === templateId || o.name === templateId);
+    if (!template) return null;
+    const cloneId = `rt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    const cloneObj: SceneObject = {
+      ...structuredClone(template),
+      id: cloneId,
+      parentId: null,
+      visible: true,
+      transform: {
+        position: [pos[0], pos[1], pos[2]],
+        rotation: [...template.transform.rotation],
+        scale: [...template.transform.scale],
+      },
+    };
+    const rt = this.createRuntime(cloneObj);
+    this.updateRuntime(rt, cloneObj, this.project);
+    this.applyTransform(rt.group, cloneObj.transform);
+    this.scene.add(rt.group);
+    this.runtimes.set(cloneId, rt);
+    this.spawnedRuntimeIds.add(cloneId);
+    this.setShading(this.shading);
+
+    if (cloneObj.physics?.enabled || cloneObj.physics?.collider?.isTrigger) {
+      const b = this.measureBodyBounds(rt, cloneObj);
+      const is2d = resolveEngineMode(this.project) === '2d';
+      const isStatic = Boolean(cloneObj.physics?.isStatic);
+      const isTrigger = Boolean(cloneObj.physics?.collider?.isTrigger);
+      this.physics.add(cloneId, cloneObj.transform.position, cloneObj.transform.rotation, {
+        ...b,
+        mass: isStatic ? 0 : Math.max(0.05, cloneObj.physics?.mass ?? 1),
+        useGravity: !isStatic && !isTrigger && Boolean(cloneObj.physics?.gravity ?? true),
+        isStatic,
+        isTrigger,
+        shape: cloneObj.physics?.collider?.shape ?? 'auto',
+        is2d,
+      });
+      this.physicsIds.add(cloneId);
+    }
+    this.reflectionDirty = true;
+    return cloneId;
+  }
+
+  destroyRuntimeObject(id: string): boolean {
+    if (!id) return false;
+    this.physics.removeBody(id);
+    this.physicsIds.delete(id);
+    if (this.spawnedRuntimeIds.has(id)) {
+      const rt = this.runtimes.get(id);
+      if (rt) {
+        this.disposeRuntime(rt);
+        this.runtimes.delete(id);
+      }
+      this.spawnedRuntimeIds.delete(id);
+      return true;
+    }
+    return this.setLiveVisible(id, false);
+  }
+
   updateSkeleton() {
     if (!this.project) return;
     const relCache = new Map<string, Map<string, THREE.Matrix4>>();
@@ -2306,7 +2534,7 @@ export class SceneRuntime {
     const ps = this.ensurePlayState(targetId);
     const body = this.physics.getBody(targetId);
     const is2d = this.project?.engineMode === '2d';
-    const moveSpeed = 4.4;
+    const moveSpeed = this.playerMoveSpeed;
 
     if (is2d) {
       const vx = strafe * moveSpeed;
@@ -2343,7 +2571,7 @@ export class SceneRuntime {
 
     if (body && !body.isStatic) {
       if (wantsJump && body.grounded) {
-        this.physics.applyImpulse(targetId, 0, 5.8, 0, 0, 0);
+        this.physics.applyImpulse(targetId, 0, this.playerJumpForce, 0, 0, 0);
       }
       this.physics.setBodyPosition(targetId, rt.group.position.x, body.pos[1], rt.group.position.z);
       this.physics.setBodyRotation(targetId, rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z);
@@ -2351,7 +2579,7 @@ export class SceneRuntime {
       const groundY = this.sampleSupportY(rt.group.position.x, rt.group.position.y, rt.group.position.z, targetId, 0.5)
         ?? (this.project?.environment.groundVisible ? (this.project.physics.groundY ?? 0) : 0);
       if (wantsJump && ps.grounded) {
-        ps.velY = 5.6;
+        ps.velY = this.playerJumpForce;
         ps.grounded = false;
       }
       ps.velY -= (this.project?.physics.gravity ?? 9.8) * dt;
@@ -2368,9 +2596,20 @@ export class SceneRuntime {
   }
 
   resetPlayState() {
+    for (const id of [...this.spawnedRuntimeIds]) {
+      const rt = this.runtimes.get(id);
+      if (rt) {
+        this.disposeRuntime(rt);
+        this.runtimes.delete(id);
+      }
+    }
+    this.spawnedRuntimeIds.clear();
+    this.playerMoveSpeed = 4.4;
+    this.playerJumpForce = 5.8;
     this.playState.clear();
     this.boneOverrides.clear();
     this.animatedTransformIds.clear();
+    if (this.project) this.rebuildPhysics(this.project);
     this.resetSims();
     this.applyBaseState();
     this.updateSkeleton();
@@ -2500,7 +2739,13 @@ export class SceneRuntime {
 
   disposeRuntime(rt: Runtime) {
     rt.mesh?.geometry.dispose();
+    if (rt.terrainMesh && rt.terrainMesh !== rt.mesh) {
+      rt.terrainMesh.geometry.dispose();
+    }
+    (rt.terrainMesh?.material as THREE.Material | undefined)?.dispose?.();
+    if (rt.kind === 'terrain') assetManager.release('geometry', `terrain:${rt.id}`, true);
     rt.stylizedMat?.dispose();
+    rt.customShaderMat?.dispose();
     rt.outlineMat?.dispose();
     rt.clothMesh?.geometry.dispose();
     (rt.clothMesh?.material as THREE.Material | undefined)?.dispose?.();

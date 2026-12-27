@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createObjaverseRouter } from './server/objaverseXL';
+import { createAuthRouter } from './server/auth';
+import { createProjectsFsRouter } from './server/projectsFs';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -14,6 +16,8 @@ app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 
+app.use('/api/auth', createAuthRouter());
+app.use('/api/projects', createProjectsFsRouter());
 app.use('/api/objaverse', createObjaverseRouter());
 
 app.use('/api', (_req: Request, res: Response) => {

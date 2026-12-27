@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
-  ActionData, AudioClip, CollectionData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
-  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, Project, ProjectScript, ProjectStyleSettings,
-  SceneObject, SculptSettings, SelectMode, SelectionState, TextureAsset, ToolId, Transform,
+  ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderData, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
+  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectStyleSettings,
+  SceneObject, SculptSettings, SelectMode, SelectionState, TerrainData, TextureAsset, ToolId, Transform,
   Vec3, Workspace,
 } from '../types';
+import { createStarterBlueprint } from '../engine/blueprint/blueprintNodes';
 import { getViewportRenderer } from '../engine/render/bridge';
 import {
   baseObject, clamp, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
@@ -28,6 +29,7 @@ import { aimRotationAt, computeCameraMove, resolveCamera, type CameraMoveKind } 
 import { aimDirectionRotation, normalizeLightData } from '../engine/render/lightingUtils';
 import { groundObjectsToFloor } from '../engine/io/modelIO';
 import { resolveEngineMode } from '../engine/scene/modeIsolation';
+import { createDefaultTerrainData, generateTerrainHeights, sculptTerrainAt } from '../engine/terrain/TerrainSystem';
 import { clock } from './clock';
 import { notify } from './toastStore';
 
@@ -65,11 +67,11 @@ interface StudioState {
   autoKey: boolean;
   sculpt: SculptSettings;
   console: string[];
-  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console';
+  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler';
   activeMaterialId: string | null;
   historyLabel: string;
-  scriptEditorTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; scriptId: ID } | null;
-  scriptWorkspaceOpen: boolean;
+  blueprintTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null;
+  blueprintWorkspaceOpen: boolean;
   modelEditorObjectId: ID | null;
 
   openProject: (project: Project) => void;
@@ -107,7 +109,7 @@ interface StudioState {
   setOrthographic: (v: boolean) => void;
   setAutoKey: (v: boolean) => void;
   setSculpt: (s: Partial<SculptSettings>) => void;
-  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console') => void;
+  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler') => void;
   setActiveMaterial: (id: string | null) => void;
   log: (msg: string) => void;
 
@@ -116,6 +118,10 @@ interface StudioState {
   setMultiTransforms: (updates: Array<{ id: ID; transform: Transform }>) => void;
   addObject: (obj: SceneObject, label?: string) => void;
   addPrimitive: (kind: string, atPosition?: Vec3) => void;
+  addTerrain: (atPosition?: Vec3) => void;
+  updateTerrain: (id: ID, patch: Partial<TerrainData>, coalesce?: boolean) => void;
+  regenerateTerrain: (id: ID) => void;
+  sculptTerrain: (id: ID, worldX: number, worldZ: number, mode: 'raise' | 'lower' | 'smooth' | 'flatten', radius?: number, strength?: number) => void;
   addLight: (type: LightData['type']) => void;
   aimLightAt: (lightId: ID, targetPos: Vec3) => void;
   addCamera: () => void;
@@ -139,6 +145,8 @@ interface StudioState {
   toggleLock: (id: ID) => void;
   togglePhysics: (id: ID) => void;
   setObjectPhysics: (id: ID, patch: Partial<NonNullable<SceneObject['physics']>>, coalesce?: boolean) => void;
+  setObjectCollider: (id: ID, patch: Partial<ColliderData>, coalesce?: boolean) => void;
+  setObjectAI: (id: ID, patch: Partial<AIAgentData>, coalesce?: boolean) => void;
 
   setObjectOrigin: (id: ID, mode: 'geometryCenter' | 'boundsCenter' | 'bottom' | 'cursor' | 'world') => void;
   applyObjectTransform: (id: ID, opts: { rotation?: boolean; scale?: boolean }) => void;
@@ -210,6 +218,7 @@ interface StudioState {
   updateRender: (patch: Partial<Project['render']>, coalesce?: boolean) => void;
   updateEnvironment: (patch: Partial<Project['environment']>, coalesce?: boolean) => void;
   updatePhysics: (patch: Partial<Project['physics']>, coalesce?: boolean) => void;
+  updatePostProcessing: (patch: Partial<PostProcessingSettings>, coalesce?: boolean) => void;
   updateProjectStyle: (patch: Partial<ProjectStyleSettings>, coalesce?: boolean) => void;
   updateMaterialStyle: (materialId: ID, patch: Partial<MaterialStyleData>, coalesce?: boolean) => void;
   updateObjectMotionStyle: (objectId: ID, patch: Partial<ObjectMotionStyle>, coalesce?: boolean) => void;
@@ -225,14 +234,15 @@ interface StudioState {
 
   setEngineMode: (mode: '2d' | '3d') => void;
   addImageSprite: (name: string, dataUrl: string, width: number, height: number, atPosition?: Vec3) => void;
-  openScriptEditor: (target: { kind: 'object'; objectId: ID } | { kind: 'project'; scriptId: ID } | null) => void;
-  openScriptWorkspace: () => void;
-  closeScriptWorkspace: () => void;
-  addProjectScript: (name?: string, code?: string) => ID;
-  updateProjectScript: (id: ID, patch: Partial<ProjectScript>, coalesce?: boolean) => void;
-  deleteProjectScript: (id: ID) => void;
-  attachScriptToObject: (objectId: ID, name?: string, code?: string) => void;
-  removeObjectScript: (objectId: ID) => void;
+  openBlueprintEditor: (target: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null) => void;
+  openBlueprintWorkspace: () => void;
+  closeBlueprintWorkspace: () => void;
+  addProjectBlueprint: (name?: string, template?: 'movement' | 'trigger' | 'spin' | 'empty') => ID;
+  updateProjectBlueprint: (id: ID, updater: (bp: BlueprintGraph) => void, coalesce?: boolean) => void;
+  deleteProjectBlueprint: (id: ID) => void;
+  attachBlueprintToObject: (objectId: ID, template?: 'movement' | 'trigger' | 'spin' | 'empty') => void;
+  updateObjectBlueprint: (objectId: ID, updater: (bp: BlueprintGraph) => void, coalesce?: boolean) => void;
+  removeObjectBlueprint: (objectId: ID) => void;
   addProjectFolder: (path: string) => void;
   removeProjectFolder: (path: string) => void;
 
@@ -292,8 +302,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   bottomTab: 'anim',
   activeMaterialId: null,
   historyLabel: '',
-  scriptEditorTarget: null,
-  scriptWorkspaceOpen: false,
+  blueprintTarget: null,
+  blueprintWorkspaceOpen: false,
   modelEditorObjectId: null,
 
   openProject: (project) => {
@@ -314,8 +324,6 @@ export const useStudio = create<StudioState>((set, get) => ({
       activeCollectionId: project.collections[0]?.id ?? null,
       activeMaterialId: project.materials[0]?.id ?? null,
       console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto na Orvia Engine.`],
-      scriptEditorTarget: null,
-      scriptWorkspaceOpen: false,
     });
   },
   closeProject: () => {
@@ -337,8 +345,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       dirty: false,
       activeCollectionId: null,
       modelBrowserOpen: false,
-      scriptEditorTarget: null,
-      scriptWorkspaceOpen: false,
+      blueprintTarget: null,
+      blueprintWorkspaceOpen: false,
     });
   },
   markSaved: () => set({ dirty: false }),
@@ -574,6 +582,77 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().log(`Objeto criado: ${label}`);
     notify(`${label} adicionado à cena.`, { title: 'Objeto adicionado', variant: 'success' });
   },
+
+  addTerrain: (atPosition?: Vec3) => {
+    const p = get().project;
+    if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Terreno 3D está disponível apenas no modo 3D.', { title: 'Modo 2D isolado', variant: 'info' });
+      return;
+    }
+    const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+      ? get().activeCollectionId!
+      : p.collections[0]?.id ?? '';
+    get().mutate('Adicionar Terreno', (proj) => {
+      const obj = baseObject('terrain', nextName(proj, 'Terreno'), collectionId);
+      obj.terrain = createDefaultTerrainData();
+      obj.transform.position = [
+        atPosition ? atPosition[0] : 0,
+        proj.physics?.groundY ?? 0,
+        atPosition ? atPosition[2] : 0,
+      ];
+      obj.physics = {
+        enabled: false,
+        mass: 0,
+        gravity: false,
+        isStatic: true,
+        collider: { shape: 'terrain' },
+      };
+      proj.objects.push(obj);
+      set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
+    });
+    get().log('Terreno procedural adicionado à cena.');
+    notify('Terreno 3D procedural adicionado à cena.', { title: 'Terreno criado', variant: 'success' });
+  },
+
+  updateTerrain: (id, patch, coalesce = true) => get().mutate('Editar terreno', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj || obj.kind !== 'terrain') return;
+    const prev = obj.terrain ?? createDefaultTerrainData();
+    const next: TerrainData = { ...prev, ...patch };
+    const regenNeeded =
+      patch.width !== undefined ||
+      patch.depth !== undefined ||
+      patch.segmentsX !== undefined ||
+      patch.segmentsZ !== undefined ||
+      patch.maxHeight !== undefined ||
+      patch.seed !== undefined ||
+      patch.noiseScale !== undefined ||
+      patch.octaves !== undefined ||
+      patch.persistence !== undefined ||
+      patch.lacunarity !== undefined;
+    if (regenNeeded && patch.heights === undefined) {
+      next.heights = generateTerrainHeights(next);
+    }
+    obj.terrain = next;
+    obj.meshRev = (obj.meshRev ?? 0) + 1;
+  }, coalesce),
+
+  regenerateTerrain: (id) => get().mutate('Regenerar terreno', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj || obj.kind !== 'terrain') return;
+    const t = obj.terrain ?? createDefaultTerrainData();
+    t.heights = generateTerrainHeights(t);
+    obj.terrain = { ...t };
+    obj.meshRev = (obj.meshRev ?? 0) + 1;
+  }, false),
+
+  sculptTerrain: (id, worldX, worldZ, mode, radius = 4, strength = 0.6) => get().mutate('Esculpir terreno', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj || obj.kind !== 'terrain' || !obj.terrain) return;
+    obj.terrain = sculptTerrainAt(obj.terrain, obj.transform, worldX, worldZ, { mode, radius, strength });
+    obj.meshRev = (obj.meshRev ?? 0) + 1;
+  }, true),
 
   addLight: (type) => {
     const p = get().project;
@@ -967,6 +1046,44 @@ export const useStudio = create<StudioState>((set, get) => ({
       next.gravity = false;
     }
     obj.physics = next;
+  }, coalesce),
+
+  setObjectCollider: (id, patch, coalesce = false) => get().mutate('Configurar colisor', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj) return;
+    const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+    const prevPhys = obj.physics ?? {
+      enabled: false,
+      mass: isFloor ? 0 : 1,
+      gravity: false,
+      isStatic: isFloor || obj.kind === 'terrain',
+    };
+    obj.physics = {
+      ...prevPhys,
+      collider: {
+        shape: prevPhys.collider?.shape ?? (obj.kind === 'terrain' ? 'terrain' : 'auto'),
+        ...prevPhys.collider,
+        ...patch,
+      },
+    };
+  }, coalesce),
+
+  setObjectAI: (id, patch, coalesce = false) => get().mutate('Configurar Agente IA', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj) return;
+    const prev = obj.aiAgent ?? {
+      enabled: false,
+      state: 'patrol',
+      speed: 2.6,
+      detectionRadius: 9,
+      attackRadius: 1.8,
+      stoppingDistance: 1.2,
+      targetObjectId: null,
+      waypoints: [],
+      patrolLoop: true,
+      avoidObstacles: true,
+    };
+    obj.aiAgent = { ...prev, ...patch };
   }, coalesce),
 
   setObjectOrigin: (id, mode) => {
@@ -1868,6 +1985,17 @@ export const useStudio = create<StudioState>((set, get) => ({
   updatePhysics: (patch, coalesce = true) => get().mutate('Física', (p) => {
     Object.assign(p.physics, patch);
   }, coalesce),
+  updatePostProcessing: (patch, coalesce = true) => get().mutate('Pós-processamento', (p) => {
+    const prev = p.postProcessing ?? {
+      bloomEnabled: false,
+      bloomStrength: 0.45,
+      bloomRadius: 0.35,
+      bloomThreshold: 0.85,
+      toneMapping: 'aces',
+      exposureBoost: 1,
+    };
+    p.postProcessing = { ...prev, ...patch };
+  }, coalesce),
   updateProjectStyle: (patch, coalesce = true) => get().mutate('Estilo de animação', (p) => {
     p.style = { ...normalizeProjectStyle(p.style), ...patch };
   }, coalesce),
@@ -2017,110 +2145,114 @@ export const useStudio = create<StudioState>((set, get) => ({
     notify(`Imagem “${cleanName}” adicionada à cena.`, { title: 'Sprite 2D', variant: 'success' });
   },
 
-  openScriptEditor: (scriptEditorTarget) => set((state) => ({
-    scriptEditorTarget,
-    scriptWorkspaceOpen: scriptEditorTarget ? true : state.scriptWorkspaceOpen,
+  openBlueprintEditor: (blueprintTarget) => set((state) => ({
+    blueprintTarget,
+    blueprintWorkspaceOpen: blueprintTarget ? true : state.blueprintWorkspaceOpen,
   })),
-  closeScriptWorkspace: () => set({ scriptWorkspaceOpen: false }),
+  closeBlueprintWorkspace: () => set({ blueprintWorkspaceOpen: false }),
 
-  openScriptWorkspace: () => {
+  openBlueprintWorkspace: () => {
     const st = get();
     const p = st.project;
     if (!p) return;
     const selObj = st.selection.objectIds.length
-      ? p.objects.find((o) => o.id === st.selection.objectIds[0] && o.script)
+      ? p.objects.find((o) => o.id === st.selection.objectIds[0] && o.blueprint)
       : undefined;
     if (selObj) {
-      set({ scriptEditorTarget: { kind: 'object', objectId: selObj.id }, scriptWorkspaceOpen: true });
+      set({ blueprintTarget: { kind: 'object', objectId: selObj.id }, blueprintWorkspaceOpen: true });
       return;
     }
-    const curTarget = st.scriptEditorTarget;
+    const curTarget = st.blueprintTarget;
     if (curTarget) {
       const exists =
         curTarget.kind === 'project'
-          ? Boolean(p.scripts?.some((s) => s.id === curTarget.scriptId))
-          : Boolean(p.objects.some((o) => o.id === curTarget.objectId && Boolean(o.script)));
+          ? Boolean(p.blueprints?.some((b) => b.id === curTarget.blueprintId))
+          : Boolean(p.objects.some((o) => o.id === curTarget.objectId && Boolean(o.blueprint)));
       if (exists) {
-        set({ scriptWorkspaceOpen: true });
+        set({ blueprintWorkspaceOpen: true });
         return;
       }
     }
-    const firstProj = p.scripts?.[0];
+    const firstProj = p.blueprints?.[0];
     if (firstProj) {
-      set({ scriptEditorTarget: { kind: 'project', scriptId: firstProj.id }, scriptWorkspaceOpen: true });
+      set({ blueprintTarget: { kind: 'project', blueprintId: firstProj.id }, blueprintWorkspaceOpen: true });
       return;
     }
-    const firstObjWithScript = p.objects.find((o) => Boolean(o.script));
-    if (firstObjWithScript) {
-      set({ scriptEditorTarget: { kind: 'object', objectId: firstObjWithScript.id }, scriptWorkspaceOpen: true });
+    const firstObjWithBp = p.objects.find((o) => Boolean(o.blueprint));
+    if (firstObjWithBp) {
+      set({ blueprintTarget: { kind: 'object', objectId: firstObjWithBp.id }, blueprintWorkspaceOpen: true });
       return;
     }
-    set({ scriptEditorTarget: null, scriptWorkspaceOpen: true });
+    set({ blueprintTarget: null, blueprintWorkspaceOpen: true });
   },
 
-  addProjectScript: (name, code) => {
-    const id = uid('scr_');
-    const defaultCode = code ?? `// Script do projeto — Orvia Engine\nfunction onStart(orvia) {\n  orvia.log('Script iniciado!');\n}\n\nfunction onUpdate(orvia, self, dt) {\n  // Executa a cada frame no modo Play\n}\n`;
-    get().mutate('Novo script', (p) => {
-      if (!p.scripts) p.scripts = [];
-      const base = (name ?? 'script').replace(/\.js$/i, '');
-      let finalName = `${base}.js`;
-      let i = 1;
-      const existing = new Set(p.scripts.map((s) => s.name.toLowerCase()));
-      while (existing.has(finalName.toLowerCase())) {
-        finalName = `${base}_${i++}.js`;
-      }
-      p.scripts.push({ id, name: finalName, enabled: true, code: defaultCode });
+  addProjectBlueprint: (name, template = 'movement') => {
+    const base = (name ?? 'Blueprint').replace(/\.bp$/i, '');
+    const p = get().project;
+    const existing = new Set((p?.blueprints ?? []).map((b) => b.name.toLowerCase()));
+    let finalName = base;
+    let i = 1;
+    while (existing.has(finalName.toLowerCase())) {
+      finalName = `${base}_${i++}`;
+    }
+    const defaultTargetId = get().selection.objectIds[0] ?? p?.objects[0]?.id ?? null;
+    const created = createStarterBlueprint(template, finalName, defaultTargetId);
+    get().mutate('Novo Blueprint', (proj) => {
+      if (!proj.blueprints) proj.blueprints = [];
+      proj.blueprints.push(created);
     });
-    set({ scriptEditorTarget: { kind: 'project', scriptId: id }, scriptWorkspaceOpen: true });
-    get().log(`Script criado: ${name ?? 'script.js'}`);
-    return id;
+    set({ blueprintTarget: { kind: 'project', blueprintId: created.id }, blueprintWorkspaceOpen: true });
+    get().log(`Blueprint criado: ${finalName}`);
+    return created.id;
   },
 
-  updateProjectScript: (id, patch, coalesce = true) => get().mutate('Editar script', (p) => {
-    const s = p.scripts?.find((x) => x.id === id);
-    if (s) Object.assign(s, patch);
+  updateProjectBlueprint: (id, updater, coalesce = true) => get().mutate('Editar Blueprint', (p) => {
+    const bp = p.blueprints?.find((x) => x.id === id);
+    if (bp) updater(bp);
   }, coalesce),
 
-  deleteProjectScript: (id) => {
-    get().mutate('Excluir script', (p) => {
-      p.scripts = (p.scripts ?? []).filter((s) => s.id !== id);
+  deleteProjectBlueprint: (id) => {
+    get().mutate('Excluir Blueprint', (p) => {
+      p.blueprints = (p.blueprints ?? []).filter((b) => b.id !== id);
     });
     const st = get();
-    const cur = st.scriptEditorTarget;
-    if (cur?.kind === 'project' && cur.scriptId === id) {
-      const next = st.project?.scripts?.[0];
-      set({ scriptEditorTarget: next ? { kind: 'project', scriptId: next.id } : null });
+    const cur = st.blueprintTarget;
+    if (cur?.kind === 'project' && cur.blueprintId === id) {
+      const next = st.project?.blueprints?.[0];
+      set({ blueprintTarget: next ? { kind: 'project', blueprintId: next.id } : null });
     }
   },
 
-  attachScriptToObject: (objectId, name, code) => {
+  attachBlueprintToObject: (objectId, template = 'movement') => {
     const obj = get().project?.objects.find((o) => o.id === objectId);
     if (!obj) return;
-    const defaultName = name ?? `${obj.name.toLowerCase().replace(/[^\p{L}\p{N}_]+/gu, '_')}.js`;
-    const defaultCode = code ?? `// Script acoplado a: ${obj.name}\n// Use WASD ou Setas no Play Mode para mover!\nfunction onStart(orvia, self) {\n  orvia.log('Script ativo em ' + self.name);\n}\n\nfunction onUpdate(orvia, self, dt) {\n  const speed = 3.0;\n  if (orvia.isKeyDown('ArrowRight') || orvia.isKeyDown('KeyD')) self.move(speed * dt, 0, 0);\n  if (orvia.isKeyDown('ArrowLeft') || orvia.isKeyDown('KeyA')) self.move(-speed * dt, 0, 0);\n  if (orvia.isKeyDown('ArrowUp') || orvia.isKeyDown('KeyW')) self.move(0, speed * dt, 0);\n  if (orvia.isKeyDown('ArrowDown') || orvia.isKeyDown('KeyS')) self.move(0, -speed * dt, 0);\n}\n`;
-    if (!obj.script) {
-      get().mutate('Adicionar script ao objeto', (p) => {
+    if (!obj.blueprint) {
+      const bpName = `BP_${obj.name.replace(/[^\p{L}\p{N}_]+/gu, '_')}`;
+      const created = createStarterBlueprint(template, bpName, obj.id);
+      get().mutate('Adicionar Blueprint ao objeto', (p) => {
         const target = p.objects.find((o) => o.id === objectId);
-        if (target) {
-          target.script = { name: defaultName, enabled: true, code: defaultCode };
-        }
+        if (target) target.blueprint = created;
       });
     }
-    set({ scriptEditorTarget: { kind: 'object', objectId }, scriptWorkspaceOpen: true });
-    get().log(`Script aberto para “${obj.name}”.`);
+    set({ blueprintTarget: { kind: 'object', objectId }, blueprintWorkspaceOpen: true });
+    get().log(`Blueprint aberto para “${obj.name}”.`);
   },
 
-  removeObjectScript: (objectId) => {
-    get().mutate('Remover script do objeto', (p) => {
+  updateObjectBlueprint: (objectId, updater, coalesce = true) => get().mutate('Editar Blueprint do objeto', (p) => {
+    const target = p.objects.find((o) => o.id === objectId);
+    if (target?.blueprint) updater(target.blueprint);
+  }, coalesce),
+
+  removeObjectBlueprint: (objectId) => {
+    get().mutate('Remover Blueprint do objeto', (p) => {
       const target = p.objects.find((o) => o.id === objectId);
-      if (target) delete target.script;
+      if (target) delete target.blueprint;
     });
     const st = get();
-    const cur = st.scriptEditorTarget;
+    const cur = st.blueprintTarget;
     if (cur?.kind === 'object' && cur.objectId === objectId) {
-      const nextProj = st.project?.scripts?.[0];
-      set({ scriptEditorTarget: nextProj ? { kind: 'project', scriptId: nextProj.id } : null });
+      const nextProj = st.project?.blueprints?.[0];
+      set({ blueprintTarget: nextProj ? { kind: 'project', blueprintId: nextProj.id } : null });
     }
   },
 
@@ -2128,7 +2260,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const clean = path.trim().replace(/^\/+|\/+$/g, '').replace(/[^\p{L}\p{N}\-_ /]/gu, '');
     if (!clean) return;
     get().mutate('Nova pasta do projeto', (p) => {
-      if (!p.projectFolders) p.projectFolders = ['cenas', 'modelos', 'sprites', 'scripts', 'texturas', 'audio'];
+      if (!p.projectFolders) p.projectFolders = [];
       if (!p.projectFolders.includes(clean)) p.projectFolders.push(clean);
     });
     get().log(`Pasta criada: res://${clean}/`);

@@ -37,6 +37,13 @@ export function useStudioServices(options: {
         void saveRef.current();
         return;
       }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        if (st.blueprintWorkspaceOpen) st.closeBlueprintWorkspace();
+        else st.openBlueprintWorkspace();
+        return;
+      }
+      if (st.blueprintWorkspaceOpen) return;
       if (typing) return;
       if (e.key === ' ') {
         if (usePlayMode.getState().status !== 'playing') {

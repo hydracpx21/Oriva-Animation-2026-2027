@@ -1,17 +1,13 @@
-/* Minimalist premium Japanese software opening and fluid shoji transition. */
+/* Modern horizontal opening sequence for Orvia Animation. */
 
 .cine-intro {
   position: fixed;
   inset: 0;
   z-index: 700;
   overflow: hidden;
-  background: #030407;
+  background: #05070b;
   color: var(--text);
-  transition: opacity 0.76s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.76s;
-}
-
-.cine-intro.mode-reveal {
-  background: transparent;
+  transition: opacity 0.52s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.52s;
 }
 
 .cine-intro.is-exiting {
@@ -20,81 +16,68 @@
   pointer-events: none;
 }
 
-.ci-obsidian {
+.ci-backdrop {
   position: absolute;
   inset: 0;
   z-index: 1;
   background:
-    radial-gradient(60vw 50vh at 50% 48%, rgba(255, 255, 255, 0.035), transparent 72%),
-    radial-gradient(46vw 42vh at 66% 38%, rgba(218, 56, 72, 0.075), transparent 70%),
-    linear-gradient(170deg, #030407 0%, #060810 56%, #020306 100%);
-  transition: opacity 0.55s ease;
+    radial-gradient(64vw 56vh at 50% 48%, rgba(255, 255, 255, 0.045), transparent 72%),
+    radial-gradient(48vw 40vh at 50% 100%, rgba(120, 140, 185, 0.07), transparent 70%),
+    linear-gradient(180deg, #04060a 0%, #070a11 52%, #04060a 100%);
 }
 
-.cine-intro.mode-reveal .ci-obsidian {
-  opacity: 0.72;
-}
-
-.cine-intro.is-exiting .ci-obsidian {
-  opacity: 0;
-}
-
-.ci-canvas {
+/* Precision architectural perspective grid */
+.ci-grid-floor {
   position: absolute;
-  inset: 0;
+  inset: -12% -10% -35% -10%;
   z-index: 2;
-  width: 100%;
-  height: 100%;
-  display: block;
+  opacity: 0;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px) 0 0 / 72px 72px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.055) 1px, transparent 1px) 0 0 / 72px 72px;
+  transform: perspective(640px) rotateX(62deg) translate3d(0, 18%, 0) scale(1.06);
+  transform-origin: 50% 62%;
+  mask-image: radial-gradient(ellipse 68% 58% at 50% 54%, #000 0%, transparent 78%);
+  transition: opacity 1.1s cubic-bezier(0.16, 1, 0.3, 1), transform 2.4s cubic-bezier(0.16, 1, 0.3, 1);
   pointer-events: none;
-  transition: opacity 0.5s ease;
 }
 
-.cine-intro.is-exiting .ci-canvas {
+.stage-1 .ci-grid-floor,
+.stage-2 .ci-grid-floor,
+.stage-3 .ci-grid-floor {
+  opacity: 0.45;
+  transform: perspective(640px) rotateX(62deg) translate3d(0, 6%, 0) scale(1);
+}
+
+.cine-intro.is-exiting .ci-grid-floor {
+  opacity: 0;
+  transform: perspective(640px) rotateX(62deg) translate3d(0, 2%, 0) scale(1.04);
+}
+
+/* Diagonal optical light sweep */
+.ci-beam {
+  position: absolute;
+  inset: -20% -35%;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    transparent 42%,
+    rgba(255, 255, 255, 0.03) 49%,
+    rgba(255, 255, 255, 0.065) 50%,
+    rgba(255, 255, 255, 0.03) 51%,
+    transparent 58%
+  );
+  transform: translate3d(-45%, 0, 0);
   opacity: 0;
 }
 
-/* Japanese frosted obsidian shoji curtains */
-.ci-shoji {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 50.2%;
-  z-index: 3;
-  background: linear-gradient(90deg, #020306, #060810 60%, #020306);
-  transition: transform 1.15s cubic-bezier(0.76, 0, 0.24, 1);
-  pointer-events: none;
+.stage-2 .ci-beam,
+.stage-3 .ci-beam {
+  animation: ciBeamPass 4.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-.ci-shoji.left {
-  left: 0;
-  border-right: 1px solid rgba(255, 255, 255, 0.045);
-}
-
-.ci-shoji.right {
-  right: 0;
-  border-left: 1px solid rgba(255, 255, 255, 0.045);
-}
-
-.cine-intro.mode-boot.stage-1 .ci-shoji.left,
-.cine-intro.mode-boot.stage-2 .ci-shoji.left,
-.cine-intro.mode-boot.stage-3 .ci-shoji.left,
-.cine-intro.mode-reveal.is-exiting .ci-shoji.left {
-  transform: translate3d(-101%, 0, 0);
-}
-
-.cine-intro.mode-boot.stage-1 .ci-shoji.right,
-.cine-intro.mode-boot.stage-2 .ci-shoji.right,
-.cine-intro.mode-boot.stage-3 .ci-shoji.right,
-.cine-intro.mode-reveal.is-exiting .ci-shoji.right {
-  transform: translate3d(101%, 0, 0);
-}
-
-.cine-intro.mode-reveal .ci-shoji {
-  transition-duration: 0.78s;
-}
-
-/* Subtle horizon light filament */
+/* Center horizontal light filament */
 .ci-horizon {
   position: absolute;
   left: 0;
@@ -106,181 +89,186 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(218, 56, 72, 0.42) 26%,
-    rgba(255, 255, 255, 0.88) 50%,
-    rgba(200, 224, 255, 0.42) 74%,
+    rgba(255, 255, 255, 0.14) 22%,
+    rgba(255, 255, 255, 0.72) 50%,
+    rgba(255, 255, 255, 0.14) 78%,
     transparent 100%
   );
   opacity: 0;
-  transform: scaleX(0.03);
-  transition: transform 1.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.9s ease;
+  transform: scaleX(0.02);
+  transition: transform 0.75s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.55s ease;
 }
 
 .stage-1 .ci-horizon {
-  opacity: 0.9;
-  transform: scaleX(1);
+  opacity: 0.85;
+  transform: scaleX(0.88);
 }
 
 .stage-2 .ci-horizon,
 .stage-3 .ci-horizon {
-  opacity: 0.12;
-  transform: scaleX(0.62);
+  opacity: 0.08;
+  transform: scaleX(0.5);
 }
 
-/* Minimalist Japanese corner hairline brackets (Kagikakko) */
-.ci-kagikakko {
-  position: absolute;
-  inset: clamp(20px, 3.6vw, 44px);
-  z-index: 4;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.9s 0.35s ease;
-}
-
-.stage-1 .ci-kagikakko,
-.stage-2 .ci-kagikakko,
-.stage-3 .ci-kagikakko {
-  opacity: 0.36;
-}
-
-.cine-intro.is-exiting .ci-kagikakko {
-  opacity: 0;
-}
-
-.ci-kagikakko span {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  border-color: rgba(255, 255, 255, 0.32);
-  border-style: solid;
-}
-
-.ci-kagikakko .tl { top: 0; left: 0; border-width: 1px 0 0 1px; }
-.ci-kagikakko .tr { top: 0; right: 0; border-width: 1px 1px 0 0; }
-.ci-kagikakko .bl { bottom: 0; left: 0; border-width: 0 0 1px 1px; }
-.ci-kagikakko .br { bottom: 0; right: 0; border-width: 0 1px 1px 0; }
-
-/* Center focal stage — ONLY the official proportional logo */
-.ci-center {
+/* Center lockup */
+.ci-stage {
   position: relative;
   z-index: 5;
   width: 100%;
   height: 100%;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
   padding: 24px;
 }
 
-.ci-logo-stage {
+.ci-brand-lockup {
   position: relative;
   display: grid;
   place-items: center;
   opacity: 0;
-  transform: translate3d(0, 8px, 0) scale(1.055);
-  filter: blur(13px);
+  transform: translate3d(0, 12px, 0) scale(0.96);
+  filter: blur(8px);
   transition:
-    opacity 1.25s cubic-bezier(0.16, 1, 0.3, 1),
-    transform 1.5s cubic-bezier(0.16, 1, 0.3, 1),
-    filter 1.25s ease;
+    opacity 0.82s cubic-bezier(0.16, 1, 0.3, 1),
+    transform 0.96s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 0.72s ease;
 }
 
-.stage-2 .ci-logo-stage,
-.stage-3 .ci-logo-stage {
+.stage-2 .ci-brand-lockup,
+.stage-3 .ci-brand-lockup {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
   filter: blur(0);
 }
 
-.cine-intro.is-exiting .ci-logo-stage {
+.cine-intro.is-exiting .ci-brand-lockup {
   opacity: 0;
-  transform: scale(0.985);
+  transform: translate3d(0, -6px, 0) scale(1.015);
   filter: blur(4px);
-  transition: opacity 0.48s ease, transform 0.56s ease, filter 0.48s ease;
+  transition: opacity 0.36s ease, transform 0.42s ease, filter 0.36s ease;
 }
 
-.ci-logo-halo {
+.ci-brand-glow {
   position: absolute;
-  width: clamp(240px, 34vw, 440px);
-  aspect-ratio: 2 / 1;
+  width: clamp(240px, 38vw, 480px);
+  aspect-ratio: 3 / 1;
   border-radius: 50%;
   background: radial-gradient(
     ellipse at center,
-    rgba(255, 255, 255, 0.13) 0%,
-    rgba(218, 56, 72, 0.085) 45%,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(160, 180, 215, 0.06) 46%,
     transparent 74%
   );
-  filter: blur(28px);
+  filter: blur(26px);
   pointer-events: none;
-  animation: ciHaloBreath 4.8s ease-in-out infinite;
 }
 
-.ci-logo-shell {
+.ci-brand-frame {
   position: relative;
   overflow: hidden;
-  padding: 10px 14px;
+  padding: 8px 14px;
 }
 
-.ci-logo-img {
+.ci-logo {
   display: block;
-  width: clamp(210px, 26vw, 340px);
+  width: clamp(210px, 27vw, 350px);
   max-width: 72vw;
-  max-height: 24vh;
+  max-height: 22vh;
   height: auto;
   object-fit: contain;
   user-select: none;
-  filter: drop-shadow(0 16px 40px rgba(0, 0, 0, 0.8));
+  filter: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.72));
 }
 
-.ci-logo-fallback {
-  font-size: clamp(22px, 3vw, 34px);
-  font-weight: 800;
-  letter-spacing: 0.24em;
-  color: #ffffff;
+.ci-logo-text {
+  font-family: 'Outfit', var(--font);
+  font-size: clamp(24px, 3.2vw, 38px);
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  color: #f4f6fa;
 }
 
-.ci-logo-sheen {
+.ci-sheen {
   position: absolute;
   inset: -15% -42%;
   background: linear-gradient(
     112deg,
-    transparent 39%,
-    rgba(255, 255, 255, 0.16) 49%,
-    rgba(255, 255, 255, 0.28) 51%,
-    rgba(255, 255, 255, 0.16) 53%,
-    transparent 63%
+    transparent 38%,
+    rgba(255, 255, 255, 0.14) 48%,
+    rgba(255, 255, 255, 0.28) 50%,
+    rgba(255, 255, 255, 0.14) 52%,
+    transparent 62%
   );
   transform: translate3d(-115%, 0, 0);
   pointer-events: none;
   mix-blend-mode: screen;
 }
 
-.stage-3 .ci-logo-sheen {
-  animation: ciSheenPass 2s 0.2s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+.stage-3 .ci-sheen {
+  animation: ciSheenSwipe 2.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
-/* Whisper-quiet corner controls (no bottom bar, no status text) */
-.ci-corner-actions {
+/* Hairline progress filament (no percentage numbers or status chatter) */
+.ci-rail {
+  width: clamp(120px, 16vw, 200px);
+  height: 1px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+}
+
+.stage-1 .ci-rail,
+.stage-2 .ci-rail,
+.stage-3 .ci-rail {
+  opacity: 1;
+}
+
+.cine-intro.is-exiting .ci-rail {
+  opacity: 0;
+}
+
+.ci-rail-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.28), #f4f6fa);
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 1.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage-1 .ci-rail-fill { transform: scaleX(0.22); transition-duration: 1.65s; }
+.stage-2 .ci-rail-fill { transform: scaleX(0.64); transition-duration: 3.45s; }
+.stage-3 .ci-rail-fill { transform: scaleX(1); transition-duration: 3.45s; }
+
+/* Discrete corner controls */
+.ci-controls {
   position: absolute;
-  right: clamp(20px, 3.6vw, 44px);
-  bottom: clamp(18px, 3.2vw, 36px);
+  right: clamp(20px, 3.2vw, 40px);
+  bottom: clamp(18px, 2.8vw, 32px);
   z-index: 6;
   display: flex;
   align-items: center;
   gap: 12px;
   opacity: 0;
-  transition: opacity 0.6s 0.4s ease;
+  transition: opacity 0.45s 0.25s ease;
 }
 
-.stage-2 .ci-corner-actions,
-.stage-3 .ci-corner-actions {
-  opacity: 0.62;
+.stage-1 .ci-controls,
+.stage-2 .ci-controls,
+.stage-3 .ci-controls {
+  opacity: 0.76;
 }
 
-.ci-corner-actions:hover {
+.ci-controls:hover {
   opacity: 1;
 }
 
-.cine-intro.is-exiting .ci-corner-actions {
+.cine-intro.is-exiting .ci-controls {
   opacity: 0;
 }
 
@@ -288,53 +276,185 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  border: none;
-  background: transparent;
-  color: #9ba7c2;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 7px;
+  background: rgba(10, 13, 20, 0.68);
+  backdrop-filter: blur(8px);
+  color: #cbd5e1;
   font-size: 11px;
   font-weight: 550;
-  letter-spacing: 0.03em;
-  padding: 5px 2px;
-  transition: color 0.16s ease;
+  padding: 0 11px;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
 }
 
 .ci-skip:hover {
   color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(20, 25, 36, 0.88);
 }
 
-.ci-skip svg {
-  transition: transform 0.18s ease;
+/* Global SoundToggle button (theme-aware in Settings, dark translucent inside Intro) */
+.sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
 }
 
-.ci-skip:hover svg {
-  transform: translate3d(3px, 0, 0);
+.sound-toggle svg {
+  flex: none;
+  display: block;
 }
 
-@keyframes ciHaloBreath {
-  0%, 100% { opacity: 0.68; transform: scale(0.96); }
-  50% { opacity: 1; transform: scale(1.04); }
+.sound-toggle:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+  background: var(--panel-3);
 }
 
-@keyframes ciSheenPass {
+.sound-toggle[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.cine-intro .sound-toggle {
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(10, 13, 20, 0.68);
+  backdrop-filter: blur(8px);
+  color: #cbd5e1;
+}
+
+.cine-intro .sound-toggle:hover,
+.cine-intro .sound-toggle[aria-pressed="true"] {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.3);
+  background: rgba(20, 25, 36, 0.88);
+}
+
+/* Closed / shutdown screen */
+.app-closed {
+  position: fixed;
+  inset: 0;
+  z-index: 850;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 32px;
+  text-align: center;
+  background:
+    radial-gradient(56vw 46vh at 50% 42%, rgba(255, 255, 255, 0.05), transparent 72%),
+    #05070b;
+  color: #f4f6fa;
+}
+
+.app-closed-glow {
+  position: absolute;
+  width: 360px;
+  height: 180px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(160, 180, 215, 0.14), transparent 70%);
+  filter: blur(36px);
+  pointer-events: none;
+}
+
+.app-closed-mark {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.app-closed-mark img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+
+.app-closed-kicker {
+  position: relative;
+  font-family: 'Outfit', var(--font);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  color: #94a3b8;
+}
+
+.app-closed h1 {
+  position: relative;
+  margin: 0;
+  font-family: 'Outfit', var(--font);
+  font-size: clamp(22px, 3vw, 30px);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+}
+
+.app-closed p {
+  position: relative;
+  margin: 0 0 6px;
+  max-width: 420px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: #94a3b8;
+}
+
+.app-closed-hint {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: #64748b;
+}
+
+@keyframes ciBeamPass {
+  0% { opacity: 0; transform: translate3d(-45%, 0, 0); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translate3d(45%, 0, 0); }
+}
+
+@keyframes ciSheenSwipe {
   from { transform: translate3d(-115%, 0, 0); }
   to { transform: translate3d(118%, 0, 0); }
 }
 
 @media (max-width: 560px) {
-  .ci-kagikakko { inset: 16px; }
-  .ci-corner-actions { right: 16px; bottom: 16px; }
+  .ci-controls { right: 16px; bottom: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ci-logo-halo,
-  .ci-logo-sheen {
+  .ci-beam,
+  .ci-sheen {
     animation: none !important;
   }
 
   .cine-intro,
-  .ci-shoji,
+  .ci-grid-floor,
   .ci-horizon,
-  .ci-logo-stage {
+  .ci-brand-lockup,
+  .ci-rail-fill {
     transition-duration: 0.18s !important;
   }
 }

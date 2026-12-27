@@ -5,7 +5,6 @@ import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
-import { ToolRail } from './ToolRail';
 import { Outliner } from './Outliner';
 import { FilesSidePanel } from './FilesSidePanel';
 import { Viewport } from './Viewport';
@@ -14,10 +13,12 @@ import { BottomDock } from './BottomDock';
 import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
-import { ScriptWorkspace } from './ScriptWorkspace';
+import { BlueprintWorkspace } from './BlueprintWorkspace';
 import { ModelComponentEditor } from './ModelComponentEditor';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
+import { SettingsMenu } from '../settings/SettingsMenu';
+import { useT } from '../../i18n/useT';
 import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
 import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
@@ -43,6 +44,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const playStatus = usePlayMode((s) => s.status);
   const isPlayingUi = playStatus !== 'stopped';
   const { frame, fps } = useClock();
+  const t = useT();
   const [compactLeft, setCompactLeft] = useState(false);
   const [compactFiles, setCompactFiles] = useState(false);
   const [compactRight, setCompactRight] = useState(false);
@@ -196,7 +198,6 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
         />
       )}
       <div className="studio-body">
-        {!isPlayingUi && <ToolRail />}
         <div className="studio-main">
           {!isPlayingUi && (compactLeft || compactFiles || compactRight) && (
             <div className="compact-backdrop" onClick={closeCompactPanels} />
@@ -222,26 +223,26 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
           )}
           {!isPlayingUi && !compactDock && (
             <div className="compact-bar">
-              <button className={compactLeft ? 'active' : ''} title="Hierarquia"
+              <button className={compactLeft ? 'active' : ''} title={t('outlinerTitle')}
                 onClick={() => { setCompactLeft((v) => !v); setCompactFiles(false); setCompactRight(false); }}>
-                <Layers size={13} /><span>Hierarquia</span>
+                <Layers size={13} /><span>{t('outlinerTitle')}</span>
               </button>
-              <button className={compactFiles ? 'active' : ''} title="Arquivos"
+              <button className={compactFiles ? 'active' : ''} title={t('filesTitle')}
                 onClick={() => { setCompactFiles((v) => !v); setCompactLeft(false); setCompactRight(false); }}>
-                <Folder size={13} /><span>Arquivos</span>
+                <Folder size={13} /><span>{t('filesTitle')}</span>
               </button>
-              <button className={compactRight ? 'active' : ''} title="Inspetor"
+              <button className={compactRight ? 'active' : ''} title={t('inspectorTitle')}
                 onClick={() => { setCompactRight((v) => !v); setCompactLeft(false); setCompactFiles(false); }}>
-                <SlidersHorizontal size={13} /><span>Inspetor</span>
+                <SlidersHorizontal size={13} /><span>{t('inspectorTitle')}</span>
               </button>
               {workspace !== 'nodes' && (
-                <button title="Editor de Animação e Áudio"
+                <button title={t('dockAnim')}
                   onClick={() => {
                     closeCompactPanels();
                     useStudio.getState().setBottomTab('anim');
                     setCompactDock(true);
                   }}>
-                  <Clapperboard size={13} /><span>Animação</span>
+                  <Clapperboard size={13} /><span>{t('animation')}</span>
                 </button>
               )}
             </div>
@@ -290,10 +291,11 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       )}
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
-      <ScriptWorkspace />
+      <BlueprintWorkspace />
       <ModelComponentEditor />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
+      <SettingsMenu hideTrigger onCloseApp={back} />
 
       {showExit && (
         <Modal title="Sair do projeto" onClose={() => setShowExit(false)}

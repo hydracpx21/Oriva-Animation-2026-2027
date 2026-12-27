@@ -1,13 +1,52 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Box, ChevronRight, FileAudio, Folder, FolderPlus,
-  Image as ImageIcon, Layers, Plus, Search, Trash2, Upload,
+  Box,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  File,
+  FileAudio,
+  FileCode2,
+  FileJson,
+  FilePlus2,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  Image as ImageIcon,
+  Layers,
+  Lock,
+  Package,
+  Palette,
+  Pencil,
+  RefreshCw,
+  Save,
+  Search,
+  Trash2,
+  Upload,
+  Workflow,
+  X,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
-import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
-
-const ROOT_FOLDERS_2D = ['cenas', 'sprites', 'texturas', 'audio'] as const;
-const ROOT_FOLDERS_3D = ['cenas', 'modelos', 'texturas', 'audio'] as const;
+import { notify } from '../../store/toastStore';
+import { resolveEngineMode } from '../../engine/scene/modeIsolation';
+import {
+  type OrviaFsEntry,
+  collectFolders,
+  countFsEntries,
+  createDiskFile,
+  createDiskFolder,
+  defaultTemplateForExtension,
+  deleteDiskEntry,
+  fetchProjectTree,
+  formatFsSize,
+  moveDiskEntry,
+  readDiskFile,
+  renameDiskEntry,
+  subscribeProjectFs,
+  syncProjectToDisk,
+  writeDiskFile,
+} from '../../storage/orviaFsClient';
 
 interface Props {
   compact?: boolean;
@@ -15,54 +54,451 @@ interface Props {
   onAddImage2D?: () => void;
 }
 
+interface CtxMenuState {
+  x: number;
+  y: number;
+  entry: OrviaFsEntry;
+}
+
+interface EditorState {
+  path: string;
+  name: string;
+  ext: string;
+  size: number;
+  binary: boolean;
+  content: string;
+  original: string;
+  saving: boolean;
+  error: string | null;
+}
+
+const DEFAULT_EXPANDED = new Set([
+  'Scenes',
+  'Models',
+  'Sprites',
+  'Materials',
+  'Blueprints',
+]);
+
+const FILE_TEMPLATES = [
+  { label: '.oscene', suffix: '.oscene', sample: 'NovaCena.oscene' },
+  { label: '.omat', suffix: '.omat', sample: 'NovoMaterial.omat' },
+  { label: '.obp', suffix: '.obp', sample: 'NovoBlueprint.obp' },
+  { label: '.json', suffix: '.json', sample: 'dados.json' },
+  { label: '.txt', suffix: '.txt', sample: 'notas.txt' },
+];
+
+function entryIcon(entry: OrviaFsEntry, isOpen: boolean) {
+  if (entry.kind === 'folder') {
+    return (
+      <span className={`ofs-ico ${isOpen ? 'folder-open' : 'folder'}`}>
+        {isOpen ? <FolderOpen size={13} /> : <Folder size={13} />}
+      </span>
+    );
+  }
+  if (entry.name === 'Projeto.orvia') {
+    return <span className="ofs-ico manifest"><Package size={13} /></span>;
+  }
+  switch (entry.ext) {
+    case '.oscene':
+      return <span className="ofs-ico scene"><Layers size={13} /></span>;
+    case '.omodel':
+    case '.glb':
+    case '.gltf':
+    case '.obj':
+    case '.fbx':
+      return <span className="ofs-ico model"><Box size={13} /></span>;
+    case '.osprite':
+      return <span className="ofs-ico sprite"><ImageIcon size={13} /></span>;
+    case '.omat':
+      return <span className="ofs-ico material"><Palette size={13} /></span>;
+    case '.obp':
+      return <span className="ofs-ico blueprint"><Workflow size={13} /></span>;
+    case '.otex':
+    case '.png':
+    case '.jpg':
+    case '.jpeg':
+    case '.webp':
+    case '.gif':
+      return <span className="ofs-ico texture"><ImageIcon size={13} /></span>;
+    case '.oaudio':
+    case '.mp3':
+    case '.wav':
+    case '.ogg':
+      return <span className="ofs-ico audio"><FileAudio size={13} /></span>;
+    case '.json':
+    case '.cfg':
+      return <span className="ofs-ico config"><FileJson size={13} /></span>;
+    case '.js':
+    case '.ts':
+    case '.txt':
+    case '.md':
+      return <span className="ofs-ico file"><FileCode2 size={13} /></span>;
+    default:
+      return <span className="ofs-ico file"><File size={13} /></span>;
+  }
+}
+
+function parentFolderOf(p: string): string {
+  const idx = p.lastIndexOf('/');
+  return idx === -1 ? '' : p.slice(0, idx);
+}
+
+function slugMatches(fileName: string, name: string): boolean {
+  const clean = (s: string) => s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toLowerCase();
+  const base = fileName.replace(/\.[^.]+$/, '').toLowerCase();
+  return base === clean(name);
+}
+
+function filterTree(entries: OrviaFsEntry[], query: string): OrviaFsEntry[] {
+  if (!query) return entries;
+  const q = query.toLowerCase();
+  const out: OrviaFsEntry[] = [];
+  for (const e of entries) {
+    if (e.kind === 'folder') {
+      const children = filterTree(e.children ?? [], query);
+      if (e.name.toLowerCase().includes(q) || children.length > 0) {
+        out.push({ ...e, children });
+      }
+    } else if (e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q)) {
+      out.push(e);
+    }
+  }
+  return out;
+}
+
 export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D }: Props) {
   const project = useStudio((s) => s.project);
-  const activeMaterialId = useStudio((s) => s.activeMaterialId);
   const setSelection = useStudio((s) => s.setSelection);
   const setActiveCollection = useStudio((s) => s.setActiveCollection);
-  const addProjectFolder = useStudio((s) => s.addProjectFolder);
-  const removeProjectFolder = useStudio((s) => s.removeProjectFolder);
+  const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
+  const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
-  const updateMaterial = useStudio((s) => s.updateMaterial);
-  const [cwd, setCwd] = useState<string>('');
+
+  const [entries, setEntries] = useState<OrviaFsEntry[]>([]);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
+  const [selectedPath, setSelectedPath] = useState<string>('');
   const [search, setSearch] = useState('');
-  const [creatingFolder, setCreatingFolder] = useState(false);
-  const [folderName, setFolderName] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Inline creation state (folder or file)
+  const [createMode, setCreateMode] = useState<'folder' | 'file' | null>(null);
+  const [createTargetDir, setCreateTargetDir] = useState<string>('');
+  const [createName, setCreateName] = useState('');
+
+  // Inline rename state
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+
+  // Drag & drop state
+  const [draggingPath, setDraggingPath] = useState<string | null>(null);
+  const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
+
+  // Context menu & modals
+  const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
+  const [editor, setEditor] = useState<EditorState | null>(null);
+  const [moveEntry, setMoveEntry] = useState<OrviaFsEntry | null>(null);
+  const [moveDest, setMoveDest] = useState<string>('');
+  const [deleteEntry, setDeleteEntry] = useState<OrviaFsEntry | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+
   const imgInputRef = useRef<HTMLInputElement>(null);
+  const projectRef = useRef(project);
+  projectRef.current = project;
 
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
-  const rootFolders = is2d ? ROOT_FOLDERS_2D : ROOT_FOLDERS_3D;
+
+  const loadTree = useCallback(async (projectId: string, allowAutoScaffold = true) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchProjectTree(projectId);
+      if (!res.exists && allowAutoScaffold && projectRef.current && projectRef.current.id === projectId) {
+        const synced = await syncProjectToDisk(projectRef.current);
+        setEntries(synced.entries);
+      } else {
+        setEntries(res.entries);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao ler arquivos do projeto.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    if ((is2d && (cwd === 'modelos' || cwd.startsWith('modelos/'))) || (!is2d && (cwd === 'sprites' || cwd.startsWith('sprites/')))) {
-      setCwd('');
+    if (!project?.id) {
+      setEntries([]);
+      return;
     }
-  }, [is2d, cwd]);
+    setSelectedPath('');
+    setCtxMenu(null);
+    setRenamingPath(null);
+    setCreateMode(null);
+    void loadTree(project.id, true);
+    return subscribeProjectFs((id, nextEntries) => {
+      if (id === project.id) setEntries(nextEntries);
+    });
+  }, [project?.id, loadTree]);
 
-  const folders = useMemo(() => {
-    const custom = (project?.projectFolders ?? []).filter(
-      (f) => f !== 'scripts' && !f.startsWith('scripts/') && f !== 'modelos' && f !== 'sprites',
-    );
-    return Array.from(new Set([...rootFolders, ...custom]));
-  }, [project?.projectFolders, rootFolders]);
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('click', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [ctxMenu]);
+
+  const allFolders = useMemo(() => collectFolders(entries), [entries]);
+  const totalCount = useMemo(() => countFsEntries(entries), [entries]);
+  const visibleEntries = useMemo(() => filterTree(entries, search.trim()), [entries, search]);
 
   if (!project) return null;
 
-  const q = search.trim().toLowerCase();
+  const selectedDir = (): string => {
+    if (!selectedPath) return '';
+    const findEntry = (list: OrviaFsEntry[]): OrviaFsEntry | null => {
+      for (const e of list) {
+        if (e.path === selectedPath) return e;
+        if (e.children) {
+          const hit = findEntry(e.children);
+          if (hit) return hit;
+        }
+      }
+      return null;
+    };
+    const found = findEntry(entries);
+    if (!found) return '';
+    return found.kind === 'folder' ? found.path : parentFolderOf(found.path);
+  };
 
-  const childFolders = folders.filter((f) => {
-    if (!cwd) return !f.includes('/');
-    if (!f.startsWith(`${cwd}/`)) return false;
-    const rest = f.slice(cwd.length + 1);
-    return rest.length > 0 && !rest.includes('/');
-  }).filter((f) => !q || f.toLowerCase().includes(q));
+  const toggleFolder = (folderPath: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderPath)) next.delete(folderPath);
+      else next.add(folderPath);
+      return next;
+    });
+  };
 
-  const modeObjects = filterObjectsForMode(project.objects, engineMode);
-  const models = is2d ? [] : modeObjects.filter((o) => !o.isSprite2d && (o.kind === 'mesh' || o.kind === 'armature' || o.kind === 'group'));
-  const sprites = is2d ? modeObjects.filter((o) => o.isSprite2d) : [];
-  const textures = project.textures ?? [];
-  const audioClips = project.audioClips ?? [];
+  const expandAll = () => setExpanded(new Set(allFolders));
+  const collapseAll = () => setExpanded(new Set());
+
+  const handleSyncNow = async () => {
+    setSyncing(true);
+    setError(null);
+    try {
+      const synced = await syncProjectToDisk(project);
+      setEntries(synced.entries);
+      notify?.('Projeto sincronizado em disco');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Falha ao sincronizar.');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const openEditorModal = async (entry: OrviaFsEntry) => {
+    if (entry.protected || entry.name === 'Projeto.orvia') {
+      notify('Projeto.orvia é um arquivo principal bloqueado e não pode ser aberto ou editado.');
+      return;
+    }
+    setError(null);
+    try {
+      const file = await readDiskFile(project.id, entry.path);
+      setEditor({
+        path: file.path,
+        name: file.name,
+        ext: file.ext,
+        size: file.size,
+        binary: file.binary,
+        content: file.content,
+        original: file.content,
+        saving: false,
+        error: null,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível abrir o arquivo.');
+    }
+  };
+
+  const handleOpenEntry = (entry: OrviaFsEntry) => {
+    setSelectedPath(entry.path);
+    if (entry.kind === 'folder') {
+      toggleFolder(entry.path);
+      return;
+    }
+    if (entry.protected || entry.name === 'Projeto.orvia') {
+      notify('Projeto.orvia está bloqueado pelo sistema e não pode ser aberto, editado ou executado.');
+      return;
+    }
+
+    if (entry.ext === '.obp') {
+      const pbp = (project.blueprints ?? []).find((b) => slugMatches(entry.name, b.name));
+      if (pbp) {
+        openBlueprintEditor({ kind: 'project', blueprintId: pbp.id });
+        return;
+      }
+      const obj = project.objects.find((o) => o.blueprint && slugMatches(entry.name, o.blueprint.name));
+      if (obj) {
+        openBlueprintEditor({ kind: 'object', objectId: obj.id });
+        return;
+      }
+    }
+
+    if (entry.ext === '.oscene') {
+      const col = project.collections.find((c) => slugMatches(entry.name, c.name));
+      if (col) {
+        setActiveCollection(col.id);
+        notify?.(`Cena ativada: ${col.name}`);
+        return;
+      }
+    }
+
+    if (entry.ext === '.omat') {
+      const mat = project.materials.find((m) => slugMatches(entry.name, m.name));
+      if (mat) {
+        setActiveMaterial(mat.id);
+        notify?.(`Material selecionado: ${mat.name}`);
+        return;
+      }
+    }
+
+    if (entry.ext === '.omodel' || entry.ext === '.osprite') {
+      const obj = project.objects.find((o) => slugMatches(entry.name, o.name));
+      if (obj) {
+        setSelection([obj.id]);
+        return;
+      }
+    }
+
+    void openEditorModal(entry);
+  };
+
+  const startCreate = (mode: 'folder' | 'file', targetDir?: string) => {
+    const dir = targetDir !== undefined ? targetDir : selectedDir();
+    setCreateMode(mode);
+    setCreateTargetDir(dir);
+    setCreateName(mode === 'folder' ? '' : 'NovoArquivo.json');
+    if (dir) {
+      setExpanded((prev) => new Set(prev).add(dir));
+    }
+  };
+
+  const submitCreate = async () => {
+    if (!createMode) return;
+    const raw = createName.trim().replace(/^\/+|\/+$/g, '');
+    if (!raw) return;
+    const fullPath = createTargetDir ? `${createTargetDir}/${raw}` : raw;
+    setBusyAction(true);
+    setError(null);
+    try {
+      if (createMode === 'folder') {
+        await createDiskFolder(project.id, fullPath);
+        setExpanded((prev) => new Set(prev).add(fullPath));
+      } else {
+        await createDiskFile(project.id, fullPath, defaultTemplateForExtension(raw));
+      }
+      setSelectedPath(fullPath);
+      setCreateMode(null);
+      setCreateName('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao criar item.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const startRename = (entry: OrviaFsEntry) => {
+    if (entry.protected) return;
+    setRenamingPath(entry.path);
+    setRenameValue(entry.name);
+  };
+
+  const submitRename = async () => {
+    if (!renamingPath) return;
+    const nextName = renameValue.trim();
+    const currentBase = renamingPath.split('/').pop() ?? '';
+    setRenamingPath(null);
+    if (!nextName || nextName === currentBase) return;
+    setBusyAction(true);
+    setError(null);
+    try {
+      await renameDiskEntry(project.id, renamingPath, nextName);
+      const parent = parentFolderOf(renamingPath);
+      setSelectedPath(parent ? `${parent}/${nextName}` : nextName);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao renomear.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const performMove = async (fromPath: string, targetFolder: string) => {
+    if (!fromPath) return;
+    const fromParent = parentFolderOf(fromPath);
+    if (fromParent === targetFolder) return;
+    setBusyAction(true);
+    setError(null);
+    try {
+      await moveDiskEntry(project.id, fromPath, targetFolder);
+      if (targetFolder) {
+        setExpanded((prev) => new Set(prev).add(targetFolder));
+      }
+      const baseName = fromPath.split('/').pop() ?? fromPath;
+      setSelectedPath(targetFolder ? `${targetFolder}/${baseName}` : baseName);
+      setMoveEntry(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao mover item.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteEntry) return;
+    setBusyAction(true);
+    setError(null);
+    try {
+      await deleteDiskEntry(project.id, deleteEntry.path);
+      if (selectedPath === deleteEntry.path || selectedPath.startsWith(`${deleteEntry.path}/`)) {
+        setSelectedPath('');
+      }
+      setDeleteEntry(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao excluir item.');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const saveEditorFile = async () => {
+    if (!editor || editor.binary) return;
+    setEditor((prev) => (prev ? { ...prev, saving: true, error: null } : null));
+    try {
+      await writeDiskFile(project.id, editor.path, editor.content);
+      setEditor((prev) => (prev ? { ...prev, saving: false, original: prev.content, size: prev.content.length } : null));
+      notify?.(`Salvo: ${editor.name}`);
+    } catch (err) {
+      setEditor((prev) => (prev ? {
+        ...prev,
+        saving: false,
+        error: err instanceof Error ? err.message : 'Erro ao salvar arquivo.',
+      } : null));
+    }
+  };
 
   const handleLocalImage = (file: File | null) => {
     if (!file || !is2d) return;
@@ -84,43 +520,161 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     else imgInputRef.current?.click();
   };
 
-  const submitFolder = () => {
-    const name = folderName.trim();
-    if (!name) return;
-    const target = cwd ? `${cwd}/${name}` : name;
-    addProjectFolder(target);
-    setFolderName('');
-    setCreatingFolder(false);
+  const renderNode = (entry: OrviaFsEntry, depth: number) => {
+    const isFolder = entry.kind === 'folder';
+    const isOpen = isFolder && (Boolean(search.trim()) || expanded.has(entry.path));
+    const isSelected = selectedPath === entry.path;
+    const isDropTarget = isFolder && dropTargetPath === entry.path;
+    const isDragging = draggingPath === entry.path;
+    const isRenaming = renamingPath === entry.path;
+    const isManifest = entry.name === 'Projeto.orvia';
+    const childCount = isFolder ? (entry.children?.length ?? 0) : 0;
+
+    return (
+      <div key={entry.path}>
+        <div
+          className={[
+            'ofs-row',
+            isSelected ? 'is-selected' : '',
+            isDropTarget ? 'is-drop-target' : '',
+            isDragging ? 'is-dragging' : '',
+            isManifest ? 'is-manifest' : '',
+          ].filter(Boolean).join(' ')}
+          style={{ paddingLeft: 6 + depth * 14 }}
+          draggable={!entry.protected && !isRenaming}
+          onDragStart={(e) => {
+            if (entry.protected) {
+              e.preventDefault();
+              return;
+            }
+            setDraggingPath(entry.path);
+            e.dataTransfer.setData('text/orvia-path', entry.path);
+            e.dataTransfer.effectAllowed = 'move';
+          }}
+          onDragEnd={() => {
+            setDraggingPath(null);
+            setDropTargetPath(null);
+          }}
+          onDragOver={(e) => {
+            if (!isFolder || !draggingPath) return;
+            if (draggingPath === entry.path || entry.path.startsWith(`${draggingPath}/`)) return;
+            if (parentFolderOf(draggingPath) === entry.path) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dropTargetPath !== entry.path) setDropTargetPath(entry.path);
+          }}
+          onDragLeave={() => {
+            if (dropTargetPath === entry.path) setDropTargetPath(null);
+          }}
+          onDrop={(e) => {
+            if (!isFolder) return;
+            e.preventDefault();
+            const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
+            setDropTargetPath(null);
+            setDraggingPath(null);
+            if (from) void performMove(from, entry.path);
+          }}
+          onClick={() => { if (!isRenaming) handleOpenEntry(entry); }}
+          onDoubleClick={() => {
+            if (!isFolder && !isRenaming && !entry.protected && entry.name !== 'Projeto.orvia') {
+              void openEditorModal(entry);
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setSelectedPath(entry.path);
+            const x = Math.min(e.clientX, window.innerWidth - 208);
+            const y = Math.min(e.clientY, window.innerHeight - 240);
+            setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), entry });
+          }}
+          title={
+            entry.protected
+              ? `res://${entry.path} — arquivo principal bloqueado`
+              : `res://${entry.path}${isFolder ? '/' : ` (${formatFsSize(entry.size)})`}`
+          }
+        >
+          <span
+            className={`ofs-chevron${isFolder ? (isOpen ? ' open' : '') : ' placeholder'}`}
+            onClick={(e) => {
+              if (!isFolder) return;
+              e.stopPropagation();
+              toggleFolder(entry.path);
+            }}
+          >
+            <ChevronRight size={11} />
+          </span>
+
+          {entryIcon(entry, isOpen)}
+
+          {isRenaming ? (
+            <input
+              autoFocus
+              className="ofs-rename-input"
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              onBlur={() => void submitRename()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void submitRename();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setRenamingPath(null);
+                }
+              }}
+            />
+          ) : (
+            <span className="ofs-name">{entry.name}</span>
+          )}
+
+          {entry.protected && <Lock size={10} style={{ color: 'var(--accent-2)', flex: 'none' }} />}
+
+          {!isRenaming && (
+            <>
+              <span className="ofs-meta">
+                {isFolder ? childCount : formatFsSize(entry.size)}
+              </span>
+              {!entry.protected && (
+                <span className="ofs-row-actions" onClick={(e) => e.stopPropagation()}>
+                  {isFolder && (
+                    <button
+                      type="button"
+                      className="ofs-mini-btn"
+                      title="Novo arquivo nesta pasta"
+                      onClick={() => startCreate('file', entry.path)}
+                    >
+                      <FilePlus2 size={11} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ofs-mini-btn"
+                    title="Renomear"
+                    onClick={() => startRename(entry)}
+                  >
+                    <Pencil size={10} />
+                  </button>
+                  <button
+                    type="button"
+                    className="ofs-mini-btn danger"
+                    title="Excluir"
+                    onClick={() => setDeleteEntry(entry)}
+                  >
+                    <Trash2 size={10} />
+                  </button>
+                </span>
+              )}
+            </>
+          )}
+        </div>
+        {isFolder && isOpen && (entry.children ?? []).map((child) => renderNode(child, depth + 1))}
+      </div>
+    );
   };
-
-  const breadcrumbs = cwd ? cwd.split('/') : [];
-
-  const showAll = Boolean(q);
-  const showCenas = showAll || cwd === 'cenas';
-  const showModelos = !is2d && (showAll || cwd === 'modelos');
-  const showSprites = is2d && (showAll || cwd === 'sprites');
-  const showTexturas = showAll || cwd === 'texturas';
-  const showAudio = showAll || cwd === 'audio';
-
-  const countForFolder = (f: string) => {
-    if (f === 'cenas') return project.collections.length;
-    if (f === 'modelos') return models.length;
-    if (f === 'sprites') return sprites.length;
-    if (f === 'texturas') return textures.length;
-    if (f === 'audio') return audioClips.length;
-    return folders.filter((x) => x.startsWith(`${f}/`)).length;
-  };
-
-  const hasContent =
-    childFolders.length > 0
-    || (showCenas && project.collections.length > 0)
-    || (showModelos && models.length > 0)
-    || (showSprites && sprites.length > 0)
-    || (showTexturas && textures.length > 0)
-    || (showAudio && audioClips.length > 0);
 
   return (
-    <div className={`pfs-root${compact ? ' compact' : ''}`}>
+    <div className={`ofs-root${compact ? ' compact' : ''}`}>
       {is2d && (
         <input
           ref={imgInputRef}
@@ -131,198 +685,393 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         />
       )}
 
-      <div className="pfs-toolbar">
-        <div className="pfs-crumb">
-          <button type="button" className={`pfs-crumb-btn${!cwd ? ' active' : ''}`} onClick={() => setCwd('')}>
-            res://
-          </button>
-          {breadcrumbs.map((part, idx) => {
-            const path = breadcrumbs.slice(0, idx + 1).join('/');
-            return (
-              <span key={path} className="pfs-crumb-seg">
-                <ChevronRight size={11} />
-                <button
-                  type="button"
-                  className={`pfs-crumb-btn${idx === breadcrumbs.length - 1 ? ' active' : ''}`}
-                  onClick={() => setCwd(path)}
-                >
-                  {part}
-                </button>
-              </span>
-            );
-          })}
+      <div className="ofs-header">
+        <div
+          className={`ofs-path-bar${dropTargetPath === '' ? ' is-drop-target' : ''}`}
+          title={`Pasta física do projeto ${project.name}`}
+          onDragOver={(e) => {
+            if (!draggingPath || !parentFolderOf(draggingPath)) return;
+            e.preventDefault();
+            if (dropTargetPath !== '') setDropTargetPath('');
+          }}
+          onDragLeave={() => { if (dropTargetPath === '') setDropTargetPath(null); }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
+            setDropTargetPath(null);
+            setDraggingPath(null);
+            if (from) void performMove(from, '');
+          }}
+        >
+          <span className="ofs-badge-orvia">.orvia</span>
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {selectedPath ? `res://${selectedPath}` : 'res://'}
+          </span>
         </div>
-        <div className="pfs-actions">
+
+        <div className="ofs-toolbar-btns">
           <button
             type="button"
-            className="btn tiny"
-            title="Nova pasta em res://"
-            onClick={() => setCreatingFolder((v) => !v)}
+            className="ofs-tbtn"
+            title="Nova pasta"
+            onClick={() => startCreate('folder')}
           >
-            <FolderPlus size={11} />{!compact && <span> Pasta</span>}
+            <FolderPlus size={13} />
+          </button>
+          <button
+            type="button"
+            className="ofs-tbtn"
+            title="Novo arquivo"
+            onClick={() => startCreate('file')}
+          >
+            <FilePlus2 size={13} />
           </button>
           {is2d && (
-            <button
-              type="button"
-              className="btn tiny"
-              title="Importar imagem / sprite 2D"
-              onClick={triggerAddImage}
-            >
-              <ImageIcon size={11} />{!compact && <span> Imagem</span>}
+            <button type="button" className="ofs-tbtn" title="Importar imagem / sprite 2D" onClick={triggerAddImage}>
+              <ImageIcon size={13} />
             </button>
           )}
           {!is2d && onImportModel && (
-            <button
-              type="button"
-              className="btn tiny"
-              title="Importar modelo 3D (GLB, GLTF, OBJ, FBX)"
-              onClick={onImportModel}
-            >
-              <Upload size={11} />{!compact && <span> Modelo</span>}
+            <button type="button" className="ofs-tbtn" title="Importar modelo 3D" onClick={onImportModel}>
+              <Upload size={13} />
             </button>
           )}
+          <button type="button" className="ofs-tbtn" title="Expandir tudo" onClick={expandAll}>
+            <ChevronDown size={13} />
+          </button>
+          <button type="button" className="ofs-tbtn" title="Recolher tudo" onClick={collapseAll}>
+            <ChevronUp size={13} />
+          </button>
+          <button
+            type="button"
+            className="ofs-tbtn"
+            title="Sincronizar e atualizar do disco"
+            disabled={loading || syncing}
+            onClick={() => void handleSyncNow()}
+          >
+            <RefreshCw size={12} className={(loading || syncing) ? 'ofs-spin' : undefined} />
+          </button>
         </div>
       </div>
 
-      <div className="pfs-search-row">
+      <div className="ofs-search-row">
         <Search size={11} />
         <input
-          className="pfs-search-input"
-          placeholder="Buscar arquivos e pastas…"
+          className="ofs-search-input"
+          placeholder="Filtrar arquivos e pastas…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
+        {search && (
+          <button type="button" className="ofs-search-clear" onClick={() => setSearch('')} aria-label="Limpar busca">
+            <X size={11} />
+          </button>
+        )}
       </div>
 
-      {creatingFolder && (
-        <form
-          className="pfs-new-folder"
-          onSubmit={(e) => { e.preventDefault(); submitFolder(); }}
-        >
-          <FolderPlus size={12} />
-          <input
-            autoFocus
-            className="pfs-folder-input"
-            placeholder="Nome da pasta…"
-            value={folderName}
-            onChange={(e) => setFolderName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Escape') setCreatingFolder(false); }}
-          />
-          <button type="submit" className="btn tiny primary">Criar</button>
-        </form>
+      {createMode && (
+        <div>
+          <div className="ofs-inline-target">
+            {createMode === 'folder' ? 'Nova pasta em' : 'Novo arquivo em'} res://{createTargetDir ? `${createTargetDir}/` : ''}
+          </div>
+          <form
+            className="ofs-inline-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitCreate();
+            }}
+          >
+            {createMode === 'folder' ? <FolderPlus size={12} /> : <FilePlus2 size={12} />}
+            <input
+              autoFocus
+              value={createName}
+              placeholder={createMode === 'folder' ? 'NomeDaPasta' : 'Arquivo.oscene'}
+              onChange={(e) => setCreateName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setCreateMode(null);
+              }}
+            />
+            <button type="submit" className="btn tiny primary" disabled={busyAction}>Criar</button>
+            <button type="button" className="ofs-mini-btn" onClick={() => setCreateMode(null)} aria-label="Cancelar">
+              <X size={11} />
+            </button>
+          </form>
+          {createMode === 'file' && (
+            <div className="ofs-inline-target" style={{ paddingBottom: 6 }}>
+              <div className="ofs-tpl-row">
+                {FILE_TEMPLATES.map((tpl) => (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    className="ofs-tpl-btn"
+                    onClick={() => setCreateName(tpl.sample)}
+                  >
+                    {tpl.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
-      <div className="pfs-list">
-        {childFolders.map((f) => {
-          const label = f.includes('/') ? f.split('/').pop()! : f;
-          const isSystem = (rootFolders as readonly string[]).includes(f);
-          return (
-            <div
-              key={f}
-              className="pfs-item folder"
-              onClick={() => setCwd(f)}
-              title={`Abrir res://${f}/`}
-            >
-              <Folder size={13} className="pfs-ico-folder" />
-              <span className="pfs-name">{label}/</span>
-              <span className="pfs-count">{countForFolder(f)}</span>
-              {!isSystem && (
-                <button
-                  type="button"
-                  className="mini pfs-del"
-                  title="Remover pasta"
-                  onClick={(e) => { e.stopPropagation(); removeProjectFolder(f); }}
-                >
-                  <Trash2 size={10} />
-                </button>
-              )}
-            </div>
-          );
-        })}
+      {error && (
+        <div className="ofs-error">
+          <span>{error}</span>
+          <button type="button" className="ofs-mini-btn" onClick={() => setError(null)} aria-label="Fechar erro">
+            <X size={11} />
+          </button>
+        </div>
+      )}
 
-        {showCenas && project.collections.filter((c) => !q || c.name.toLowerCase().includes(q)).map((c) => (
+      <div
+        className="ofs-tree"
+        onDragOver={(e) => {
+          if (!draggingPath || !parentFolderOf(draggingPath)) return;
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            if (dropTargetPath !== '') setDropTargetPath('');
+          }
+        }}
+        onDrop={(e) => {
+          if (e.target !== e.currentTarget) return;
+          e.preventDefault();
+          const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
+          setDropTargetPath(null);
+          setDraggingPath(null);
+          if (from) void performMove(from, '');
+        }}
+      >
+        {draggingPath && parentFolderOf(draggingPath) && (
           <div
-            key={c.id}
-            className="pfs-item"
-            onClick={() => setActiveCollection(c.id)}
-            title="Clique para ativar esta coleção/cena"
-          >
-            <Layers size={13} className="pfs-ico-scene" />
-            <span className="pfs-name">{c.name}.scene</span>
-            <span className="pfs-meta">{modeObjects.filter((o) => o.collectionId === c.id).length} obj</span>
-          </div>
-        ))}
-
-        {showModelos && models.filter((m) => !q || m.name.toLowerCase().includes(q)).map((m) => (
-          <div
-            key={m.id}
-            className="pfs-item"
-            onClick={() => setSelection([m.id])}
-            title="Clique para selecionar na cena 3D"
-          >
-            <Box size={13} className="pfs-ico-model" />
-            <span className="pfs-name">{m.name}</span>
-            <span className="pfs-meta">{m.kind === 'armature' ? 'rig' : '3D'}</span>
-          </div>
-        ))}
-
-        {showSprites && sprites.filter((s) => !q || s.name.toLowerCase().includes(q)).map((s) => (
-          <div
-            key={s.id}
-            className="pfs-item"
-            onClick={() => setSelection([s.id])}
-            title="Sprite / Imagem 2D — clique para selecionar"
-          >
-            <ImageIcon size={13} className="pfs-ico-sprite" />
-            <span className="pfs-name">{s.name}</span>
-            <span className="pfs-meta">2D</span>
-          </div>
-        ))}
-
-        {showTexturas && textures.filter((t) => !q || t.name.toLowerCase().includes(q)).map((t) => (
-          <div
-            key={t.id}
-            className="pfs-item"
-            onClick={() => {
-              if (is2d) {
-                addImageSprite(t.name, t.dataUrl, t.width, t.height);
-              } else {
-                const matId = activeMaterialId ?? project.materials[0]?.id;
-                if (matId) updateMaterial(matId, { textureId: t.id }, false);
-              }
+            className={`ofs-root-drop${dropTargetPath === '' ? ' is-drop-target' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (dropTargetPath !== '') setDropTargetPath('');
             }}
-            title={is2d ? 'Clique para inserir esta imagem na cena 2D' : 'Clique para aplicar textura ao material ativo'}
+            onDrop={(e) => {
+              e.preventDefault();
+              const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
+              setDropTargetPath(null);
+              setDraggingPath(null);
+              if (from) void performMove(from, '');
+            }}
           >
-            <img src={t.dataUrl} alt="" className="pfs-thumb" />
-            <span className="pfs-name">{t.name}</span>
-            <span className="pfs-meta"><Plus size={9} /> {is2d ? 'cena' : 'mat'}</span>
+            <FolderInput size={12} /> Soltar na raiz res://
           </div>
-        ))}
+        )}
 
-        {showAudio && audioClips.filter((a) => !q || a.name.toLowerCase().includes(q)).map((a) => (
-          <div key={a.id} className="pfs-item" title="Áudio">
-            <FileAudio size={13} className="pfs-ico-audio" />
-            <span className="pfs-name">{a.name}</span>
-            <span className="pfs-meta">{a.duration.toFixed(1)}s</span>
-          </div>
-        ))}
+        {visibleEntries.map((entry) => renderNode(entry, 0))}
 
-        {!hasContent && (
-          <div className="pfs-empty">
-            {is2d && cwd === 'sprites' ? (
-              <button type="button" className="btn small" onClick={triggerAddImage}>
-                <ImageIcon size={12} /> Adicionar imagem 2D
+        {!loading && visibleEntries.length === 0 && (
+          <div className="ofs-empty">
+            <span>{search ? 'Nenhum item corresponde à busca.' : 'Estrutura do projeto ainda não gerada.'}</span>
+            {!search && (
+              <button type="button" className="btn small primary" onClick={() => void handleSyncNow()}>
+                Gerar estrutura .orvia
               </button>
-            ) : !is2d && cwd === 'modelos' && onImportModel ? (
-              <button type="button" className="btn small" onClick={onImportModel}>
-                <Upload size={12} /> Importar modelo 3D
-              </button>
-            ) : (
-              <span>Pasta vazia.</span>
             )}
           </div>
         )}
       </div>
+
+      <div className="ofs-footer">
+        <span className="ofs-footer-path" title={`data/projects/${project.id}/`}>
+          {project.name} · Projeto.orvia
+        </span>
+        <span className="ofs-footer-right">
+          <span>{totalCount}</span>
+          <span className={`ofs-sync-dot${loading || syncing ? ' busy' : ''}`} title="Armazenado em disco" />
+        </span>
+      </div>
+
+      {/* Context Menu */}
+      {ctxMenu && (
+        <div
+          className="ofs-ctx"
+          style={{ left: ctxMenu.x, top: ctxMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="ofs-ctx-head">res://{ctxMenu.entry.path}</div>
+          {ctxMenu.entry.kind === 'folder' ? (
+            <>
+              <button type="button" className="ofs-ctx-item" onClick={() => { startCreate('folder', ctxMenu.entry.path); setCtxMenu(null); }}>
+                <FolderPlus size={13} /> Nova pasta aqui
+              </button>
+              <button type="button" className="ofs-ctx-item" onClick={() => { startCreate('file', ctxMenu.entry.path); setCtxMenu(null); }}>
+                <FilePlus2 size={13} /> Novo arquivo aqui
+              </button>
+            </>
+          ) : ctxMenu.entry.protected || ctxMenu.entry.name === 'Projeto.orvia' ? (
+            <div className="ofs-ctx-locked">
+              <Lock size={12} /> Arquivo principal bloqueado — não pode ser aberto, editado ou executado.
+            </div>
+          ) : (
+            <>
+              <button type="button" className="ofs-ctx-item" onClick={() => { handleOpenEntry(ctxMenu.entry); setCtxMenu(null); }}>
+                <FileCode2 size={13} /> Abrir recurso
+              </button>
+              <button type="button" className="ofs-ctx-item" onClick={() => { void openEditorModal(ctxMenu.entry); setCtxMenu(null); }}>
+                <Pencil size={13} /> Editar conteúdo
+              </button>
+            </>
+          )}
+          {!ctxMenu.entry.protected && (
+            <>
+              <div className="ofs-ctx-sep" />
+              <button type="button" className="ofs-ctx-item" onClick={() => { startRename(ctxMenu.entry); setCtxMenu(null); }}>
+                <Pencil size={13} /> Renomear
+              </button>
+              <button
+                type="button"
+                className="ofs-ctx-item"
+                onClick={() => {
+                  setMoveEntry(ctxMenu.entry);
+                  setMoveDest(parentFolderOf(ctxMenu.entry.path));
+                  setCtxMenu(null);
+                }}
+              >
+                <FolderInput size={13} /> Mover para…
+              </button>
+              <div className="ofs-ctx-sep" />
+              <button type="button" className="ofs-ctx-item danger" onClick={() => { setDeleteEntry(ctxMenu.entry); setCtxMenu(null); }}>
+                <Trash2 size={13} /> Excluir
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Real File Preview / Editor Modal */}
+      {editor && (
+        <div className="ofs-modal-backdrop" onClick={() => setEditor(null)}>
+          <div className="ofs-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="ofs-modal-head">
+              <div className="ofs-modal-title">
+                <FileJson size={15} style={{ color: 'var(--accent-2)' }} />
+                <span>{editor.name}</span>
+                <span className="ofs-modal-sub">res://{editor.path} · {formatFsSize(editor.size)}</span>
+              </div>
+              <button type="button" className="ofs-mini-btn" onClick={() => setEditor(null)} aria-label="Fechar editor">
+                <X size={14} />
+              </button>
+            </div>
+            <div className="ofs-modal-body">
+              {editor.error && (
+                <div className="ofs-error" style={{ borderRadius: 6 }}>{editor.error}</div>
+              )}
+              {editor.binary ? (
+                <div className="ofs-binary-note">
+                  Arquivo binário armazenado no disco ({formatFsSize(editor.size)}).<br />
+                  res://{editor.path}
+                </div>
+              ) : (
+                <textarea
+                  className="ofs-editor-area"
+                  spellCheck={false}
+                  value={editor.content}
+                  onChange={(e) => setEditor((prev) => (prev ? { ...prev, content: e.target.value } : null))}
+                />
+              )}
+            </div>
+            <div className="ofs-modal-foot">
+              <button type="button" className="btn small" onClick={() => setEditor(null)}>Fechar</button>
+              {!editor.binary && (
+                <button
+                  type="button"
+                  className="btn small primary"
+                  disabled={editor.saving || editor.content === editor.original}
+                  onClick={() => void saveEditorFile()}
+                >
+                  <Save size={12} /> {editor.saving ? 'Salvando…' : 'Salvar no disco'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Move Modal */}
+      {moveEntry && (
+        <div className="ofs-modal-backdrop" onClick={() => setMoveEntry(null)}>
+          <div className="ofs-modal narrow" onClick={(e) => e.stopPropagation()}>
+            <div className="ofs-modal-head">
+              <div className="ofs-modal-title">
+                <FolderInput size={15} style={{ color: 'var(--accent-2)' }} />
+                <span>Mover “{moveEntry.name}”</span>
+              </div>
+              <button type="button" className="ofs-mini-btn" onClick={() => setMoveEntry(null)} aria-label="Fechar">
+                <X size={14} />
+              </button>
+            </div>
+            <div className="ofs-modal-body">
+              <div className="ofs-field-label">Escolha a pasta de destino:</div>
+              <div className="ofs-folder-list">
+                <button
+                  type="button"
+                  className={`ofs-folder-opt${moveDest === '' ? ' active' : ''}`}
+                  onClick={() => setMoveDest('')}
+                >
+                  <Folder size={13} /> res:// (raiz)
+                </button>
+                {allFolders
+                  .filter((f) => f !== moveEntry.path && !f.startsWith(`${moveEntry.path}/`))
+                  .map((folder) => (
+                    <button
+                      key={folder}
+                      type="button"
+                      className={`ofs-folder-opt${moveDest === folder ? ' active' : ''}`}
+                      onClick={() => setMoveDest(folder)}
+                    >
+                      <Folder size={13} /> res://{folder}/
+                    </button>
+                  ))}
+              </div>
+            </div>
+            <div className="ofs-modal-foot">
+              <button type="button" className="btn small" onClick={() => setMoveEntry(null)}>Cancelar</button>
+              <button
+                type="button"
+                className="btn small primary"
+                disabled={busyAction || moveDest === parentFolderOf(moveEntry.path)}
+                onClick={() => void performMove(moveEntry.path, moveDest)}
+              >
+                Mover
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteEntry && (
+        <div className="ofs-modal-backdrop" onClick={() => setDeleteEntry(null)}>
+          <div className="ofs-modal narrow" onClick={(e) => e.stopPropagation()}>
+            <div className="ofs-modal-head">
+              <div className="ofs-modal-title">
+                <Trash2 size={15} style={{ color: 'var(--danger)' }} />
+                <span>Excluir item do projeto</span>
+              </div>
+              <button type="button" className="ofs-mini-btn" onClick={() => setDeleteEntry(null)} aria-label="Fechar">
+                <X size={14} />
+              </button>
+            </div>
+            <div className="ofs-modal-body">
+              <p style={{ margin: 0, color: 'var(--text-2)', lineHeight: 1.5 }}>
+                Remover fisicamente <strong>res://{deleteEntry.path}</strong>
+                {deleteEntry.kind === 'folder' ? ' e todo o seu conteúdo' : ''} do armazenamento do projeto?
+                Esta ação não pode ser desfeita.
+              </p>
+            </div>
+            <div className="ofs-modal-foot">
+              <button type="button" className="btn small" onClick={() => setDeleteEntry(null)}>Cancelar</button>
+              <button type="button" className="btn small danger" disabled={busyAction} onClick={() => void confirmDelete()}>
+                <Trash2 size={12} /> {busyAction ? 'Excluindo…' : 'Excluir'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -26,6 +26,7 @@ function has3dOnlyDescendants(rootId: string, allObjects: SceneObject[]): boolea
       || cur.kind === 'particles'
       || cur.kind === 'cloth'
       || cur.kind === 'hair'
+      || cur.kind === 'terrain'
     )) {
       return true;
     }

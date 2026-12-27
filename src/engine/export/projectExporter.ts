@@ -21,6 +21,12 @@ export const PLATFORM_META: Record<
     badge: '.EXE',
     outputExt: '.zip',
   },
+  linux: {
+    label: 'Linux',
+    subtitle: 'Executável AppImage / .deb / tar.gz via Electron',
+    badge: '.AppImage',
+    outputExt: '.zip',
+  },
   android: {
     label: 'Android',
     subtitle: 'APK instalável e AAB para Google Play Store',
@@ -69,6 +75,12 @@ export function createDefaultPreset(platform: ExportPlatform, project: Project):
       arch: 'x64',
       packaging: 'nsis',
       subsystem: 'gui',
+    },
+    linux: {
+      binaryName: safeFileName(project.name || 'meu-jogo'),
+      arch: 'x64',
+      packaging: 'AppImage',
+      category: 'Game',
     },
     android: {
       packageName: pkgId,
@@ -135,27 +147,134 @@ function dataUrlToBytes(dataUrl: string): Uint8Array | null {
 function buildRuntimeSceneSummary(project: Project) {
   const matColor = new Map<string, string>();
   for (const m of project.materials) matColor.set(m.id, m.color);
-  return {
-    name: project.name,
-    engineMode: project.engineMode === '2d' ? '2d' : '3d',
-    physics: project.physics,
-    environment: {
-      colorA: project.environment.colorA,
-      colorB: project.environment.colorB,
-      gridVisible: project.environment.gridVisible,
-      groundVisible: project.environment.groundVisible,
-    },
-    objects: project.objects
-      .filter((o) => o.visible !== false && o.kind === 'mesh' && o.mesh)
-      .map((o) => ({
+  const objects = project.objects
+    .filter((o) => o.visible !== false && ((o.kind === 'mesh' && o.mesh) || (o.kind === 'terrain' && o.terrain)))
+    .map((o) => {
+      if (o.kind === 'terrain' && o.terrain) {
+        const t = o.terrain;
+        const sx = Math.min(28, t.segmentsX);
+        const sz = Math.min(28, t.segmentsZ);
+        const positions: number[][] = [];
+        const faces: number[][] = [];
+        const sampleH = (nx: number, nz: number) => {
+          const gx = Math.max(0, Math.min(t.segmentsX, Math.round(nx * t.segmentsX)));
+          const gz = Math.max(0, Math.min(t.segmentsZ, Math.round(nz * t.segmentsZ)));
+          return t.heights[gz * (t.segmentsX + 1) + gx] ?? 0;
+        };
+        for (let z = 0; z <= sz; z++) {
+          for (let x = 0; x <= sx; x++) {
+            const nx = x / sx;
+            const nz = z / sz;
+            positions.push([(nx - 0.5) * t.width, sampleH(nx, nz), (nz - 0.5) * t.depth]);
+          }
+        }
+        const stride = sx + 1;
+        for (let z = 0; z < sz; z++) {
+          for (let x = 0; x < sx; x++) {
+            const i = z * stride + x;
+            faces.push([i, i + stride, i + stride + 1, i + 1]);
+          }
+        }
+        return {
+          id: o.id,
+          name: o.name,
+          tags: o.tags ?? [],
+          kind: 'terrain' as const,
+          visible: true,
+          position: [...o.transform.position],
+          rotation: [...o.transform.rotation],
+          scale: [...o.transform.scale],
+          color: t.colors?.mid || '#4d7c4f',
+          positions,
+          faces,
+          terrain: {
+            width: t.width,
+            depth: t.depth,
+            segmentsX: t.segmentsX,
+            segmentsZ: t.segmentsZ,
+            heights: t.heights,
+          },
+          physics: { enabled: false, gravity: false, isStatic: true, mass: 0 },
+          aiAgent: null,
+        };
+      }
+      return {
+        id: o.id,
         name: o.name,
-        position: o.transform.position,
-        rotation: o.transform.rotation,
-        scale: o.transform.scale,
+        tags: o.tags ?? [],
+        kind: 'mesh' as const,
+        visible: true,
+        position: [...o.transform.position],
+        rotation: [...o.transform.rotation],
+        scale: [...o.transform.scale],
         color: (o.mesh?.materialId && matColor.get(o.mesh.materialId)) || '#94a3b8',
         positions: o.mesh!.positions,
         faces: o.mesh!.faces,
-      })),
+        terrain: null,
+        physics: o.physics ?? null,
+        aiAgent: o.aiAgent?.enabled ? o.aiAgent : null,
+      };
+    });
+
+  const cameras = project.objects
+    .filter((o) => o.kind === 'camera')
+    .map((o) => ({
+      id: o.id,
+      name: o.name,
+      position: [...o.transform.position],
+      rotation: [...o.transform.rotation],
+      fov: o.camera?.fov ?? 50,
+    }));
+
+  const lights = project.objects
+    .filter((o) => o.kind === 'light')
+    .map((o) => ({
+      id: o.id,
+      name: o.name,
+      color: o.light?.color ?? '#ffffff',
+      intensity: o.light?.intensity ?? 2,
+    }));
+
+  const particles = project.objects
+    .filter((o) => o.kind === 'particles')
+    .map((o) => ({
+      id: o.id,
+      name: o.name,
+      position: [...o.transform.position],
+      color: o.particles?.color ?? '#35d6c8',
+      rate: o.particles?.rate ?? 30,
+      active: true,
+    }));
+
+  const playerObj = project.objects.find((o) =>
+    o.tags?.includes('player') || /player|jogador|hero|char/i.test(o.name),
+  ) ?? project.objects.find((o) => o.physics?.enabled && !o.physics?.isStatic);
+
+  const blueprints = [
+    ...(project.blueprints ?? []).filter((b) => b?.enabled),
+    ...project.objects
+      .filter((o) => o.visible !== false && o.blueprint?.enabled)
+      .map((o) => ({ ...o.blueprint!, targetObjectId: o.blueprint!.targetObjectId || o.id })),
+  ];
+
+  return {
+    name: project.name,
+    engineMode: project.engineMode === '2d' ? '2d' : '3d',
+    activeCameraId: project.activeCameraId ?? null,
+    playerTargetId: playerObj?.id ?? null,
+    physics: project.physics,
+    environment: {
+      colorA: project.environment?.colorA ?? '#131722',
+      colorB: project.environment?.colorB ?? '#090b10',
+      gridVisible: project.environment?.gridVisible ?? true,
+      groundVisible: project.environment?.groundVisible ?? true,
+    },
+    systemGraph: project.systemGraph?.enabled ? project.systemGraph : null,
+    blueprints,
+    cameras,
+    lights,
+    particles,
+    objects,
   };
 }
 
@@ -279,7 +398,495 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       return 'rgb(' + r + ',' + g + ',' + b + ')';
     }
 
-    function draw() {
+    const velMap = new Map();
+    const aiWayIdx = new Map();
+    let started = false;
+    let lastTime = performance.now();
+
+    function sampleTerrainHeightAt(wx, wz) {
+      let best = SCENE.physics ? SCENE.physics.groundY : 0;
+      for (const o of SCENE.objects) {
+        if (!o.terrain) continue;
+        const t = o.terrain;
+        const lx = wx - o.position[0];
+        const lz = wz - o.position[2];
+        const hw = (t.width * o.scale[0]) * 0.5;
+        const hd = (t.depth * o.scale[2]) * 0.5;
+        if (Math.abs(lx) <= hw && Math.abs(lz) <= hd) {
+          const nx = (lx / (t.width * o.scale[0]) + 0.5) * t.segmentsX;
+          const nz = (lz / (t.depth * o.scale[2]) + 0.5) * t.segmentsZ;
+          const x0 = Math.max(0, Math.min(t.segmentsX - 1, Math.floor(nx)));
+          const z0 = Math.max(0, Math.min(t.segmentsZ - 1, Math.floor(nz)));
+          const h = (t.heights[z0 * (t.segmentsX + 1) + x0] || 0) * o.scale[1] + o.position[1];
+          if (h > best) best = h;
+        }
+      }
+      return best;
+    }
+
+    const bpStates = new Map();
+    let bpPlayerId = SCENE.playerTargetId || '';
+    let bpActiveCameraId = SCENE.activeCameraId || '';
+    let bpShakeTime = 0, bpShakeDur = 0, bpShakeInt = 0;
+    const matchBpKey = (k) => {
+      if (!k) return false;
+      const kl = String(k).toLowerCase();
+      if (keys.has(kl)) return true;
+      if (kl.startsWith('key') && keys.has(kl.slice(3))) return true;
+      if (kl === 'space' && keys.has(' ')) return true;
+      return false;
+    };
+
+    let bpElapsed = 0;
+    function stepBlueprints(dt, byId) {
+      bpElapsed += dt;
+      if (bpShakeTime > 0) bpShakeTime = Math.max(0, bpShakeTime - dt);
+      const bps = SCENE.blueprints || [];
+      for (const bp of bps) {
+        if (!bp || !bp.enabled) continue;
+        let st = bpStates.get(bp.id);
+        if (!st) {
+          const vars = new Map();
+          for (const v of bp.variables || []) vars.set(v.id, v.defaultValue);
+          st = { started: false, vars, doOnce: new Set(), flip: new Map(), gate: new Map(), delays: [], prevKeys: new Set(), out: new Map() };
+          bpStates.set(bp.id, st);
+        }
+        const nodesById = new Map((bp.nodes || []).map((n) => [n.id, n]));
+        const resolveTarget = (node, depth = 0) => {
+          const linked = evalInput(node.id, 'target', depth + 1);
+          if (typeof linked === 'string' && linked && byId.has(linked)) return byId.get(linked);
+          const id = String(node.params?.targetId || bp.targetObjectId || '');
+          return (id && byId.get(id)) || SCENE.objects[0] || null;
+        };
+        const evalInput = (nodeId, pin, depth = 0) => {
+          if (depth > 32) return undefined;
+          const node = nodesById.get(nodeId);
+          if (!node) return undefined;
+          const link = (bp.links || []).find((l) => l.toNodeId === nodeId && l.toPin === pin);
+          if (!link) return node.params ? node.params[pin] : undefined;
+          const src = nodesById.get(link.fromNodeId);
+          if (!src) return undefined;
+          const cached = st.out.get(src.id);
+          if (cached && link.fromPin in cached) return cached[link.fromPin];
+          if (src.type === 'var_get') return st.vars.get(String(src.params?.varId || ''));
+          if (src.type === 'const_number' || src.type === 'const_boolean' || src.type === 'const_string') return src.params?.value;
+          if (src.type === 'const_vec3') return [Number(src.params?.x ?? 0), Number(src.params?.y ?? 0), Number(src.params?.z ?? 0)];
+          if (src.type === 'pure_self') return bp.targetObjectId || SCENE.objects[0]?.id || '';
+          if (src.type === 'pure_get_player') {
+            const pObj = bpPlayerId ? byId.get(bpPlayerId) : null;
+            return link.fromPin === 'location' ? (pObj ? [...pObj.position] : [0, 0, 0]) : bpPlayerId;
+          }
+          if (src.type === 'pure_get_object') return String(src.params?.objectId || '');
+          if (src.type === 'pure_find_object') {
+            const q = String(src.params?.query || '').trim().toLowerCase();
+            const byTag = src.params?.findMode === 'tag';
+            const found = q ? SCENE.objects.find((o) => byTag ? (o.tags || []).some((tg) => String(tg).toLowerCase() === q) : (o.name.toLowerCase() === q || o.id === src.params?.query)) : null;
+            return link.fromPin === 'found' ? Boolean(found) : (found?.id || '');
+          }
+          if (src.type === 'pure_get_position') {
+            const t = resolveTarget(src, depth + 1);
+            const p = t ? t.position : [0, 0, 0];
+            if (link.fromPin === 'x') return p[0];
+            if (link.fromPin === 'y') return p[1];
+            if (link.fromPin === 'z') return p[2];
+            return [...p];
+          }
+          if (src.type === 'pure_get_rotation') {
+            const t = resolveTarget(src, depth + 1);
+            return t ? [...t.rotation] : [0, 0, 0];
+          }
+          if (src.type === 'pure_forward_vector') {
+            const t = resolveTarget(src, depth + 1);
+            return t ? rotXYZ([0, 0, -1], t.rotation) : [0, 0, -1];
+          }
+          if (src.type === 'pure_get_velocity') {
+            const t = resolveTarget(src, depth + 1);
+            const v = t ? (velMap.get(t.id) || [0, 0, 0]) : [0, 0, 0];
+            return link.fromPin === 'speed' ? Math.hypot(v[0], v[1], v[2]) : [...v];
+          }
+          if (src.type === 'pure_is_grounded') {
+            const t = resolveTarget(src, depth + 1);
+            if (!t) return false;
+            const fy = sampleTerrainHeightAt(t.position[0], t.position[2]) + 0.5;
+            return t.position[1] <= fy + 0.05;
+          }
+          if (src.type === 'pure_get_ai_state') {
+            const t = resolveTarget(src, depth + 1);
+            return t?.aiAgent?.state || 'idle';
+          }
+          if (src.type === 'pure_is_key_down') return matchBpKey(src.params?.key);
+          if (src.type === 'pure_time') return bpElapsed;
+          if (src.type === 'pure_wave') {
+            const tm = Number(evalInput(src.id, 'time', depth + 1) ?? bpElapsed);
+            const fq = Number(evalInput(src.id, 'freq', depth + 1) ?? 2);
+            const am = Number(evalInput(src.id, 'amp', depth + 1) ?? 1);
+            return Math.sin(tm * fq) * am;
+          }
+          if (src.type === 'pure_random_range') {
+            const lo = Number(evalInput(src.id, 'min', depth + 1) ?? 0);
+            const hi = Number(evalInput(src.id, 'max', depth + 1) ?? 10);
+            return lo + Math.random() * (hi - lo);
+          }
+          if (src.type === 'pure_make_vec3') {
+            return [Number(evalInput(src.id, 'x', depth + 1) ?? 0), Number(evalInput(src.id, 'y', depth + 1) ?? 0), Number(evalInput(src.id, 'z', depth + 1) ?? 0)];
+          }
+          if (src.type === 'pure_break_vec3') {
+            const v = evalInput(src.id, 'vec', depth + 1) || [0, 0, 0];
+            return link.fromPin === 'x' ? v[0] : link.fromPin === 'y' ? v[1] : v[2];
+          }
+          if (src.type === 'pure_scale_vec3') {
+            const v = evalInput(src.id, 'vec', depth + 1) || [1, 0, 0];
+            const s = Number(evalInput(src.id, 'scale', depth + 1) ?? 1);
+            return [Number(v[0] ?? 0) * s, Number(v[1] ?? 0) * s, Number(v[2] ?? 0) * s];
+          }
+          if (src.type === 'pure_distance') {
+            const a = evalInput(src.id, 'a', depth + 1) || [0, 0, 0];
+            const b = evalInput(src.id, 'b', depth + 1) || [0, 0, 0];
+            return Math.hypot((a[0] ?? 0) - (b[0] ?? 0), (a[1] ?? 0) - (b[1] ?? 0), (a[2] ?? 0) - (b[2] ?? 0));
+          }
+          if (src.type === 'pure_math') {
+            const a = Number(evalInput(src.id, 'a', depth + 1) ?? 0);
+            const b = Number(evalInput(src.id, 'b', depth + 1) ?? 1);
+            const op = src.params?.op || 'add';
+            if (op === 'sub') return a - b;
+            if (op === 'mul') return a * b;
+            if (op === 'div') return b === 0 ? 0 : a / b;
+            if (op === 'min') return Math.min(a, b);
+            if (op === 'max') return Math.max(a, b);
+            return a + b;
+          }
+          if (src.type === 'pure_compare') {
+            const a = Number(evalInput(src.id, 'a', depth + 1) ?? 0);
+            const b = Number(evalInput(src.id, 'b', depth + 1) ?? 0);
+            const op = src.params?.op || '>';
+            if (op === '<') return a < b;
+            if (op === '>=') return a >= b;
+            if (op === '<=') return a <= b;
+            if (op === '==' || op === '===') return Math.abs(a - b) < 1e-5;
+            if (op === '!=') return Math.abs(a - b) >= 1e-5;
+            return a > b;
+          }
+          if (src.type === 'pure_logic') {
+            const a = Boolean(evalInput(src.id, 'a', depth + 1));
+            const b = Boolean(evalInput(src.id, 'b', depth + 1));
+            const op = src.params?.op || 'and';
+            if (op === 'or') return a || b;
+            if (op === 'not') return !a;
+            if (op === 'xor') return a !== b;
+            return a && b;
+          }
+          return src.params ? src.params[link.fromPin] : undefined;
+        };
+
+        let budget = 512;
+        const follow = (fromId, outPin, depth = 0) => {
+          if (depth > 28 || --budget <= 0) return;
+          for (const l of bp.links || []) {
+            if (l.fromNodeId !== fromId || l.fromPin !== outPin) continue;
+            const n = nodesById.get(l.toNodeId);
+            if (!n) continue;
+            if (n.type === 'flow_branch') {
+              const cond = Boolean(evalInput(n.id, 'condition'));
+              follow(n.id, cond ? 'true' : 'false', depth + 1);
+            } else if (n.type === 'flow_sequence') {
+              follow(n.id, 'then0', depth + 1);
+              follow(n.id, 'then1', depth + 1);
+              follow(n.id, 'then2', depth + 1);
+            } else if (n.type === 'flow_flipflop') {
+              const isA = st.flip.get(n.id) ?? true;
+              st.flip.set(n.id, !isA);
+              st.out.set(n.id, { isA });
+              follow(n.id, isA ? 'a' : 'b', depth + 1);
+            } else if (n.type === 'flow_do_once') {
+              if (l.toPin === 'reset') st.doOnce.delete(n.id);
+              else if (!st.doOnce.has(n.id)) { st.doOnce.add(n.id); follow(n.id, 'completed', depth + 1); }
+            } else if (n.type === 'flow_gate') {
+              if (l.toPin === 'open') st.gate.set(n.id, true);
+              else if (l.toPin === 'close') st.gate.set(n.id, false);
+              else if (l.toPin === 'toggle') st.gate.set(n.id, !(st.gate.get(n.id) ?? !n.params?.startClosed));
+              else if (st.gate.get(n.id) ?? !n.params?.startClosed) follow(n.id, 'exit', depth + 1);
+            } else if (n.type === 'flow_for_loop') {
+              const fIdx = Math.round(Number(evalInput(n.id, 'firstIndex') ?? 0));
+              const lIdx = Math.min(fIdx + 128, Math.round(Number(evalInput(n.id, 'lastIndex') ?? 3)));
+              for (let i = fIdx; i <= lIdx; i++) {
+                st.out.set(n.id, { index: i });
+                follow(n.id, 'loopBody', depth + 1);
+              }
+              follow(n.id, 'completed', depth + 1);
+            } else if (n.type === 'flow_delay') {
+              const dur = Math.max(0, Number(evalInput(n.id, 'duration') ?? 1));
+              if (dur <= 0) follow(n.id, 'completed', depth + 1);
+              else st.delays.push({ rem: dur, nodeId: n.id, pin: 'completed' });
+            } else if (n.type === 'var_set') {
+              const vId = String(n.params?.varId || '');
+              const val = evalInput(n.id, 'value');
+              st.vars.set(vId, val);
+              st.out.set(n.id, { value: val });
+              follow(n.id, 'exec', depth + 1);
+            } else if (n.type === 'func_call') {
+              const fnId = String(n.params?.funcId || '');
+              const entry = (bp.nodes || []).find((x) => x.type === 'func_entry' && x.params?.funcId === fnId);
+              if (entry) follow(entry.id, 'exec', depth + 1);
+              follow(n.id, 'exec', depth + 1);
+            } else {
+              const t = resolveTarget(n);
+              if (n.type === 'fn_move' && t) {
+                const spd = Number(evalInput(n.id, 'speed') ?? 1);
+                const d = evalInput(n.id, 'delta') || [0, 0, -2];
+                const mult = n.params?.useDeltaTime === false ? spd : spd * dt;
+                t.position[0] += Number(d[0] ?? 0) * mult;
+                t.position[1] += Number(d[1] ?? 0) * mult;
+                t.position[2] += Number(d[2] ?? 0) * mult;
+              } else if (n.type === 'fn_set_position' && t) {
+                const p = evalInput(n.id, 'location') || [0, 0, 0];
+                t.position[0] = Number(p[0] ?? 0); t.position[1] = Number(p[1] ?? 0); t.position[2] = Number(p[2] ?? 0);
+              } else if (n.type === 'fn_rotate' && t) {
+                const spd = Number(evalInput(n.id, 'speed') ?? 1);
+                const d = evalInput(n.id, 'deltaRot') || [0, 1.5, 0];
+                const mult = n.params?.useDeltaTime === false ? spd : spd * dt;
+                t.rotation[0] += Number(d[0] ?? 0) * mult;
+                t.rotation[1] += Number(d[1] ?? 0) * mult;
+                t.rotation[2] += Number(d[2] ?? 0) * mult;
+              } else if (n.type === 'fn_set_rotation' && t) {
+                const r = evalInput(n.id, 'rotation') || [0, 0, 0];
+                t.rotation[0] = Number(r[0] ?? 0); t.rotation[1] = Number(r[1] ?? 0); t.rotation[2] = Number(r[2] ?? 0);
+              } else if (n.type === 'fn_set_scale' && t) {
+                const s = evalInput(n.id, 'scale') || [1, 1, 1];
+                t.scale[0] = Number(s[0] ?? 1); t.scale[1] = Number(s[1] ?? 1); t.scale[2] = Number(s[2] ?? 1);
+              } else if (n.type === 'fn_apply_impulse' && t) {
+                const imp = evalInput(n.id, 'impulse') || [0, 6, 0];
+                const v = velMap.get(t.id) || [0, 0, 0];
+                v[0] += Number(imp[0] ?? 0); v[1] += Number(imp[1] ?? 0); v[2] += Number(imp[2] ?? 0);
+                velMap.set(t.id, v);
+              } else if (n.type === 'fn_set_visible' && t) {
+                t.visible = Boolean(evalInput(n.id, 'visible') ?? true);
+              } else if (n.type === 'fn_set_ai_state' && t?.aiAgent) {
+                t.aiAgent.state = String(evalInput(n.id, 'state') ?? n.params?.state ?? 'chase');
+              } else if (n.type === 'fn_set_ai_target' && t?.aiAgent) {
+                const chase = String(evalInput(n.id, 'chaseTarget') ?? n.params?.chaseTargetId ?? '');
+                const spd = Number(evalInput(n.id, 'speed') ?? n.params?.speed ?? t.aiAgent.speed);
+                t.aiAgent.targetObjectId = chase || null;
+                if (Number.isFinite(spd) && spd > 0) t.aiAgent.speed = spd;
+              } else if (n.type === 'fn_set_player' && t) {
+                bpPlayerId = t.id;
+              } else if (n.type === 'fn_look_at' && t) {
+                const objT = String(evalInput(n.id, 'lookAtObj') || '');
+                const targetObj = objT ? byId.get(objT) : null;
+                const p = targetObj ? targetObj.position : (evalInput(n.id, 'lookAtPos') || [0, 0, 0]);
+                const dx = Number(p[0] ?? 0) - t.position[0];
+                const dz = Number(p[2] ?? 0) - t.position[2];
+                t.rotation[1] = Math.atan2(dx, dz);
+              } else if (n.type === 'fn_spawn_object' && SCENE.objects.length < 180) {
+                const tplId = String(evalInput(n.id, 'template') ?? n.params?.templateId ?? '');
+                const tpl = (tplId && byId.get(tplId)) || t;
+                const loc = evalInput(n.id, 'location') || [0, 2, 0];
+                let spawnedId = '';
+                if (tpl) {
+                  spawnedId = 'rt_' + Math.random().toString(36).slice(2, 9);
+                  const clone = { ...JSON.parse(JSON.stringify(tpl)), id: spawnedId, visible: true, position: [Number(loc[0] ?? 0), Number(loc[1] ?? 0), Number(loc[2] ?? 0)] };
+                  SCENE.objects.push(clone);
+                  byId.set(spawnedId, clone);
+                }
+                st.out.set(n.id, { spawned: spawnedId });
+              } else if (n.type === 'fn_destroy_object' && t) {
+                t.visible = false;
+              } else if (n.type === 'fn_set_velocity' && t) {
+                const v = evalInput(n.id, 'velocity') || [0, 0, 0];
+                velMap.set(t.id, [Number(v[0] ?? 0), Number(v[1] ?? 0), Number(v[2] ?? 0)]);
+              } else if (n.type === 'fn_set_physics' && t && t.physics) {
+                t.physics.gravity = Boolean(evalInput(n.id, 'useGravity') ?? true);
+                t.physics.isStatic = Boolean(evalInput(n.id, 'isStatic') ?? false);
+                t.physics.mass = Math.max(0.05, Number(evalInput(n.id, 'mass') ?? 1));
+              } else if (n.type === 'fn_raycast') {
+                const origin = evalInput(n.id, 'origin') || [0, 1, 0];
+                const dir = evalInput(n.id, 'direction') || [0, 0, -1];
+                const dLen = Math.hypot(dir[0] || 0, dir[1] || 0, dir[2] || 0) || 1;
+                const dx = (dir[0] || 0) / dLen, dy = (dir[1] || 0) / dLen, dz = (dir[2] || 0) / dLen;
+                const maxD = Math.max(0.1, Number(evalInput(n.id, 'maxDistance') ?? 50));
+                const ignoreId = String(evalInput(n.id, 'ignore') || '');
+                let best = null;
+                for (const o of SCENE.objects) {
+                  if (!o.visible || o.id === ignoreId || o.terrain) continue;
+                  const ocx = o.position[0] - origin[0], ocy = o.position[1] - origin[1], ocz = o.position[2] - origin[2];
+                  const tProj = ocx * dx + ocy * dy + ocz * dz;
+                  if (tProj < 0 || tProj > maxD) continue;
+                  const perp2 = ocx * ocx + ocy * ocy + ocz * ocz - tProj * tProj;
+                  const rad = Math.max(0.5, Math.max(o.scale[0] || 1, o.scale[1] || 1, o.scale[2] || 1) * 0.65);
+                  if (perp2 <= rad * rad && (!best || tProj < best.distance)) {
+                    best = { bodyId: o.id, distance: tProj, point: [origin[0] + dx * tProj, origin[1] + dy * tProj, origin[2] + dz * tProj] };
+                  }
+                }
+                st.out.set(n.id, { hitObject: best?.bodyId || '', hitPoint: best?.point || [0, 0, 0], distance: best?.distance ?? maxD, didHit: Boolean(best) });
+                follow(n.id, best ? 'hitExec' : 'missExec', depth + 1);
+                continue;
+              } else if (n.type === 'fn_vfx_particles') {
+                const pId = String(evalInput(n.id, 'target') || n.params?.targetId || '');
+                const pt = (SCENE.particles || []).find((p) => p.id === pId);
+                if (pt) {
+                  pt.active = Boolean(evalInput(n.id, 'active') ?? true);
+                  pt.rate = Number(evalInput(n.id, 'rate') ?? pt.rate);
+                  pt.color = String(evalInput(n.id, 'color') ?? pt.color);
+                }
+              } else if (n.type === 'fn_set_light') {
+                const lId = String(evalInput(n.id, 'target') || n.params?.targetId || '');
+                const lt = (SCENE.lights || []).find((l) => l.id === lId);
+                if (lt) {
+                  lt.intensity = Number(evalInput(n.id, 'intensity') ?? lt.intensity);
+                  lt.color = String(evalInput(n.id, 'color') ?? lt.color);
+                }
+              } else if (n.type === 'fn_set_active_camera') {
+                const cId = String(evalInput(n.id, 'camera') || n.params?.cameraId || '');
+                if (cId) bpActiveCameraId = cId;
+              } else if (n.type === 'fn_set_camera_fov') {
+                const cId = String(evalInput(n.id, 'camera') || n.params?.cameraId || bpActiveCameraId || '');
+                const cam = (SCENE.cameras || []).find((c) => c.id === cId);
+                if (cam) cam.fov = Math.max(10, Math.min(140, Number(evalInput(n.id, 'fov') ?? 60)));
+              } else if (n.type === 'fn_camera_shake') {
+                const inten = Math.max(0, Math.min(5, Number(evalInput(n.id, 'intensity') ?? 0.35)));
+                const dur = Math.max(0.05, Math.min(10, Number(evalInput(n.id, 'duration') ?? 0.4)));
+                bpShakeInt = Math.max(bpShakeInt, inten); bpShakeDur = dur; bpShakeTime = Math.max(bpShakeTime, dur);
+              } else if (n.type === 'fn_set_material_color' && t) {
+                t.color = String(evalInput(n.id, 'color') ?? '#35d6c8');
+              } else if (n.type === 'fn_print_string') {
+                console.log('[Blueprint]', evalInput(n.id, 'message'));
+              }
+              follow(n.id, 'exec', depth + 1);
+            }
+          }
+        };
+
+        if (st.delays.length) {
+          const keep = [];
+          const ready = [];
+          for (const d of st.delays) { d.rem -= dt; if (d.rem <= 1e-6) ready.push(d); else keep.push(d); }
+          st.delays = keep;
+          for (const d of ready) follow(d.nodeId, d.pin);
+        }
+        if (!st.started) {
+          st.started = true;
+          for (const n of bp.nodes || []) if (n.type === 'event_begin_play') follow(n.id, 'exec');
+        }
+        for (const n of bp.nodes || []) {
+          if (n.type === 'event_tick') { st.out.set(n.id, { deltaTime: dt }); follow(n.id, 'exec'); }
+          else if (n.type === 'event_key_input') {
+            const down = matchBpKey(n.params?.key);
+            st.out.set(n.id, { pressed: down });
+            if (down) follow(n.id, 'exec');
+          } else if (n.type === 'event_key_pressed') {
+            const k = String(n.params?.key || 'Space');
+            const down = matchBpKey(k);
+            if (down && !st.prevKeys.has(k)) follow(n.id, 'exec');
+            if (down) st.prevKeys.add(k); else st.prevKeys.delete(k);
+          }
+        }
+      }
+    }
+
+    function stepRuntime(dt) {
+      const g = SCENE.physics && SCENE.physics.enabled ? (SCENE.physics.gravity || 9.81) : 0;
+      const byId = new Map(SCENE.objects.map((o) => [o.id, o]));
+
+      // Visual Scripting (events -> actions)
+      if (SCENE.systemGraph && SCENE.systemGraph.enabled) {
+        const sg = SCENE.systemGraph;
+        const runChain = (fromId, port) => {
+          for (const l of sg.links) {
+            if (l.from !== fromId || l.fromPort !== port) continue;
+            const node = sg.nodes.find((n) => n.id === l.to);
+            if (!node) continue;
+            const tgt = byId.get(String(node.params?.targetId || sg.targetObjectId || ''));
+            if (node.type === 'moveAction' && tgt) {
+              const spd = Number(node.params?.speed ?? 1);
+              tgt.position[0] += Number(node.params?.dx ?? 0) * spd * dt;
+              tgt.position[1] += Number(node.params?.dy ?? 0) * spd * dt;
+              tgt.position[2] += Number(node.params?.dz ?? 0) * spd * dt;
+            } else if (node.type === 'rotateAction' && tgt) {
+              const spd = Number(node.params?.speed ?? 1);
+              tgt.rotation[0] += Number(node.params?.rx ?? 0) * spd * dt;
+              tgt.rotation[1] += Number(node.params?.ry ?? 0) * spd * dt;
+              tgt.rotation[2] += Number(node.params?.rz ?? 0) * spd * dt;
+            } else if (node.type === 'impulseAction' && tgt) {
+              const v = velMap.get(tgt.id) || [0, 0, 0];
+              v[0] += Number(node.params?.vx ?? 0);
+              v[1] += Number(node.params?.vy ?? 5);
+              v[2] += Number(node.params?.vz ?? 0);
+              velMap.set(tgt.id, v);
+            } else if (node.type === 'visibleAction' && tgt) {
+              tgt.visible = Boolean(node.params?.visible ?? true);
+            } else if (node.type === 'aiStateAction' && tgt?.aiAgent) {
+              tgt.aiAgent.state = String(node.params?.state || 'chase');
+            }
+            runChain(node.id, 'done');
+          }
+        };
+        for (const n of sg.nodes) {
+          if (!started && n.type === 'onStart') runChain(n.id, 'exec');
+          if (n.type === 'onUpdate') runChain(n.id, 'exec');
+          if (n.type === 'onKeyDown') {
+            const k = String(n.params?.key || 'Space').toLowerCase().replace(/^key/, '');
+            if (keys.has(k) || (k === 'space' && keys.has(' '))) runChain(n.id, 'exec');
+          }
+        }
+      }
+      stepBlueprints(dt, byId);
+      started = true;
+
+      // Physics & Gravity + Terrain Height Collision
+      for (const o of SCENE.objects) {
+        if (o.physics && o.physics.enabled && !o.physics.isStatic && !o.terrain) {
+          const v = velMap.get(o.id) || [0, 0, 0];
+          if (o.physics.gravity !== false) v[1] -= g * dt;
+          o.position[0] += v[0] * dt;
+          o.position[1] += v[1] * dt;
+          o.position[2] += v[2] * dt;
+          const floorY = sampleTerrainHeightAt(o.position[0], o.position[2]) + 0.5;
+          if (o.position[1] <= floorY) {
+            o.position[1] = floorY;
+            if (v[1] < 0) v[1] = 0;
+          }
+          v[0] *= Math.max(0, 1 - 2.5 * dt);
+          v[2] *= Math.max(0, 1 - 2.5 * dt);
+          velMap.set(o.id, v);
+        }
+
+        // AI Agent FSM
+        if (o.aiAgent && o.aiAgent.enabled && o.aiAgent.state !== 'idle') {
+          const ai = o.aiAgent;
+          const targetObj = ai.targetObjectId ? byId.get(ai.targetObjectId) : null;
+          let goal = null;
+          if (targetObj && (ai.state === 'chase' || ai.state === 'patrol')) {
+            const dist = Math.hypot(targetObj.position[0] - o.position[0], targetObj.position[2] - o.position[2]);
+            if (dist <= ai.detectionRadius) {
+              ai.state = dist <= ai.attackRadius ? 'attack' : 'chase';
+            }
+          }
+          if (ai.state === 'chase' && targetObj) goal = targetObj.position;
+          else if (ai.state === 'patrol' && ai.waypoints && ai.waypoints.length) {
+            const idx = aiWayIdx.get(o.id) || 0;
+            goal = ai.waypoints[idx % ai.waypoints.length];
+            if (Math.hypot(goal[0] - o.position[0], goal[2] - o.position[2]) < 0.5) {
+              aiWayIdx.set(o.id, (idx + 1) % ai.waypoints.length);
+            }
+          }
+          if (goal) {
+            const dx = goal[0] - o.position[0];
+            const dz = goal[2] - o.position[2];
+            const len = Math.hypot(dx, dz) || 1;
+            if (len > (ai.stoppingDistance || 0.5)) {
+              o.position[0] += (dx / len) * ai.speed * dt;
+              o.position[2] += (dz / len) * ai.speed * dt;
+              o.rotation[1] = Math.atan2(dx, dz);
+            }
+          }
+        }
+      }
+    }
+
+    function draw(now) {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+      stepRuntime(dt);
+
       const speed = 3;
       if (keys.has('w')) panY += speed;
       if (keys.has('s')) panY -= speed;
@@ -288,11 +895,16 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
 
       const r = canvas.getBoundingClientRect();
       const w = r.width, h = r.height;
+      const shakeK = bpShakeTime > 0 && bpShakeDur > 0 ? (bpShakeTime / bpShakeDur) * bpShakeInt * 18 : 0;
+      const sx = shakeK ? (Math.sin(now * 0.057) + Math.random() - 0.5) * shakeK : 0;
+      const sy = shakeK ? (Math.cos(now * 0.063) + Math.random() - 0.5) * shakeK : 0;
+      ctx.save();
+      if (shakeK) ctx.translate(sx, sy);
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       grad.addColorStop(0, SCENE.environment.colorA || '#1a2232');
       grad.addColorStop(1, SCENE.environment.colorB || '#0b0f17');
       ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, w, h);
+      ctx.fillRect(-30, -30, w + 60, h + 60);
 
       if (SCENE.environment.gridVisible) {
         ctx.strokeStyle = 'rgba(255,255,255,0.09)';
@@ -309,6 +921,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
 
       const tris = [];
       for (const o of SCENE.objects) {
+        if (o.visible === false) continue;
         const pos = o.positions || [];
         const world = [];
         for (let i = 0; i < pos.length; i++) {
@@ -350,6 +963,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         ctx.textAlign = 'center';
         ctx.fillText('Cena vazia exportada da Orvia Engine', w / 2, h / 2);
       }
+      ctx.restore();
       requestAnimationFrame(draw);
     }
     requestAnimationFrame(draw);
@@ -637,8 +1251,15 @@ iOS mínimo: \`${ios.minIosVersion}\`
   );
 }
 
-function addDesktopFiles(zip: JSZip, preset: ExportPreset, platform: 'windows' | 'macos') {
+function addDesktopFiles(zip: JSZip, preset: ExportPreset, platform: 'windows' | 'linux' | 'macos') {
   const isWin = platform === 'windows';
+  const isLinux = platform === 'linux';
+  const linCfg = preset.linux ?? {
+    binaryName: safeFileName(preset.appName || 'meu-jogo'),
+    arch: 'x64' as const,
+    packaging: 'AppImage' as const,
+    category: 'Game',
+  };
   const mainJs = `const { app, BrowserWindow } = require('electron');
 const path = require('path');
 
@@ -673,19 +1294,32 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
         },
         nsis: { oneClick: false, allowToChangeInstallationDirectory: true },
       }
-    : {
-        appId: preset.macos.bundleId,
-        productName: preset.appName,
-        copyright: preset.copyright,
-        files: ['main.js', 'game/**/*', 'build/**/*'],
-        mac: {
-          target: [{ target: 'dmg', arch: [preset.macos.arch] }],
-          icon: 'build/icon.png',
-          category: preset.macos.category,
-          hardenedRuntime: preset.macos.hardenedRuntime,
-          minimumSystemVersion: preset.macos.minMacVersion,
-        },
-      };
+    : isLinux
+      ? {
+          appId: `com.orvia.${safeFileName(preset.appName)}`,
+          productName: preset.appName,
+          copyright: preset.copyright,
+          files: ['main.js', 'game/**/*', 'build/**/*'],
+          linux: {
+            target: [{ target: linCfg.packaging, arch: [linCfg.arch] }],
+            executableName: linCfg.binaryName,
+            icon: 'build/icon.png',
+            category: linCfg.category,
+          },
+        }
+      : {
+          appId: preset.macos.bundleId,
+          productName: preset.appName,
+          copyright: preset.copyright,
+          files: ['main.js', 'game/**/*', 'build/**/*'],
+          mac: {
+            target: [{ target: 'dmg', arch: [preset.macos.arch] }],
+            icon: 'build/icon.png',
+            category: preset.macos.category,
+            hardenedRuntime: preset.macos.hardenedRuntime,
+            minimumSystemVersion: preset.macos.minMacVersion,
+          },
+        };
 
   zip.file('main.js', mainJs);
   zip.file('electron-builder.json', JSON.stringify(electronBuilder, null, 2));
@@ -701,7 +1335,7 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
         private: true,
         scripts: {
           start: 'electron .',
-          build: isWin ? 'electron-builder --win' : 'electron-builder --mac',
+          build: isWin ? 'electron-builder --win' : isLinux ? 'electron-builder --linux' : 'electron-builder --mac',
         },
         devDependencies: {
           electron: '^33.0.0',
@@ -730,6 +1364,36 @@ Arquitetura: \`${preset.windows.arch}\` | Empacotamento: \`${preset.windows.pack
    npm run build
    \`\`\`
 3. O executável final será gerado na pasta \`dist/\`.
+`,
+    );
+  } else if (isLinux) {
+    zip.file(
+      `${linCfg.binaryName}.desktop`,
+      `[Desktop Entry]
+Name=${preset.appName}
+Comment=${preset.description}
+Exec=${linCfg.binaryName}
+Icon=icon
+Terminal=false
+Type=Application
+Categories=${linCfg.category};
+`,
+    );
+    zip.file(
+      'BUILD_LINUX.md',
+      `# Compilar Linux (${linCfg.packaging}) — ${preset.appName}
+
+Binário configurado: \`${linCfg.binaryName}\`
+Arquitetura: \`${linCfg.arch}\` | Formato: \`${linCfg.packaging}\` | Categoria: \`${linCfg.category}\`
+
+## Passos para gerar o pacote Linux real
+1. Instale Node.js 18+.
+2. Execute:
+   \`\`\`bash
+   npm install
+   npm run build
+   \`\`\`
+3. O executável (\`AppImage\` / \`.deb\` / \`.tar.gz\`) será gerado na pasta \`dist/\`.
 `,
     );
   } else {

@@ -132,10 +132,10 @@ export function createEmptyProject(
     style: defaultProjectStyle(),
     audioClips: [],
     dialogues: [],
-    scripts: [],
+    blueprints: [],
     vcs: opts?.vcs ?? 'git',
     projectPath: opts?.projectPath,
-    projectFolders: ['cenas', 'modelos', 'sprites', 'scripts', 'texturas', 'audio'],
+    projectFolders: ['cenas', 'modelos', 'sprites', 'blueprints', 'texturas', 'audio'],
   };
 }
 

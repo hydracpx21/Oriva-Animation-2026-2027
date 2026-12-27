@@ -850,7 +850,7 @@ export function ExtensionsMcpModal({
                         {editingScript && (
                           <div className="ext-config-box">
                             <div className="row between">
-                              <span className="ext-cfg-title" style={{ marginBottom: 0 }}>Editor de Script (Worker isolado)</span>
+                              <span className="ext-cfg-title" style={{ marginBottom: 0 }}>Código da Extensão (Worker isolado)</span>
                               <button
                                 type="button"
                                 className="btn small primary"
@@ -859,7 +859,7 @@ export function ExtensionsMcpModal({
                                   setEditingScriptId(null);
                                 }}
                               >
-                                <Save size={11} /> Salvar script
+                                <Save size={11} /> Salvar código
                               </button>
                             </div>
                             <textarea

@@ -271,18 +271,39 @@ class StudioAudioEngine {
     }
   }
 
-  /** Play a short preview of a single clip from a given frame or start. */
-  async previewClip(clip: AudioClip) {
+  /** Play a clip on demand (also used by Blueprint Play Sound with optional volume & loop). */
+  async previewClip(clip: AudioClip, opts?: { volume?: number; loop?: boolean }) {
     const buffer = await this.ensureBuffer(clip);
     if (!buffer) return;
     const ctx = this.ensureContext();
+    this.stopClip(clip.id);
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    src.loop = Boolean(opts?.loop ?? clip.loop);
     const gain = ctx.createGain();
-    gain.gain.value = Math.max(0, Math.min(2, clip.volume));
+    const vol = opts?.volume !== undefined ? opts.volume : clip.volume;
+    gain.gain.value = Math.max(0, Math.min(2, vol));
     src.connect(gain);
     gain.connect(this.masterGain!);
+    src.onended = () => {
+      if (this.active.get(clip.id)?.source === src) {
+        this.active.delete(clip.id);
+      }
+    };
+    this.active.set(clip.id, { source: src, gain });
     src.start(ctx.currentTime, Math.max(0, clip.offsetSec));
+  }
+
+  stopClip(clipId: string) {
+    const active = this.active.get(clipId);
+    if (!active) return;
+    try {
+      active.source.onended = null;
+      active.source.stop();
+      active.source.disconnect();
+      active.gain.disconnect();
+    } catch { /* ignore already stopped */ }
+    this.active.delete(clipId);
   }
 
   getLiveLevel(): number {

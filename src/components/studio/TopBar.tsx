@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity, ArrowUpFromLine, AudioLines, Bone, Box, Brush, Camera, Check,
-  ChevronLeft, ChevronRight, Circle, Clapperboard, Code2, Component, Copy, CopyPlus, Crosshair,
+  ChevronLeft, ChevronRight, Circle, Clapperboard, Component, Copy, CopyPlus, Crosshair,
   Eye, EyeOff, Film, FlipHorizontal2, Focus, FolderOpen, Grid2x2, HelpCircle,
   Image as ImageIcon, Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Magnet,
   Maximize2, Minimize2, MoreVertical, MousePointer2, Move3d, Package, PaintBucket, Palette,
   Pause, Play, Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scan, Scissors,
-  SlidersHorizontal, Square, SquareDashed,
+  Settings, SlidersHorizontal, Square, SquareDashed,
   SquareDashedMousePointer, Sun, Terminal, Trash2, Undo2, Unlock, Upload, UserRound,
   Wind, Workflow,
 } from 'lucide-react';
@@ -17,17 +17,20 @@ import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { getViewportRenderer, openViewportContextMenu } from '../../engine/render/bridge';
 import { filterObjectsForMode } from '../../engine/scene/modeIsolation';
+import { useSettings } from '../../settings/settingsStore';
+import { useT } from '../../i18n/useT';
+import type { TKey } from '../../i18n';
 import { Brand } from '../ui/Brand';
 import { Modal, SelectField } from '../ui/controls';
 import type { PivotMode, ToolId, Workspace } from '../../types';
 
-const WORKSPACES: Array<{ id: Workspace; label: string; icon: any }> = [
-  { id: 'layout', label: 'Layout', icon: LayoutDashboard },
-  { id: 'model', label: 'Modelos', icon: Box },
-  { id: 'rig', label: 'Rigging', icon: Bone },
-  { id: 'shading', label: 'Materiais', icon: Palette },
-  { id: 'nodes', label: 'Nós', icon: Workflow },
-  { id: 'fx', label: 'Física', icon: Wind },
+const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
+  { id: 'layout', labelKey: 'wsLayout', icon: LayoutDashboard },
+  { id: 'model', labelKey: 'wsModel', icon: Box },
+  { id: 'rig', labelKey: 'wsRig', icon: Bone },
+  { id: 'shading', labelKey: 'wsShading', icon: Palette },
+  { id: 'nodes', labelKey: 'wsNodes', icon: Workflow },
+  { id: 'fx', labelKey: 'wsFx', icon: Wind },
 ];
 
 const VIEW_OPTIONS = [
@@ -55,21 +58,22 @@ const SHADING_OPTIONS = [
 ];
 
 const MENU_CATEGORIES = [
-  { id: 'file', label: 'File' },
-  { id: 'edit', label: 'Edit' },
-  { id: 'create', label: 'Create' },
-  { id: 'object', label: 'Object' },
-  { id: 'animation', label: 'Game' },
-  { id: 'rigging', label: 'Rigging' },
-  { id: 'rendering', label: 'View' },
-  { id: 'window', label: 'Window' },
-  { id: 'help', label: 'Help' },
+  { id: 'file', labelKey: 'menuFile' },
+  { id: 'edit', labelKey: 'menuEdit' },
+  { id: 'create', labelKey: 'menuCreate' },
+  { id: 'object', labelKey: 'menuObject' },
+  { id: 'animation', labelKey: 'menuGame' },
+  { id: 'rigging', labelKey: 'menuRigging' },
+  { id: 'rendering', labelKey: 'menuView' },
+  { id: 'window', labelKey: 'menuWindow' },
+  { id: 'help', labelKey: 'menuHelp' },
 ] as const;
 
 type MenuCategoryId = typeof MENU_CATEGORIES[number]['id'];
 
 const SHORTCUTS: Array<{ keys: string; desc: string }> = [
   { keys: 'Ctrl+S', desc: 'Salvar projeto' },
+  { keys: 'Ctrl+B', desc: 'Abrir Visual Scripting (Blueprints)' },
   { keys: 'Ctrl+Z', desc: 'Desfazer' },
   { keys: 'Ctrl+Shift+Z / Y', desc: 'Refazer' },
   { keys: 'Tab', desc: 'Alternar modo Objeto / Edição' },
@@ -104,11 +108,13 @@ export function TopBar({
   onSave, onBack, onImportModel, onImportSkybox, onRenderImage,
   onOpenExportDialog, onAddImage2D, onOpenExtensions,
 }: Props) {
+  const t = useT();
+  const setSettingsOpen = useSettings((s) => s.setOpen);
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
   const setWorkspace = useStudio((s) => s.setWorkspace);
   const setEngineMode = useStudio((s) => s.setEngineMode);
-  const openScriptWorkspace = useStudio((s) => s.openScriptWorkspace);
+  const openBlueprintWorkspace = useStudio((s) => s.openBlueprintWorkspace);
   const engineMode = project?.engineMode === '2d' ? '2d' : '3d';
   const is2d = engineMode === '2d';
   const modeObjects = filterObjectsForMode(project?.objects ?? [], engineMode);
@@ -387,8 +393,9 @@ export function TopBar({
             )}
             <div className="menu-sep" />
             <Row label="Exportar projeto" icon={Package} onClick={() => run(() => onOpenExportDialog?.())} />
+            <Row label={t('settings')} icon={Settings} onClick={() => run(() => setSettingsOpen(true))} />
             <div className="menu-sep" />
-            <Row label="Back to projects" icon={FolderOpen} onClick={() => run(onBack)} />
+            <Row label={t('supportBack')} icon={FolderOpen} onClick={() => run(onBack)} />
           </>
         );
       case 'edit':
@@ -421,6 +428,8 @@ export function TopBar({
             <div className="menu-title">Modo da Cena</div>
             <Row label="Modo 2D (Ortográfico XY)" icon={engineMode === '2d' ? Check : Square} onClick={() => run(() => setEngineMode('2d'))} />
             <Row label="Modo 3D (Perspectiva XYZ)" icon={engineMode === '3d' ? Check : Box} onClick={() => run(() => setEngineMode('3d'))} />
+            <div className="menu-sep" />
+            <Row label={t('settings')} icon={Settings} onClick={() => run(() => setSettingsOpen(true))} />
           </>
         );
       case 'create':
@@ -580,11 +589,12 @@ export function TopBar({
             {visibleWorkspaces.map((w) => (
               <Row
                 key={w.id}
-                label={w.label}
+                label={t(w.labelKey)}
                 icon={workspace === w.id ? Check : w.icon}
                 onClick={() => run(() => setWorkspace(w.id))}
               />
             ))}
+            <Row label="Visual Scripting (Blueprints)" kbd="Ctrl+B" icon={Workflow} onClick={() => run(openBlueprintWorkspace)} />
             <div className="menu-sep" />
             <div className="menu-title">Painéis Inferiores</div>
             <Row label="Editor de Animação" icon={bottomTab === 'anim' ? Check : Clapperboard} onClick={() => run(() => setBottomTab('anim'))} />
@@ -630,7 +640,7 @@ export function TopBar({
                 onClick={() => toggleMenu(c.id)}
                 onMouseEnter={() => hoverMenu(c.id)}
               >
-                {c.label}
+                {t(c.labelKey)}
               </button>
             </div>
           ))}
@@ -642,11 +652,11 @@ export function TopBar({
           <button
             type="button"
             className="topbar-chip-btn"
-            title="Abrir tela independente de Script (Código, Syntax Highlighting, Autocomplete e Depuração)"
-            onClick={openScriptWorkspace}
+            title="Abrir Visual Scripting em Blueprints (Ctrl+B)"
+            onClick={openBlueprintWorkspace}
           >
-            <Code2 size={12} />
-            <span>Script</span>
+            <Workflow size={12} />
+            <span>{t('topVisualScripting')}</span>
           </button>
           {!is2d && (
             <button
@@ -656,7 +666,7 @@ export function TopBar({
               onClick={() => setModelBrowserOpen(true)}
             >
               <Package size={12} />
-              <span className="tb-hide-md">Modelos</span>
+              <span className="tb-hide-md">{t('topModels')}</span>
             </button>
           )}
           <span className="tb-strip-sep" aria-hidden="true" />
@@ -667,7 +677,7 @@ export function TopBar({
             onClick={() => onOpenExtensions?.('extensions')}
           >
             <Puzzle size={11} />
-            <span>Extensões</span>
+            <span>{t('topExtensions')}</span>
           </button>
           <button
             type="button"
@@ -681,7 +691,7 @@ export function TopBar({
         </div>
       </div>
 
-      {/* Row 2: Brand, Workspaces | History, Play Cluster, Back & Save */}
+      {/* Row 2: Brand, Workspaces | Dedicated Play Cluster | History, Timeline, Back & Save */}
       <div className="topbar-main">
         <div className="topbar-left">
           <Brand compact />
@@ -689,23 +699,22 @@ export function TopBar({
           <nav className="workspace-tabs" aria-label="Áreas de trabalho">
             {visibleWorkspaces.map((w) => {
               const Icon = w.icon;
+              const wsLabel = t(w.labelKey);
               return (
                 <button
                   key={w.id}
                   type="button"
                   className={`ws-tab${workspace === w.id ? ' active' : ''}`}
-                  title={w.label}
+                  title={wsLabel}
                   onClick={() => setWorkspace(w.id)}
                 >
                   <Icon size={13} />
-                  <span>{w.label}</span>
+                  <span>{wsLabel}</span>
                 </button>
               );
             })}
           </nav>
         </div>
-
-        <span className="topbar-strip-spacer" aria-hidden="true" />
 
         <div className="topbar-right">
           <button type="button" className="iconbtn tb-btn tb-hide-sm" title="Desfazer (Ctrl+Z)" disabled={!past} onClick={undo}>
@@ -719,33 +728,33 @@ export function TopBar({
             <button
               type="button"
               className={`topbar-play-btn${isPlaying ? ' is-active' : ''}`}
-              title="Play (Espaço)"
+              title={`${t('topPlay')} (Espaço)`}
               aria-pressed={isPlaying}
               onClick={startPlay}
             >
               <Play size={11} fill="currentColor" />
-              <span className="tb-hide-sm">Play</span>
+              <span className="tb-hide-sm">{t('topPlay')}</span>
             </button>
             <button
               type="button"
               className={`topbar-pause-btn${isPaused ? ' is-active' : ''}`}
-              title="Pause (Espaço)"
+              title={`${t('topPause')} (Espaço)`}
               aria-pressed={isPaused}
               disabled={!isPlaying}
               onClick={pausePlay}
             >
               <Pause size={11} fill="currentColor" />
-              <span className="tb-hide-sm">Pause</span>
+              <span className="tb-hide-sm">{t('topPause')}</span>
             </button>
             <button
               type="button"
               className={`topbar-stop-btn${playStatus !== 'stopped' ? ' is-ready' : ''}`}
-              title="Stop (Esc)"
+              title={`${t('topStop')} (Esc)`}
               disabled={playStatus === 'stopped'}
               onClick={stopPlay}
             >
               <Square size={10} fill="currentColor" />
-              <span className="tb-hide-sm">Stop</span>
+              <span className="tb-hide-sm">{t('topStop')}</span>
             </button>
             <button
               type="button"
@@ -757,12 +766,12 @@ export function TopBar({
             </button>
           </div>
 
-          <button type="button" className="iconbtn tb-btn" title="Voltar aos projetos" onClick={onBack}>
+          <button type="button" className="iconbtn tb-btn" title={t('supportBack')} onClick={onBack}>
             <FolderOpen size={14} />
           </button>
-          <button type="button" className="btn primary tb-save-btn" onClick={onSave} title="Salvar projeto (Ctrl+S)">
+          <button type="button" className="btn primary tb-save-btn" onClick={onSave} title={`${t('topSave')} (Ctrl+S)`}>
             <Save size={13} />
-            <span className="tb-hide-xs">Salvar</span>
+            <span className="tb-hide-xs">{t('topSave')}</span>
           </button>
         </div>
       </div>
@@ -1084,18 +1093,17 @@ export function TopBar({
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <HelpCircle size={18} color="var(--accent)" />
+              <HelpCircle size={18} color="var(--accent-fg)" />
               <div>
-                <b style={{ fontSize: 13.5 }}>Orvia Engine</b>
-                <div className="muted">Engine profissional para desenvolvimento de jogos 2D e 3D com scripts integrados e animação por keyframes.</div>
+                <b style={{ fontSize: 13.5 }}>Orvia Animation</b>
+                <div className="muted">Engine profissional para desenvolvimento de jogos 2D e 3D com Visual Scripting em Blueprints e animação por keyframes.</div>
               </div>
             </div>
             {project && (
-              <div className="inspector-stat-pair" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
+              <div className="inspector-stat-pair" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
                 <div className="inspector-stat"><span>Objetos ({engineMode.toUpperCase()})</span><b>{modeObjects.length}</b></div>
                 <div className="inspector-stat"><span>Materiais</span><b>{project.materials.length}</b></div>
                 <div className="inspector-stat"><span>Animações</span><b>{project.actions.length}</b></div>
-                <div className="inspector-stat"><span>Resolução</span><b>{project.render.width}×{project.render.height}</b></div>
               </div>
             )}
           </div>

@@ -20,6 +20,7 @@ interface Particle {
 
 export class ParticleSystem {
   particles: Particle[] = [];
+  paused = false;
   private acc = 0;
   private rand: () => number;
 
@@ -31,10 +32,23 @@ export class ParticleSystem {
   reset() {
     this.particles = [];
     this.acc = 0;
+    this.paused = false;
     const n = Math.max(1, Math.min(20000, this.data.count));
     for (let i = 0; i < n; i++) {
       const life = this.data.lifetime * (0.5 + this.rand() * 0.5);
       this.particles.push(this.spawn(this.rand() * life, life));
+    }
+  }
+
+  burst(count = 24) {
+    const n = Math.max(1, Math.min(2000, Math.round(count)));
+    for (let i = 0; i < n; i++) {
+      const life = this.data.lifetime * (0.45 + this.rand() * 0.55);
+      if (this.particles.length < 20000) {
+        this.particles.push(this.spawn(0, life));
+      } else {
+        this.particles[i % this.particles.length] = this.spawn(0, life);
+      }
     }
   }
 
@@ -63,7 +77,7 @@ export class ParticleSystem {
   step(dt: number) {
     const d = this.data;
     const n = Math.max(1, Math.min(20000, d.count));
-    this.acc += dt * d.rate;
+    if (!this.paused) this.acc += dt * d.rate;
     for (const pt of this.particles) {
       pt.age += dt;
       pt.v[1] -= d.gravity * dt;
@@ -73,11 +87,11 @@ export class ParticleSystem {
       pt.p[1] += pt.v[1] * dt;
       pt.p[2] += pt.v[2] * dt;
       if (pt.age >= pt.life) {
-        if (this.particles.length <= n) Object.assign(pt, this.spawn(0, d.lifetime * (0.5 + this.rand() * 0.5)));
+        if (!this.paused && this.particles.length <= n) Object.assign(pt, this.spawn(0, d.lifetime * (0.5 + this.rand() * 0.5)));
         else pt.age = pt.life;
       }
     }
-    if (this.acc >= 1 && this.particles.length < n) {
+    if (!this.paused && this.acc >= 1 && this.particles.length < n) {
       this.particles.push(this.spawn(0, d.lifetime * (0.5 + this.rand() * 0.5)));
       this.acc = 0;
     }
@@ -358,8 +372,12 @@ export class HairSim {
 }
 
 /* ------------------------------------------------------------------ */
-/* Rigid bodies                                                        */
+/* Rigid bodies & Colliders                                            */
 /* ------------------------------------------------------------------ */
+
+import type { ColliderShape, TerrainData, Transform } from '../../types';
+import { sampleTerrainHeight } from '../terrain/TerrainSystem';
+import { engineEvents } from '../core/EventBus';
 
 export interface BodyState {
   id: string;
@@ -370,54 +388,84 @@ export interface BodyState {
   radius: number;
   bottomOffset: number;
   halfX: number;
+  halfY: number;
   halfZ: number;
   mass: number;
   useGravity: boolean;
   isStatic: boolean;
+  isTrigger: boolean;
+  shape: ColliderShape;
+  is2d: boolean;
   grounded: boolean;
   base: Vec3;
   baseRot: Vec3;
   rest: number;
+  terrain?: { data: TerrainData; transform: Transform };
 }
 
 export interface AddBodyOptions {
   radius: number;
   bottomOffset?: number;
   halfX?: number;
+  halfY?: number;
   halfZ?: number;
   mass?: number;
   useGravity?: boolean;
   isStatic?: boolean;
+  isTrigger?: boolean;
+  shape?: ColliderShape;
+  is2d?: boolean;
+  terrain?: { data: TerrainData; transform: Transform };
+}
+
+export interface RaycastHit {
+  bodyId: string;
+  distance: number;
+  point: Vec3;
+  normal: Vec3;
 }
 
 export class PhysicsSim {
   bodies: BodyState[] = [];
   private initial = new Map<string, { pos: Vec3; rot: Vec3 }>();
+  private activeTriggers = new Set<string>();
+  private lastCollisionEmit = new Map<string, number>();
 
   add(id: string, pos: Vec3, rot: Vec3, opts: number | AddBodyOptions) {
     const o: AddBodyOptions = typeof opts === 'number' ? { radius: opts } : opts;
+    const radius = Math.max(0.05, o.radius);
+    const halfX = Math.max(0.05, o.halfX ?? radius * 0.7);
+    const halfY = Math.max(0.05, o.halfY ?? Math.max(o.bottomOffset ?? radius, radius * 0.7));
+    const halfZ = Math.max(0.05, o.halfZ ?? radius * 0.7);
     this.bodies.push({
       id,
       pos: [...pos],
       vel: [0, 0, 0],
       rot: [...rot],
       spin: [0, 0, 0],
-      radius: Math.max(0.05, o.radius),
-      bottomOffset: Math.max(0, o.bottomOffset ?? o.radius),
-      halfX: Math.max(0.05, o.halfX ?? o.radius * 0.7),
-      halfZ: Math.max(0.05, o.halfZ ?? o.radius * 0.7),
+      radius,
+      bottomOffset: Math.max(0, o.bottomOffset ?? radius),
+      halfX,
+      halfY,
+      halfZ,
       mass: Math.max(0.05, o.mass ?? 1),
       useGravity: o.useGravity ?? true,
       isStatic: o.isStatic ?? false,
+      isTrigger: Boolean(o.isTrigger),
+      shape: o.shape ?? 'auto',
+      is2d: Boolean(o.is2d),
       grounded: false,
       base: [...pos],
       baseRot: [...rot],
       rest: 0.35,
+      terrain: o.terrain,
     });
     this.initial.set(id, { pos: [...pos], rot: [...rot] });
   }
 
   reset() {
+    this.activeTriggers.clear();
+    this.lastCollisionEmit.clear();
     for (const b of this.bodies) {
       const init = this.initial.get(b.id);
       if (init) { b.pos = [...init.pos]; b.rot = [...init.rot]; }
@@ -436,7 +484,7 @@ export class PhysicsSim {
     if (!b) return false;
     b.pos[0] = x;
     b.pos[1] = y;
-    b.pos[2] = z;
+    b.pos[2] = b.is2d ? b.base[2] : z;
     b.vel[0] = 0;
     b.vel[1] = 0;
     b.vel[2] = 0;
@@ -460,11 +508,174 @@ export class PhysicsSim {
     if (!b || b.isStatic) return false;
     b.vel[0] += vx;
     b.vel[1] += vy;
-    b.vel[2] += vz;
-    b.spin[0] += spinX;
+    b.vel[2] += b.is2d ? 0 : vz;
+    b.spin[0] += b.is2d ? 0 : spinX;
     b.spin[2] += spinZ;
     if (vy > 0.1) b.grounded = false;
     return true;
+  }
+
+  setVelocity(id: string, vx: number, vy: number, vz: number): boolean {
+    const b = this.getBody(id);
+    if (!b || b.isStatic) return false;
+    b.vel[0] = vx;
+    b.vel[1] = vy;
+    b.vel[2] = b.is2d ? 0 : vz;
+    if (vy > 0.1) b.grounded = false;
+    return true;
+  }
+
+  getVelocity(id: string): Vec3 {
+    const b = this.getBody(id);
+    return b ? [...b.vel] : [0, 0, 0];
+  }
+
+  setBodyProperties(id: string, patch: { useGravity?: boolean; isStatic?: boolean; mass?: number }): boolean {
+    const b = this.getBody(id);
+    if (!b) return false;
+    if (patch.useGravity !== undefined) b.useGravity = patch.useGravity;
+    if (patch.isStatic !== undefined) b.isStatic = patch.isStatic;
+    if (patch.mass !== undefined) b.mass = Math.max(0.05, patch.mass);
+    return true;
+  }
+
+  removeBody(id: string): boolean {
+    const idx = this.bodies.findIndex((b) => b.id === id);
+    if (idx < 0) return false;
+    this.bodies.splice(idx, 1);
+    this.initial.delete(id);
+    return true;
+  }
+
+  /** Raycasts against all active colliders (box, sphere, capsule, terrain). */
+  raycast(origin: Vec3, direction: Vec3, maxDistance = 100, excludeId?: string): RaycastHit | null {
+    const dl = Math.hypot(direction[0], direction[1], direction[2]) || 1;
+    const dx = direction[0] / dl;
+    const dy = direction[1] / dl;
+    const dz = direction[2] / dl;
+    let best: RaycastHit | null = null;
+
+    for (const b of this.bodies) {
+      if (excludeId && b.id === excludeId) continue;
+
+      if (b.shape === 'terrain' && b.terrain) {
+        const steps = Math.max(16, Math.min(128, Math.ceil(maxDistance * 2)));
+        const stepLen = maxDistance / steps;
+        for (let s = 1; s <= steps; s++) {
+          const dist = s * stepLen;
+          const px = origin[0] + dx * dist;
+          const py = origin[1] + dy * dist;
+          const pz = origin[2] + dz * dist;
+          const th = sampleTerrainHeight(b.terrain.data, b.terrain.transform, px, pz);
+          if (th !== null && py <= th) {
+            if (!best || dist < best.distance) {
+              best = {
+                bodyId: b.id,
+                distance: dist,
+                point: [px, th, pz],
+                normal: [0, 1, 0],
+              };
+            }
+            break;
+          }
+        }
+        continue;
+      }
+
+      if (b.shape === 'sphere' || b.shape === 'capsule') {
+        const cx = b.pos[0];
+        const cy = b.pos[1] - b.bottomOffset + b.halfY;
+        const cz = b.pos[2];
+        const r = Math.max(0.05, Math.min(b.radius, Math.max(b.halfX, b.halfZ)));
+        const ocx = origin[0] - cx;
+        const ocy = origin[1] - cy;
+        const ocz = origin[2] - cz;
+        const half = ocx * dx + ocy * dy + ocz * dz;
+        const c = ocx * ocx + ocy * ocy + ocz * ocz - r * r;
+        const disc = half * half - c;
+        if (disc >= 0) {
+          const dist = -half - Math.sqrt(disc);
+          if (dist >= 0 && dist <= maxDistance && (!best || dist < best.distance)) {
+            const px = origin[0] + dx * dist;
+            const py = origin[1] + dy * dist;
+            const pz = origin[2] + dz * dist;
+            const nl = Math.hypot(px - cx, py - cy, pz - cz) || 1;
+            best = {
+              bodyId: b.id,
+              distance: dist,
+              point: [px, py, pz],
+              normal: [(px - cx) / nl, (py - cy) / nl, (pz - cz) / nl],
+            };
+          }
+        }
+        continue;
+      }
+
+      // Slab AABB intersection
+      const minX = b.pos[0] - b.halfX;
+      const maxX = b.pos[0] + b.halfX;
+      const minY = b.pos[1] - b.bottomOffset;
+      const maxY = b.pos[1] - b.bottomOffset + b.halfY * 2;
+      const minZ = b.pos[2] - b.halfZ;
+      const maxZ = b.pos[2] + b.halfZ;
+      let tmin = 0;
+      let tmax = maxDistance;
+      let hitNormal: Vec3 = [0, 1, 0];
+
+      const slabs: Array<[number, number, number, number, Vec3, Vec3]> = [
+        [origin[0], dx, minX, maxX, [-1, 0, 0], [1, 0, 0]],
+        [origin[1], dy, minY, maxY, [0, -1, 0], [0, 1, 0]],
+        [origin[2], dz, minZ, maxZ, [0, 0, -1], [0, 0, 1]],
+      ];
+      let missed = false;
+      for (const [oVal, dVal, bMin, bMax, nLow, nHigh] of slabs) {
+        if (Math.abs(dVal) < 1e-8) {
+          if (oVal < bMin || oVal > bMax) {
+            missed = true;
+            break;
+          }
+        } else {
+          let t1 = (bMin - oVal) / dVal;
+          let t2 = (bMax - oVal) / dVal;
+          let n = nLow;
+          if (t1 > t2) {
+            const tmp = t1; t1 = t2; t2 = tmp;
+            n = nHigh;
+          }
+          if (t1 > tmin) {
+            tmin = t1;
+            hitNormal = n;
+          }
+          tmax = Math.min(tmax, t2);
+          if (tmin > tmax) {
+            missed = true;
+            break;
+          }
+        }
+      }
+      if (!missed && tmin >= 0 && tmin <= maxDistance && (!best || tmin < best.distance)) {
+        best = {
+          bodyId: b.id,
+          distance: tmin,
+          point: [origin[0] + dx * tmin, origin[1] + dy * tmin, origin[2] + dz * tmin],
+          normal: hitNormal,
+        };
+      }
+    }
+
+    return best;
+  }
+
+  private sampleTerrainAtBody(b: BodyState): number | null {
+    let highest: number | null = null;
+    for (const candidate of this.bodies) {
+      if (candidate.shape !== 'terrain' || !candidate.terrain || candidate.id === b.id) continue;
+      const th = sampleTerrainHeight(candidate.terrain.data, candidate.terrain.transform, b.pos[0], b.pos[2]);
+      if (th !== null && (highest === null || th > highest)) {
+        highest = th;
+      }
+    }
+    return highest;
   }
 
   step(
@@ -476,18 +687,20 @@ export class PhysicsSim {
   ) {
     const steps = Math.max(1, Math.min(8, Math.ceil(dt / 0.01)));
     const h = dt / steps;
-    // Query real scene collision surface once per body per frame for smooth mobile performance.
     const cachedSurface = new Map<string, number | null>();
     if (sampleGroundY) {
       for (const b of this.bodies) {
-        if (b.isStatic || b.pos[1] <= -500) continue;
+        if (b.isStatic || b.isTrigger || b.pos[1] <= -500) continue;
         cachedSurface.set(b.id, sampleGroundY(b));
       }
     }
 
+    const nextTriggers = new Set<string>();
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+
     for (let s = 0; s < steps; s++) {
       for (const b of this.bodies) {
-        if (b.isStatic) continue;
+        if (b.isStatic || b.isTrigger) continue;
         if (b.pos[1] <= -500) {
           b.vel[1] = 0;
           b.grounded = false;
@@ -497,14 +710,22 @@ export class PhysicsSim {
         if (b.useGravity) b.vel[1] -= gravity * h;
         b.pos[0] += b.vel[0] * h;
         b.pos[1] += b.vel[1] * h;
-        b.pos[2] += b.vel[2] * h;
-        b.rot[0] += b.spin[0] * h;
-        b.rot[1] += b.spin[1] * h;
+        if (!b.is2d) {
+          b.pos[2] += b.vel[2] * h;
+          b.rot[0] += b.spin[0] * h;
+          b.rot[1] += b.spin[1] * h;
+        } else {
+          b.vel[2] = 0;
+          b.pos[2] = b.base[2];
+        }
         b.rot[2] += b.spin[2] * h;
 
-        const surfaceY = sampleGroundY ? (cachedSurface.get(b.id) ?? null) : null;
-        const curBottom = b.pos[1] - b.bottomOffset;
+        const terrainY = this.sampleTerrainAtBody(b);
+        const rayY = sampleGroundY ? (cachedSurface.get(b.id) ?? null) : null;
+        let surfaceY: number | null = terrainY;
+        if (rayY !== null && (surfaceY === null || rayY > surfaceY)) surfaceY = rayY;
 
+        const curBottom = b.pos[1] - b.bottomOffset;
         if (
           surfaceY !== null &&
           curBottom <= surfaceY + 0.04 &&
@@ -514,14 +735,14 @@ export class PhysicsSim {
           if (b.vel[1] < 0) {
             const bounce = -b.vel[1] * restitution;
             b.vel[1] = bounce < 0.45 ? 0 : bounce;
-            if (Math.abs(b.vel[1]) > 0.2) {
+            if (Math.abs(b.vel[1]) > 0.2 && !b.is2d) {
               b.spin[0] += b.vel[2] * 0.06;
               b.spin[2] -= b.vel[0] * 0.06;
             }
           }
           const damp = Math.max(0, 1 - friction * 0.45);
           b.vel[0] *= damp;
-          b.vel[2] *= damp;
+          if (!b.is2d) b.vel[2] *= damp;
           b.spin[0] *= Math.max(0, 1 - friction * 0.28);
           b.spin[1] *= Math.max(0, 1 - friction * 0.28);
           b.spin[2] *= Math.max(0, 1 - friction * 0.28);
@@ -531,40 +752,73 @@ export class PhysicsSim {
         }
       }
 
-      // Real AABB + mass-weighted pairwise collision resolution (supports stacking & horizontal walls)
+      // Pairwise narrowphase collision + trigger dispatch
       for (let i = 0; i < this.bodies.length; i++) {
         for (let j = i + 1; j < this.bodies.length; j++) {
           const a = this.bodies[i];
           const b = this.bodies[j];
           if (a.isStatic && b.isStatic) continue;
-          // Flat thin planes/grids are handled by surface raycast so bodies fall cleanly past their edges
-          const aIsFloorPlane = a.isStatic && a.bottomOffset < 0.08 && (a.halfX > 1.5 || a.halfZ > 1.5);
-          const bIsFloorPlane = b.isStatic && b.bottomOffset < 0.08 && (b.halfX > 1.5 || b.halfZ > 1.5);
+          if (a.shape === 'terrain' || b.shape === 'terrain') continue;
+          const aIsFloorPlane = a.isStatic && !a.isTrigger && a.shape === 'plane' || (a.isStatic && !a.isTrigger && a.bottomOffset < 0.08 && (a.halfX > 1.5 || a.halfZ > 1.5));
+          const bIsFloorPlane = b.isStatic && !b.isTrigger && b.shape === 'plane' || (b.isStatic && !b.isTrigger && b.bottomOffset < 0.08 && (b.halfX > 1.5 || b.halfZ > 1.5));
           if (aIsFloorPlane || bIsFloorPlane) continue;
 
           const aBottom = a.pos[1] - a.bottomOffset;
-          const aTop = a.pos[1] + Math.max(a.bottomOffset, a.radius * 0.7);
+          const aTop = a.pos[1] + Math.max(a.bottomOffset, a.halfY);
           const bBottom = b.pos[1] - b.bottomOffset;
-          const bTop = b.pos[1] + Math.max(b.bottomOffset, b.radius * 0.7);
+          const bTop = b.pos[1] + Math.max(b.bottomOffset, b.halfY);
 
-          const ox = (a.halfX + b.halfX) - Math.abs(b.pos[0] - a.pos[0]);
-          const oz = (a.halfZ + b.halfZ) - Math.abs(b.pos[2] - a.pos[2]);
-          const oy = Math.min(aTop, bTop) - Math.max(aBottom, bBottom);
+          let nx = 0;
+          let ny = 0;
+          let nz = 0;
+          let overlap = 0;
 
-          if (ox <= 0 || oy <= 0 || oz <= 0) continue;
-
-          const aCenterY = (aBottom + aTop) * 0.5;
-          const bCenterY = (bBottom + bTop) * 0.5;
-          let nx = 0, ny = 0, nz = 0, overlap = 0;
-          if (oy <= ox && oy <= oz) {
-            ny = bCenterY >= aCenterY ? 1 : -1;
-            overlap = oy;
-          } else if (ox <= oz) {
-            nx = b.pos[0] >= a.pos[0] ? 1 : -1;
-            overlap = ox;
+          if (a.shape === 'sphere' && b.shape === 'sphere') {
+            const acy = (aBottom + aTop) * 0.5;
+            const bcy = (bBottom + bTop) * 0.5;
+            const dx = b.pos[0] - a.pos[0];
+            const dy = bcy - acy;
+            const dz = a.is2d || b.is2d ? 0 : b.pos[2] - a.pos[2];
+            const dist = Math.hypot(dx, dy, dz);
+            const minD = Math.min(a.radius, Math.max(a.halfX, a.halfY)) + Math.min(b.radius, Math.max(b.halfX, b.halfY));
+            if (dist >= minD) continue;
+            overlap = minD - dist;
+            if (dist > 1e-5) {
+              nx = dx / dist; ny = dy / dist; nz = dz / dist;
+            } else {
+              ny = 1;
+            }
           } else {
-            nz = b.pos[2] >= a.pos[2] ? 1 : -1;
-            overlap = oz;
+            const ox = (a.halfX + b.halfX) - Math.abs(b.pos[0] - a.pos[0]);
+            const oz = (a.is2d || b.is2d) ? 1 : ((a.halfZ + b.halfZ) - Math.abs(b.pos[2] - a.pos[2]));
+            const oy = Math.min(aTop, bTop) - Math.max(aBottom, bBottom);
+            if (ox <= 0 || oy <= 0 || oz <= 0) continue;
+
+            const aCenterY = (aBottom + aTop) * 0.5;
+            const bCenterY = (bBottom + bTop) * 0.5;
+            if (oy <= ox && oy <= oz) {
+              ny = bCenterY >= aCenterY ? 1 : -1;
+              overlap = oy;
+            } else if (ox <= oz) {
+              nx = b.pos[0] >= a.pos[0] ? 1 : -1;
+              overlap = ox;
+            } else {
+              nz = b.pos[2] >= a.pos[2] ? 1 : -1;
+              overlap = oz;
+            }
+          }
+
+          if (a.isTrigger || b.isTrigger) {
+            const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+            const trigId = a.isTrigger ? a.id : b.id;
+            const otherId = a.isTrigger ? b.id : a.id;
+            nextTriggers.add(key);
+            engineEvents.emit('trigger', {
+              aId: trigId,
+              bId: otherId,
+              type: !this.activeTriggers.has(key) ? 'enter' : 'stay',
+            });
+            continue;
           }
 
           const invA = a.isStatic ? 0 : 1 / a.mass;
@@ -572,10 +826,10 @@ export class PhysicsSim {
           const invSum = invA + invB || 1;
           a.pos[0] -= nx * overlap * (invA / invSum);
           a.pos[1] -= ny * overlap * (invA / invSum);
-          a.pos[2] -= nz * overlap * (invA / invSum);
+          if (!a.is2d) a.pos[2] -= nz * overlap * (invA / invSum);
           b.pos[0] += nx * overlap * (invB / invSum);
           b.pos[1] += ny * overlap * (invB / invSum);
-          b.pos[2] += nz * overlap * (invB / invSum);
+          if (!b.is2d) b.pos[2] += nz * overlap * (invB / invSum);
 
           if (ny > 0.5 && !b.isStatic && b.vel[1] <= 0.15) b.grounded = true;
           if (ny < -0.5 && !a.isStatic && a.vel[1] <= 0.15) a.grounded = true;
@@ -586,14 +840,28 @@ export class PhysicsSim {
             const imp = (-(1 + e) * rel) / invSum;
             a.vel[0] -= nx * imp * invA;
             a.vel[1] -= ny * imp * invA;
-            a.vel[2] -= nz * imp * invA;
+            if (!a.is2d) a.vel[2] -= nz * imp * invA;
             b.vel[0] += nx * imp * invB;
             b.vel[1] += ny * imp * invB;
-            b.vel[2] += nz * imp * invB;
+            if (!b.is2d) b.vel[2] += nz * imp * invB;
+
+            const cKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+            const prevAt = this.lastCollisionEmit.get(cKey) ?? 0;
+            if (nowMs - prevAt > 60) {
+              this.lastCollisionEmit.set(cKey, nowMs);
+              engineEvents.emit('collision', {
+                aId: a.id,
+                bId: b.id,
+                impulse: Math.abs(imp),
+                normal: [nx, ny, nz],
+              });
+            }
           }
         }
       }
     }
+
+    this.activeTriggers = nextTriggers;
   }
 }
 

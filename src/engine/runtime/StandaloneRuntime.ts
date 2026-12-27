@@ -1,0 +1,401 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import type { AIState, ExpressionWeights, Project, SceneObject } from '../../types';
+import { SceneRuntime } from '../render/sceneRuntime';
+import { PostPipeline, detectSoftwareGl } from '../render/PostPipeline';
+import { EngineCore } from '../core/EngineCore';
+import { engineProfiler } from '../core/Profiler';
+import { AISystem, type AgentAdapter } from '../ai/AISystem';
+import { VisualScriptRunner } from '../nodes/visualScriptRuntime';
+import { BlueprintRunner, type BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
+import { audioEngine } from '../audio/audioEngine';
+import { sampleTerrainHeight } from '../terrain/TerrainSystem';
+import { resolveEngineMode } from '../scene/modeIsolation';
+
+export interface StandaloneRuntimeOptions {
+  canvas: HTMLCanvasElement;
+  project: Project;
+  enablePlayerControls?: boolean;
+  playerTargetId?: string | null;
+}
+
+/**
+ * Self-contained zero-React Runtime engine for standalone exported builds
+ * and commercial game previews (Web, Windows, Linux, Android, iOS, macOS).
+ */
+export class StandaloneRuntime {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene: THREE.Scene;
+  readonly runtime: SceneRuntime;
+  readonly postPipeline: PostPipeline;
+  readonly engineCore: EngineCore;
+  readonly aiSystem: AISystem;
+  readonly visualScriptRunner: VisualScriptRunner;
+  readonly blueprintRunner: BlueprintRunner;
+  readonly camera: THREE.PerspectiveCamera;
+  readonly orthoCamera: THREE.OrthographicCamera;
+
+  private project: Project;
+  private keys = new Set<string>();
+  private raf = 0;
+  private lastAt = 0;
+  private elapsedSec = 0;
+  private frame = 0;
+  private disposed = false;
+  private enablePlayerControls: boolean;
+  private playerTargetId: string | null;
+  private bpCameraOverrideId: string | null = null;
+  private bpActionOverride: { actionId: string; speed: number; loop: boolean; startSec: number } | null = null;
+  private shakeIntensity = 0;
+  private shakeDuration = 0;
+  private shakeTimeLeft = 0;
+
+  constructor(opts: StandaloneRuntimeOptions) {
+    this.project = opts.project;
+    this.enablePlayerControls = opts.enablePlayerControls ?? true;
+    this.playerTargetId = opts.playerTargetId ?? this.findDefaultPlayer(opts.project);
+
+    const isSw = detectSoftwareGl();
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: opts.canvas,
+      antialias: !isSw,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.setPixelRatio(isSw ? 1 : Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.shadowMap.enabled = !isSw;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.08, 2000);
+    this.camera.position.set(0, 3.5, 8);
+    this.camera.lookAt(0, 0.8, 0);
+    this.orthoCamera = new THREE.OrthographicCamera(-6, 6, 6, -6, -500, 500);
+    this.orthoCamera.position.set(0, 0, 10);
+
+    this.runtime = new SceneRuntime(this.scene);
+    this.runtime.setRenderer(this.renderer, this.scene.environment);
+    this.runtime.setShading('rendered');
+    this.runtime.sync(this.project);
+    this.runtime.setPlayHelpersHidden(true, false);
+
+    this.postPipeline = new PostPipeline(this.renderer, this.scene, isSw);
+    this.engineCore = new EngineCore();
+    this.aiSystem = new AISystem();
+    this.visualScriptRunner = new VisualScriptRunner();
+    this.blueprintRunner = new BlueprintRunner();
+
+    this.aiSystem.reset(this.project);
+    this.bindEvents();
+  }
+
+  private findDefaultPlayer(project: Project): string | null {
+    const tagged = project.objects.find((o) =>
+      o.tags?.includes('player') || /player|jogador|hero|char/i.test(o.name),
+    );
+    if (tagged) return tagged.id;
+    const dyn = project.objects.find((o) => o.physics?.enabled && !o.physics?.isStatic);
+    return dyn?.id ?? null;
+  }
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    this.keys.add(e.code);
+    this.keys.add(e.key.toLowerCase());
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+    this.keys.delete(e.key.toLowerCase());
+  };
+
+  private bindEvents() {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+  }
+
+  resize(width: number, height: number) {
+    const w = Math.max(1, Math.floor(width));
+    const h = Math.max(1, Math.floor(height));
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+    const orthoHalf = 5;
+    this.orthoCamera.left = -orthoHalf * aspect;
+    this.orthoCamera.right = orthoHalf * aspect;
+    this.orthoCamera.top = orthoHalf;
+    this.orthoCamera.bottom = -orthoHalf;
+    this.orthoCamera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  }
+
+  private activeRenderCamera(): THREE.Camera {
+    const wantedCamId = this.bpCameraOverrideId ?? this.project.activeCameraId;
+    if (wantedCamId) {
+      const rt = this.runtime.runtimes.get(wantedCamId);
+      if (rt?.camera) return rt.camera;
+    }
+    if (resolveEngineMode(this.project) === '2d') {
+      return this.orthoCamera;
+    }
+    return this.camera;
+  }
+
+  start() {
+    if (this.disposed) return;
+    this.engineCore.startSession(this.project.id);
+    this.lastAt = performance.now();
+    const tick = () => {
+      if (this.disposed) return;
+      this.raf = requestAnimationFrame(tick);
+      const now = performance.now();
+      const dt = Math.min(0.1, Math.max(0.001, (now - this.lastAt) / 1000));
+      this.lastAt = now;
+      this.step(dt);
+    };
+    this.raf = requestAnimationFrame(tick);
+  }
+
+  step(dt: number) {
+    engineProfiler.beginFrame();
+    this.elapsedSec += dt;
+    if (this.shakeTimeLeft > 0) this.shakeTimeLeft = Math.max(0, this.shakeTimeLeft - dt);
+    const fps = Math.max(1, this.project.render.fps || 24);
+    const totalFrames = Math.max(1, this.project.render.frameEnd - this.project.render.frameStart);
+    this.frame = this.project.render.frameStart + ((this.elapsedSec * fps) % totalFrames);
+
+    if (this.bpActionOverride) {
+      const ov = this.bpActionOverride;
+      const action = this.project.actions.find((a) => a.id === ov.actionId || a.name === ov.actionId);
+      if (action) {
+        const start = action.frameStart ?? this.project.render.frameStart ?? 0;
+        const end = Math.max(start + 1, action.frameEnd ?? this.project.render.frameEnd ?? 120);
+        const span = Math.max(1, end - start);
+        const elapsedFrames = Math.max(0, (this.elapsedSec - ov.startSec) * fps * ov.speed);
+        const animFrame = ov.loop ? start + (elapsedFrames % span) : Math.min(end, start + elapsedFrames);
+        this.runtime.applyAnimation(action, animFrame);
+      }
+    } else {
+      const activeAction = this.project.actions.find((a) => a.id === this.project.activeActionId) ?? this.project.actions[0];
+      this.runtime.applyAnimation(activeAction, this.frame);
+    }
+    this.runtime.stepSims(dt, true, true);
+
+    const renderCam = this.activeRenderCamera();
+    if (this.enablePlayerControls) {
+      this.runtime.stepPlayControls(dt, this.playerTargetId, this.keys, renderCam, true);
+    }
+
+    // AI step
+    const agents: SceneObject[] = this.project.objects.filter((o) => o.visible && o.aiAgent?.enabled);
+    if (agents.length > 0) {
+      const adapters = new Map<string, AgentAdapter>();
+      for (const obj of this.project.objects) {
+        const rt = this.runtime.runtimes.get(obj.id);
+        if (!rt) continue;
+        adapters.set(obj.id, {
+          id: obj.id,
+          getPosition: () => [rt.group.position.x, rt.group.position.y, rt.group.position.z],
+          setPosition: (x, y, z) => {
+            rt.group.position.set(x, y, z);
+            this.runtime.physics.setBodyPosition(obj.id, x, y, z);
+          },
+          getRotationY: () => rt.group.rotation.y,
+          setRotationY: (ry) => rt.group.rotation.y = ry,
+        });
+      }
+      const terrains = this.project.objects.filter((o) => o.visible && o.kind === 'terrain' && o.terrain);
+      this.aiSystem.step(dt, this.project, adapters, (x, z) => {
+        let highest: number | null = null;
+        for (const t of terrains) {
+          const h = sampleTerrainHeight(t.terrain!, t.transform, x, z);
+          if (h !== null && (highest === null || h > highest)) highest = h;
+        }
+        return highest;
+      });
+    }
+
+    // Blueprint Visual Scripting runtime
+    const bpHost: BlueprintExecutionHost = {
+      getPosition: (id) => this.runtime.getObjectPosition(id),
+      getRotation: (id) => this.runtime.getObjectRotation(id),
+      getForwardVector: (id) => this.runtime.getForwardVector(id),
+      setPosition: (id, x, y, z) => this.runtime.setLiveTransform(id, { position: [x, y, z] }),
+      move: (id, dx, dy, dz) => {
+        const rt = this.runtime.runtimes.get(id);
+        if (!rt) return;
+        this.runtime.setLiveTransform(id, {
+          position: [rt.group.position.x + dx, rt.group.position.y + dy, rt.group.position.z + dz],
+        });
+      },
+      rotate: (id, rx, ry, rz) => {
+        const rt = this.runtime.runtimes.get(id);
+        if (!rt) return;
+        this.runtime.setLiveTransform(id, {
+          rotation: [rt.group.rotation.x + rx, rt.group.rotation.y + ry, rt.group.rotation.z + rz],
+        });
+      },
+      setRotation: (id, rx, ry, rz) => this.runtime.setLiveTransform(id, { rotation: [rx, ry, rz] }),
+      setScale: (id, sx, sy, sz) => this.runtime.setLiveTransform(id, { scale: [sx, sy, sz] }),
+      lookAt: (id, targetPos) => {
+        this.runtime.lookAtTarget(id, targetPos);
+      },
+      applyImpulse: (id, vx, vy, vz) => this.runtime.physics.applyImpulse(id, vx, vy, vz),
+      setVelocity: (id, vx, vy, vz) => {
+        this.runtime.physics.setVelocity(id, vx, vy, vz);
+      },
+      getVelocity: (id) => this.runtime.physics.getVelocity(id),
+      setPhysicsProps: (id, patch) => {
+        this.runtime.physics.setBodyProperties(id, patch);
+      },
+      isGrounded: (id) => Boolean(this.runtime.physics.getBody(id)?.grounded),
+      raycast: (origin, direction, maxDistance, excludeId) => {
+        const hit = this.runtime.physics.raycast(origin, direction, maxDistance, excludeId);
+        if (!hit) return null;
+        return { bodyId: hit.bodyId, point: hit.point, distance: hit.distance };
+      },
+      setVisible: (id, v) => this.runtime.setLiveVisible(id, v),
+      spawnObject: (templateId, pos) => this.runtime.spawnRuntimeClone(templateId, pos),
+      destroyObject: (id) => {
+        this.runtime.destroyRuntimeObject(id);
+      },
+      getPlayerId: () => this.playerTargetId ?? '',
+      setPlayerController: (id, speed, jumpForce) => {
+        if (id) this.playerTargetId = id;
+        this.runtime.setPlayerMovementParams(speed, jumpForce);
+      },
+      findObject: (query, byTag) => this.runtime.findObjectId(query, byTag),
+      setAIState: (id, s) => this.aiSystem.setState(id, s as AIState),
+      getAIState: (id) => {
+        const live = this.aiSystem.getState(id);
+        if (live) return live;
+        return this.project.objects.find((o) => o.id === id)?.aiAgent?.state ?? 'idle';
+      },
+      setAITarget: (id, targetId, speed) => {
+        this.aiSystem.setTarget(id, targetId);
+        if (speed !== undefined) this.aiSystem.setSpeed(id, speed);
+      },
+      setMaterialColor: (id, color) => {
+        const rt = this.runtime.runtimes.get(id);
+        if (!rt) return;
+        if (rt.material) {
+          rt.material.color.set(color);
+          rt.baseColor?.set(color);
+        } else if (rt.stylizedMat?.uniforms?.uBaseColor) {
+          rt.stylizedMat.uniforms.uBaseColor.value.set(color);
+        }
+      },
+      controlParticles: (id, opts) => {
+        this.runtime.controlParticles(id, opts);
+      },
+      setLight: (id, patch) => {
+        this.runtime.setLiveLight(id, patch);
+      },
+      playSound: (clipId, opts) => {
+        const clip = this.project.audioClips?.find((c) => c.id === clipId || c.name === clipId);
+        if (clip) void audioEngine.previewClip(clip, opts);
+      },
+      stopSound: (clipId) => {
+        const clip = this.project.audioClips?.find((c) => c.id === clipId || c.name === clipId);
+        audioEngine.stopClip(clip ? clip.id : clipId);
+      },
+      setMasterVolume: (volume) => {
+        audioEngine.setMasterVolume(Math.max(0, Math.min(2, volume)));
+      },
+      playAnimation: (actionId, opts) => {
+        const action = this.project.actions.find((a) => a.id === actionId || a.name === actionId);
+        if (!action) return;
+        this.bpActionOverride = {
+          actionId: action.id,
+          speed: opts?.speed ?? 1,
+          loop: opts?.loop ?? action.loop,
+          startSec: this.elapsedSec,
+        };
+        this.runtime.applyAnimation(action, action.frameStart ?? 0);
+      },
+      setExpression: (id, expr: keyof ExpressionWeights, weight) => {
+        this.runtime.setLiveExpression(id, expr, weight);
+      },
+      setActiveCamera: (cameraId) => {
+        const camObj = this.project.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
+        if (camObj) this.bpCameraOverrideId = camObj.id;
+      },
+      setCameraFov: (cameraId, fov) => {
+        const camObj = this.project.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
+        if (camObj) this.runtime.setLiveCameraFov(camObj.id, fov);
+      },
+      cameraShake: (intensity, duration) => {
+        const dur = Math.max(0.05, Math.min(10, duration));
+        this.shakeIntensity = Math.max(this.shakeIntensity, Math.max(0, Math.min(5, intensity)));
+        this.shakeDuration = dur;
+        this.shakeTimeLeft = Math.max(this.shakeTimeLeft, dur);
+      },
+      isKeyDown: (k) => this.keys.has(k) || this.keys.has(k.toLowerCase()),
+    };
+
+    if (this.project.systemGraph?.enabled) {
+      this.visualScriptRunner.step(this.project.systemGraph, dt, {
+        move: bpHost.move,
+        rotate: bpHost.rotate,
+        applyImpulse: bpHost.applyImpulse,
+        setVisible: bpHost.setVisible,
+        setAIState: bpHost.setAIState,
+        isKeyDown: bpHost.isKeyDown,
+      });
+    }
+    this.blueprintRunner.stepProject(this.project, dt, bpHost);
+
+    this.runtime.updateStylizedMaterials(this.elapsedSec);
+    this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
+    const size = this.renderer.getSize(new THREE.Vector2());
+    const finalCam = this.activeRenderCamera();
+    const shouldShake = this.shakeTimeLeft > 0 && this.shakeDuration > 0;
+    const savedCamPos = shouldShake ? finalCam.position.clone() : null;
+    if (shouldShake) {
+      const k = (this.shakeTimeLeft / this.shakeDuration) * this.shakeIntensity;
+      finalCam.position.x += (Math.sin(this.elapsedSec * 57) + Math.random() - 0.5) * 0.5 * k;
+      finalCam.position.y += (Math.cos(this.elapsedSec * 63) + Math.random() - 0.5) * 0.5 * k;
+      finalCam.position.z += (Math.sin(this.elapsedSec * 49) * 0.25) * k;
+      finalCam.updateMatrixWorld();
+    }
+    this.postPipeline.render({
+      camera: finalCam,
+      width: Math.max(1, size.x),
+      height: Math.max(1, size.y),
+      cameraData: null,
+      focusDistance: 5,
+      projectStyle: this.project.style,
+      postSettings: this.project.postProcessing,
+      timeSec: this.elapsedSec,
+    });
+    if (savedCamPos) {
+      finalCam.position.copy(savedCamPos);
+      finalCam.updateMatrixWorld();
+    }
+    engineProfiler.captureRenderer(this.renderer);
+    engineProfiler.endFrame(dt);
+  }
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('keydown', this.onKeyDown);
+      window.removeEventListener('keyup', this.onKeyUp);
+    }
+    this.bpCameraOverrideId = null;
+    this.bpActionOverride = null;
+    this.shakeTimeLeft = 0;
+    this.blueprintRunner.dispose();
+    this.visualScriptRunner.dispose();
+    this.engineCore.stopSession(this.project.id);
+    this.postPipeline.dispose();
+    this.runtime.dispose();
+    this.renderer.dispose();
+  }
+}

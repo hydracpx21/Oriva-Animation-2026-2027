@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
-  Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Gamepad2, Image as ImageIcon, Layers, Lock, Package, Plus, Search, Shirt,
+  Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Gamepad2, Image as ImageIcon, Layers, Lock, Mountain, Package, Plus, Search, Shirt,
   Sun, Trash2, Unlock, Wind, Wrench, X,
 } from 'lucide-react';
 import type { ObjectKind, SceneObject } from '../../types';
@@ -10,6 +10,7 @@ import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
 import { getSelectedEditableModel, isEditableModelObject } from '../../engine/scene/modelHierarchy';
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { useT } from '../../i18n/useT';
 import { Modal } from '../ui/controls';
 
 type KindFilter = 'all' | 'mesh' | 'light' | 'camera' | 'rig';
@@ -24,13 +25,14 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   particles: 'Partículas',
   cloth: 'Tecido',
   hair: 'Cabelo',
+  terrain: 'Terreno',
   group: 'Grupo',
   empty: 'Vazio',
 };
 
 const FILTER_ITEMS_3D: Array<{ id: KindFilter; label: string; title: string }> = [
   { id: 'all', label: 'Tudo', title: 'Mostrar todos os objetos 3D' },
-  { id: 'mesh', label: 'Malha', title: 'Filtrar malhas 3D' },
+  { id: 'mesh', label: 'Malha', title: 'Filtrar malhas e terrenos 3D' },
   { id: 'light', label: 'Luz', title: 'Filtrar luzes' },
   { id: 'camera', label: 'Câm', title: 'Filtrar câmeras' },
   { id: 'rig', label: 'Rig', title: 'Filtrar armaduras e simulações' },
@@ -46,7 +48,7 @@ const FILTER_ITEMS_2D: Array<{ id: KindFilter; label: string; title: string }> =
 
 function matchesFilter(kind: ObjectKind, filter: KindFilter): boolean {
   if (filter === 'all') return true;
-  if (filter === 'mesh') return kind === 'mesh';
+  if (filter === 'mesh') return kind === 'mesh' || kind === 'terrain';
   if (filter === 'light') return kind === 'light';
   if (filter === 'camera') return kind === 'camera';
   return kind === 'armature' || kind === 'particles' || kind === 'cloth' || kind === 'hair' || kind === 'empty' || kind === 'group';
@@ -56,6 +58,7 @@ function KindIcon({ kind, isSprite2d, size = 13 }: { kind: ObjectKind; isSprite2
   if (isSprite2d) return <ImageIcon size={size} />;
   switch (kind) {
     case 'mesh': return <Box size={size} />;
+    case 'terrain': return <Mountain size={size} />;
     case 'light': return <Sun size={size} />;
     case 'camera': return <Camera size={size} />;
     case 'armature': return <Bone size={size} />;
@@ -68,6 +71,7 @@ function KindIcon({ kind, isSprite2d, size = 13 }: { kind: ObjectKind; isSprite2
 }
 
 export function Outliner() {
+  const t = useT();
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
   const activeCollectionId = useStudio((s) => s.activeCollectionId);
@@ -92,6 +96,7 @@ export function Outliner() {
   const addCollection = useStudio((s) => s.addCollection);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const addPrimitive = useStudio((s) => s.addPrimitive);
+  const addTerrain = useStudio((s) => s.addTerrain);
   const addLight = useStudio((s) => s.addLight);
   const addCamera = useStudio((s) => s.addCamera);
   const addArmature = useStudio((s) => s.addArmature);
@@ -395,7 +400,7 @@ export function Outliner() {
       )}
 
       <div className="panel-head outliner-head">
-        <span className="panel-head-title">Hierarquia</span>
+        <span className="panel-head-title">{t('outlinerTitle')}</span>
         <span className="spacer" />
         {!is2d && (
           <button
@@ -702,6 +707,7 @@ export function Outliner() {
               <div>
                 <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Cena e personagem</div>
                 <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
+                  <button className="option-card" onClick={() => { addTerrain(); setShowAdd(false); }}><b>Terreno 3D</b><span>heightmap / colisão</span></button>
                   <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
                   <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
                   <button className="option-card" onClick={() => { addLight('spot'); setShowAdd(false); }}><b>Luz spot</b><span>foco</span></button>

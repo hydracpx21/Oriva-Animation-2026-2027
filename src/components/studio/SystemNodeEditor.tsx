@@ -10,7 +10,8 @@ import {
   createSystemNode,
   evaluateSystemGraph,
 } from '../../engine/nodes/systemGraph';
-import { NumberField, SelectField, Toggle } from '../ui/controls';
+import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { NumberField, SelectField, TextField, Toggle } from '../ui/controls';
 import { uid } from '../../lib/utils';
 import type { SystemNode, SystemNodeGraph, Vec3 } from '../../types';
 
@@ -46,7 +47,12 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
     }, coalesce);
   };
 
-  const targetObj = project.objects.find((o) => o.id === graph.targetObjectId) ?? project.objects[0] ?? null;
+  const engineMode = resolveEngineMode(project);
+  const modeObjects = useMemo(
+    () => filterObjectsForMode(project?.objects ?? [], engineMode),
+    [project?.objects, engineMode],
+  );
+  const targetObj = modeObjects.find((o) => o.id === graph.targetObjectId) ?? modeObjects[0] ?? null;
 
   const updateNode = (id: string, patch: Partial<SystemNode>) => {
     commit({
@@ -146,6 +152,64 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
   const fieldsFor = (node: SystemNode) => {
     const entries = Object.entries(node.params);
     return entries.map(([key, val]) => {
+      if (key === 'targetId') {
+        return (
+          <div className="node-field" key={key}>
+            <span>alvo</span>
+            <SelectField
+              size="xs"
+              value={String(val)}
+              onChange={(v) => updateNode(node.id, { params: { targetId: v } })}
+              options={[
+                { value: '', label: '(Alvo do grafo)' },
+                ...modeObjects.map((o) => ({ value: o.id, label: o.name })),
+              ]}
+            />
+          </div>
+        );
+      }
+      if (key === 'key') {
+        return (
+          <div className="node-field" key={key}>
+            <span>tecla</span>
+            <SelectField
+              size="xs"
+              value={String(val)}
+              onChange={(v) => updateNode(node.id, { params: { key: v } })}
+              options={[
+                { value: 'Space', label: 'Espaço' },
+                { value: 'KeyW', label: 'W' },
+                { value: 'KeyA', label: 'A' },
+                { value: 'KeyS', label: 'S' },
+                { value: 'KeyD', label: 'D' },
+                { value: 'KeyE', label: 'E' },
+                { value: 'KeyF', label: 'F' },
+                { value: 'ShiftLeft', label: 'Shift' },
+                { value: 'Enter', label: 'Enter' },
+              ]}
+            />
+          </div>
+        );
+      }
+      if (key === 'state') {
+        return (
+          <div className="node-field" key={key}>
+            <span>estado</span>
+            <SelectField
+              size="xs"
+              value={String(val)}
+              onChange={(v) => updateNode(node.id, { params: { state: v } })}
+              options={[
+                { value: 'idle', label: 'Ocioso (Idle)' },
+                { value: 'patrol', label: 'Patrulha' },
+                { value: 'chase', label: 'Perseguir' },
+                { value: 'attack', label: 'Atacar' },
+                { value: 'flee', label: 'Fugir' },
+              ]}
+            />
+          </div>
+        );
+      }
       if (key === 'shape') {
         return (
           <div className="node-field" key={key}>
@@ -166,6 +230,23 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
         );
       }
       if (key === 'op') {
+        const opts = node.type === 'compare'
+          ? [
+              { value: 'gt', label: 'Maior (>)' },
+              { value: 'gte', label: 'Maior igual (>=)' },
+              { value: 'lt', label: 'Menor (<)' },
+              { value: 'lte', label: 'Menor igual (<=)' },
+              { value: 'eq', label: 'Igual (==)' },
+              { value: 'neq', label: 'Diferente (!=)' },
+            ]
+          : [
+              { value: 'add', label: 'Somar' },
+              { value: 'sub', label: 'Subtrair' },
+              { value: 'mul', label: 'Multiplicar' },
+              { value: 'div', label: 'Dividir' },
+              { value: 'pow', label: 'Potência' },
+              { value: 'abs', label: 'Absoluto' },
+            ];
         return (
           <div className="node-field" key={key}>
             <span>op</span>
@@ -173,15 +254,16 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
               size="xs"
               value={String(val)}
               onChange={(v) => updateNode(node.id, { params: { op: v } })}
-              options={[
-                { value: 'add', label: 'Somar' },
-                { value: 'sub', label: 'Subtrair' },
-                { value: 'mul', label: 'Multiplicar' },
-                { value: 'div', label: 'Dividir' },
-                { value: 'pow', label: 'Potência' },
-                { value: 'abs', label: 'Absoluto' },
-              ]}
+              options={opts}
             />
+          </div>
+        );
+      }
+      if (typeof val === 'boolean') {
+        return (
+          <div className="node-field" key={key}>
+            <span>{key}</span>
+            <Toggle on={val} label={key} onChange={(v) => updateNode(node.id, { params: { [key]: v } })} />
           </div>
         );
       }
@@ -190,6 +272,14 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
           <div className="node-field" key={key}>
             <span>{key}</span>
             <NumberField value={val} step={0.1} onChange={(v) => updateNode(node.id, { params: { [key]: v } })} />
+          </div>
+        );
+      }
+      if (typeof val === 'string') {
+        return (
+          <div className="node-field" key={key}>
+            <span>{key}</span>
+            <TextField value={val} onChange={(v) => updateNode(node.id, { params: { [key]: v } })} />
           </div>
         );
       }
@@ -224,7 +314,7 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
           style={{ width: 175 }}
           value={targetObj?.id ?? ''}
           onChange={(v) => commit({ ...graph, targetObjectId: v }, false)}
-          options={project.objects.map((o) => ({ value: o.id, label: o.name }))}
+          options={modeObjects.map((o) => ({ value: o.id, label: o.name }))}
         />
         <SelectField
           size="sm"
@@ -382,9 +472,19 @@ export function SystemNodeEditor({ onSwitchToShaders }: { onSwitchToShaders: () 
             <RotateCcw size={13} /> Reiniciar grafo
           </button>
 
-          <div className="row" style={{ flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+          <div className="muted" style={{ fontSize: 10, fontWeight: 700, marginTop: 4 }}>VISUAL SCRIPTING (PLAY MODE)</div>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
+            {(['onStart', 'onUpdate', 'onKeyDown', 'onCollision', 'compare', 'branch', 'timer', 'moveAction', 'rotateAction', 'impulseAction', 'visibleAction', 'aiStateAction'] as const).map((t) => (
+              <button key={t} className="btn tiny" onClick={() => addNode(t)}>
+                <Workflow size={10} /> {SYSTEM_NODE_DEFS[t].title.replace(/^(Evento|Lógica|Fluxo|Ação):\s*/i, '')}
+              </button>
+            ))}
+          </div>
+
+          <div className="muted" style={{ fontSize: 10, fontWeight: 700, marginTop: 4 }}>MATEMÁTICA &amp; ONDAS</div>
+          <div className="row" style={{ flexWrap: 'wrap', gap: 4 }}>
             {(['time', 'const', 'wave', 'noise', 'math', 'clamp', 'map', 'mix'] as const).map((t) => (
-              <button key={t} className="btn small" onClick={() => addNode(t)}>
+              <button key={t} className="btn tiny" onClick={() => addNode(t)}>
                 <Workflow size={10} /> {SYSTEM_NODE_DEFS[t].title.split(' ')[0]}
               </button>
             ))}

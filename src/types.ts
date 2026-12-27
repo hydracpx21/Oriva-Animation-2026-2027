@@ -43,7 +43,7 @@ export interface ModifierData {
 
 export type ObjectKind =
   | 'mesh' | 'empty' | 'light' | 'camera' | 'armature'
-  | 'group' | 'particles' | 'cloth' | 'hair';
+  | 'group' | 'particles' | 'cloth' | 'hair' | 'terrain';
 
 export interface Transform {
   position: Vec3;
@@ -186,6 +186,53 @@ export interface ExpressionWeights {
   squint: number;
 }
 
+export interface TerrainData {
+  width: number;
+  depth: number;
+  segmentsX: number;
+  segmentsZ: number;
+  maxHeight: number;
+  seed: number;
+  noiseScale: number;
+  octaves: number;
+  persistence: number;
+  lacunarity: number;
+  waterLevel: number;
+  heights: number[];
+  colors?: {
+    low: string;
+    mid: string;
+    high: string;
+    peak: string;
+  };
+}
+
+export type ColliderShape = 'auto' | 'box' | 'sphere' | 'capsule' | 'plane' | 'terrain';
+
+export interface ColliderData {
+  shape: ColliderShape;
+  isTrigger?: boolean;
+  center?: Vec3;
+  size?: Vec3;
+  radius?: number;
+  height?: number;
+}
+
+export type AIState = 'idle' | 'patrol' | 'chase' | 'attack' | 'flee';
+
+export interface AIAgentData {
+  enabled: boolean;
+  state: AIState;
+  speed: number;
+  detectionRadius: number;
+  attackRadius: number;
+  stoppingDistance: number;
+  targetObjectId: ID | null;
+  waypoints: Vec3[];
+  patrolLoop: boolean;
+  avoidObstacles: boolean;
+}
+
 export interface SceneObject {
   id: ID;
   name: string;
@@ -207,28 +254,86 @@ export interface SceneObject {
   particles?: ParticleData;
   cloth?: ClothData;
   hair?: HairData;
+  terrain?: TerrainData;
   skin?: SkinBinding;
   /** Optional socket attachment to a specific bone inside an armature. */
   boneAttachment?: { armatureId: ID; boneId: ID };
   expressions?: ExpressionWeights;
-  physics?: { enabled: boolean; mass: number; gravity?: boolean; isStatic?: boolean };
+  physics?: {
+    enabled: boolean;
+    mass: number;
+    gravity?: boolean;
+    isStatic?: boolean;
+    collider?: ColliderData;
+  };
+  aiAgent?: AIAgentData;
   motionStyle?: ObjectMotionStyle;
-  script?: ObjectScript;
+  blueprint?: BlueprintGraph;
   isSprite2d?: boolean;
   tags?: string[];
 }
 
-export interface ObjectScript {
-  name?: string;
-  enabled: boolean;
-  code: string;
+export type BlueprintPinType = 'exec' | 'boolean' | 'number' | 'string' | 'vec3' | 'object';
+export type BlueprintVariableType = Exclude<BlueprintPinType, 'exec'>;
+
+export interface BlueprintVariable {
+  id: ID;
+  name: string;
+  type: BlueprintVariableType;
+  defaultValue: boolean | number | string | Vec3;
+  category?: string;
 }
 
-export interface ProjectScript {
+export interface BlueprintFunctionDef {
+  id: ID;
+  name: string;
+  description?: string;
+}
+
+export interface BlueprintNode {
+  id: ID;
+  type: string;
+  x: number;
+  y: number;
+  title?: string;
+  params: Record<string, any>;
+}
+
+export interface BlueprintLink {
+  id: ID;
+  fromNodeId: ID;
+  fromPin: string;
+  toNodeId: ID;
+  toPin: string;
+}
+
+export interface BlueprintGraph {
   id: ID;
   name: string;
   enabled: boolean;
-  code: string;
+  targetObjectId: ID | null;
+  variables: BlueprintVariable[];
+  functions: BlueprintFunctionDef[];
+  nodes: BlueprintNode[];
+  links: BlueprintLink[];
+  compiledAt?: number;
+  compileValid?: boolean;
+}
+
+export interface BlueprintCompileDiagnostic {
+  severity: 'error' | 'warning' | 'info';
+  nodeId?: ID;
+  message: string;
+}
+
+export interface BlueprintCompileResult {
+  valid: boolean;
+  errorCount: number;
+  warningCount: number;
+  entryEventCount: number;
+  functionCount: number;
+  diagnostics: BlueprintCompileDiagnostic[];
+  compiledAt: number;
 }
 
 export interface ObjectMotionStyle {
@@ -312,6 +417,12 @@ export interface MaterialData {
   textureWrap?: 'repeat' | 'clamp';
   nodes: { nodes: ShaderNode[]; links: ShaderLink[] } | null;
   style?: MaterialStyleData;
+  customShader?: {
+    enabled: boolean;
+    vertexCode: string;
+    fragmentCode: string;
+    intensity?: number;
+  };
 }
 
 export type ShaderModel = 'pbr' | 'cel' | 'flat2d';
@@ -459,6 +570,15 @@ export interface RenderSettings {
 /* Project                                                             */
 /* ------------------------------------------------------------------ */
 
+export interface PostProcessingSettings {
+  bloomEnabled: boolean;
+  bloomStrength: number;
+  bloomRadius: number;
+  bloomThreshold: number;
+  toneMapping: 'aces' | 'linear' | 'reinhard';
+  exposureBoost: number;
+}
+
 export interface Project {
   id: ID;
   name: string;
@@ -475,6 +595,7 @@ export interface Project {
   environment: EnvironmentData;
   physics: PhysicsSettings;
   render: RenderSettings;
+  postProcessing?: PostProcessingSettings;
   style?: ProjectStyleSettings;
   audioClips?: AudioClip[];
   dialogues?: DialogueLine[];
@@ -482,14 +603,14 @@ export interface Project {
   expressionSlots?: ExpressionSlot[];
   compositor?: CompositorState;
   systemGraph?: SystemNodeGraph;
-  scripts?: ProjectScript[];
+  blueprints?: BlueprintGraph[];
   exportPresets?: ExportPreset[];
   vcs?: 'git' | 'none';
   projectPath?: string;
   projectFolders?: string[];
 }
 
-export type ExportPlatform = 'windows' | 'android' | 'ios' | 'macos' | 'web';
+export type ExportPlatform = 'windows' | 'linux' | 'android' | 'ios' | 'macos' | 'web';
 
 export interface ExportPreset {
   id: ID;
@@ -509,6 +630,12 @@ export interface ExportPreset {
     arch: 'x64' | 'ia32' | 'arm64';
     packaging: 'nsis' | 'portable';
     subsystem: 'gui' | 'console';
+  };
+  linux?: {
+    binaryName: string;
+    arch: 'x64' | 'arm64';
+    packaging: 'AppImage' | 'deb' | 'tar.gz';
+    category: string;
   };
   android: {
     packageName: string;
@@ -751,7 +878,19 @@ export interface SystemNode {
     | 'clamp'
     | 'map'
     | 'mix'
-    | 'output_transform';
+    | 'output_transform'
+    | 'onStart'
+    | 'onUpdate'
+    | 'onKeyDown'
+    | 'onCollision'
+    | 'compare'
+    | 'branch'
+    | 'timer'
+    | 'moveAction'
+    | 'rotateAction'
+    | 'impulseAction'
+    | 'visibleAction'
+    | 'aiStateAction';
   x: number;
   y: number;
   params: Record<string, number | string | boolean>;
@@ -820,6 +959,7 @@ export interface ProjectMeta {
   createdAt: number;
   updatedAt: number;
   thumbnail?: string;
+  icon?: string;
   storage: 'local' | 'folder';
   path?: string;
   objectCount: number;

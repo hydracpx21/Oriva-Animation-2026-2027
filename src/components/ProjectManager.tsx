@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Copy, Download, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, HardDrive, Pencil, Plus, Search, Trash2, Upload, X,
+  Copy, Download, ExternalLink, Folder, FolderOpen, FolderPlus, GitBranch, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Trash2, Upload, X,
   AlertTriangle, Box, Check, CheckCircle2, ChevronDown, Heart, Info, Layers,
 } from 'lucide-react';
 import type { Project, ProjectMeta, RenderSettings } from '../types';
 import { createEmptyProject, formatTime, safeFileName } from '../lib/utils';
 import {
-  chooseStorageFolder, deleteProject, duplicateProject, exportProjectFile, getStorageFolderName,
-  importProjectFile, listProjects, loadProject, placeholderThumbnail, saveProject, supportsFolderPicker,
-  syncFolderProjects,
+  deleteProject, duplicateProject, exportProjectFile, getStorageFolderName,
+  listProjects, loadProject, placeholderThumbnail, processHdProjectImage, saveProject,
+  syncFolderProjects, updateProjectAppearance,
 } from '../storage/projectStorage';
 import { Brand } from './ui/Brand';
 import { SettingsMenu } from './settings/SettingsMenu';
 import { SupportOrviaPage } from './SupportOrviaPage';
+import { OrviaFileBrowser, type BrowserSection } from './ui/OrviaFileBrowser';
 import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
 
@@ -22,13 +23,14 @@ const KAIROS_SEED_KEY = 'orvia:seeded_kairos_v1';
 interface ProjectManagerProps {
   onOpenProject: (project: Project, origin?: DOMRect | null) => void;
   onCloseApp: () => void;
+  onLogout?: () => void;
 }
 
 function cardRect(element?: HTMLElement | null): DOMRect | null {
   return element?.closest('.pm-card')?.getBoundingClientRect() ?? null;
 }
 
-export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProps) {
+export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectManagerProps) {
   const t = useT();
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
   const [loading, setLoading] = useState(true);
@@ -39,6 +41,13 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
   const [confirmDel, setConfirmDel] = useState<ProjectMeta | null>(null);
   const [renaming, setRenaming] = useState<ProjectMeta | null>(null);
   const [renameText, setRenameText] = useState('');
+  const [editCover, setEditCover] = useState<string | null>(null);
+  const [editIcon, setEditIcon] = useState<string | null>(null);
+  const [editCoverDirty, setEditCoverDirty] = useState(false);
+  const [editIconDirty, setEditIconDirty] = useState(false);
+  const [editMediaBusy, setEditMediaBusy] = useState<'cover' | 'icon' | null>(null);
+  const coverInputRef = useRef<HTMLInputElement>(null);
+  const iconInputRef = useRef<HTMLInputElement>(null);
   const [folder, setFolder] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -49,9 +58,14 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
   const [creating, setCreating] = useState(false);
   const [folderMsg, setFolderMsg] = useState<string | null>(null);
   const [localFallbackLabel, setLocalFallbackLabel] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const localFolderRef = useRef<HTMLInputElement>(null);
+  const [browserState, setBrowserState] = useState<{ open: boolean; section: BrowserSection; mode: 'browse' | 'pickFolder' }>({
+    open: false, section: 'projects', mode: 'browse',
+  });
   const { message, show } = useToast();
+
+  const openBrowser = (section: BrowserSection, mode: 'browse' | 'pickFolder' = 'browse') => {
+    setBrowserState({ open: true, section, mode });
+  };
 
   const refresh = async () => {
     const list = await listProjects();
@@ -124,55 +138,8 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
     }
   };
 
-  const chooseFolder = async () => {
-    setFolderMsg(null);
-    if (!supportsFolderPicker()) {
-      localFolderRef.current?.click();
-      return;
-    }
-    try {
-      const f = await chooseStorageFolder();
-      setFolder(f);
-      setLocalFallbackLabel(null);
-      await syncFolderProjects();
-      await refresh();
-      show(`Pasta local conectada: ${f}`);
-    } catch (e: any) {
-      if (e?.name === 'AbortError') return;
-      // Fallback to native file/folder input on restricted environments (e.g. iframe / mobile)
-      localFolderRef.current?.click();
-    }
-  };
-
-  const onLocalFolderFiles = async (files: FileList | null) => {
-    if (!files || files.length === 0) return;
-    const first = files[0] as File & { webkitRelativePath?: string };
-    const rel = first.webkitRelativePath || '';
-    const pickedFolder = rel.includes('/') ? rel.split('/')[0] : '';
-    let importedCount = 0;
-    for (const file of Array.from(files)) {
-      if (file.name.endsWith('.over.json') || file.name.endsWith('.json')) {
-        try {
-          await importProjectFile(file);
-          importedCount++;
-        } catch { /* skip non-project json */ }
-      }
-    }
-    if (pickedFolder) {
-      setLocalFallbackLabel(pickedFolder);
-      setFolderMsg(`Pasta local selecionada: ${pickedFolder}${importedCount ? ` (${importedCount} projeto(s) carregado(s))` : ''}.`);
-    } else if (importedCount > 0) {
-      setFolderMsg(`${importedCount} projeto(s) importado(s) dos arquivos locais.`);
-    } else {
-      setFolderMsg(`${files.length} arquivo(s) lido(s) do dispositivo.`);
-    }
-    if (importedCount > 0) {
-      await refresh();
-      show(`${importedCount} projeto(s) carregado(s) dos arquivos locais.`);
-    } else if (pickedFolder) {
-      show(`Pasta local selecionada: ${pickedFolder}`);
-    }
-    if (localFolderRef.current) localFolderRef.current.value = '';
+  const chooseFolder = () => {
+    openBrowser('folder', 'pickFolder');
   };
 
   const remove = async () => {
@@ -196,28 +163,47 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
     if (p) exportProjectFile(p);
   };
 
-  const doRename = async () => {
-    if (!renaming) return;
-    const p = await loadProject(renaming.id);
-    if (p) {
-      p.name = renameText.trim() || p.name;
-      await saveProject(p, renaming.thumbnail);
-      await refresh();
-    }
-    setRenaming(null);
+  const openEditProject = (meta: ProjectMeta) => {
+    setRenaming(meta);
+    setRenameText(meta.name);
+    setEditCover(meta.thumbnail ?? null);
+    setEditIcon(meta.icon ?? null);
+    setEditCoverDirty(false);
+    setEditIconDirty(false);
   };
 
-  const onImport = async (file: File | null) => {
+  const handleEditImagePick = async (file: File | undefined, kind: 'cover' | 'icon') => {
     if (!file) return;
+    setEditMediaBusy(kind);
     try {
-      await importProjectFile(file);
-      await refresh();
-      show('Projeto importado.');
-    } catch {
-      show('Arquivo inválido.');
+      const processed = await processHdProjectImage(file, kind);
+      if (kind === 'cover') {
+        setEditCover(processed);
+        setEditCoverDirty(true);
+      } else {
+        setEditIcon(processed);
+        setEditIconDirty(true);
+      }
+    } catch (err) {
+      show(err instanceof Error ? err.message : 'Não foi possível processar a imagem.');
+    } finally {
+      setEditMediaBusy(null);
     }
-    if (fileRef.current) fileRef.current.value = '';
   };
+
+  const doRename = async () => {
+    if (!renaming) return;
+    await updateProjectAppearance(renaming.id, {
+      name: renameText.trim() || renaming.name,
+      thumbnail: editCoverDirty ? editCover : undefined,
+      icon: editIconDirty ? editIcon : undefined,
+    });
+    await refresh();
+    setRenaming(null);
+    show('Projeto atualizado.');
+  };
+
+
 
   const visible = projects
     .filter((p) => p.name.toLowerCase().includes(search.toLowerCase()))
@@ -227,26 +213,15 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
     <div className="pm">
       <div className="pm-top">
         <Brand />
-        <span className="badge" style={{ marginLeft: 4 }}>PROJECT MANAGER</span>
         <span className="spacer" style={{ flex: 1 }} />
         <div className="pm-storage">
           <HardDrive size={13} />
           {folder || localFallbackLabel ? <span>{t('storage')}: <b>{folder || localFallbackLabel}</b></span> : <span>{t('storage')}: <b>{t('local')}</b></span>}
-          <button className="btn tiny" onClick={() => void chooseFolder()} title="Abrir pasta real no dispositivo">
+          <button className="btn tiny" onClick={() => openBrowser('folder')} title="Abrir navegador de arquivos Orvia">
             {folder || localFallbackLabel ? t('change') : 'Arquivos Locais'}
           </button>
         </div>
-        <input
-          ref={localFolderRef}
-          type="file"
-          multiple
-          hidden
-          {...({ webkitdirectory: '', directory: '' } as any)}
-          onChange={(e) => void onLocalFolderFiles(e.target.files)}
-        />
-        <input ref={fileRef} type="file" accept=".json,.over.json,application/json" hidden
-          onChange={(e) => onImport(e.target.files?.[0] ?? null)} />
-        <button className="btn pm-import" title={t('import')} aria-label={t('import')} onClick={() => fileRef.current?.click()}><Upload size={14} /> <span>{t('import')}</span></button>
+        <button className="btn pm-import" title={t('import')} aria-label={t('import')} onClick={() => openBrowser('import')}><Upload size={14} /> <span>{t('import')}</span></button>
         <button
           type="button"
           className={`btn pm-support-btn${showSupport ? ' active' : ''}`}
@@ -257,7 +232,7 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
           <span>{t('supportOrvia')}</span>
         </button>
         <button className="btn primary" onClick={() => setShowNew(true)}><Plus size={14} /> {t('newProject')}</button>
-        <SettingsMenu onCloseApp={onCloseApp} />
+        <SettingsMenu onCloseApp={onCloseApp} onLogout={onLogout} />
       </div>
 
       {showSupport ? (
@@ -304,12 +279,19 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
                     </button>
                     <button className="btn small icon" title={t('duplicate')} onClick={() => duplicate(p)}><Copy size={13} /></button>
                     <button className="btn small icon" title="Exportar .over.json" onClick={() => doExport(p)}><Download size={13} /></button>
-                    <button className="btn small icon" title={t('rename')} onClick={() => { setRenaming(p); setRenameText(p.name); }}><Pencil size={13} /></button>
+                    <button className="btn small icon" title="Editar nome, capa e ícone" onClick={() => openEditProject(p)}><Pencil size={13} /></button>
                     <button className="btn small icon danger" title={t('delete')} onClick={() => setConfirmDel(p)}><Trash2 size={13} /></button>
                   </div>
                 </div>
                 <div className="pm-info">
-                  <div className="name">{p.name}</div>
+                  <div className="pm-card-head">
+                    {p.icon && (
+                      <span className="pm-card-icon">
+                        <img src={p.icon} alt="" draggable={false} />
+                      </span>
+                    )}
+                    <div className="name">{p.name}</div>
+                  </div>
                   <div className="meta">
                     <span><Box size={10} /> {p.objectCount} {t('objects')}</span>
                     <span>{formatTime(p.updatedAt)}</span>
@@ -396,7 +378,6 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
             <div className="np-dialog">
               <div className="np-head">
                 <div className="np-head-left">
-                  <span className="np-eyebrow">ORVIA ENGINE // NEW PROJECT</span>
                   <h2 id="np-create-title">
                     <FolderPlus size={20} strokeWidth={1.8} />
                     <span>Criar Novo Projeto</span>
@@ -460,15 +441,15 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
                           readOnly
                           value={resolvedPath}
                           title={resolvedPath}
-                          onClick={() => void chooseFolder()}
+                          onClick={chooseFolder}
                         />
                         <Folder size={15} className="np-path-icon" />
                       </div>
                       <button
                         type="button"
                         className="np-browse-btn"
-                        onClick={() => void chooseFolder()}
-                        title="Acessar arquivos e pastas reais do dispositivo"
+                        onClick={chooseFolder}
+                        title="Abrir navegador de arquivos Orvia"
                       >
                         <FolderOpen size={14} />
                         <span>Navegar</span>
@@ -617,18 +598,116 @@ export function ProjectManager({ onOpenProject, onCloseApp }: ProjectManagerProp
 
       {renaming && (
         <Modal
-          title={t('rename')}
+          title="Editar projeto"
           onClose={() => setRenaming(null)}
           footer={<>
             <button className="btn ghost" onClick={() => setRenaming(null)}>{t('cancel')}</button>
-            <button className="btn primary" onClick={doRename}><Check size={14} /> {t('save')}</button>
+            <button className="btn primary" disabled={Boolean(editMediaBusy)} onClick={doRename}><Check size={14} /> {t('save')}</button>
           </>}
         >
-          <label className="field"><span>{t('name')}</span>
-            <TextField value={renameText} onChange={setRenameText} autoFocus onEnter={doRename} />
-          </label>
+          <div className="pm-edit-stack">
+            <label className="field"><span>{t('name')}</span>
+              <TextField value={renameText} onChange={setRenameText} autoFocus onEnter={doRename} />
+            </label>
+
+            <div className="pm-edit-media">
+              <div className="pm-edit-cover-col">
+                <span className="pm-edit-label">Capa do projeto (HD 16:9)</span>
+                <div className="pm-edit-cover">
+                  <img
+                    src={editCover || placeholderThumbnail(renameText || renaming.name, renaming.engineMode === '2d' ? '2d' : '3d')}
+                    alt=""
+                    draggable={false}
+                  />
+                </div>
+                <div className="pm-edit-actions">
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={editMediaBusy !== null}
+                    onClick={() => coverInputRef.current?.click()}
+                  >
+                    <ImageIcon size={12} /> {editMediaBusy === 'cover' ? 'Processando…' : 'Enviar capa HD'}
+                  </button>
+                  {editCover && (
+                    <button
+                      type="button"
+                      className="btn small ghost"
+                      onClick={() => { setEditCover(null); setEditCoverDirty(true); }}
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={coverInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  hidden
+                  onChange={(e) => {
+                    void handleEditImagePick(e.target.files?.[0], 'cover');
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+
+              <div className="pm-edit-icon-col">
+                <span className="pm-edit-label">Ícone (512×512)</span>
+                <div className="pm-edit-icon-box">
+                  {editIcon ? (
+                    <img src={editIcon} alt="" draggable={false} />
+                  ) : (
+                    <ImageIcon size={22} className="muted" />
+                  )}
+                </div>
+                <div className="pm-edit-actions">
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={editMediaBusy !== null}
+                    onClick={() => iconInputRef.current?.click()}
+                  >
+                    <Upload size={12} /> {editMediaBusy === 'icon' ? 'Processando…' : 'Ícone'}
+                  </button>
+                  {editIcon && (
+                    <button
+                      type="button"
+                      className="btn small ghost"
+                      onClick={() => { setEditIcon(null); setEditIconDirty(true); }}
+                    >
+                      Remover
+                    </button>
+                  )}
+                </div>
+                <input
+                  ref={iconInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  hidden
+                  onChange={(e) => {
+                    void handleEditImagePick(e.target.files?.[0], 'icon');
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+            </div>
+          </div>
         </Modal>
       )}
+      <OrviaFileBrowser
+        open={browserState.open}
+        initialSection={browserState.section}
+        mode={browserState.mode}
+        onClose={() => setBrowserState((prev) => ({ ...prev, open: false }))}
+        onOpenProject={(proj) => onOpenProject(proj)}
+        onProjectsChanged={() => void refresh()}
+        onFolderSelected={(folderName) => {
+          setFolder(folderName);
+          setLocalFallbackLabel(null);
+          setFolderMsg(`Pasta selecionada: ${folderName}.`);
+        }}
+        onNotify={(msg) => show(msg)}
+      />
       <Toast message={message} />
     </div>
   );

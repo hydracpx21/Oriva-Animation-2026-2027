@@ -3,6 +3,7 @@ import { safeFileName } from '../lib/utils';
 import { resolveCamera } from '../engine/camera/cinematic';
 import { normalizeLightData } from '../engine/render/lightingUtils';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
+import { deleteDiskProject, syncProjectToDisk } from './orviaFsClient';
 
 const DB_NAME = 'over-studio-animation';
 const DB_VERSION = 1;
@@ -12,6 +13,7 @@ interface StoredProject {
   meta: ProjectMeta;
   json: string;
   thumb: string;
+  icon?: string;
 }
 
 function openDB(): Promise<IDBDatabase> {
@@ -100,21 +102,31 @@ function base64ToBlob(dataUrl: string): Blob {
   return new Blob([arr], { type: mime });
 }
 
-export async function saveProject(project: Project, thumbnail?: string): Promise<ProjectMeta> {
+export async function saveProject(project: Project, thumbnail?: string, icon?: string): Promise<ProjectMeta> {
+  const existing = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(project.id));
+  const nextThumb = thumbnail ?? existing?.thumb ?? '';
+  const nextIcon = icon ?? existing?.icon ?? existing?.meta?.icon ?? '';
   const meta: ProjectMeta = {
     id: project.id,
     name: project.name,
     createdAt: project.createdAt,
     updatedAt: Date.now(),
-    thumbnail,
+    thumbnail: nextThumb || undefined,
+    icon: nextIcon || undefined,
     storage: 'local',
     objectCount: project.objects.length,
     engineMode: project.engineMode === '2d' ? '2d' : '3d',
   };
   const json = JSON.stringify(project);
-  const existing = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(project.id));
-  const record: StoredProject = { id: project.id, meta, json, thumb: thumbnail ?? existing?.thumb ?? '' };
+  const record: StoredProject = { id: project.id, meta, json, thumb: nextThumb, icon: nextIcon };
   await tx('projects', 'readwrite', (s) => s.put(record));
+
+  // Always persist real .orvia project directory, Projeto.orvia, and resources on disk
+  try {
+    await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
+  } catch {
+    // Non-fatal fallback if offline temporarily
+  }
 
   const dir = await getStorageFolder();
   if (dir) {
@@ -123,6 +135,7 @@ export async function saveProject(project: Project, thumbnail?: string): Promise
       const base = safeFileName(project.name);
       await writeFile(dir, `${base}.over.json`, json);
       if (thumbnail) await writeFile(dir, `${base}.thumb.png`, base64ToBlob(thumbnail));
+      if (icon) await writeFile(dir, `${base}.icon.png`, base64ToBlob(icon));
       meta.storage = 'folder';
       meta.path = `${dir.name}/${base}.over.json`;
       record.meta = meta;
@@ -132,9 +145,144 @@ export async function saveProject(project: Project, thumbnail?: string): Promise
   return meta;
 }
 
+export async function updateProjectAppearance(
+  id: string,
+  patch: { name?: string; thumbnail?: string | null; icon?: string | null },
+): Promise<ProjectMeta | null> {
+  const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id));
+  if (!rec) return null;
+  let project: Project;
+  try {
+    project = normalizeProject(JSON.parse(rec.json));
+  } catch {
+    return null;
+  }
+  const prevBase = safeFileName(rec.meta.name);
+  const nextName = patch.name?.trim() || project.name;
+  project.name = nextName;
+  project.updatedAt = Date.now();
+
+  const nextThumb = patch.thumbnail === undefined
+    ? (rec.thumb || rec.meta.thumbnail || '')
+    : (patch.thumbnail ?? '');
+  const nextIcon = patch.icon === undefined
+    ? (rec.icon || rec.meta.icon || '')
+    : (patch.icon ?? '');
+
+  const meta: ProjectMeta = {
+    ...rec.meta,
+    name: nextName,
+    updatedAt: project.updatedAt,
+    thumbnail: nextThumb || undefined,
+    icon: nextIcon || undefined,
+    objectCount: project.objects.length,
+    engineMode: project.engineMode === '2d' ? '2d' : '3d',
+  };
+  const json = JSON.stringify(project);
+  const record: StoredProject = { id: project.id, meta, json, thumb: nextThumb, icon: nextIcon };
+  await tx('projects', 'readwrite', (s) => s.put(record));
+
+  try {
+    await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
+  } catch { /* ignore temporary network hiccup */ }
+
+  const dir = await getStorageFolder();
+  if (dir) {
+    const perm = await (dir as any).queryPermission?.({ mode: 'readwrite' });
+    if (perm === 'granted') {
+      const nextBase = safeFileName(nextName);
+      if (prevBase !== nextBase) {
+        await removeFile(dir, `${prevBase}.over.json`);
+        await removeFile(dir, `${prevBase}.thumb.png`);
+        await removeFile(dir, `${prevBase}.icon.png`);
+      }
+      await writeFile(dir, `${nextBase}.over.json`, json);
+      if (nextThumb) await writeFile(dir, `${nextBase}.thumb.png`, base64ToBlob(nextThumb));
+      else await removeFile(dir, `${nextBase}.thumb.png`);
+      if (nextIcon) await writeFile(dir, `${nextBase}.icon.png`, base64ToBlob(nextIcon));
+      else await removeFile(dir, `${nextBase}.icon.png`);
+      meta.storage = 'folder';
+      meta.path = `${dir.name}/${nextBase}.over.json`;
+      record.meta = meta;
+      await tx('projects', 'readwrite', (s) => s.put(record));
+    }
+  }
+  return meta;
+}
+
+export async function processHdProjectImage(file: File, kind: 'cover' | 'icon'): Promise<string> {
+  const allowed = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  if (!allowed.includes(file.type)) {
+    throw new Error('Formato inválido. Envie PNG, JPG, WebP ou GIF.');
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    throw new Error('Arquivo muito grande (limite de 20 MB).');
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Não foi possível ler a imagem.'));
+      el.src = objectUrl;
+    });
+    const sw = img.naturalWidth || img.width;
+    const sh = img.naturalHeight || img.height;
+    if (!sw || !sh) throw new Error('Dimensões da imagem inválidas.');
+
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas indisponível neste navegador.');
+
+    if (kind === 'cover') {
+      // Preserve crisp HD 16:9 (1920x1080 when source supports it, otherwise 1280x720)
+      const hd = sw >= 1920 && sh >= 1080;
+      const tw = hd ? 1920 : 1280;
+      const th = hd ? 1080 : 720;
+      canvas.width = tw;
+      canvas.height = th;
+      const targetRatio = tw / th;
+      const srcRatio = sw / sh;
+      let sx = 0; let sy = 0; let cropW = sw; let cropH = sh;
+      if (srcRatio > targetRatio) {
+        cropW = sh * targetRatio;
+        sx = (sw - cropW) / 2;
+      } else {
+        cropH = sw / targetRatio;
+        sy = (sh - cropH) / 2;
+      }
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, tw, th);
+      return canvas.toDataURL('image/jpeg', 0.92);
+    }
+
+    // Crisp square 512x512 PNG icon preserving transparency
+    const size = 512;
+    canvas.width = size;
+    canvas.height = size;
+    const minSide = Math.min(sw, sh);
+    const sx = (sw - minSide) / 2;
+    const sy = (sh - minSide) / 2;
+    ctx.clearRect(0, 0, size, size);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 export async function listProjects(): Promise<ProjectMeta[]> {
   const all = await getAll<StoredProject>('projects');
-  return all.map((p) => ({ ...p.meta, thumbnail: p.thumb || p.meta.thumbnail })).sort((a, b) => b.updatedAt - a.updatedAt);
+  return all
+    .map((p) => ({
+      ...p.meta,
+      thumbnail: p.thumb || p.meta.thumbnail,
+      icon: p.icon || p.meta.icon,
+    }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function loadProject(id: string): Promise<Project | null> {
@@ -146,12 +294,14 @@ export async function loadProject(id: string): Promise<Project | null> {
 export async function deleteProject(id: string): Promise<void> {
   const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id));
   await tx('projects', 'readwrite', (s) => s.delete(id));
+  await deleteDiskProject(id);
   if (rec) {
     const dir = await getStorageFolder();
     if (dir) {
       const base = safeFileName(rec.meta.name);
       await removeFile(dir, `${base}.over.json`);
       await removeFile(dir, `${base}.thumb.png`);
+      await removeFile(dir, `${base}.icon.png`);
     }
   }
 }
@@ -184,16 +334,21 @@ export async function syncFolderProjects(): Promise<number> {
       const project = normalizeProject(JSON.parse(text));
       if (known.has(project.id)) continue;
       let thumb = '';
+      let icon = '';
       try {
         const tf = await (await dir.getFileHandle(entry.name.replace('.over.json', '.thumb.png'))).getFile();
         thumb = await blobToDataUrl(tf);
       } catch { /* no thumbnail */ }
+      try {
+        const icf = await (await dir.getFileHandle(entry.name.replace('.over.json', '.icon.png'))).getFile();
+        icon = await blobToDataUrl(icf);
+      } catch { /* no icon */ }
       const meta: ProjectMeta = {
         id: project.id, name: project.name, createdAt: project.createdAt, updatedAt: project.updatedAt,
-        thumbnail: thumb, storage: 'folder', path: `${dir.name}/${entry.name}`, objectCount: project.objects.length,
+        thumbnail: thumb || undefined, icon: icon || undefined, storage: 'folder', path: `${dir.name}/${entry.name}`, objectCount: project.objects.length,
         engineMode: project.engineMode === '2d' ? '2d' : '3d',
       };
-      await tx('projects', 'readwrite', (s) => s.put({ id: project.id, meta, json: text, thumb }));
+      await tx('projects', 'readwrite', (s) => s.put({ id: project.id, meta, json: text, thumb, icon }));
       count++;
     } catch { /* skip malformed */ }
   }
@@ -300,18 +455,22 @@ export function normalizeProject(raw: any): Project {
     compositor: raw.compositor ?? undefined,
     systemGraph: raw.systemGraph ?? undefined,
     engineMode: raw.engineMode === '2d' ? '2d' : '3d',
-    scripts: Array.isArray(raw.scripts) ? raw.scripts : [],
+    blueprints: Array.isArray(raw.blueprints) ? raw.blueprints : [],
     exportPresets: Array.isArray(raw.exportPresets) ? raw.exportPresets : undefined,
     vcs: raw.vcs === 'none' ? 'none' : 'git',
     projectPath: typeof raw.projectPath === 'string' ? raw.projectPath : undefined,
-    projectFolders: Array.isArray(raw.projectFolders) && raw.projectFolders.length
-      ? raw.projectFolders
-      : ['cenas', 'modelos', 'sprites', 'scripts', 'texturas', 'audio'],
+    projectFolders: Array.isArray(raw.projectFolders)
+      ? raw.projectFolders.filter((f: string) => {
+          const head = String(f).replace(/\\/g, '/').split('/').filter(Boolean)[0]?.toLowerCase() ?? '';
+          return !['scripts', 'cenas', 'modelos', 'sprites', 'blueprints', 'texturas', 'audio'].includes(head);
+        })
+      : [],
   };
   for (const m of p.materials) {
     m.style = normalizeMaterialStyle(m.style);
   }
   for (const o of p.objects) {
+    if ((o as any).script !== undefined) delete (o as any).script;
     if (!o.transform) o.transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
     if (!o.modifiers) o.modifiers = [];
     if (!p.collections.find((c) => c.id === o.collectionId)) o.collectionId = p.collections[0].id;

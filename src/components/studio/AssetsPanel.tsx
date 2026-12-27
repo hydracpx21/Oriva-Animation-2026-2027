@@ -10,9 +10,10 @@ import {
   searchObjaverse,
   type ObjaverseCatalogItem,
 } from '../../engine/io/objaverseClient';
-import { evaluateSceneConsoleCommand } from '../../engine/scripting/sceneScriptRuntime';
+import { engineEvents } from '../../engine/core/EventBus';
 import { getBuiltinAssetLibrary, instantiateAssetItem } from '../../engine/assets/assetLibrary';
 import { listCustomAssets, renderAssetThumbnail } from '../../storage/assetLibraryStorage';
+import { usePlayMode } from '../../store/playMode';
 import type { AssetLibraryItem } from '../../types';
 import { Toast, useToast } from '../ui/controls';
 
@@ -505,29 +506,109 @@ export function AssetsPanel({ onImportModel }: {
   );
 }
 
-const CONSOLE_SNIPPETS: Array<{ label: string; code: string }> = [
-  { label: 'Listar objetos', code: 'orvia.objects().map(o => `${o.name} [${o.position.map(n=>n.toFixed(1)).join(",")}]`)' },
-  { label: 'Mover sel.', code: 'orvia.selected()?.move(0, 1, 0)' },
-  { label: 'Impulso sel.', code: 'orvia.selected()?.applyImpulse(0, 6, 0)' },
-  { label: 'Luz +50%', code: '(() => { const l = orvia.objects().find(o => o.kind === "light"); return l ? orvia.setLight(l.id, { intensity: 4 }) : "Sem luz"; })()' },
-  { label: 'Play', code: 'orvia.play()' },
+const CONSOLE_SNIPPETS: Array<{ label: string; cmd: string }> = [
+  { label: 'Ajuda', cmd: 'help' },
+  { label: 'Objetos', cmd: 'objects' },
+  { label: 'Blueprints', cmd: 'blueprints' },
+  { label: 'Mover sel.', cmd: 'move 0 1 0' },
+  { label: 'Play', cmd: 'play' },
 ];
 
 export function ConsolePanel() {
   const logs = useStudio((s) => s.console);
+  const logToConsole = useStudio((s) => s.log);
   const [cmd, setCmd] = useState('');
   const [history, setHistory] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
   const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const unsubLog = engineEvents.on('blueprint:log', (ev) => {
+      logToConsole(`[Blueprint · ${ev.source}] ${ev.message}`);
+    });
+    const unsubErr = engineEvents.on('blueprint:error', (ev) => {
+      logToConsole(`[Blueprint Erro · ${ev.source}] ${ev.error}`);
+    });
+    return () => {
+      unsubLog();
+      unsubErr();
+    };
+  }, [logToConsole]);
+
+  useEffect(() => {
     logEndRef.current?.scrollIntoView({ block: 'end' });
   }, [logs.length]);
+
+  const executeCommand = (raw: string) => {
+    const st = useStudio.getState();
+    const parts = raw.trim().split(/\s+/);
+    const op = (parts[0] || '').toLowerCase();
+
+    if (op === 'clear') {
+      useStudio.setState({ console: [] });
+      return;
+    }
+    if (op === 'help') {
+      st.log('Comandos: objects | blueprints | emit <evento> | move <dx> <dy> <dz> | play | stop | clear');
+      return;
+    }
+    if (op === 'objects') {
+      const list = st.project?.objects ?? [];
+      st.log(`${list.length} objetos: ${list.slice(0, 12).map((o) => o.name).join(', ')}${list.length > 12 ? '…' : ''}`);
+      return;
+    }
+    if (op === 'blueprints') {
+      const projBps = st.project?.blueprints ?? [];
+      const objBps = (st.project?.objects ?? []).filter((o) => Boolean(o.blueprint)).map((o) => `${o.name} -> ${o.blueprint!.name}`);
+      st.log(`Blueprints do projeto (${projBps.length}): ${projBps.map((b) => b.name).join(', ') || 'nenhum'} | Por objeto (${objBps.length}): ${objBps.join(', ') || 'nenhum'}`);
+      return;
+    }
+    if (op === 'emit') {
+      const name = parts.slice(1).join(' ');
+      if (!name) {
+        st.log('Uso: emit <NomeDoEvento>');
+        return;
+      }
+      engineEvents.emit('custom', { name });
+      st.log(`Evento customizado disparado: ${name}`);
+      return;
+    }
+    if (op === 'move') {
+      const id = st.selection.objectIds[0];
+      const obj = st.project?.objects.find((o) => o.id === id);
+      if (!obj) {
+        st.log('Selecione um objeto primeiro.');
+        return;
+      }
+      const dx = Number(parts[1] ?? 0) || 0;
+      const dy = Number(parts[2] ?? 0) || 0;
+      const dz = Number(parts[3] ?? 0) || 0;
+      const p = obj.transform.position;
+      st.setTransform(obj.id, {
+        position: [p[0] + dx, p[1] + dy, p[2] + dz],
+        rotation: obj.transform.rotation,
+        scale: obj.transform.scale,
+      });
+      st.log(`Movido ${obj.name} para [${(p[0] + dx).toFixed(2)}, ${(p[1] + dy).toFixed(2)}, ${(p[2] + dz).toFixed(2)}]`);
+      return;
+    }
+    if (op === 'play') {
+      usePlayMode.getState().play();
+      st.log('Play Mode iniciado.');
+      return;
+    }
+    if (op === 'stop') {
+      usePlayMode.getState().stop();
+      st.log('Play Mode parado.');
+      return;
+    }
+    st.log(`Comando desconhecido: "${raw}". Digite "help".`);
+  };
 
   const run = (text?: string) => {
     const code = (text ?? cmd).trim();
     if (!code) return;
-    evaluateSceneConsoleCommand(code);
+    executeCommand(code);
     setHistory((prev) => (prev[0] === code ? prev : [code, ...prev].slice(0, 40)));
     setHistIdx(-1);
     if (text === undefined) setCmd('');
@@ -536,9 +617,9 @@ export function ConsolePanel() {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <div className="row" style={{ gap: 6, padding: '6px 10px', borderBottom: '1px solid var(--line-soft)', flexWrap: 'wrap' }}>
-        <span className="muted" style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.06em' }}>JS LIVE (orvia.*)</span>
+        <span className="muted" style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.06em' }}>CONSOLE · BLUEPRINTS</span>
         {CONSOLE_SNIPPETS.map((s) => (
-          <button key={s.label} type="button" className="btn tiny" onClick={() => setCmd(s.code)}>
+          <button key={s.label} type="button" className="btn tiny" onClick={() => run(s.cmd)}>
             {s.label}
           </button>
         ))}
@@ -547,7 +628,7 @@ export function ConsolePanel() {
         </button>
       </div>
       <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '8px 12px', fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--text-2)', lineHeight: 1.7 }}>
-        {logs.length === 0 && <div className="empty-note">Sem eventos. Digite JavaScript abaixo usando <code>orvia.*</code> e pressione Enter.</div>}
+        {logs.length === 0 && <div className="empty-note">Sem logs. Saídas de Print String e comandos do motor aparecem aqui. Digite <code>help</code>.</div>}
         {logs.map((l, i) => <div key={i}><span style={{ color: 'var(--dim)' }}>›</span> {l}</div>)}
         <div ref={logEndRef} />
       </div>
@@ -561,7 +642,7 @@ export function ConsolePanel() {
           className="input mono"
           style={{ flex: 1, height: 26, fontSize: 11 }}
           value={cmd}
-          placeholder="Ex: orvia.selected()?.move(0, 1, 0) ou orvia.objects().length"
+          placeholder="Ex: help, blueprints, emit MeuEvento, move 0 1 0"
           onChange={(e) => setCmd(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp' && history.length) {

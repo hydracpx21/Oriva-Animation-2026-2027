@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bone, Box, Camera, Check, ChevronDown, ChevronUp, Circle, Code2, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
-  Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Lock, Package, Palette, Plus, Replace,
-  RotateCcw, Scissors, Shirt, SlidersHorizontal, Sun, Trash2, Unlink, Unlock, Upload, Video, Wind,
+  Bone, Bot, Box, Camera, Check, ChevronDown, ChevronUp, Circle, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
+  Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Lock, Mountain, Package, Palette, Plus, Replace,
+  RotateCcw, Scissors, Shirt, SlidersHorizontal, Sparkles, Sun, Trash2, Unlink, Unlock, Upload, Video, Wind, Workflow,
 } from 'lucide-react';
-import type { ExpressionWeights, ModifierData, ObjectKind, SceneObject } from '../../types';
+import type { AIState, ColliderShape, ExpressionWeights, ModifierData, ObjectKind, SceneObject } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { notify } from '../../store/toastStore';
@@ -14,6 +14,8 @@ import { applyHandPose, boneLabel, HAND_POSES } from '../../engine/rig/humanoid'
 import { MODIFIER_LABELS } from '../../engine/modifiers/modifiers';
 import { computeMeshBounds } from '../../engine/edit/meshOps';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { createDefaultTerrainData } from '../../engine/terrain/TerrainSystem';
+import { DEFAULT_CUSTOM_FRAGMENT_SHADER, DEFAULT_CUSTOM_VERTEX_SHADER } from '../../engine/materials/nodegraph';
 import { SUPPORTED_SKYBOX_ACCEPT, importSkyboxFile } from '../../engine/io/modelIO';
 import {
   LIGHT_PRESETS,
@@ -28,6 +30,7 @@ import {
 } from '../../engine/style/animationStyle';
 import { CameraInspector } from './CameraInspector';
 import { StyleInspector } from './StyleInspector';
+import { useT } from '../../i18n/useT';
 import {
   ColorField, Field, NumberField, Section, SelectField, SliderField, Tabs, TextField,
   Toggle, ToggleRow, Vec3Field,
@@ -43,6 +46,7 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   particles: 'Partículas',
   cloth: 'Tecido',
   hair: 'Cabelo',
+  terrain: 'Terreno',
   group: 'Grupo',
   empty: 'Vazio',
 };
@@ -59,6 +63,7 @@ const EXPRESSION_LABELS: Array<{ key: keyof ExpressionWeights; label: string }> 
 function ObjectGlyph({ kind, size = 15 }: { kind: ObjectKind; size?: number }) {
   switch (kind) {
     case 'mesh': return <Box size={size} />;
+    case 'terrain': return <Mountain size={size} />;
     case 'light': return <Sun size={size} />;
     case 'camera': return <Camera size={size} />;
     case 'armature': return <Bone size={size} />;
@@ -71,6 +76,7 @@ function ObjectGlyph({ kind, size = 15 }: { kind: ObjectKind; size?: number }) {
 }
 
 export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () => void; onRenderVideo: () => void }) {
+  const t = useT();
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
   const workspace = useStudio((s) => s.workspace);
@@ -87,6 +93,11 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const toggleVisible = useStudio((s) => s.toggleVisible);
   const toggleLock = useStudio((s) => s.toggleLock);
   const setObjectPhysics = useStudio((s) => s.setObjectPhysics);
+  const setObjectCollider = useStudio((s) => s.setObjectCollider);
+  const setObjectAI = useStudio((s) => s.setObjectAI);
+  const updateTerrain = useStudio((s) => s.updateTerrain);
+  const regenerateTerrain = useStudio((s) => s.regenerateTerrain);
+  const sculptTerrain = useStudio((s) => s.sculptTerrain);
   const addModifier = useStudio((s) => s.addModifier);
   const updateModifier = useStudio((s) => s.updateModifier);
   const removeModifier = useStudio((s) => s.removeModifier);
@@ -104,6 +115,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const updateRender = useStudio((s) => s.updateRender);
   const updateEnvironment = useStudio((s) => s.updateEnvironment);
   const updatePhysics = useStudio((s) => s.updatePhysics);
+  const updatePostProcessing = useStudio((s) => s.updatePostProcessing);
   const updateMaterialStyle = useStudio((s) => s.updateMaterialStyle);
   const updateObjectMotionStyle = useStudio((s) => s.updateObjectMotionStyle);
   const cameraView = useStudio((s) => s.cameraView);
@@ -125,10 +137,11 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const applyModifier = useStudio((s) => s.applyModifier);
   const applyAllModifiers = useStudio((s) => s.applyAllModifiers);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
+  const removeObjectBlueprint = useStudio((s) => s.removeObjectBlueprint);
+  const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
+  const updateObjectBlueprint = useStudio((s) => s.updateObjectBlueprint);
   const addTexture = useStudio((s) => s.addTexture);
-  const attachScriptToObject = useStudio((s) => s.attachScriptToObject);
-  const removeObjectScript = useStudio((s) => s.removeObjectScript);
-  const openScriptEditor = useStudio((s) => s.openScriptEditor);
   const playTargetId = usePlayMode((s) => s.targetId);
   const setPlayTargetId = usePlayMode((s) => s.setTargetId);
   const playerMovementEnabled = usePlayMode((s) => s.playerMovementEnabled);
@@ -251,7 +264,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   return (
     <div className="panel inspector">
       <div className="panel-head inspector-head">
-        <span className="panel-head-title">Inspector</span>
+        <span className="panel-head-title">{t('inspectorTitle')}</span>
         <span className="spacer" />
         {obj && (
           <span className={`inspector-kind-label kind-${obj.kind}`}>
@@ -569,14 +582,47 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               );
             })()}
 
-            {!is2d && !obj.parentId && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
-              const isFloor = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+            {!is2d && obj.kind === 'terrain' && (() => {
+              const t = obj.terrain ?? createDefaultTerrainData();
+              return (
+                <Section
+                  title="Terreno Procedural (Heightmap)"
+                  right={
+                    <button type="button" className="btn tiny" onClick={() => regenerateTerrain(obj.id)}>
+                      <RotateCcw size={10} /> Regenerar
+                    </button>
+                  }
+                >
+                  <div className="pro-two-col">
+                    <Field label="Largura (m)"><NumberField value={t.width} min={8} max={240} step={2} onChange={(v) => updateTerrain(obj.id, { width: Math.max(8, v) }, false)} /></Field>
+                    <Field label="Comp. (m)"><NumberField value={t.depth} min={8} max={240} step={2} onChange={(v) => updateTerrain(obj.id, { depth: Math.max(8, v) }, false)} /></Field>
+                  </div>
+                  <SliderField label="Altura Máxima" value={t.maxHeight} min={1} max={32} step={0.5} onChange={(v) => updateTerrain(obj.id, { maxHeight: v })} />
+                  <SliderField label="Escala Ruído" value={t.noiseScale} min={0.01} max={0.3} step={0.005} format={(v) => v.toFixed(3)} onChange={(v) => updateTerrain(obj.id, { noiseScale: v })} />
+                  <SliderField label="Oitavas FBM" value={t.octaves} min={1} max={6} step={1} format={(v) => String(Math.round(v))} onChange={(v) => updateTerrain(obj.id, { octaves: Math.round(v) })} />
+                  <SliderField label="Nível Água" value={t.waterLevel} min={-4} max={8} step={0.1} onChange={(v) => updateTerrain(obj.id, { waterLevel: v })} />
+                  <Field label="Seed"><NumberField value={t.seed} step={1} precision={0} onChange={(v) => updateTerrain(obj.id, { seed: Math.round(v) }, false)} /></Field>
+                  <div className="inspector-subtle-note">Pincéis rápidos no centro do terreno:</div>
+                  <div className="row" style={{ gap: 5, flexWrap: 'wrap' }}>
+                    <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'raise', 5, 0.8)}>Elevar Pico</button>
+                    <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'lower', 5, 0.8)}>Rebaixar</button>
+                    <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'smooth', 6, 0.7)}>Suavizar</button>
+                    <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'flatten', 6, 0.8)}>Aplainar</button>
+                  </div>
+                </Section>
+              );
+            })()}
+
+            {!obj.parentId && ['mesh', 'armature', 'empty', 'group', 'terrain'].includes(obj.kind) && (() => {
+              const isFloor = obj.kind === 'terrain' || (obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid'));
               const isStatic = Boolean(obj.physics?.isStatic ?? isFloor);
               const gravityOn = Boolean(obj.physics?.gravity && !isStatic);
               const rigidOn = Boolean(obj.physics?.enabled && !isStatic);
               const massVal = obj.physics?.mass ?? (isStatic ? 0 : 1);
+              const colliderShape = obj.physics?.collider?.shape ?? (obj.kind === 'terrain' ? 'terrain' : 'auto');
+              const isTrigger = Boolean(obj.physics?.collider?.isTrigger);
               return (
-                <Section title="Física & Gravidade">
+                <Section title={is2d ? 'Física 2D & Colisor' : 'Física & Colisores'}>
                   <ToggleRow
                     label="Gravidade"
                     hint={isStatic ? 'Desativada em objeto estático' : 'Cai até colidir com uma superfície'}
@@ -594,6 +640,25 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     hint="Colisão e impulsos"
                     on={rigidOn}
                     onChange={(v) => setObjectPhysics(obj.id, { enabled: v })}
+                  />
+                  <Field label="Formato Colisor">
+                    <SelectField
+                      value={colliderShape}
+                      onChange={(v) => setObjectCollider(obj.id, { shape: v as ColliderShape })}
+                      options={[
+                        { value: 'auto', label: 'Automático (Bounds)' },
+                        { value: 'box', label: 'Caixa (Box)' },
+                        { value: 'sphere', label: 'Esfera (Sphere)' },
+                        { value: 'capsule', label: 'Cápsula (Capsule)' },
+                        { value: 'terrain', label: 'Terreno (Heightfield)' },
+                      ]}
+                    />
+                  </Field>
+                  <ToggleRow
+                    label="Sensor (Trigger)"
+                    hint="Dispara eventos sem bloquear movimento"
+                    on={isTrigger}
+                    onChange={(v) => setObjectCollider(obj.id, { isTrigger: v })}
                   />
                   {!isStatic && (
                     <SliderField
@@ -1274,43 +1339,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            <Section title="Script do Objeto" defaultOpen={Boolean(obj.script)}>
-              {obj.script ? (
-                <>
-                  <div className="inspector-subtle-note">
-                    {obj.script.name || `${obj.name}.js`} · {obj.script.enabled ? 'ativo' : 'pausado'}
-                  </div>
-                  <div className="row" style={{ gap: 6 }}>
-                    <button
-                      type="button"
-                      className="btn small primary"
-                      style={{ flex: 1 }}
-                      onClick={() => openScriptEditor({ kind: 'object', objectId: obj.id })}
-                    >
-                      <Code2 size={12} /> Editar Script
-                    </button>
-                    <button
-                      type="button"
-                      className="btn small danger"
-                      title="Remover script do objeto"
-                      onClick={() => removeObjectScript(obj.id)}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="btn small primary"
-                  style={{ width: '100%' }}
-                  onClick={() => attachScriptToObject(obj.id)}
-                >
-                  <Code2 size={12} /> Adicionar Script
-                </button>
-              )}
-            </Section>
-
             {!is2d && (obj.kind === 'armature' || obj.kind === 'group') && (
               <Section title="Modelo 3D">
                 <button
@@ -1323,6 +1351,125 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </button>
               </Section>
             )}
+
+            {!is2d && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
+              const ai = obj.aiAgent;
+              return (
+                <Section title="Agente IA (NavGrid &amp; FSM)" defaultOpen={Boolean(ai?.enabled)}>
+                  <ToggleRow
+                    label="Ativar Agente IA"
+                    hint="Pathfinding A*, evasão de obstáculos e FSM"
+                    on={Boolean(ai?.enabled)}
+                    onChange={(v) => setObjectAI(obj.id, { enabled: v })}
+                  />
+                  {ai?.enabled && (
+                    <>
+                      <Field label="Estado Inicial">
+                        <SelectField
+                          value={ai.state}
+                          onChange={(v) => setObjectAI(obj.id, { state: v as AIState })}
+                          options={[
+                            { value: 'idle', label: 'Ocioso (Idle)' },
+                            { value: 'patrol', label: 'Patrulha (Waypoints)' },
+                            { value: 'chase', label: 'Perseguir Alvo' },
+                            { value: 'attack', label: 'Atacar Alvo' },
+                            { value: 'flee', label: 'Fugir do Alvo' },
+                          ]}
+                        />
+                      </Field>
+                      <Field label="Alvo (Target)">
+                        <SelectField
+                          value={ai.targetObjectId ?? ''}
+                          onChange={(v) => setObjectAI(obj.id, { targetObjectId: v || null })}
+                          options={[
+                            { value: '', label: 'Jogador / Nenhum' },
+                            ...modeObjects.filter((o) => o.id !== obj.id).map((o) => ({ value: o.id, label: o.name })),
+                          ]}
+                        />
+                      </Field>
+                      <SliderField label="Velocidade" value={ai.speed} min={0.5} max={18} step={0.2} onChange={(v) => setObjectAI(obj.id, { speed: v }, true)} />
+                      <SliderField label="Raio Detecção" value={ai.detectionRadius} min={1} max={40} step={0.5} onChange={(v) => setObjectAI(obj.id, { detectionRadius: v }, true)} />
+                      <SliderField label="Raio Ataque" value={ai.attackRadius} min={0.5} max={10} step={0.2} onChange={(v) => setObjectAI(obj.id, { attackRadius: v }, true)} />
+                      <ToggleRow label="Desviar obstáculos" on={ai.avoidObstacles} onChange={(v) => setObjectAI(obj.id, { avoidObstacles: v })} />
+                      <ToggleRow label="Patrulha em loop" on={ai.patrolLoop} onChange={(v) => setObjectAI(obj.id, { patrolLoop: v })} />
+                      <div className="row between" style={{ gap: 6, marginTop: 4 }}>
+                        <span className="muted" style={{ fontSize: 10.5 }}>{ai.waypoints.length} ponto(s) de patrulha</span>
+                        <div className="row" style={{ gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn tiny"
+                            onClick={() => setObjectAI(obj.id, { waypoints: [...ai.waypoints, [...obj.transform.position]] })}
+                          >
+                            <Bot size={10} /> + Ponto Atual
+                          </button>
+                          {ai.waypoints.length > 0 && (
+                            <button
+                              type="button"
+                              className="btn tiny danger"
+                              onClick={() => setObjectAI(obj.id, { waypoints: [] })}
+                            >
+                              Limpar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </Section>
+              );
+            })()}
+
+            <Section title="Visual Scripting (Blueprint)" defaultOpen={Boolean(obj.blueprint)}>
+              {obj.blueprint ? (
+                <>
+                  <div className="row between" style={{ gap: 6 }}>
+                    <span className="mono" style={{ fontSize: 11, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {obj.blueprint.name}
+                    </span>
+                    <Toggle
+                      on={obj.blueprint.enabled}
+                      label="Ativar Blueprint"
+                      onChange={(v) => updateObjectBlueprint(obj.id, (bp) => { bp.enabled = v; }, false)}
+                    />
+                  </div>
+                  <div className="muted mono" style={{ fontSize: 10 }}>
+                    {obj.blueprint.nodes.length} bloco(s) · {obj.blueprint.links.length} conexão(ões) · {obj.blueprint.variables.length} variável(eis)
+                  </div>
+                  <div className="row" style={{ gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn small primary"
+                      style={{ flex: 1 }}
+                      onClick={() => openBlueprintEditor({ kind: 'object', objectId: obj.id })}
+                    >
+                      <Workflow size={12} /> Abrir Blueprint
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small danger"
+                      title="Remover Blueprint deste objeto"
+                      onClick={() => removeObjectBlueprint(obj.id)}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="inspector-subtle-note">
+                    Anexe um Blueprint visual com eventos, condições, variáveis e funções para controlar este objeto no Play Mode.
+                  </div>
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    style={{ width: '100%' }}
+                    onClick={() => attachBlueprintToObject(obj.id, 'movement')}
+                  >
+                    <Plus size={12} /> Adicionar Blueprint
+                  </button>
+                </>
+              )}
+            </Section>
           </>
         ))}
 
@@ -1767,6 +1914,79 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <button className="btn small" onClick={() => updateMaterial(material.id, { nodes: null })}>Remover grafo e usar PBR</button>
                   )}
                 </Section>
+                <Section title="Shader GLSL Customizado" defaultOpen={Boolean(material.customShader?.enabled)}>
+                  <ToggleRow
+                    label="Ativar GLSL customizado"
+                    hint="Compila ShaderMaterial nativo na GPU (uTime, uColor, uIntensity)"
+                    on={Boolean(material.customShader?.enabled)}
+                    onChange={(v) =>
+                      updateMaterial(material.id, {
+                        customShader: {
+                          vertexCode: material.customShader?.vertexCode ?? DEFAULT_CUSTOM_VERTEX_SHADER,
+                          fragmentCode: material.customShader?.fragmentCode ?? DEFAULT_CUSTOM_FRAGMENT_SHADER,
+                          intensity: material.customShader?.intensity ?? 1,
+                          enabled: v,
+                        },
+                      })
+                    }
+                  />
+                  {material.customShader?.enabled && (
+                    <>
+                      <SliderField
+                        label="Intensidade (uIntensity)"
+                        value={material.customShader.intensity ?? 1}
+                        min={0}
+                        max={3}
+                        step={0.05}
+                        onChange={(v) =>
+                          updateMaterial(material.id, {
+                            customShader: { ...material.customShader!, intensity: v },
+                          }, true)
+                        }
+                      />
+                      <div className="inspector-subtle-note">Vertex Shader (GLSL):</div>
+                      <textarea
+                        className="input mono"
+                        rows={4}
+                        style={{ width: '100%', fontSize: 10, lineHeight: 1.35, resize: 'vertical' }}
+                        value={material.customShader.vertexCode}
+                        onChange={(e) =>
+                          updateMaterial(material.id, {
+                            customShader: { ...material.customShader!, vertexCode: e.target.value },
+                          }, true)
+                        }
+                      />
+                      <div className="inspector-subtle-note">Fragment Shader (GLSL):</div>
+                      <textarea
+                        className="input mono"
+                        rows={5}
+                        style={{ width: '100%', fontSize: 10, lineHeight: 1.35, resize: 'vertical' }}
+                        value={material.customShader.fragmentCode}
+                        onChange={(e) =>
+                          updateMaterial(material.id, {
+                            customShader: { ...material.customShader!, fragmentCode: e.target.value },
+                          }, true)
+                        }
+                      />
+                      <button
+                        type="button"
+                        className="btn tiny"
+                        onClick={() =>
+                          updateMaterial(material.id, {
+                            customShader: {
+                              enabled: true,
+                              intensity: 1,
+                              vertexCode: DEFAULT_CUSTOM_VERTEX_SHADER,
+                              fragmentCode: DEFAULT_CUSTOM_FRAGMENT_SHADER,
+                            },
+                          })
+                        }
+                      >
+                        <Sparkles size={10} /> Restaurar GLSL Padrão
+                      </button>
+                    </>
+                  )}
+                </Section>
                 {obj?.kind === 'mesh' && obj.mesh && (
                   <Section title="Atribuição">
                     <button className="btn small" style={{ width: '100%' }} onClick={() => assignMaterial(obj.id, material.id)}>
@@ -1919,6 +2139,64 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 <SliderField label="Força dos reflexos" value={project.environment.reflectionIntensity ?? 0.75} min={0} max={2.5} step={0.02} onChange={(v) => updateEnvironment({ reflectionIntensity: v }, true)} />
                 <ToggleRow label="Sombras em tempo real" on={project.environment.shadowsEnabled ?? true} onChange={(v) => updateEnvironment({ shadowsEnabled: v })} />
                 <SliderField label="Exposição global" value={project.environment.exposure ?? 1.05} min={0.2} max={3} step={0.02} onChange={(v) => updateEnvironment({ exposure: v }, true)} />
+              </Section>
+            )}
+
+            {!is2d && (
+              <Section title="Pós-Processamento GPU" defaultOpen={Boolean(project.postProcessing?.bloomEnabled)}>
+                <ToggleRow
+                  label="Bloom (HDR Glow)"
+                  hint="Pipeline EffectComposer com UnrealBloomPass"
+                  on={Boolean(project.postProcessing?.bloomEnabled)}
+                  onChange={(v) => updatePostProcessing({ bloomEnabled: v })}
+                />
+                {project.postProcessing?.bloomEnabled && (
+                  <>
+                    <SliderField
+                      label="Força Bloom"
+                      value={project.postProcessing.bloomStrength}
+                      min={0}
+                      max={2.5}
+                      step={0.05}
+                      onChange={(v) => updatePostProcessing({ bloomStrength: v }, true)}
+                    />
+                    <SliderField
+                      label="Raio Bloom"
+                      value={project.postProcessing.bloomRadius}
+                      min={0}
+                      max={1.2}
+                      step={0.02}
+                      onChange={(v) => updatePostProcessing({ bloomRadius: v }, true)}
+                    />
+                    <SliderField
+                      label="Limiar (Threshold)"
+                      value={project.postProcessing.bloomThreshold}
+                      min={0}
+                      max={1.5}
+                      step={0.02}
+                      onChange={(v) => updatePostProcessing({ bloomThreshold: v }, true)}
+                    />
+                  </>
+                )}
+                <Field label="Tone Mapping">
+                  <SelectField
+                    value={project.postProcessing?.toneMapping ?? 'aces'}
+                    onChange={(v) => updatePostProcessing({ toneMapping: v as 'aces' | 'linear' | 'reinhard' })}
+                    options={[
+                      { value: 'aces', label: 'ACES Filmic (Comercial)' },
+                      { value: 'reinhard', label: 'Reinhard' },
+                      { value: 'linear', label: 'Linear' },
+                    ]}
+                  />
+                </Field>
+                <SliderField
+                  label="Boost Exposição"
+                  value={project.postProcessing?.exposureBoost ?? 1}
+                  min={0.4}
+                  max={2.2}
+                  step={0.05}
+                  onChange={(v) => updatePostProcessing({ exposureBoost: v }, true)}
+                />
               </Section>
             )}
 

@@ -1,5 +1,6 @@
 import { getStorageFolderName, listProjects } from '../../storage/projectStorage';
 import { cinematicAudio } from '../../audio/cinematicAudio';
+import { useAuthStore } from '../../store/authStore';
 
 const OFFICIAL_ASSETS = [
   '/assets/orvia-logo.png',
@@ -60,6 +61,7 @@ export async function runBootTasks(signal?: AbortSignal): Promise<void> {
     Promise.all(OFFICIAL_ASSETS.map(decodeImage)),
     waitForFonts(),
     listProjects().catch(() => []),
+    useAuthStore.getState().fetchMe().catch(() => null),
     probeThreeAndWebGL(),
   ]);
   if (signal?.aborted) return;
@@ -73,6 +75,34 @@ export async function runRevealTasks(signal?: AbortSignal): Promise<void> {
     getStorageFolderName().catch(() => null),
     import('three').catch(() => undefined),
   ]);
+  cinematicAudio.prime();
+  if (signal?.aborted) return;
+  await nextPaintFrames(2);
+}
+
+export async function runTransitionTasks(
+  mode: 'open' | 'close' | 'logout' | 'shutdown',
+  signal?: AbortSignal,
+): Promise<void> {
+  const tasks: Promise<unknown>[] = [
+    waitForFonts(),
+    Promise.all(OFFICIAL_ASSETS.map(decodeImage)),
+  ];
+  if (mode === 'open') {
+    tasks.push(
+      probeThreeAndWebGL(),
+      listProjects().catch(() => []),
+      getStorageFolderName().catch(() => null),
+    );
+  } else if (mode === 'close') {
+    tasks.push(
+      listProjects().catch(() => []),
+      getStorageFolderName().catch(() => null),
+    );
+  } else if (mode === 'logout') {
+    tasks.push(useAuthStore.getState().logout().catch(() => undefined));
+  }
+  await Promise.all(tasks);
   cinematicAudio.prime();
   if (signal?.aborted) return;
   await nextPaintFrames(2);

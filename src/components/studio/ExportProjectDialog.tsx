@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2, Copy, Download, Globe, ImagePlus, Info, Laptop, Monitor, Plus,
-  Smartphone, Trash2, Upload, X,
+  Smartphone, Terminal, Trash2, Upload, X,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import type { ExportPlatform, ExportPreset } from '../../types';
@@ -14,11 +14,12 @@ import {
 } from '../../engine/export/projectExporter';
 import { cloneObjectDeep, uid } from '../../lib/utils';
 
-const PLATFORM_ORDER: ExportPlatform[] = ['windows', 'android', 'ios', 'macos', 'web'];
+const PLATFORM_ORDER: ExportPlatform[] = ['windows', 'linux', 'android', 'ios', 'macos', 'web'];
 
 function PlatformIcon({ platform, size = 15 }: { platform: ExportPlatform; size?: number }) {
   switch (platform) {
     case 'windows': return <Monitor size={size} />;
+    case 'linux': return <Terminal size={size} />;
     case 'android': return <Smartphone size={size} />;
     case 'ios': return <Smartphone size={size} />;
     case 'macos': return <Laptop size={size} />;
@@ -170,6 +171,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
       return `Exportar pacote ${selected.android.format.toUpperCase()} (.zip)`;
     }
     if (selected.platform === 'windows') return 'Exportar pacote Windows (.zip)';
+    if (selected.platform === 'linux') return 'Exportar pacote Linux (.zip)';
     if (selected.platform === 'ios') return 'Exportar pacote App Store (.zip)';
     if (selected.platform === 'macos') return 'Exportar pacote macOS (.zip)';
     if (selected.web.pwaManifest || selected.web.offlineCache) return 'Exportar Web PWA (.zip)';
@@ -466,6 +468,66 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
                       </div>
                     </div>
                   )}
+
+                  {tab === 'platform' && selected.platform === 'linux' && (() => {
+                    const lin = selected.linux ?? {
+                      binaryName: selected.appName.toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'meu-jogo',
+                      arch: 'x64' as const,
+                      packaging: 'AppImage' as const,
+                      category: 'Game',
+                    };
+                    const updateLin = (patch: Partial<typeof lin>) =>
+                      updateSelected((p) => { p.linux = { ...lin, ...patch }; });
+                    return (
+                      <div className="exp-grid">
+                        <label className="g4-field">
+                          <span className="g4-label">Nome do Binário</span>
+                          <input
+                            className="g4-input"
+                            value={lin.binaryName}
+                            onChange={(e) => updateLin({ binaryName: e.target.value })}
+                          />
+                        </label>
+                        <label className="g4-field">
+                          <span className="g4-label">Arquitetura</span>
+                          <select
+                            className="g4-input"
+                            value={lin.arch}
+                            onChange={(e) => updateLin({ arch: e.target.value as typeof lin.arch })}
+                          >
+                            <option value="x64">64-bit (x86_64)</option>
+                            <option value="arm64">ARM64 (aarch64)</option>
+                          </select>
+                        </label>
+                        <label className="g4-field">
+                          <span className="g4-label">Empacotamento</span>
+                          <select
+                            className="g4-input"
+                            value={lin.packaging}
+                            onChange={(e) => updateLin({ packaging: e.target.value as typeof lin.packaging })}
+                          >
+                            <option value="AppImage">AppImage (Portátil universal)</option>
+                            <option value="deb">Pacote Debian / Ubuntu (.deb)</option>
+                            <option value="tar.gz">Arquivo compactado (.tar.gz)</option>
+                          </select>
+                        </label>
+                        <label className="g4-field">
+                          <span className="g4-label">Categoria Desktop (.desktop)</span>
+                          <input
+                            className="g4-input"
+                            value={lin.category}
+                            onChange={(e) => updateLin({ category: e.target.value })}
+                          />
+                        </label>
+                        <div className="exp-note exp-span-2">
+                          <Info size={14} />
+                          <span>
+                            Gera pacote Electron Builder para Linux (<code>electron-builder.json</code>, arquivo <code>.desktop</code>, ícone e jogo) pronto para gerar <b>.{lin.packaging}</b>.
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {tab === 'platform' && selected.platform === 'android' && (
                     <div className="exp-grid">

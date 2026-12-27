@@ -3,7 +3,7 @@ import {
   Bone, Box, Boxes, Camera, ChevronRight, Circle, Copy, Crosshair, Cylinder,
   Eye, EyeOff, Focus, Globe, Grid2x2, Image as ImageIcon, Layers, Lock, Move3d, Plus, Rotate3d,
   Scaling, Scan, Scissors, Shirt, Sun, Trash2, Unlock, Upload, Wind, Flame,
-  SquareDashedMousePointer, Wrench,
+  SquareDashedMousePointer, Workflow, Wrench,
 } from 'lucide-react';
 import type { EditMode, LightData, SceneObject, SelectMode, ToolId, Vec3 } from '../../types';
 import { useStudio } from '../../store/studioStore';
@@ -98,6 +98,7 @@ export function ViewportContextMenu({
   const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
   const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
   const openModelEditor = useStudio((s) => s.openModelEditor);
+  const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
 
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
@@ -429,6 +430,14 @@ export function ViewportContextMenu({
             </button>
             {primary && (
               <>
+                <button
+                  type="button"
+                  className="vp-ctx-item"
+                  onClick={() => run(() => attachBlueprintToObject(primary.id, 'movement'))}
+                >
+                  <Workflow size={13} />
+                  <span>{primary.blueprint ? 'Abrir Blueprint…' : 'Adicionar Blueprint…'}</span>
+                </button>
                 <button
                   type="button"
                   className="vp-ctx-item"

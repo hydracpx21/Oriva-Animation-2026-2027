@@ -189,7 +189,8 @@ export function NodeEditor() {
       <div className="node-toolbar-float">
         <div className="mcp-mode-toggle">
           <button type="button" className="active">Materiais (Shader)</button>
-          <button type="button" onClick={() => setEditorMode('system')}>Sistemas & Regras</button>
+          <button type="button" onClick={() => setEditorMode('system')}>Curvas & Regras</button>
+          <button type="button" onClick={() => useStudio.getState().openBlueprintWorkspace()}>Blueprints</button>
         </div>
         <SelectField
           size="sm"

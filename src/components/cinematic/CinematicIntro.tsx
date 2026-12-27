@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { SoundToggle } from './SoundToggle';
-import { JapaneseCinemaCanvas } from './JapaneseCinemaCanvas';
 import { runBootTasks, runRevealTasks } from './bootTasks';
 import { cinematicAudio } from '../../audio/cinematicAudio';
 import { useT } from '../../i18n/useT';
@@ -12,10 +11,10 @@ interface Props {
   onComplete: () => void;
 }
 
-const BOOT_MIN_MS = 6200;
-const REVEAL_MIN_MS = 1650;
-const REDUCED_MS = 950;
-const EXIT_MS = 760;
+const BOOT_MIN_MS = 9000;
+const REVEAL_MIN_MS = 9000;
+const REDUCED_MS = 9000;
+const EXIT_MS = 520;
 
 export function CinematicIntro({ mode, onComplete }: Props) {
   const t = useT();
@@ -52,12 +51,11 @@ export function CinematicIntro({ mode, onComplete }: Props) {
       doneRef.current = true;
       setExiting(true);
       cinematicAudio.play('whoosh');
-      at(prefersReduced ? 220 : EXIT_MS, () => {
+      at(prefersReduced ? 200 : EXIT_MS, () => {
         if (!controller.signal.aborted) completeRef.current();
       });
     };
 
-    // Real background initialization
     const initRunner = mode === 'boot' ? runBootTasks : runRevealTasks;
     void initRunner(controller.signal).then(() => {
       if (controller.signal.aborted) return;
@@ -79,12 +77,12 @@ export function CinematicIntro({ mode, onComplete }: Props) {
         tryExit();
       });
     } else if (mode === 'boot') {
-      at(70, () => setStage(1));
-      at(950, () => {
+      at(120, () => setStage(1));
+      at(1800, () => {
         setStage(2);
         cinematicAudio.play('impact');
       });
-      at(2550, () => {
+      at(5400, () => {
         setStage(3);
         cinematicAudio.play('shimmer');
       });
@@ -93,8 +91,9 @@ export function CinematicIntro({ mode, onComplete }: Props) {
         tryExit();
       });
     } else {
-      at(40, () => setStage(2));
-      at(450, () => setStage(3));
+      at(100, () => setStage(1));
+      at(1600, () => setStage(2));
+      at(5200, () => setStage(3));
       at(minMs, () => {
         animReadyRef.current = true;
         tryExit();
@@ -109,13 +108,13 @@ export function CinematicIntro({ mode, onComplete }: Props) {
   }, [mode, reduceMotion]);
 
   const skip = () => {
-    if (doneRef.current || !initReadyRef.current) return;
+    if (doneRef.current) return;
     doneRef.current = true;
     timers.current.forEach((id) => window.clearTimeout(id));
     timers.current = [];
     setExiting(true);
     cinematicAudio.play('click');
-    window.setTimeout(() => completeRef.current(), 380);
+    window.setTimeout(() => completeRef.current(), 220);
   };
 
   const skipRef = useRef<() => void>(() => undefined);
@@ -138,49 +137,40 @@ export function CinematicIntro({ mode, onComplete }: Props) {
       role="region"
       aria-label="Orvia Animation"
     >
-      <div className="ci-obsidian" aria-hidden="true" />
-      <JapaneseCinemaCanvas mode={mode} />
-
+      <div className="ci-backdrop" aria-hidden="true" />
+      <div className="ci-grid-floor" aria-hidden="true" />
+      <div className="ci-beam" aria-hidden="true" />
       <div className="ci-horizon" aria-hidden="true" />
 
-      <div className="ci-shoji left" aria-hidden="true" />
-      <div className="ci-shoji right" aria-hidden="true" />
-
-      <div className="ci-kagikakko" aria-hidden="true">
-        <span className="tl" />
-        <span className="tr" />
-        <span className="bl" />
-        <span className="br" />
-      </div>
-
-      <div className="ci-center">
-        <div className="ci-logo-stage">
-          <div className="ci-logo-halo" aria-hidden="true" />
-          <div className="ci-logo-shell">
+      <div className="ci-stage">
+        <div className="ci-brand-lockup">
+          <div className="ci-brand-glow" aria-hidden="true" />
+          <div className="ci-brand-frame">
             {!logoError ? (
               <img
                 src="/assets/orvia-logo.png"
                 alt="Orvia Animation"
-                className="ci-logo-img"
+                className="ci-logo"
                 draggable={false}
                 onError={() => setLogoError(true)}
               />
             ) : (
-              <span className="ci-logo-fallback">ORVIA ANIMATION</span>
+              <span className="ci-logo-text">ORVIA ANIMATION</span>
             )}
-            <div className="ci-logo-sheen" aria-hidden="true" />
+            <div className="ci-sheen" aria-hidden="true" />
           </div>
+        </div>
+        <div className="ci-rail" aria-hidden="true">
+          <span className="ci-rail-fill" />
         </div>
       </div>
 
-      {mode === 'boot' && (
-        <div className="ci-corner-actions">
-          <SoundToggle />
-          <button type="button" className="ci-skip" onClick={skip}>
-            {t('skipIntro')} <ArrowRight size={13} />
-          </button>
-        </div>
-      )}
+      <div className="ci-controls">
+        {mode === 'boot' && <SoundToggle />}
+        <button type="button" className="ci-skip" onClick={skip}>
+          {t('skipIntro')} <ArrowRight size={13} />
+        </button>
+      </div>
     </div>
   );
 }
