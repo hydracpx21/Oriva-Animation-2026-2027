@@ -37,16 +37,20 @@ const SHADING_OPTIONS = [
 interface Props {
   onCloseScene: () => void;
   onAddClick: () => void;
-  viewportFullscreen?: boolean;
-  onToggleFullscreen?: () => void;
+  screenMode?: boolean;
+  onToggleScreenMode?: () => void;
 }
 
 export function ViewportHeaderBar({
   onCloseScene,
   onAddClick,
-  viewportFullscreen = false,
-  onToggleFullscreen,
+  screenMode: screenModeProp,
+  onToggleScreenMode,
 }: Props) {
+  const storeScreenMode = useStudio((s) => s.screenMode);
+  const storeToggleScreenMode = useStudio((s) => s.toggleScreenMode);
+  const screenMode = screenModeProp ?? storeScreenMode;
+  const handleToggleScreenMode = onToggleScreenMode ?? storeToggleScreenMode;
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
   const setWorkspace = useStudio((s) => s.setWorkspace);
@@ -199,17 +203,17 @@ export function ViewportHeaderBar({
           </button>
         </div>
         <span className="spacer" />
-        {onToggleFullscreen && (
-          <button
-            type="button"
-            className={`vp-scene-tab-right${viewportFullscreen ? ' active' : ''}`}
-            title={viewportFullscreen ? 'Sair da tela cheia (Esc)' : 'Tela cheia do editor (mantém todos os painéis)'}
-            aria-label={viewportFullscreen ? 'Sair da tela cheia' : 'Tela cheia do editor'}
-            onClick={onToggleFullscreen}
-          >
-            {viewportFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
-          </button>
-        )}
+        <button
+          type="button"
+          className={`vp-scene-tab-right${screenMode ? ' active' : ''}`}
+          title={screenMode ? 'Sair do Modo Tela (Esc)' : 'Modo Tela (somente viewport 3D)'}
+          aria-label={screenMode ? 'Sair do Modo Tela' : 'Modo Tela'}
+          aria-pressed={screenMode}
+          onClick={handleToggleScreenMode}
+        >
+          {screenMode ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
+          <span>Modo Tela</span>
+        </button>
       </div>
 
       {/* Viewport Inline Tool Strip */}

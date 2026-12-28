@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getViewportRenderer } from '../engine/render/bridge';
+import { useStudio } from '../store/studioStore';
 
 type FullscreenDocument = Document & {
   webkitFullscreenElement?: Element | null;
@@ -112,6 +113,7 @@ export function useFullscreenEditor(lockLandscapeOnMobile = false) {
     const cancel = scheduleRendererResize();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && cssFullscreen && !getNativeFullscreenElement()) {
+        if (useStudio.getState().screenMode) return;
         setCssFullscreen(false);
       }
     };

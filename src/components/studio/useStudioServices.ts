@@ -65,6 +65,8 @@ export function useStudioServices(options: {
       if (e.key === 'Escape') {
         if (usePlayMode.getState().status !== 'stopped') {
           usePlayMode.getState().stop();
+        } else if (st.screenMode) {
+          st.setScreenMode(false);
         } else {
           st.setMode('object');
         }

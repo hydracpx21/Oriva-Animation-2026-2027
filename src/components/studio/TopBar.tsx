@@ -159,6 +159,8 @@ export function TopBar({
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const bottomTab = useStudio((s) => s.bottomTab);
   const setBottomTab = useStudio((s) => s.setBottomTab);
+  const screenMode = useStudio((s) => s.screenMode);
+  const toggleScreenMode = useStudio((s) => s.toggleScreenMode);
   const playStatus = usePlayMode((s) => s.status);
   const startPlay = usePlayMode((s) => s.play);
   const pausePlay = usePlayMode((s) => s.pause);
@@ -558,6 +560,7 @@ export function TopBar({
             <Row label="Extensions & Plugins" icon={Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
             <Row label="MCP (External Tools)" icon={Plug} onClick={() => run(() => onOpenExtensions?.('mcp'))} />
             <div className="menu-sep" />
+            <Row label={screenMode ? 'Sair do Modo Tela' : 'Modo Tela (Viewport 3D)'} icon={screenMode ? Check : Maximize2} onClick={() => run(toggleScreenMode)} />
             <Row label={effectiveFullscreen ? 'Sair da tela cheia' : 'Tela cheia do editor'} icon={effectiveFullscreen ? Minimize2 : Maximize2} onClick={() => run(toggleFullscreen)} />
           </>
         );

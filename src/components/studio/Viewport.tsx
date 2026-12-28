@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  ArrowUpFromLine, Box, Mountain, Play, Pause, Square, Upload,
+  ArrowUpFromLine, Box, Minimize2, Mountain, Play, Pause, Square, Upload,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
@@ -76,6 +76,8 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const setBoxSelectMode = useStudio((s) => s.setBoxSelectMode);
   const orbitLocked = useStudio((s) => s.orbitLocked);
   const setOrbitLocked = useStudio((s) => s.setOrbitLocked);
+  const screenMode = useStudio((s) => s.screenMode);
+  const setScreenMode = useStudio((s) => s.setScreenMode);
   const [amount, setAmount] = useState(0.22);
   const [newTerrainW, setNewTerrainW] = useState(40);
   const [newTerrainD, setNewTerrainD] = useState(40);
@@ -234,6 +236,18 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   useEffect(() => {
     rendererRef.current?.setBoxSelectActive(boxSelectMode);
   }, [boxSelectMode]);
+
+  useEffect(() => {
+    const r = rendererRef.current;
+    if (!r) return;
+    r.resize();
+    const raf = requestAnimationFrame(() => rendererRef.current?.resize());
+    const t = window.setTimeout(() => rendererRef.current?.resize(), 80);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(t);
+    };
+  }, [screenMode]);
 
   const openContextMenuAt = (clientX: number, clientY: number) => {
     const r = rendererRef.current;
@@ -1165,6 +1179,20 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
             >
               <Square size={10} fill="currentColor" />
               <span>Stop</span>
+            </button>
+          </div>
+        )}
+
+        {screenMode && playStatus === 'stopped' && (
+          <div className="screen-mode-exit-pill" role="toolbar" aria-label="Controle do Modo Tela">
+            <button
+              type="button"
+              className="play-exit-btn"
+              title="Sair do Modo Tela (Esc)"
+              onClick={() => setScreenMode(false)}
+            >
+              <Minimize2 size={11} />
+              <span>Sair do Modo Tela</span>
             </button>
           </div>
         )}

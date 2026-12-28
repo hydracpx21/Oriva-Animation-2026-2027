@@ -78,6 +78,7 @@ interface StudioState {
   shading: 'solid' | 'material' | 'wireframe' | 'rendered';
   cameraView: boolean;
   orthographic: boolean;
+  screenMode: boolean;
   autoKey: boolean;
   sculpt: SculptSettings;
   terrainBrush: TerrainBrushSettings;
@@ -127,6 +128,8 @@ interface StudioState {
   addCameraMotion: (kind: CameraMoveKind, duration: number) => void;
   aimCameraAt: (cameraId: ID, targetId: ID) => void;
   setOrthographic: (v: boolean) => void;
+  setScreenMode: (v: boolean) => void;
+  toggleScreenMode: () => void;
   setAutoKey: (v: boolean) => void;
   setSculpt: (s: Partial<SculptSettings>) => void;
   setTerrainBrush: (patch: Partial<TerrainBrushSettings>) => void;
@@ -351,6 +354,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   shading: 'material',
   cameraView: false,
   orthographic: false,
+  screenMode: false,
   autoKey: false,
   sculpt: { radius: 0.25, strength: 0.5, symmetryX: false },
   terrainBrush: { tool: 'raise', radius: 3.5, strength: 0.45, paintColor: '#568c4a' },
@@ -397,6 +401,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       boxSelectMode: false, orbitLocked: false, snap: false,
       orthographic: is2d,
       cameraView: false,
+      screenMode: false,
       activeCollectionId: normalizedProject.collections[0]?.id ?? null,
       activeMaterialId: normalizedProject.materials[0]?.id ?? null,
       console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto na Orvia Engine.`],
@@ -594,6 +599,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       blueprintWorkspaceOpen: false,
       luauEditorOpen: false,
       luauEditorTarget: null,
+      screenMode: false,
     });
   },
   markSaved: (savedRevision, savedAt) => set((state) => {
@@ -774,6 +780,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().setTransform(cameraId, { ...cameraObj.transform, rotation }, false);
   },
   setOrthographic: (orthographic) => set({ orthographic }),
+  setScreenMode: (screenMode) => set({ screenMode }),
+  toggleScreenMode: () => set((state) => ({ screenMode: !state.screenMode })),
   setAutoKey: (autoKey) => set({ autoKey }),
   setSculpt: (s) => set({ sculpt: { ...get().sculpt, ...s } }),
   setBottomTab: (bottomTab) => set({ bottomTab }),

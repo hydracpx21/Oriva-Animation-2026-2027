@@ -34,6 +34,8 @@ import { useFullscreenEditor } from '../../hooks/useFullscreenEditor';
 export function Studio({ onExit }: { onExit?: () => void }) {
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
+  const screenMode = useStudio((s) => s.screenMode);
+  const toggleScreenMode = useStudio((s) => s.toggleScreenMode);
   const modelBrowserOpen = useStudio((s) => s.modelBrowserOpen);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const playStatus = usePlayMode((s) => s.status);
@@ -196,7 +198,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   };
 
   return (
-    <div className={`studio${isPlayingUi ? ' is-playing' : ''}${editorFullscreen ? ' is-editor-fullscreen' : ''}`}>
+    <div className={`studio${isPlayingUi ? ' is-playing' : ''}${editorFullscreen ? ' is-editor-fullscreen' : ''}${screenMode ? ' is-screen-mode' : ''}`}>
       {!isPlayingUi && (
         <TopBar
           onSave={() => void save(false, false)}
@@ -272,12 +274,12 @@ export function Studio({ onExit }: { onExit?: () => void }) {
             <ViewportHeaderBar
               onCloseScene={back}
               onAddClick={openAddModal}
-              viewportFullscreen={editorFullscreen}
-              onToggleFullscreen={() => void toggleFullscreen()}
+              screenMode={screenMode}
+              onToggleScreenMode={toggleScreenMode}
             />
           )}
           <div className="studio-center-stage">
-            {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
+            {!isPlayingUi && !screenMode && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
           </div>
           {!isPlayingUi && workspace !== 'nodes' && dockMode !== 'closed' && (
             <BottomDock
