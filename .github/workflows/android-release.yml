@@ -37,13 +37,47 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android SDK 34 and Build Tools
+      - name: Setup Android SDK 34 and Build Tools
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            SDK_DIR="$HOME/android-sdk"
+            mkdir -p "$SDK_DIR"
+          fi
+          if [ ! -w "$SDK_DIR" ]; then
+            sudo chown -R "$USER" "$SDK_DIR" || true
+          fi
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_DIR/cmdline-tools/bin/sdkmanager" \
+            "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Downloading Android command-line tools..."
+            mkdir -p "$SDK_DIR/cmdline-tools"
+            curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o /tmp/cmdline-tools.zip
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-unpack
+            rm -rf "$SDK_DIR/cmdline-tools/latest"
+            mv /tmp/cmdline-unpack/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
+            rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-unpack
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "$SDK_DIR/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/build-tools/34.0.0" >> "$GITHUB_PATH"
+
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -101,6 +135,19 @@ jobs:
 
       - name: Build signed Release APK
         run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+          fi
+          VER="${TAG#v}"
+          VER="${VER#V}"
+          BASE_VER="${VER%%-*}"
+          IFS='.' read -r MAJ MIN PAT _ <<< "$BASE_VER"
+          MAJ=${MAJ//[^0-9]/}; MAJ=${MAJ:-1}
+          MIN=${MIN//[^0-9]/}; MIN=${MIN:-0}
+          PAT=${PAT//[^0-9]/}; PAT=${PAT:-0}
+          export ORVIA_VERSION_NAME="$VER"
+          export ORVIA_VERSION_CODE=$((MAJ * 10000 + MIN * 100 + PAT))
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
@@ -136,6 +183,7 @@ jobs:
           tag_name: ${{ steps.pkg.outputs.tag_name }}
           name: ${{ github.event.inputs.release_name || format('ORVIA ENGINE {0} (Android)', steps.pkg.outputs.tag_name) }}
           generate_release_notes: true
+          prerelease: false
           make_latest: 'true'
           files: |
             ${{ steps.pkg.outputs.apk_file }}
