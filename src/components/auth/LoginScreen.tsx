@@ -20,7 +20,6 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
   const login = useAuthStore((s) => s.login);
   const register = useAuthStore((s) => s.register);
-  const authMode = useAuthStore((s) => s.mode);
   const loading = useAuthStore((s) => s.loading);
   const serverError = useAuthStore((s) => s.error);
   const clearError = useAuthStore((s) => s.clearError);
@@ -107,13 +106,6 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                   ? 'Use seu e-mail e senha para acessar seus projetos.'
                   : 'Cadastre-se com seu e-mail e defina uma senha de acesso.'}
               </p>
-              {authMode === 'local' && (
-                <p className="ov-login-local-note">
-                  {mode === 'login'
-                    ? 'Conta deste dispositivo — funciona sem internet.'
-                    : 'A conta é criada neste dispositivo e fica disponível offline.'}
-                </p>
-              )}
             </div>
 
             <div className="ov-login-tabs" role="tablist" aria-label="Modo de acesso">

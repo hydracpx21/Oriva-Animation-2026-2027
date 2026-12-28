@@ -41,7 +41,7 @@ function buildHeaders(token: string | null, includeJson = false): HeadersInit {
   return headers;
 }
 
-const initialMode: AuthMode = isStandaloneApp() || !isLocalAuthSupported() ? 'local' : 'server';
+const initialMode: AuthMode = isStandaloneApp() && isLocalAuthSupported() ? 'local' : 'server';
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,

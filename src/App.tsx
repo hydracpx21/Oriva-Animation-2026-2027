@@ -5,7 +5,6 @@ import { MobileStudio } from './components/studio/MobileStudio';
 import { CinematicIntro } from './components/cinematic/CinematicIntro';
 import { ClosedScreen } from './components/cinematic/ClosedScreen';
 import { LoginScreen } from './components/auth/LoginScreen';
-import { NetworkGuard } from './components/NetworkGuard';
 import {
   TransitionLayer, type TransitionMode, type TransitionStage,
 } from './components/cinematic/TransitionLayer';
@@ -208,7 +207,6 @@ export default function App() {
       <>
         <ClosedScreen onReopen={reopen} />
         <UpdateModal />
-        <NetworkGuard />
       </>
     );
   }
@@ -248,7 +246,6 @@ export default function App() {
 
       <ToastHost />
       <UpdateModal />
-      <NetworkGuard />
     </>
   );
 }

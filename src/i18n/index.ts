@@ -226,17 +226,6 @@ const base = {
   closedDesc: 'Your workspace has been preserved. See you next time.',
   closedReopen: 'Reopen application',
   closedHint: 'You can safely close this tab now.',
-
-  offlineBadge: 'Offline',
-  offlineTitle: 'No internet connection',
-  offlineDesc:
-    'Orvia requires an active internet connection to run. Check your network and try again.',
-  offlineRetry: 'Try again',
-  offlineChecking: 'Checking connection…',
-  slowBadge: 'Slow connection',
-  slowTitle: 'Your internet connection is slow or unstable.',
-  slowDesc: 'Some actions may take longer until the connection stabilizes.',
-  connectionRestored: 'Connection restored.',
 };
 
 export type TKey = keyof typeof base;
@@ -393,13 +382,6 @@ const pt: Partial<Record<TKey, string>> = {
   closedDesc: 'Seu espaço de trabalho foi preservado. Até a próxima.',
   closedReopen: 'Reabrir aplicativo',
   closedHint: 'Você pode fechar esta aba com segurança.',
-  offlineBadge: 'Offline',
-  offlineTitle: 'Sem conexão com a internet',
-  offlineRetry: 'Tentar novamente',
-  offlineChecking: 'Verificando conexão…',
-  slowBadge: 'Conexão lenta',
-  slowTitle: 'Sua conexão com a internet está lenta ou instável.',
-  connectionRestored: 'Conexão restaurada.',
 };
 
 const es: Partial<Record<TKey, string>> = {
