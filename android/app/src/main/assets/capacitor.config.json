@@ -1,6 +1,6 @@
 {
 	"appId": "com.orvia.engine",
-	"appName": "ORVIA ENGINE",
+	"appName": "Orvia Engine",
 	"webDir": "dist",
 	"backgroundColor": "#04060b",
 	"server": {
@@ -8,6 +8,7 @@
 	},
 	"android": {
 		"allowMixedContent": false,
-		"backgroundColor": "#04060b"
+		"backgroundColor": "#04060b",
+		"zoomEnabled": false
 	}
 }

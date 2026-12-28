@@ -1145,7 +1145,7 @@ export function TopBar({
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <HelpCircle size={18} color="var(--accent-fg)" />
               <div>
-                <b style={{ fontSize: 13.5 }}>ORVIA ENGINE</b>
+                <b style={{ fontSize: 13.5 }}>Orvia Engine</b>
                 <div className="muted">Engine profissional para desenvolvimento de jogos 2D e 3D com Visual Scripting em Blueprints e animação por keyframes.</div>
               </div>
             </div>

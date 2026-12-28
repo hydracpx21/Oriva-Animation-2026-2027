@@ -15,7 +15,7 @@ export interface OrviaFsEntry {
 export interface OrviaProjectManifest {
   format: '.orvia';
   version: 1;
-  engine: 'ORVIA ENGINE';
+  engine: 'Orvia Engine';
   id: string;
   name: string;
   engineMode: '2d' | '3d';

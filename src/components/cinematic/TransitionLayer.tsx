@@ -25,13 +25,13 @@ export function TransitionLayer({ mode, stage, onSkip }: Props) {
       className={`cine-transition mode-${mode} stage-${stage}`}
       role="status"
       aria-live="polite"
-      aria-label="ORVIA ENGINE"
+      aria-label="Orvia Engine"
     >
       <div className="ct-surface" aria-hidden="true" />
       <div className="ct-app-wrap">
         <img
           src="/assets/orvia-logo.png"
-          alt="ORVIA ENGINE"
+          alt="Orvia Engine"
           className="ct-logo"
           draggable={false}
         />

@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">ORVIA ENGINE</string>
-    <string name="title_activity_main">ORVIA ENGINE</string>
+    <string name="app_name">Orvia Engine</string>
+    <string name="title_activity_main">Orvia Engine</string>
     <string name="package_name">com.orvia.engine</string>
     <string name="custom_url_scheme">com.orvia.engine</string>
 </resources>

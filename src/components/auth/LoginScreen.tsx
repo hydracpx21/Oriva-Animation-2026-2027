@@ -70,7 +70,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   };
 
   return (
-    <main className="ov-login" aria-label="Acesso à ORVIA ENGINE">
+    <main className="ov-login" aria-label="Acesso à Orvia Engine">
       <div className="ov-login-shell">
         {/* Left editorial identity pane */}
         <section className="ov-login-visual" aria-hidden="true">
@@ -89,7 +89,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             </p>
           </div>
           <div className="ov-login-visual-foot">
-            <span>ORVIA ENGINE</span>
+            <span>Orvia Engine</span>
           </div>
         </section>
 

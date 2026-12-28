@@ -1,6 +1,10 @@
 package com.orvia.engine;
 
+import android.content.pm.ActivityInfo;
 import android.os.Bundle;
+import android.view.View;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
 
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -13,7 +17,9 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(OrviaUpdaterPlugin.class);
         super.onCreate(savedInstanceState);
+        lockLandscape();
         enableImmersiveFullscreen();
+        lockWebViewViewport();
     }
 
     @Override
@@ -28,6 +34,23 @@ public class MainActivity extends BridgeActivity {
         if (hasFocus) {
             hideSystemBars();
         }
+    }
+
+    private void lockLandscape() {
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+    }
+
+    private void lockWebViewViewport() {
+        WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+        if (webView == null) return;
+        WebSettings settings = webView.getSettings();
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
+        settings.setTextZoom(100);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
     }
 
     private void enableImmersiveFullscreen() {

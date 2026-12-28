@@ -5,8 +5,8 @@ export function Brand({ compact = false }: { compact?: boolean }) {
         <img src="/assets/orvia-crest.png" alt="" draggable={false} />
       </div>
       <div className="word">
-        <b>ORVIA</b>
-        <span>ENGINE</span>
+        <b>Orvia</b>
+        <span>Engine</span>
       </div>
     </div>
   );

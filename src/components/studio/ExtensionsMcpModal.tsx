@@ -1165,7 +1165,7 @@ export function ExtensionsMcpModal({
                       <div>
                         <h4>{aiAuth.authorized ? 'Atualizar permissões da IA' : 'Autorizar conexão da IA via MCP'}</h4>
                         <p>
-                          A IA solicita acesso controlado ao host MCP local da ORVIA ENGINE. Escolha exatamente o que ela pode consultar ou propor antes de estabelecer a conexão.
+                          A IA solicita acesso controlado ao host MCP local da Orvia Engine. Escolha exatamente o que ela pode consultar ou propor antes de estabelecer a conexão.
                         </p>
                       </div>
                     </div>
@@ -1428,7 +1428,7 @@ export function ExtensionsMcpModal({
                 <div>
                   <h4>Autorizar conexão MCP</h4>
                   <p>
-                    O servidor <strong>{authServer.name}</strong> solicita permissão para conectar-se à ORVIA ENGINE. Revise os acessos abaixo antes de confirmar.
+                    O servidor <strong>{authServer.name}</strong> solicita permissão para conectar-se à Orvia Engine. Revise os acessos abaixo antes de confirmar.
                   </p>
                 </div>
               </div>

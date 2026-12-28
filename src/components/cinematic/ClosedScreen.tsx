@@ -9,7 +9,7 @@ export function ClosedScreen({ onReopen }: { onReopen: () => void }) {
       <div className="app-closed-mark" aria-hidden="true">
         <img src="/assets/orvia-crest.png" alt="" draggable={false} />
       </div>
-      <div className="app-closed-kicker">ORVIA ENGINE</div>
+      <div className="app-closed-kicker">Orvia Engine</div>
       <h1>{t('closedTitle')}</h1>
       <p>{t('closedDesc')}</p>
       <button type="button" className="btn primary" onClick={onReopen}>

@@ -149,7 +149,7 @@ export function UpdateModal() {
           <div className="updater-callout is-warn" role="status">
             <AlertCircle size={15} aria-hidden="true" />
             <span>
-              Autorize o Android a instalar atualizações da ORVIA ENGINE e depois toque em <b>Instalar agora</b>.
+              Autorize o Android a instalar atualizações da Orvia Engine e depois toque em <b>Instalar agora</b>.
             </span>
           </div>
         )}
