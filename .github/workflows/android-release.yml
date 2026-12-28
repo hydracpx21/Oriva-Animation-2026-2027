@@ -30,7 +30,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: 'npm'
 
       - name: Setup Java 17 (Temurin)
         uses: actions/setup-java@v4
@@ -40,6 +39,11 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK 34 and Build Tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" > /dev/null
 
       - name: Install dependencies
         run: npm install --no-audit --no-fund
@@ -96,7 +100,7 @@ jobs:
           APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
           APK_OUT="ORVIA-ENGINE-${TAG}.apk"
           cp "$APK_SRC" "$APK_OUT"
-          BT_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -type d | sort -V | tail -n 1)
+          BT_DIR="$ANDROID_HOME/build-tools/34.0.0"
           "$BT_DIR/apksigner" verify --verbose "$APK_OUT"
           "$BT_DIR/aapt2" dump badging "$APK_OUT" | head -n 12
           sha256sum "$APK_OUT" > "${APK_OUT}.sha256"
