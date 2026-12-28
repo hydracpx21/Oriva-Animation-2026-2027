@@ -13,9 +13,10 @@ import { runTransitionTasks } from './components/cinematic/bootTasks';
 import { useStudio } from './store/studioStore';
 import { useAuthStore } from './store/authStore';
 import { detectUiMode, type UiMode } from './lib/uiMode';
-import { isNativeApp } from './lib/runtimeEnv';
 import { cinematicAudio } from './audio/cinematicAudio';
 import { ToastHost } from './components/ui/controls';
+import { UpdateModal } from './components/updater/UpdateModal';
+import { initAutoUpdateCheck } from './updater/updateService';
 import type { Project } from './types';
 
 type Phase = 'intro' | 'login' | 'ready';
@@ -59,8 +60,11 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => () => {
-    timers.current.forEach((id) => window.clearTimeout(id));
+  useEffect(() => {
+    initAutoUpdateCheck();
+    return () => {
+      timers.current.forEach((id) => window.clearTimeout(id));
+    };
   }, []);
 
   const schedule = (fn: () => void, ms: number) => {
@@ -141,10 +145,6 @@ export default function App() {
   }, [transition, skipTransition]);
 
   const completeIntro = useCallback(() => {
-    if (isNativeApp()) {
-      setPhase('ready');
-      return;
-    }
     const user = useAuthStore.getState().user;
     setPhase(user ? 'ready' : 'login');
   }, []);
@@ -160,7 +160,7 @@ export default function App() {
     cinematicAudio.play('projectClose');
     runTransition('logout', () => {
       useStudio.getState().closeProject();
-      setPhase(isNativeApp() ? 'ready' : 'login');
+      setPhase('login');
     });
   }, [runTransition]);
 
@@ -200,13 +200,14 @@ export default function App() {
   const reopen = () => {
     cinematicAudio.play('click');
     setClosed(false);
-    setPhase(isNativeApp() || useAuthStore.getState().user ? 'ready' : 'login');
+    setPhase(useAuthStore.getState().user ? 'ready' : 'login');
   };
 
   if (closed) {
     return (
       <>
         <ClosedScreen onReopen={reopen} />
+        <UpdateModal />
         <NetworkGuard />
       </>
     );
@@ -246,6 +247,7 @@ export default function App() {
       )}
 
       <ToastHost />
+      <UpdateModal />
       <NetworkGuard />
     </>
   );

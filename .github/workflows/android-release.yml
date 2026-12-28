@@ -53,6 +53,21 @@ jobs:
           npm run lint
           npm run build
 
+      - name: Configure online server URL
+        env:
+          ORVIA_SERVER_URL: ${{ vars.ORVIA_SERVER_URL }}
+        run: |
+          if [ -n "$ORVIA_SERVER_URL" ]; then
+            node -e '
+              const fs = require("fs");
+              const url = process.env.ORVIA_SERVER_URL.replace(/\/+$/, "");
+              const host = new URL(url).hostname;
+              const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+              cfg.server = { ...(cfg.server || {}), url, cleartext: false, androidScheme: "https", allowNavigation: [host] };
+              fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2) + "\n");
+            '
+          fi
+
       - name: Sync Capacitor Android project
         run: npx cap sync android
 

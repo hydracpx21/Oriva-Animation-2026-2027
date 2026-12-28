@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { isNativeApp } from '../lib/runtimeEnv';
 
 export type NetworkState = 'online' | 'slow' | 'offline';
 
@@ -44,7 +43,6 @@ function isConnectionHintSlow(conn: NetworkInformationLike | undefined): boolean
 
 export function useNetworkStatus() {
   const [status, setStatus] = useState<NetworkState>(() => {
-    if (isNativeApp()) return 'online';
     if (typeof navigator !== 'undefined' && !navigator.onLine) return 'offline';
     if (isConnectionHintSlow(getConnection())) return 'slow';
     return 'online';
@@ -79,10 +77,6 @@ export function useNetworkStatus() {
 
   const checkConnection = useCallback(async (manual = false) => {
     if (!mountedRef.current) return;
-    if (isNativeApp()) {
-      applyStatus('online', null);
-      return;
-    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       applyStatus('offline', null);
       return;
@@ -132,7 +126,6 @@ export function useNetworkStatus() {
     mountedRef.current = true;
 
     const handleOffline = () => {
-      if (isNativeApp()) return;
       applyStatus('offline', null);
     };
 
@@ -182,7 +175,6 @@ export function useNetworkStatus() {
   }, [applyStatus, checkConnection]);
 
   useEffect(() => {
-    if (isNativeApp()) return;
     const intervalMs =
       status === 'offline' ? POLL_OFFLINE_MS : status === 'slow' ? POLL_SLOW_MS : POLL_ONLINE_MS;
     const id = window.setInterval(() => {

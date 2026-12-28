@@ -3,7 +3,6 @@ import { captureThumbnail } from '../engine/render/bridge';
 import { flushSettingsToDisk } from '../settings/settingsStore';
 import { useStudio } from '../store/studioStore';
 import { saveProject } from './projectStorage';
-import { isNativeApp } from '../lib/runtimeEnv';
 
 export interface SaveParticipant {
   /** Label shown in error/status summaries. */
@@ -61,9 +60,7 @@ async function runSave(includeAll: boolean): Promise<SaveRunResult> {
       const meta = await saveProject(targetProject, thumb);
       useStudio.getState().markSaved(targetRevision, meta.updatedAt);
       useStudio.getState().log(
-        isNativeApp()
-          ? (includeAll ? 'Tudo salvo no dispositivo (projeto e configurações).' : 'Projeto salvo no dispositivo.')
-          : (includeAll ? 'Tudo salvo (projeto, arquivos e configurações).' : 'Projeto salvo no disco.'),
+        includeAll ? 'Tudo salvo (projeto, arquivos e configurações).' : 'Projeto salvo no disco.',
       );
       extensionManager.emitEvent('onSave', { projectId: targetProject.id, name: targetProject.name });
       savedProject = true;

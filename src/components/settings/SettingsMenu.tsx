@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  Check, ChevronRight, Cpu, LogOut, MonitorCog, Palette, Power,
-  RotateCcw, Settings, User,
+  Check, ChevronRight, Cpu, Download, Loader2, LogOut, MonitorCog, Palette, Power,
+  RefreshCw, RotateCcw, Settings, User,
 } from 'lucide-react';
 import { Modal, SelectField, type SelectOption } from '../ui/controls';
 import { ColorWheelPicker } from '../ui/ColorWheelPicker';
@@ -17,6 +17,7 @@ import { LANGUAGES, type LanguageCode } from '../../i18n';
 import { useT } from '../../i18n/useT';
 import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
+import { useUpdaterStore } from '../../updater/updateService';
 
 type SettingsTab = 'appearance' | 'engine' | 'system';
 
@@ -62,6 +63,12 @@ export function SettingsMenu({
   const setLanguage = useSettings((s) => s.setLanguage);
   const setReduceMotion = useSettings((s) => s.setReduceMotion);
   const reset = useSettings((s) => s.reset);
+  const updaterCurrentVersion = useUpdaterStore((s) => s.currentVersion);
+  const updaterStatus = useUpdaterStore((s) => s.status);
+  const updaterRelease = useUpdaterStore((s) => s.release);
+  const updaterError = useUpdaterStore((s) => s.error);
+  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
+  const openUpdateModal = useUpdaterStore((s) => s.openModal);
 
   const markSaved = () => {
     setSaved(true);
@@ -278,59 +285,111 @@ export function SettingsMenu({
               )}
 
               {tab === 'engine' && (
-                <section className="settings-section">
-                  <div className="settings-section-head">
-                    <h3>{t('engineVersion')}</h3>
-                    <p>{t('engineVersionDesc')}</p>
-                  </div>
-
-                  <div className="hub-active-banner">
-                    <div className="hub-active-meta">
-                      <span className="hub-version-num">{activeRelease.version}</span>
-                      <span className="hub-version-sep" aria-hidden="true">·</span>
-                      <span className="hub-channel-text">{channelLabel(activeRelease.channel)}</span>
-                      <span className="hub-version-sep" aria-hidden="true">·</span>
-                      <span className="hub-date-text">{activeRelease.releasedAt}</span>
+                <>
+                  <section className="settings-section">
+                    <div className="settings-section-head">
+                      <h3>{t('engineVersion')}</h3>
+                      <p>{t('engineVersionDesc')}</p>
                     </div>
-                    <span className="hub-active-flag">{t('engineVersionSelected')}</span>
-                  </div>
 
-                  <div className="hub-version-list" role="radiogroup" aria-label={t('engineVersion')}>
-                    {ENGINE_VERSIONS.map((ver) => {
-                      const isActive = ver.id === engineVersion || ENGINE_VERSIONS.length === 1;
-                      return (
-                        <button
-                          key={ver.id}
-                          type="button"
-                          role="radio"
-                          aria-checked={isActive}
-                          className={`hub-version-row${isActive ? ' active' : ''}`}
-                          onClick={() => choose(() => setEngineVersion(ver.id))}
-                        >
-                          <div className="hub-row-main">
-                            <div className="hub-row-title">
-                              <span className="hub-version-num">{ver.version}</span>
-                              <span className="hub-version-sep" aria-hidden="true">·</span>
-                              <span className="hub-channel-text">{channelLabel(ver.channel)}</span>
-                              {ver.recommended && (
-                                <>
-                                  <span className="hub-version-sep" aria-hidden="true">·</span>
-                                  <span className="hub-rec-text">{t('engineVersionRecommended')}</span>
-                                </>
-                              )}
-                              <span className="hub-version-sep" aria-hidden="true">·</span>
-                              <span className="hub-date-text">{ver.releasedAt}</span>
+                    <div className="hub-active-banner">
+                      <div className="hub-active-meta">
+                        <span className="hub-version-num">{activeRelease.version}</span>
+                        <span className="hub-version-sep" aria-hidden="true">·</span>
+                        <span className="hub-channel-text">{channelLabel(activeRelease.channel)}</span>
+                        <span className="hub-version-sep" aria-hidden="true">·</span>
+                        <span className="hub-date-text">{activeRelease.releasedAt}</span>
+                      </div>
+                      <span className="hub-active-flag">{t('engineVersionSelected')}</span>
+                    </div>
+
+                    <div className="hub-version-list" role="radiogroup" aria-label={t('engineVersion')}>
+                      {ENGINE_VERSIONS.map((ver) => {
+                        const isActive = ver.id === engineVersion || ENGINE_VERSIONS.length === 1;
+                        return (
+                          <button
+                            key={ver.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={isActive}
+                            className={`hub-version-row${isActive ? ' active' : ''}`}
+                            onClick={() => choose(() => setEngineVersion(ver.id))}
+                          >
+                            <div className="hub-row-main">
+                              <div className="hub-row-title">
+                                <span className="hub-version-num">{ver.version}</span>
+                                <span className="hub-version-sep" aria-hidden="true">·</span>
+                                <span className="hub-channel-text">{channelLabel(ver.channel)}</span>
+                                {ver.recommended && (
+                                  <>
+                                    <span className="hub-version-sep" aria-hidden="true">·</span>
+                                    <span className="hub-rec-text">{t('engineVersionRecommended')}</span>
+                                  </>
+                                )}
+                                <span className="hub-version-sep" aria-hidden="true">·</span>
+                                <span className="hub-date-text">{ver.releasedAt}</span>
+                              </div>
+                              <div className="hub-row-desc">{t(ver.summaryKey)}</div>
                             </div>
-                            <div className="hub-row-desc">{t(ver.summaryKey)}</div>
-                          </div>
-                          <span className={`hub-row-action${isActive ? ' is-selected' : ''}`}>
-                            <Check size={12} /> {t('engineVersionSelected')}
-                          </span>
+                            <span className={`hub-row-action${isActive ? ' is-selected' : ''}`}>
+                              <Check size={12} /> {t('engineVersionSelected')}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  <section className="settings-section">
+                    <div className="settings-section-head">
+                      <h3>Atualizações (GitHub Releases)</h3>
+                      <p>Verifica novas versões oficiais do APK preservando projetos e configurações.</p>
+                    </div>
+                    <div className="settings-row updater-settings-row">
+                      <div>
+                        <b>Versão atual: v{updaterCurrentVersion}</b>
+                        <span>
+                          {updaterStatus === 'checking' && 'Verificando no GitHub Releases...'}
+                          {updaterStatus === 'up_to_date' && 'Você já está na versão mais recente.'}
+                          {updaterStatus === 'no_release' && 'Nenhuma release oficial com APK foi publicada ainda.'}
+                          {updaterStatus === 'update_available' && updaterRelease && `Nova versão disponível: v${updaterRelease.version}`}
+                          {updaterStatus === 'downloading' && 'Baixando atualização...'}
+                          {updaterStatus === 'permission_required' && 'Aguardando permissão do Android para instalar.'}
+                          {updaterStatus === 'installer_opened' && 'Instalador aberto. Confirme no Android para atualizar.'}
+                          {updaterStatus === 'error' && (updaterError || 'Não foi possível verificar atualizações.')}
+                          {updaterStatus === 'idle' && 'Verificação automática ativa ao iniciar o aplicativo.'}
+                        </span>
+                      </div>
+                      <div className="updater-settings-actions">
+                        {updaterRelease && (updaterStatus === 'update_available' || updaterStatus === 'permission_required') && (
+                          <button
+                            type="button"
+                            className="btn primary small"
+                            onClick={() => { close(); openUpdateModal(); }}
+                          >
+                            <Download size={13} /> Atualizar agora
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn small"
+                          disabled={updaterStatus === 'checking' || updaterStatus === 'downloading'}
+                          onClick={() => {
+                            cinematicAudio.play('click');
+                            void checkForUpdates({ manual: true });
+                          }}
+                        >
+                          {updaterStatus === 'checking' ? (
+                            <Loader2 size={13} className="net-spin" />
+                          ) : (
+                            <RefreshCw size={13} />
+                          )}
+                          {' '}Verificar atualizações
                         </button>
-                      );
-                    })}
-                  </div>
-                </section>
+                      </div>
+                    </div>
+                  </section>
+                </>
               )}
 
               {tab === 'system' && (

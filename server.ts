@@ -6,6 +6,7 @@ import { createObjaverseRouter } from './server/objaverseXL';
 import { createAuthRouter } from './server/auth';
 import { createProjectsFsRouter, createSettingsRouter } from './server/projectsFs';
 import { createAiRouter } from './server/aiRouter';
+import { createUpdaterRouter } from './server/updaterRouter';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -29,6 +30,7 @@ app.use('/api/projects', createProjectsFsRouter());
 app.use('/api/settings', createSettingsRouter());
 app.use('/api/objaverse', createObjaverseRouter());
 app.use('/api/ai', createAiRouter());
+app.use('/api/app', createUpdaterRouter());
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'Not found' });
