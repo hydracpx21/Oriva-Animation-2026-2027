@@ -1,4 +1,13 @@
 import { create } from 'zustand';
+import { isStandaloneApp } from '../lib/appRuntime';
+import {
+  LocalAuthError,
+  clearLocalSession,
+  getLocalSession,
+  isLocalAuthSupported,
+  loginLocalAccount,
+  registerLocalAccount,
+} from '../auth/localAuth';
 
 export interface AuthUser {
   id: string;
@@ -7,9 +16,12 @@ export interface AuthUser {
   createdAt: number;
 }
 
+export type AuthMode = 'server' | 'local';
+
 interface AuthState {
   user: AuthUser | null;
   token: string | null;
+  mode: AuthMode;
   checked: boolean;
   loading: boolean;
   error: string | null;
@@ -29,9 +41,12 @@ function buildHeaders(token: string | null, includeJson = false): HeadersInit {
   return headers;
 }
 
+const initialMode: AuthMode = isStandaloneApp() || !isLocalAuthSupported() ? 'local' : 'server';
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   user: null,
   token: null,
+  mode: initialMode,
   checked: false,
   loading: false,
   error: null,
@@ -39,6 +54,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   clearError: () => set({ error: null }),
 
   fetchMe: async () => {
+    if (get().mode === 'local') {
+      const session = getLocalSession();
+      set(
+        session
+          ? { user: session.user, token: session.token, checked: true }
+          : { user: null, token: null, checked: true },
+      );
+      return session?.user ?? null;
+    }
+
     try {
       const res = await fetch('/api/auth/me', {
         method: 'GET',
@@ -61,6 +86,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   login: async (email, password) => {
     set({ loading: true, error: null });
+
+    if (get().mode === 'local') {
+      try {
+        const session = await loginLocalAccount(email, password);
+        set({ user: session.user, token: session.token, checked: true, loading: false, error: null });
+        return true;
+      } catch (err) {
+        set({
+          loading: false,
+          error: err instanceof LocalAuthError ? err.message : 'Não foi possível entrar. Verifique seus dados.',
+        });
+        return false;
+      }
+    }
+
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
@@ -83,6 +123,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   register: async (name, email, password) => {
     set({ loading: true, error: null });
+
+    if (get().mode === 'local') {
+      try {
+        const session = await registerLocalAccount(name, email, password);
+        set({ user: session.user, token: session.token, checked: true, loading: false, error: null });
+        return true;
+      } catch (err) {
+        set({
+          loading: false,
+          error: err instanceof LocalAuthError ? err.message : 'Não foi possível criar sua conta.',
+        });
+        return false;
+      }
+    }
+
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -104,6 +159,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    if (get().mode === 'local') {
+      clearLocalSession();
+      set({ user: null, token: null, error: null });
+      return;
+    }
+
     try {
       await fetch('/api/auth/logout', {
         method: 'POST',

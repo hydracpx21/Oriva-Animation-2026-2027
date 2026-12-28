@@ -146,6 +146,13 @@
   color: var(--muted);
 }
 
+.ov-login-head .ov-login-local-note {
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--accent-2, #8b7cff);
+  letter-spacing: 0.01em;
+}
+
 .ov-login-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
