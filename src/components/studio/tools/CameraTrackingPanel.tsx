@@ -256,7 +256,7 @@ export function CameraTrackingPanel() {
           {cameras.length ? (
             <SelectField value={targetCamId} onChange={setTargetCamId} options={cameras.map((c) => ({ value: c.id, label: c.name }))} />
           ) : (
-            <button className="btn small" onClick={addCamera}>Criar câmera 3D</button>
+            <button className="btn small" onClick={() => addCamera('camera3d')}>Criar câmera 3D</button>
           )}
         </Field>
         <div className="pro-two-col">

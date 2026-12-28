@@ -27,6 +27,7 @@ import {
 } from '../style/animationStyle';
 import {
   createOutlineMaterial,
+  createSelectionOutlineMaterial,
   createStylizedMaterial,
   syncStylizedMaterial,
 } from '../style/stylizedShader';
@@ -151,6 +152,7 @@ export interface Runtime {
   hair?: HairSim;
   hairLines?: THREE.LineSegments;
   colliderHelpers?: THREE.Group;
+  selectionOutlines?: THREE.Mesh[];
   sigs: Record<string, string>;
   exprOverride?: Partial<ExpressionWeights>;
 }
@@ -190,8 +192,28 @@ function cameraFrustumPoints(data?: CameraData): THREE.Vector3[] {
 function updateCameraFrustum(icon: THREE.Object3D, data?: CameraData) {
   const lines = icon.getObjectByName('cameraFrustum') as THREE.LineSegments | undefined;
   if (!lines) return;
+  const resolved = resolveCamera(data);
   lines.geometry.dispose();
-  lines.geometry = new THREE.BufferGeometry().setFromPoints(cameraFrustumPoints(data));
+  const pts = cameraFrustumPoints(data);
+  if (resolved.xrEnabled) {
+    // Add dual stereo eye markers inside the frustum for XRCamera3D
+    const ipdHalf = Math.min(0.18, Math.max(0.03, (resolved.ipdMm ?? 63) / 1000 * 1.4));
+    const eyeZ = -0.58;
+    const s = 0.045;
+    for (const ex of [-ipdHalf, ipdHalf]) {
+      pts.push(
+        new THREE.Vector3(ex - s, 0, eyeZ), new THREE.Vector3(ex + s, 0, eyeZ),
+        new THREE.Vector3(ex, -s, eyeZ), new THREE.Vector3(ex, s, eyeZ),
+        new THREE.Vector3(ex, 0, eyeZ), new THREE.Vector3(ex * 1.8, 0, -1.84),
+      );
+    }
+  }
+  lines.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat = lines.material as THREE.LineBasicMaterial;
+  if (mat && 'color' in mat) {
+    mat.color.setHex(resolved.xrEnabled ? 0x22d3ee : ACCENT);
+    mat.opacity = resolved.xrEnabled ? 0.85 : 0.6;
+  }
 }
 
 function createCameraIcon(data?: CameraData): THREE.Mesh {
@@ -356,6 +378,10 @@ export class SceneRuntime {
   private readonly _boundsTmpBox = new THREE.Box3();
   private readonly _boundsVecA = new THREE.Vector3();
   private readonly _boundsVecB = new THREE.Vector3();
+  private objById = new Map<string, SceneObject>();
+  private _surfaceCandidates: THREE.Object3D[] = [];
+  private selectionOutlineMat = createSelectionOutlineMaterial('#35d6c8', 0.9);
+  private selectionOutlinesAllowed = true;
   shadowsEnabled = true;
   globalExposure = 1.05;
   private skyboxGroup = new THREE.Group();
@@ -592,6 +618,105 @@ export class SceneRuntime {
     return true;
   }
 
+  private clearSelectionOutlines(rt: Runtime) {
+    if (!rt.selectionOutlines?.length) return;
+    for (let i = 0; i < rt.selectionOutlines.length; i++) {
+      const m = rt.selectionOutlines[i];
+      m.removeFromParent();
+    }
+    rt.selectionOutlines = undefined;
+  }
+
+  private collectSelectedMeshSet(): Set<string> {
+    const selectedRootIds = this.selectedIds;
+    if (selectedRootIds.size === 0) return new Set();
+    const out = new Set<string>(selectedRootIds);
+    // Propagate highlight to all descendant objects (e.g. imported GLB/FBX/OBJ model parts)
+    let added = true;
+    let guard = 0;
+    while (added && guard++ < 12) {
+      added = false;
+      for (const obj of this.objById.values()) {
+        if (obj.parentId && out.has(obj.parentId) && !out.has(obj.id)) {
+          out.add(obj.id);
+          added = true;
+        }
+      }
+    }
+    return out;
+  }
+
+  syncSelectionOutlines() {
+    const show =
+      this.selectionOutlinesAllowed &&
+      !this.playHelpersHidden &&
+      !this.renderingOutput &&
+      this.helperGroup.visible &&
+      !this.editMode &&
+      this.selectedIds.size > 0;
+
+    if (!show) {
+      for (const rt of this.runtimes.values()) {
+        if (rt.selectionOutlines) {
+          for (let i = 0; i < rt.selectionOutlines.length; i++) {
+            rt.selectionOutlines[i].visible = false;
+          }
+        }
+      }
+      return;
+    }
+
+    const highlighted = this.collectSelectedMeshSet();
+    for (const rt of this.runtimes.values()) {
+      const shouldOutline = highlighted.has(rt.id) && this.isVisibleInHierarchy(rt.group);
+      if (!shouldOutline) {
+        if (rt.selectionOutlines) {
+          for (let i = 0; i < rt.selectionOutlines.length; i++) {
+            rt.selectionOutlines[i].visible = false;
+          }
+        }
+        continue;
+      }
+
+      // Skip rebuilding if outline meshes still match current mesh geometry
+      const mesh = rt.mesh;
+      if (mesh) {
+        if (
+          rt.selectionOutlines?.length === 1 &&
+          rt.selectionOutlines[0].geometry === mesh.geometry &&
+          rt.selectionOutlines[0].parent === mesh
+        ) {
+          rt.selectionOutlines[0].visible = mesh.visible;
+          continue;
+        }
+        this.clearSelectionOutlines(rt);
+        let outlineMesh: THREE.Mesh;
+        if (mesh instanceof THREE.SkinnedMesh) {
+          const sk = new THREE.SkinnedMesh(mesh.geometry, this.selectionOutlineMat);
+          sk.bind(mesh.skeleton, mesh.bindMatrix);
+          outlineMesh = sk;
+        } else {
+          outlineMesh = new THREE.Mesh(mesh.geometry, this.selectionOutlineMat);
+        }
+        outlineMesh.name = 'selectionOutline';
+        outlineMesh.userData.helper = true;
+        outlineMesh.castShadow = false;
+        outlineMesh.receiveShadow = false;
+        outlineMesh.frustumCulled = false;
+        outlineMesh.renderOrder = 6;
+        outlineMesh.visible = mesh.visible;
+        mesh.add(outlineMesh);
+        rt.selectionOutlines = [outlineMesh];
+      }
+    }
+  }
+
+  setSelectionOutlinesAllowed(allowed: boolean) {
+    if (this.selectionOutlinesAllowed === allowed) return;
+    this.selectionOutlinesAllowed = allowed;
+    this.syncSelectionOutlines();
+  }
+
   setSelectedIds(ids: string[]) {
     this.selectedIds = new Set(ids);
     if (!this.project) return;
@@ -600,6 +725,7 @@ export class SceneRuntime {
       const rt = this.runtimes.get(obj.id);
       if (rt) this.syncLightGizmo(rt, obj, normalizeLightData(obj.light));
     }
+    this.syncSelectionOutlines();
   }
 
   setHelpersVisible(visible: boolean) {
@@ -628,6 +754,7 @@ export class SceneRuntime {
         }
       }
     }
+    this.syncSelectionOutlines();
   }
 
   setEditorMode(mode: string) {
@@ -636,10 +763,11 @@ export class SceneRuntime {
       this.editMode = next;
       if (this.project) {
         for (const rt of this.runtimes.values()) {
-          const obj = this.project.objects.find((o) => o.id === rt.id);
+          const obj = this.objById.get(rt.id) ?? this.project.objects.find((o) => o.id === rt.id);
           if (obj && obj.kind === 'mesh') this.rebuildMesh(rt, obj, this.project);
         }
       }
+      this.syncSelectionOutlines();
     }
   }
 
@@ -674,6 +802,11 @@ export class SceneRuntime {
 
   sync(project: Project) {
     this.project = project;
+    this.objById.clear();
+    for (let i = 0; i < project.objects.length; i++) {
+      const o = project.objects[i];
+      this.objById.set(o.id, o);
+    }
     const engineMode = resolveEngineMode(project);
     this.is2dMode = engineMode === '2d';
     const modeObjects = filterObjectsForMode(project.objects, engineMode);
@@ -719,6 +852,7 @@ export class SceneRuntime {
     this.applyBaseState();
     this.rebuildPhysics(project);
     this.setShading(this.shading);
+    this.syncSelectionOutlines();
     this.reflectionDirty = true;
   }
 
@@ -1505,6 +1639,11 @@ export class SceneRuntime {
     rt.mesh.geometry.dispose();
     rt.mesh.geometry = geo;
     if (rt.outlineMesh) rt.outlineMesh.geometry = geo;
+    if (rt.selectionOutlines?.length) {
+      for (let i = 0; i < rt.selectionOutlines.length; i++) {
+        rt.selectionOutlines[i].geometry = geo;
+      }
+    }
     rt.meshData = evaluated;
     rt.baseMeshData = base;
     rt.triToFace = visibleTriangleFaceMap(evaluated);
@@ -2086,6 +2225,33 @@ export class SceneRuntime {
       ? obj.physics.colliders
       : (obj.physics?.collider ? [obj.physics.collider] : []);
     const armCenterY = obj.kind === 'armature' ? boundsInfo.halfY : 0;
+    const wantsTrimesh = rawCols.some((c) => c.shape === 'trimesh');
+    let meshTriangles: Float32Array | undefined;
+    if (wantsTrimesh && rt?.mesh?.geometry) {
+      const geo = rt.mesh.geometry;
+      const posAttr = geo.getAttribute('position');
+      if (posAttr && posAttr.count >= 3) {
+        const idxAttr = geo.getIndex();
+        const totalTris = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
+        const maxTris = 512;
+        const step = Math.max(1, Math.ceil(totalTris / maxTris));
+        const sampledTris = Math.ceil(totalTris / step);
+        const arr = new Float32Array(sampledTris * 9);
+        const scX = obj.transform.scale[0];
+        const scY = obj.transform.scale[1];
+        const scZ = obj.transform.scale[2];
+        let o = 0;
+        for (let t = 0; t < totalTris && o + 8 < arr.length; t += step) {
+          const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+          const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+          const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+          arr[o++] = posAttr.getX(i0) * scX; arr[o++] = posAttr.getY(i0) * scY; arr[o++] = posAttr.getZ(i0) * scZ;
+          arr[o++] = posAttr.getX(i1) * scX; arr[o++] = posAttr.getY(i1) * scY; arr[o++] = posAttr.getZ(i1) * scZ;
+          arr[o++] = posAttr.getX(i2) * scX; arr[o++] = posAttr.getY(i2) * scY; arr[o++] = posAttr.getZ(i2) * scZ;
+        }
+        meshTriangles = o > 0 ? arr.subarray(0, o) : undefined;
+      }
+    }
     const fallback = {
       id: 'col_0',
       shape: defaultShape,
@@ -2097,6 +2263,7 @@ export class SceneRuntime {
       center: [0, armCenterY, 0] as Vec3,
       isTrigger: Boolean(obj.physics?.collider?.isTrigger),
       scale: obj.transform.scale,
+      meshTriangles,
     };
     const shapes = rawCols.length > 0
       ? rawCols.map((c, idx) => buildBodyColliderShape(c, { ...fallback, id: c.id || `col_${idx}`, shape: c.shape ?? defaultShape }))
@@ -2205,6 +2372,62 @@ export class SceneRuntime {
           pushSeg(0, -halfShaft, -r, 0, halfShaft, -r);
           pushSeg(0, -halfShaft, r, 0, halfShaft, r);
         }
+      } else if (s.shape === 'cylinder') {
+        const r = s.radius;
+        const halfH = s.height * 0.5;
+        if (is2d) {
+          pushSeg(-r, -halfH, 0, r, -halfH, 0);
+          pushSeg(r, -halfH, 0, r, halfH, 0);
+          pushSeg(r, halfH, 0, -r, halfH, 0);
+          pushSeg(-r, halfH, 0, -r, -halfH, 0);
+        } else {
+          addCircle(r, 'xz', halfH, 0, Math.PI * 2, 24);
+          addCircle(r, 'xz', -halfH, 0, Math.PI * 2, 24);
+          pushSeg(-r, -halfH, 0, -r, halfH, 0);
+          pushSeg(r, -halfH, 0, r, halfH, 0);
+          pushSeg(0, -halfH, -r, 0, halfH, -r);
+          pushSeg(0, -halfH, r, 0, halfH, r);
+        }
+      } else if (s.shape === 'segment') {
+        const ex = s.segmentEnd[0];
+        const ey = s.segmentEnd[1];
+        const ez = is2d ? 0 : s.segmentEnd[2];
+        pushSeg(0, 0, 0, ex, ey, ez);
+        const tick = Math.max(0.05, Math.min(0.16, Math.hypot(ex, ey, ez) * 0.1));
+        pushSeg(-tick, 0, 0, tick, 0, 0);
+        pushSeg(ex - tick, ey, ez, ex + tick, ey, ez);
+        pushSeg(ex, ey - tick, ez, ex, ey + tick, ez);
+      } else if (s.shape === 'trimesh' && s.meshTriangles && s.meshTriangles.length >= 9) {
+        const tris = s.meshTriangles;
+        const stride = tris.length > 9 * 256 ? 9 * Math.ceil(tris.length / (9 * 256)) : 9;
+        for (let i = 0; i + 8 < tris.length; i += stride) {
+          const ax = tris[i], ay = tris[i + 1], az = is2d ? 0 : tris[i + 2];
+          const bx = tris[i + 3], by = tris[i + 4], bz = is2d ? 0 : tris[i + 5];
+          const cx = tris[i + 6], cy = tris[i + 7], cz = is2d ? 0 : tris[i + 8];
+          pushSeg(ax, ay, az, bx, by, bz);
+          pushSeg(bx, by, bz, cx, cy, cz);
+          pushSeg(cx, cy, cz, ax, ay, az);
+        }
+      } else if (s.shape === 'plane') {
+        const [hx, hy, hzRaw] = s.halfExtents;
+        const hz = is2d ? 0 : hzRaw;
+        if (is2d) {
+          pushSeg(-hx, 0, 0, hx, 0, 0);
+          pushSeg(0, 0, 0, 0, Math.max(0.35, hx * 0.35), 0);
+          pushSeg(-0.08, Math.max(0.27, hx * 0.35 - 0.08), 0, 0, Math.max(0.35, hx * 0.35), 0);
+          pushSeg(0.08, Math.max(0.27, hx * 0.35 - 0.08), 0, 0, Math.max(0.35, hx * 0.35), 0);
+        } else {
+          pushSeg(-hx, hy, -hz, hx, hy, -hz);
+          pushSeg(hx, hy, -hz, hx, hy, hz);
+          pushSeg(hx, hy, hz, -hx, hy, hz);
+          pushSeg(-hx, hy, hz, -hx, hy, -hz);
+          pushSeg(-hx, hy, -hz, hx, hy, hz);
+          pushSeg(hx, hy, -hz, -hx, hy, hz);
+          const nLen = Math.max(0.4, Math.min(2.0, Math.max(hx, hz) * 0.3));
+          pushSeg(0, hy, 0, 0, hy + nLen, 0);
+          pushSeg(-0.08, hy + nLen - 0.12, 0, 0, hy + nLen, 0);
+          pushSeg(0.08, hy + nLen - 0.12, 0, 0, hy + nLen, 0);
+        }
       } else if (s.shape === 'polygon' && s.points.length >= 3) {
         const hz = is2d ? 0 : s.extrudeHalfZ;
         for (let i = 0; i < s.points.length; i++) {
@@ -2237,6 +2460,10 @@ export class SceneRuntime {
           pushSeg(hx, -hy, -hz, hx, hy, -hz);
           pushSeg(hx, -hy, hz, hx, hy, hz);
           pushSeg(-hx, -hy, hz, -hx, hy, hz);
+          if (s.shape === 'convex') {
+            pushSeg(-hx, -hy, -hz, hx, hy, hz);
+            pushSeg(hx, -hy, -hz, -hx, hy, hz);
+          }
         }
       }
 
@@ -2961,8 +3188,7 @@ export class SceneRuntime {
 
   private isRelatedHierarchy(aId: string, bId: string): boolean {
     if (aId === bId) return true;
-    const objects = this.project?.objects ?? [];
-    const byId = new Map(objects.map((o) => [o.id, o]));
+    const byId = this.objById;
     let cur = byId.get(aId);
     while (cur) {
       if (cur.id === bId || cur.skin?.armatureId === bId) return true;
@@ -2977,8 +3203,9 @@ export class SceneRuntime {
   }
 
   private collectSurfaceCandidates(excludeId: string): THREE.Object3D[] {
-    const candidates: THREE.Object3D[] = [];
-    const objById = new Map((this.project?.objects ?? []).map((o) => [o.id, o]));
+    const candidates = this._surfaceCandidates;
+    candidates.length = 0;
+    const objById = this.objById;
     for (const rt of this.runtimes.values()) {
       if (!rt.mesh || !this.isVisibleInHierarchy(rt.group)) continue;
       if (rt.mesh.userData?.helper) continue;
@@ -3342,6 +3569,7 @@ export class SceneRuntime {
         }
       }
     }
+    this.syncSelectionOutlines();
   }
 
   updateHelpers() {
@@ -3428,6 +3656,7 @@ export class SceneRuntime {
     rt.stylizedMat?.dispose();
     rt.customShaderMat?.dispose();
     rt.outlineMat?.dispose();
+    this.clearSelectionOutlines(rt);
     rt.clothMesh?.geometry.dispose();
     (rt.clothMesh?.material as THREE.Material | undefined)?.dispose?.();
     rt.hairLines?.geometry.dispose();
@@ -3447,7 +3676,7 @@ export class SceneRuntime {
         disposedGeos.add(geo);
         geo.dispose();
       }
-      if (o.userData?.helper && o !== rt.outlineMesh) {
+      if (o.userData?.helper && o !== rt.outlineMesh && o.name !== 'selectionOutline') {
         const mat = (o as THREE.Mesh).material;
         if (Array.isArray(mat)) mat.forEach((m) => m?.dispose?.());
         else mat?.dispose?.();
@@ -3507,6 +3736,7 @@ export class SceneRuntime {
     this.defaultMaterial.dispose();
     this.clayMaterial.dispose();
     this.wireMaterial.dispose();
+    this.selectionOutlineMat.dispose();
     this.backgroundTex?.dispose();
     this.grid.geometry.dispose();
     this.gridMaterial.dispose();

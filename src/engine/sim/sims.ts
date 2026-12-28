@@ -437,11 +437,16 @@ export interface BodyColliderShape {
   halfExtents: Vec3;
   radius: number;
   height: number;
+  segmentEnd: Vec3;
   points: Array<[number, number]>;
   convexParts: Array<Array<[number, number]>>;
   extrudeHalfZ: number;
+  /** Optional local triangle vertices for trimesh/convex shapes (9 floats per tri). */
+  meshTriangles?: Float32Array;
   collisionLayer: number;
   collisionMask: number;
+  /** Conservative local bounding radius around shape offset for fast broadphase AABB. */
+  localBoundRadius: number;
 }
 
 export interface BodyState {
@@ -470,11 +475,21 @@ export interface BodyState {
   triggeringWith: Set<string>;
   is2d: boolean;
   grounded: boolean;
+  sleeping: boolean;
+  sleepTimer: number;
   base: Vec3;
   baseRot: Vec3;
   rest: number;
   suspendGravity?: boolean;
   terrain?: { data: TerrainData; transform: Transform };
+  /** Cached world AABB updated once per substep for O(1) broadphase rejection. */
+  aabbMinX: number;
+  aabbMinY: number;
+  aabbMinZ: number;
+  aabbMaxX: number;
+  aabbMaxY: number;
+  aabbMaxZ: number;
+  broadRadius: number;
 }
 
 export interface AddBodyOptions {
@@ -608,6 +623,8 @@ export function buildBodyColliderShape(
     center?: Vec3;
     isTrigger?: boolean;
     scale?: Vec3;
+    segmentEnd?: Vec3;
+    meshTriangles?: Float32Array;
   },
 ): BodyColliderShape {
   const sc = fallback.scale ?? [1, 1, 1];
@@ -625,7 +642,9 @@ export function buildBodyColliderShape(
   if (shape === 'plane') hy = Math.max(0.04, hy);
 
   const radius = Math.max(0.001, (raw?.radius !== undefined ? raw.radius * Math.max(sx, sz) : fallback.radius));
-  const height = Math.max(radius * 2, (raw?.height !== undefined ? raw.height * sy : (fallback.height ?? Math.max(hy * 2, radius * 2))));
+  const height = shape === 'cylinder'
+    ? Math.max(0.01, (raw?.height !== undefined ? raw.height * sy : (fallback.height ?? Math.max(hy * 2, 0.5))))
+    : Math.max(radius * 2, (raw?.height !== undefined ? raw.height * sy : (fallback.height ?? Math.max(hy * 2, radius * 2))));
 
   const rawCenter = raw?.center ?? fallback.center ?? [0, 0, 0];
   const offset: Vec3 = [rawCenter[0] * sx, rawCenter[1] * sy, rawCenter[2] * sz];
@@ -633,12 +652,43 @@ export function buildBodyColliderShape(
     offset[1] -= hy;
   }
 
+  const rawSegEnd = raw?.segmentEnd ?? fallback.segmentEnd ?? [0, -1, 0];
+  const segmentEnd: Vec3 = [rawSegEnd[0] * sx, rawSegEnd[1] * sy, rawSegEnd[2] * sz];
+
   const rawPts = raw?.points && raw.points.length >= 3
     ? raw.points
     : ([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] as Array<[number, number]>);
   const scaledPts: Array<[number, number]> = rawPts.map(([px, py]) => [px * sx, py * sy]);
   const convexParts = shape === 'polygon' ? triangulatePolygon2D(scaledPts) : [];
   const extrudeHalfZ = Math.max(0.05, ((raw?.extrudeDepth ?? 1) * 0.5) * sz);
+  const meshTriangles = raw?.shape === 'trimesh' || shape === 'trimesh' || shape === 'convex'
+    ? fallback.meshTriangles
+    : undefined;
+
+  let localBoundRadius = Math.hypot(hx, hy, hz);
+  if (shape === 'sphere') {
+    localBoundRadius = radius;
+  } else if (shape === 'capsule') {
+    localBoundRadius = Math.max(radius, height * 0.5);
+  } else if (shape === 'cylinder') {
+    localBoundRadius = Math.hypot(radius, height * 0.5);
+  } else if (shape === 'segment') {
+    localBoundRadius = Math.max(0.05, Math.hypot(segmentEnd[0], segmentEnd[1], segmentEnd[2]) + radius * 0.15);
+  } else if (shape === 'polygon') {
+    let maxP = 0.05;
+    for (let i = 0; i < scaledPts.length; i++) {
+      const d = Math.hypot(scaledPts[i][0], scaledPts[i][1]);
+      if (d > maxP) maxP = d;
+    }
+    localBoundRadius = Math.hypot(maxP, extrudeHalfZ);
+  } else if (shape === 'trimesh' && meshTriangles && meshTriangles.length >= 9) {
+    let maxD2 = 0.01;
+    for (let i = 0; i < meshTriangles.length; i += 3) {
+      const d2 = meshTriangles[i] * meshTriangles[i] + meshTriangles[i + 1] * meshTriangles[i + 1] + meshTriangles[i + 2] * meshTriangles[i + 2];
+      if (d2 > maxD2) maxD2 = d2;
+    }
+    localBoundRadius = Math.sqrt(maxD2);
+  }
 
   return {
     id: raw?.id ?? fallback.id ?? 'col_0',
@@ -652,11 +702,14 @@ export function buildBodyColliderShape(
     halfExtents: [hx, hy, hz],
     radius,
     height,
+    segmentEnd,
     points: scaledPts,
     convexParts,
     extrudeHalfZ,
+    meshTriangles,
     collisionLayer: raw?.collisionLayer ?? 1,
     collisionMask: raw?.collisionMask ?? 1,
+    localBoundRadius,
   };
 }
 
@@ -1082,9 +1135,183 @@ function fillTriPrismVerts(
   }
 }
 
-function effectiveKind(s: BodyColliderShape): 'sphere' | 'capsule' | 'box' | 'polygon' {
-  if (s.shape === 'sphere' || s.shape === 'capsule' || s.shape === 'polygon') return s.shape;
-  return 'box'; // 'auto', 'box', 'plane'
+function effectiveKind(s: BodyColliderShape): 'sphere' | 'capsule' | 'cylinder' | 'segment' | 'box' | 'polygon' {
+  if (s.shape === 'sphere' || s.shape === 'capsule' || s.shape === 'cylinder' || s.shape === 'segment' || s.shape === 'polygon') {
+    return s.shape;
+  }
+  return 'box'; // 'auto', 'box', 'plane', 'convex', 'trimesh'
+}
+
+function closestPointOnTriangle3D(
+  p: THREE.Vector3,
+  ax: number, ay: number, az: number,
+  bx: number, by: number, bz: number,
+  cx: number, cy: number, cz: number,
+  out: THREE.Vector3,
+) {
+  const abx = bx - ax, aby = by - ay, abz = bz - az;
+  const acx = cx - ax, acy = cy - ay, acz = cz - az;
+  const apx = p.x - ax, apy = p.y - ay, apz = p.z - az;
+  const d1 = abx * apx + aby * apy + abz * apz;
+  const d2 = acx * apx + acy * apy + acz * apz;
+  if (d1 <= 0 && d2 <= 0) { out.set(ax, ay, az); return; }
+
+  const bpx = p.x - bx, bpy = p.y - by, bpz = p.z - bz;
+  const d3 = abx * bpx + aby * bpy + abz * bpz;
+  const d4 = acx * bpx + acy * bpy + acz * bpz;
+  if (d3 >= 0 && d4 <= d3) { out.set(bx, by, bz); return; }
+
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) {
+    const v = d1 / (d1 - d3);
+    out.set(ax + v * abx, ay + v * aby, az + v * abz);
+    return;
+  }
+
+  const cpx = p.x - cx, cpy = p.y - cy, cpz = p.z - cz;
+  const d5 = abx * cpx + aby * cpy + abz * cpz;
+  const d6 = acx * cpx + acy * cpy + acz * cpz;
+  if (d6 >= 0 && d5 <= d6) { out.set(cx, cy, cz); return; }
+
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) {
+    const w = d2 / (d2 - d6);
+    out.set(ax + w * acx, ay + w * acy, az + w * acz);
+    return;
+  }
+
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) {
+    const w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+    out.set(bx + w * (cx - bx), by + w * (cy - by), bz + w * (cz - bz));
+    return;
+  }
+
+  const denom = 1 / (va + vb + vc);
+  const v = vb * denom;
+  const w = vc * denom;
+  out.set(ax + abx * v + acx * w, ay + aby * v + acy * w, az + abz * v + acz * w);
+}
+
+const _triLocalPt = new THREE.Vector3();
+const _triClosest = new THREE.Vector3();
+const _triWorldNorm = new THREE.Vector3();
+
+function collideSphereTrimesh(
+  sphereCenter: THREE.Vector3,
+  sphereRadius: number,
+  meshCenter: THREE.Vector3,
+  meshQuat: THREE.Quaternion,
+  meshShape: BodyColliderShape,
+  is2d: boolean,
+): Contact | null {
+  const tris = meshShape.meshTriangles;
+  if (!tris || tris.length < 9) return null;
+  _qInv.copy(meshQuat).invert();
+  _triLocalPt.copy(sphereCenter).sub(meshCenter).applyQuaternion(_qInv);
+  if (is2d) _triLocalPt.z = 0;
+
+  let deepest = 0;
+  let bestNx = 0, bestNy = 1, bestNz = 0;
+  let bestPx = 0, bestPy = 0, bestPz = 0;
+  const r2 = sphereRadius * sphereRadius;
+
+  for (let i = 0; i < tris.length; i += 9) {
+    const ax = tris[i], ay = tris[i + 1], az = tris[i + 2];
+    const bx = tris[i + 3], by = tris[i + 4], bz = tris[i + 5];
+    const cx = tris[i + 6], cy = tris[i + 7], cz = tris[i + 8];
+    closestPointOnTriangle3D(_triLocalPt, ax, ay, az, bx, by, bz, cx, cy, cz, _triClosest);
+    const dx = _triLocalPt.x - _triClosest.x;
+    const dy = _triLocalPt.y - _triClosest.y;
+    const dz = is2d ? 0 : (_triLocalPt.z - _triClosest.z);
+    const d2 = dx * dx + dy * dy + dz * dz;
+    if (d2 >= r2) continue;
+    const dist = Math.sqrt(Math.max(1e-12, d2));
+    const depth = sphereRadius - dist;
+    if (depth > deepest) {
+      deepest = depth;
+      // Normal from sphere (A) toward mesh (B)
+      bestNx = -dx / dist;
+      bestNy = -dy / dist;
+      bestNz = is2d ? 0 : -dz / dist;
+      bestPx = _triClosest.x;
+      bestPy = _triClosest.y;
+      bestPz = _triClosest.z;
+    }
+  }
+  if (deepest <= 0) return null;
+  _triWorldNorm.set(bestNx, bestNy, bestNz).applyQuaternion(meshQuat).normalize();
+  if (is2d) _triWorldNorm.z = 0;
+  _vTmp3.set(bestPx, bestPy, bestPz).applyQuaternion(meshQuat).add(meshCenter);
+  return {
+    nx: _triWorldNorm.x,
+    ny: _triWorldNorm.y,
+    nz: _triWorldNorm.z,
+    depth: deepest,
+    px: _vTmp3.x,
+    py: _vTmp3.y,
+    pz: _vTmp3.z,
+  };
+}
+
+function collideSphereCylinder(
+  sphereCenter: THREE.Vector3,
+  sphereRadius: number,
+  cylCenter: THREE.Vector3,
+  cylQuat: THREE.Quaternion,
+  cylRadius: number,
+  cylHalfH: number,
+  is2d: boolean,
+): Contact | null {
+  _qInv.copy(cylQuat).invert();
+  _vTmp1.copy(sphereCenter).sub(cylCenter).applyQuaternion(_qInv);
+  const lx = _vTmp1.x;
+  const ly = _vTmp1.y;
+  const lz = is2d ? 0 : _vTmp1.z;
+  const rXZ = Math.hypot(lx, lz);
+  const clampedY = clamp(ly, -cylHalfH, cylHalfH);
+  let cx = lx, cz = lz;
+  if (rXZ > cylRadius && rXZ > 1e-6) {
+    const s = cylRadius / rXZ;
+    cx *= s;
+    cz *= s;
+  }
+  const dx = lx - cx;
+  const dy = ly - clampedY;
+  const dz = lz - cz;
+  const d2 = dx * dx + dy * dy + dz * dz;
+  if (d2 >= sphereRadius * sphereRadius) return null;
+
+  let nx = 0, ny = -1, nz = 0, depth = 0;
+  if (d2 > 1e-10) {
+    const dist = Math.sqrt(d2);
+    depth = sphereRadius - dist;
+    nx = -dx / dist;
+    ny = -dy / dist;
+    nz = is2d ? 0 : -dz / dist;
+  } else {
+    // Sphere center inside cylinder: push out through nearest face/wall
+    const dCap = cylHalfH - Math.abs(ly);
+    const dWall = cylRadius - rXZ;
+    if (dCap <= dWall) {
+      ny = ly >= 0 ? -1 : 1;
+      depth = dCap + sphereRadius;
+    } else {
+      const inv = rXZ > 1e-6 ? 1 / rXZ : 1;
+      nx = -(lx * inv);
+      nz = is2d ? 0 : -(lz * inv);
+      ny = 0;
+      depth = dWall + sphereRadius;
+    }
+  }
+  _vTmp2.set(nx, ny, is2d ? 0 : nz).applyQuaternion(cylQuat).normalize();
+  if (is2d) _vTmp2.z = 0;
+  _vTmp3.set(cx, clampedY, cz).applyQuaternion(cylQuat).add(cylCenter);
+  return {
+    nx: _vTmp2.x, ny: _vTmp2.y, nz: _vTmp2.z,
+    depth,
+    px: _vTmp3.x, py: _vTmp3.y, pz: _vTmp3.z,
+  };
 }
 
 const _qWorldA = new THREE.Quaternion();
@@ -1111,6 +1338,163 @@ function collideShapes(
   // Normalize order when symmetrical helpers apply
   const flipContact = (c: Contact | null): Contact | null =>
     c ? { nx: -c.nx, ny: -c.ny, nz: -c.nz, depth: c.depth, px: c.px, py: c.py, pz: c.pz } : null;
+
+  // 0a. Trimesh (real triangle narrowphase when mesh triangles are attached)
+  if ((shapeA.shape === 'trimesh' && shapeA.meshTriangles?.length) || (shapeB.shape === 'trimesh' && shapeB.meshTriangles?.length)) {
+    const isFlip = shapeA.shape === 'trimesh' && Boolean(shapeA.meshTriangles?.length);
+    const triShape = isFlip ? shapeA : shapeB;
+    const triCenter = isFlip ? _vCenterA : _vCenterB;
+    const triQuat = isFlip ? _qWorldA : _qWorldB;
+    const otherShape = isFlip ? shapeB : shapeA;
+    const otherCenter = isFlip ? _vCenterB : _vCenterA;
+    const otherRadius = otherShape.shape === 'sphere'
+      ? otherShape.radius
+      : Math.max(otherShape.radius, Math.min(otherShape.halfExtents[0], otherShape.halfExtents[1]));
+    if (otherShape.shape !== 'trimesh') {
+      const hit = collideSphereTrimesh(otherCenter, otherRadius, triCenter, triQuat, triShape, is2d);
+      if (hit) return isFlip ? flipContact(hit) : hit;
+      // Fall through only when triangles don't exist
+      return null;
+    }
+  }
+
+  // 0b. Segment / SeparationRay shape vs Sphere/Capsule/Box/Cylinder
+  if (kindA === 'segment' || kindB === 'segment') {
+    const isFlip = kindB === 'segment';
+    const segShape = isFlip ? shapeB : shapeA;
+    const segCenter = isFlip ? _vCenterB : _vCenterA;
+    const segQuat = isFlip ? _qWorldB : _qWorldA;
+    const otherShape = isFlip ? shapeA : shapeB;
+    const otherCenter = isFlip ? _vCenterA : _vCenterB;
+    const otherQuat = isFlip ? _qWorldA : _qWorldB;
+    const segRad = Math.max(0.015, Math.min(0.06, segShape.radius * 0.08));
+    _vSegA0.copy(segCenter);
+    _vSegA1.set(segShape.segmentEnd[0], segShape.segmentEnd[1], is2d ? 0 : segShape.segmentEnd[2])
+      .applyQuaternion(segQuat)
+      .add(segCenter);
+    if (effectiveKind(otherShape) === 'segment') {
+      _vSegB0.copy(otherCenter);
+      _vSegB1.set(otherShape.segmentEnd[0], otherShape.segmentEnd[1], is2d ? 0 : otherShape.segmentEnd[2])
+        .applyQuaternion(otherQuat)
+        .add(otherCenter);
+      closestPointsSegments(_vSegA0, _vSegA1, _vSegB0, _vSegB1, _vTmp1, _vTmp2);
+      const dx = _vTmp2.x - _vTmp1.x;
+      const dy = _vTmp2.y - _vTmp1.y;
+      const dz = is2d ? 0 : (_vTmp2.z - _vTmp1.z);
+      const dist = Math.hypot(dx, dy, dz);
+      const minD = segRad * 2;
+      if (dist >= minD) return null;
+      const nx = dist > 1e-6 ? dx / dist : 0;
+      const ny = dist > 1e-6 ? dy / dist : 1;
+      const nz = dist > 1e-6 ? dz / dist : 0;
+      const hit: Contact = { nx, ny, nz, depth: minD - dist, px: _vTmp1.x, py: _vTmp1.y, pz: _vTmp1.z };
+      return isFlip ? flipContact(hit) : hit;
+    }
+    const otherKind = effectiveKind(otherShape);
+    if (otherKind === 'sphere') {
+      closestPointSegmentToPoint(_vSegA0, _vSegA1, otherCenter, _vTmp1);
+      const dx = otherCenter.x - _vTmp1.x;
+      const dy = otherCenter.y - _vTmp1.y;
+      const dz = is2d ? 0 : (otherCenter.z - _vTmp1.z);
+      const dist = Math.hypot(dx, dy, dz);
+      const minD = segRad + otherShape.radius;
+      if (dist >= minD) return null;
+      const nx = dist > 1e-6 ? dx / dist : 0;
+      const ny = dist > 1e-6 ? dy / dist : 1;
+      const nz = dist > 1e-6 ? dz / dist : 0;
+      const hit: Contact = { nx, ny, nz, depth: minD - dist, px: _vTmp1.x, py: _vTmp1.y, pz: _vTmp1.z };
+      return isFlip ? flipContact(hit) : hit;
+    }
+    // Sample segment against box / capsule / cylinder / polygon
+    let deepest: Contact | null = null;
+    for (let s = 0; s <= 4; s++) {
+      _vTmp1.lerpVectors(_vSegA0, _vSegA1, s / 4);
+      let hit: Contact | null = null;
+      if (otherKind === 'cylinder') {
+        hit = collideSphereCylinder(_vTmp1, segRad, otherCenter, otherQuat, otherShape.radius, otherShape.height * 0.5, is2d);
+      } else if (otherKind === 'polygon') {
+        hit = collideSpherePolygon(_vTmp1, segRad, otherCenter, otherQuat, otherShape, is2d);
+      } else {
+        hit = collideSphereOBB(_vTmp1, segRad, otherCenter, otherQuat, otherShape.halfExtents, is2d);
+      }
+      if (hit && (!deepest || hit.depth > deepest.depth)) deepest = hit;
+    }
+    return isFlip ? flipContact(deepest) : deepest;
+  }
+
+  // 0c. Cylinder vs Sphere / Cylinder / Capsule / Box / Polygon
+  if (kindA === 'cylinder' || kindB === 'cylinder') {
+    const isFlip = kindB === 'cylinder' && kindA !== 'cylinder';
+    const cylShape = isFlip ? shapeB : shapeA;
+    const cylCenter = isFlip ? _vCenterB : _vCenterA;
+    const cylQuat = isFlip ? _qWorldB : _qWorldA;
+    const otherShape = isFlip ? shapeA : shapeB;
+    const otherCenter = isFlip ? _vCenterA : _vCenterB;
+    const otherQuat = isFlip ? _qWorldA : _qWorldB;
+    const otherKind = effectiveKind(otherShape);
+    if (otherKind === 'sphere') {
+      const hit = flipContact(collideSphereCylinder(otherCenter, otherShape.radius, cylCenter, cylQuat, cylShape.radius, cylShape.height * 0.5, is2d));
+      return isFlip ? flipContact(hit) : hit;
+    }
+    if (otherKind === 'cylinder') {
+      // Cylindrical bounding proxy: compare axial and radial extents in world space
+      const halfHA = cylShape.height * 0.5;
+      const halfHB = otherShape.height * 0.5;
+      const dy = otherCenter.y - cylCenter.y;
+      const overlapY = halfHA + halfHB - Math.abs(dy);
+      if (overlapY <= 0) return null;
+      const dx = otherCenter.x - cylCenter.x;
+      const dz = is2d ? 0 : (otherCenter.z - cylCenter.z);
+      const rDist = Math.hypot(dx, dz);
+      const minR = cylShape.radius + otherShape.radius;
+      if (rDist >= minR) return null;
+      const overlapR = minR - rDist;
+      if (overlapY < overlapR) {
+        const ny = dy >= 0 ? 1 : -1;
+        return {
+          nx: 0, ny, nz: 0, depth: overlapY,
+          px: (cylCenter.x + otherCenter.x) * 0.5,
+          py: cylCenter.y + ny * halfHA,
+          pz: is2d ? cylCenter.z : (cylCenter.z + otherCenter.z) * 0.5,
+        };
+      }
+      const nx = rDist > 1e-6 ? dx / rDist : 1;
+      const nz = is2d ? 0 : (rDist > 1e-6 ? dz / rDist : 0);
+      return {
+        nx, ny: 0, nz, depth: overlapR,
+        px: cylCenter.x + nx * cylShape.radius,
+        py: (cylCenter.y + otherCenter.y) * 0.5,
+        pz: is2d ? cylCenter.z : cylCenter.z + nz * cylShape.radius,
+      };
+    }
+    if (otherKind === 'capsule') {
+      const halfSeg = Math.max(0, otherShape.height * 0.5 - otherShape.radius);
+      _axA1.set(0, halfSeg, 0).applyQuaternion(otherQuat);
+      _vSegA0.subVectors(otherCenter, _axA1);
+      _vSegA1.addVectors(otherCenter, _axA1);
+      let deepest: Contact | null = null;
+      for (let s = 0; s <= 4; s++) {
+        _vTmp1.lerpVectors(_vSegA0, _vSegA1, s / 4);
+        const hit = flipContact(collideSphereCylinder(_vTmp1, otherShape.radius, cylCenter, cylQuat, cylShape.radius, cylShape.height * 0.5, is2d));
+        if (hit && (!deepest || hit.depth > deepest.depth)) deepest = hit;
+      }
+      return isFlip ? flipContact(deepest) : deepest;
+    }
+    // Cylinder vs Box / Polygon: use tight cylinder OBB half extents for SAT
+    const cylBox: BodyColliderShape = {
+      ...cylShape,
+      shape: 'box',
+      halfExtents: [cylShape.radius, cylShape.height * 0.5, is2d ? 0.05 : cylShape.radius],
+    };
+    const res = collideShapes(
+      { ...bodyA, pos: [cylCenter.x, cylCenter.y, cylCenter.z], rot: [0, 0, 0] } as BodyState,
+      cylBox,
+      { ...bodyB, pos: [otherCenter.x, otherCenter.y, otherCenter.z], rot: [0, 0, 0] } as BodyState,
+      otherShape,
+      is2d,
+    );
+    return isFlip ? flipContact(res) : res;
+  }
 
   // 1. Sphere vs Sphere
   if (kindA === 'sphere' && kindB === 'sphere') {
@@ -1379,9 +1763,49 @@ function collideShapes(
 
 export class PhysicsSim {
   bodies: BodyState[] = [];
+  private bodyById = new Map<string, BodyState>();
   private initial = new Map<string, { pos: Vec3; rot: Vec3 }>();
   private activeTriggers = new Map<string, { trigId: string; otherId: string }>();
+  private nextTriggers = new Map<string, { trigId: string; otherId: string }>();
+  private cachedSurface = new Map<string, number | null>();
   private lastCollisionEmit = new Map<string, number>();
+
+  // Spatial Hash Grid broadphase scratch pools (zero per-frame allocations)
+  private gridBuckets = new Map<number, number[]>();
+  private activeBucketKeys: number[] = [];
+  private largeBodyIndices: number[] = [];
+  private visitedPairs = new Set<number>();
+
+  // Lightweight diagnostics for profiling/benchmarks
+  lastPairsTested = 0;
+  lastNarrowphaseCalls = 0;
+  lastSleepingCount = 0;
+  lastBroadphaseCells = 0;
+
+  private updateBodyBroadAabb(b: BodyState) {
+    let maxR = b.radius;
+    for (let i = 0; i < b.shapes.length; i++) {
+      const s = b.shapes[i];
+      if (!s.enabled) continue;
+      const offLen = Math.hypot(s.offset[0], s.offset[1], b.is2d ? 0 : s.offset[2]);
+      const r = offLen + (s.localBoundRadius || Math.hypot(s.halfExtents[0], s.halfExtents[1], s.halfExtents[2]));
+      if (r > maxR) maxR = r;
+    }
+    if (!Number.isFinite(maxR) || maxR < 0.001) maxR = 0.05;
+    b.broadRadius = maxR;
+    b.aabbMinX = b.pos[0] - maxR;
+    b.aabbMaxX = b.pos[0] + maxR;
+    b.aabbMinY = b.pos[1] - maxR;
+    b.aabbMaxY = b.pos[1] + maxR;
+    b.aabbMinZ = b.is2d ? b.pos[2] - 0.1 : b.pos[2] - maxR;
+    b.aabbMaxZ = b.is2d ? b.pos[2] + 0.1 : b.pos[2] + maxR;
+  }
+
+  private wakeBody(b: BodyState | undefined) {
+    if (!b || b.isStatic) return;
+    b.sleeping = false;
+    b.sleepTimer = 0;
+  }
 
   add(id: string, pos: Vec3, rot: Vec3, opts: number | AddBodyOptions) {
     const o: AddBodyOptions = typeof opts === 'number' ? { radius: opts } : opts;
@@ -1405,7 +1829,7 @@ export class PhysicsSim {
         })];
     const allTriggers = shapes.every((s) => s.isTrigger);
 
-    this.bodies.push({
+    const body: BodyState = {
       id,
       pos: [...pos],
       vel: [0, 0, 0],
@@ -1431,30 +1855,51 @@ export class PhysicsSim {
       triggeringWith: new Set(),
       is2d: Boolean(o.is2d),
       grounded: false,
+      sleeping: false,
+      sleepTimer: 0,
       base: [...pos],
       baseRot: [...rot],
       rest: o.restitution ?? 0.35,
       terrain: o.terrain,
-    });
+      aabbMinX: 0, aabbMinY: 0, aabbMinZ: 0,
+      aabbMaxX: 0, aabbMaxY: 0, aabbMaxZ: 0,
+      broadRadius: radius,
+    };
+    this.updateBodyBroadAabb(body);
+
+    const existing = this.bodyById.get(id);
+    if (existing) {
+      const idx = this.bodies.indexOf(existing);
+      if (idx >= 0) this.bodies[idx] = body;
+      else this.bodies.push(body);
+    } else {
+      this.bodies.push(body);
+    }
+    this.bodyById.set(id, body);
     this.initial.set(id, { pos: [...pos], rot: [...rot] });
   }
 
   reset() {
     this.activeTriggers.clear();
+    this.nextTriggers.clear();
     this.lastCollisionEmit.clear();
+    this.cachedSurface.clear();
     for (const b of this.bodies) {
       const init = this.initial.get(b.id);
       if (init) { b.pos = [...init.pos]; b.rot = [...init.rot]; }
       b.vel = [0, 0, 0];
       b.spin = [0, 0, 0];
       b.grounded = false;
+      b.sleeping = false;
+      b.sleepTimer = 0;
       b.collidingWith.clear();
       b.triggeringWith.clear();
+      this.updateBodyBroadAabb(b);
     }
   }
 
   getBody(id: string): BodyState | undefined {
-    return this.bodies.find((b) => b.id === id);
+    return this.bodyById.get(id);
   }
 
   setBodyPosition(id: string, x: number, y: number, z: number) {
@@ -1466,6 +1911,8 @@ export class PhysicsSim {
     b.vel[0] = 0;
     b.vel[1] = 0;
     b.vel[2] = 0;
+    this.wakeBody(b);
+    this.updateBodyBroadAabb(b);
     return true;
   }
 
@@ -1474,6 +1921,8 @@ export class PhysicsSim {
     if (!b) return false;
     b.pos[0] = x;
     if (!b.is2d) b.pos[2] = z;
+    this.wakeBody(b);
+    this.updateBodyBroadAabb(b);
     return true;
   }
 
@@ -1486,6 +1935,7 @@ export class PhysicsSim {
     b.spin[0] = 0;
     b.spin[1] = 0;
     b.spin[2] = 0;
+    this.wakeBody(b);
     return true;
   }
 
@@ -1499,6 +1949,7 @@ export class PhysicsSim {
       b.spin[0] += b.is2d ? 0 : spinX;
       b.spin[2] += spinZ;
     }
+    this.wakeBody(b);
     if (vy > 0.1) b.grounded = false;
     return true;
   }
@@ -1509,6 +1960,9 @@ export class PhysicsSim {
     b.vel[0] = vx;
     b.vel[1] = vy;
     b.vel[2] = b.is2d ? 0 : vz;
+    if (Math.abs(vx) > 1e-4 || Math.abs(vy) > 1e-4 || Math.abs(vz) > 1e-4) {
+      this.wakeBody(b);
+    }
     if (vy > 0.1) b.grounded = false;
     return true;
   }
@@ -1836,28 +2290,186 @@ export class PhysicsSim {
     friction: number,
     sampleGroundY?: (body: BodyState) => number | null,
   ) {
+    const n = this.bodies.length;
+    if (n === 0) return;
+
     const steps = Math.max(1, Math.min(8, Math.ceil(dt / 0.01)));
     const h = dt / steps;
-    const cachedSurface = new Map<string, number | null>();
+    this.cachedSurface.clear();
     if (sampleGroundY) {
-      for (const b of this.bodies) {
-        if (b.isStatic || b.isTrigger || b.pos[1] <= -5000) continue;
-        cachedSurface.set(b.id, sampleGroundY(b));
+      for (let i = 0; i < n; i++) {
+        const b = this.bodies[i];
+        if (b.isStatic || b.isTrigger || b.sleeping || b.pos[1] <= -5000) continue;
+        this.cachedSurface.set(b.id, sampleGroundY(b));
       }
     }
 
-    for (const b of this.bodies) {
+    for (let i = 0; i < n; i++) {
+      const b = this.bodies[i];
       b.collidingWith.clear();
       b.triggeringWith.clear();
     }
 
-    const nextTriggers = new Map<string, { trigId: string; otherId: string }>();
+    const nextTriggers = this.nextTriggers;
+    nextTriggers.clear();
     const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const SLEEP_LIN_SQ = 0.0009;
+    const SLEEP_ANG_SQ = 0.0016;
+    const SLEEP_TIME = 0.45;
+    const STRIDE = 65536;
+    const useBroadphase = n >= 10;
+
+    // Pick adaptive spatial hash cell size based on typical body diameter
+    let cellSize = 2.0;
+    if (useBroadphase) {
+      let sumR = 0;
+      let countR = 0;
+      for (let i = 0; i < n; i++) {
+        const r = this.bodies[i].broadRadius;
+        if (r > 0.01 && r < 12) { sumR += r; countR++; }
+      }
+      if (countR > 0) cellSize = Math.max(0.5, Math.min(12, (sumR / countR) * 2.5));
+    }
+    const invCell = 1 / cellSize;
+
+    const resolvePair = (i: number, j: number, s: number) => {
+      const a = this.bodies[i];
+      const b = this.bodies[j];
+      if (a.isStatic && b.isStatic) return;
+      if ((a.isStatic || a.sleeping) && (b.isStatic || b.sleeping)) return;
+      if (a.shape === 'terrain' || b.shape === 'terrain') return;
+      // Fast world AABB overlap rejection before touching narrowphase
+      if (
+        a.aabbMaxX < b.aabbMinX || a.aabbMinX > b.aabbMaxX ||
+        a.aabbMaxY < b.aabbMinY || a.aabbMinY > b.aabbMaxY ||
+        a.aabbMaxZ < b.aabbMinZ || a.aabbMinZ > b.aabbMaxZ
+      ) {
+        return;
+      }
+      this.lastPairsTested++;
+      const is2dPair = a.is2d || b.is2d;
+
+      for (let ia = 0; ia < a.shapes.length; ia++) {
+        const sA = a.shapes[ia];
+        if (!sA.enabled) continue;
+        for (let ib = 0; ib < b.shapes.length; ib++) {
+          const sB = b.shapes[ib];
+          if (!sB.enabled) continue;
+          this.lastNarrowphaseCalls++;
+          const contact = collideShapes(a, sA, b, sB, is2dPair);
+          if (!contact) continue;
+
+          const { nx, ny, nz, depth, px, py, pz } = contact;
+
+          if (sA.isTrigger || sB.isTrigger) {
+            const trigId = sA.isTrigger ? a.id : b.id;
+            const otherId = sA.isTrigger ? b.id : a.id;
+            const key = `${trigId}|${otherId}`;
+            a.triggeringWith.add(b.id);
+            b.triggeringWith.add(a.id);
+            if (!nextTriggers.has(key)) {
+              nextTriggers.set(key, { trigId, otherId });
+              if (s === steps - 1 || !this.activeTriggers.has(key)) {
+                engineEvents.emit('trigger', {
+                  aId: trigId,
+                  bId: otherId,
+                  type: !this.activeTriggers.has(key) ? 'enter' : 'stay',
+                });
+              }
+            }
+            continue;
+          }
+
+          // One-way platform check
+          if (sA.oneWay && b.bodyType !== 'static') {
+            if (ny < 0.35 || b.vel[1] > 0.15) continue;
+          }
+          if (sB.oneWay && a.bodyType !== 'static') {
+            if (ny > -0.35 || a.vel[1] > 0.15) continue;
+          }
+
+          // Wake sleeping bodies on real contact with moving body
+          if (a.sleeping && !b.isStatic && !b.sleeping) this.wakeBody(a);
+          if (b.sleeping && !a.isStatic && !a.sleeping) this.wakeBody(b);
+
+          a.collidingWith.add(b.id);
+          b.collidingWith.add(a.id);
+
+          const invA = a.isStatic ? 0 : (a.bodyType === 'kinematic' ? 0.05 / a.mass : 1 / a.mass);
+          const invB = b.isStatic ? 0 : (b.bodyType === 'kinematic' ? 0.05 / b.mass : 1 / b.mass);
+          const invSum = invA + invB;
+          if (invSum <= 0) continue;
+
+          a.pos[0] -= nx * depth * (invA / invSum);
+          a.pos[1] -= ny * depth * (invA / invSum);
+          if (!a.is2d) a.pos[2] -= nz * depth * (invA / invSum);
+          b.pos[0] += nx * depth * (invB / invSum);
+          b.pos[1] += ny * depth * (invB / invSum);
+          if (!b.is2d) b.pos[2] += nz * depth * (invB / invSum);
+
+          if (ny > 0.5 && !b.isStatic && b.vel[1] <= 0.15) b.grounded = true;
+          if (ny < -0.5 && !a.isStatic && a.vel[1] <= 0.15) a.grounded = true;
+
+          const rvx = b.vel[0] - a.vel[0];
+          const rvy = b.vel[1] - a.vel[1];
+          const rvz = is2dPair ? 0 : (b.vel[2] - a.vel[2]);
+          const rel = rvx * nx + rvy * ny + rvz * nz;
+
+          if (rel < 0) {
+            const effRest = Math.min(1, Math.max(0, (a.restitution + b.restitution) * 0.5 || restitution));
+            const e = Math.abs(ny) > 0.5 && Math.abs(rel) < 0.7 ? 0 : effRest;
+            const imp = (-(1 + e) * rel) / invSum;
+
+            a.vel[0] -= nx * imp * invA;
+            a.vel[1] -= ny * imp * invA;
+            if (!a.is2d) a.vel[2] -= nz * imp * invA;
+            b.vel[0] += nx * imp * invB;
+            b.vel[1] += ny * imp * invB;
+            if (!b.is2d) b.vel[2] += nz * imp * invB;
+
+            const effFric = Math.max(0, Math.min(1, (a.friction + b.friction) * 0.5 || friction));
+            const tx = rvx - rel * nx;
+            const ty = rvy - rel * ny;
+            const tz = rvz - rel * nz;
+            const tLen = Math.hypot(tx, ty, tz);
+            if (tLen > 1e-5 && effFric > 0) {
+              const ux = tx / tLen, uy = ty / tLen, uz = tz / tLen;
+              const fricImp = Math.min(tLen / invSum, Math.abs(imp) * effFric);
+              a.vel[0] += ux * fricImp * invA;
+              a.vel[1] += uy * fricImp * invA;
+              if (!a.is2d) a.vel[2] += uz * fricImp * invA;
+              b.vel[0] -= ux * fricImp * invB;
+              b.vel[1] -= uy * fricImp * invB;
+              if (!b.is2d) b.vel[2] -= uz * fricImp * invB;
+            }
+
+            const cKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+            const prevAt = this.lastCollisionEmit.get(cKey) ?? 0;
+            if (nowMs - prevAt > 60) {
+              this.lastCollisionEmit.set(cKey, nowMs);
+              engineEvents.emit('collision', {
+                aId: a.id,
+                bId: b.id,
+                impulse: Math.abs(imp),
+                normal: [nx, ny, nz],
+                point: [px, py, pz],
+              });
+            }
+          }
+        }
+      }
+    };
+
+    this.lastPairsTested = 0;
+    this.lastNarrowphaseCalls = 0;
+    this.lastBroadphaseCells = 0;
 
     for (let s = 0; s < steps; s++) {
-      // 1. Integrate velocities and positions
-      for (const b of this.bodies) {
+      // 1. Integrate active velocities & positions and refresh broadphase AABBs
+      for (let i = 0; i < n; i++) {
+        const b = this.bodies[i];
         if (b.isStatic || b.isTrigger) continue;
+        if (b.sleeping) continue;
         if (b.pos[1] <= -5000) {
           b.vel[1] = 0;
           b.grounded = false;
@@ -1885,7 +2497,7 @@ export class PhysicsSim {
         }
 
         const terrainY = this.sampleTerrainAtBody(b);
-        const rayY = sampleGroundY ? (cachedSurface.get(b.id) ?? null) : null;
+        const rayY = sampleGroundY ? (this.cachedSurface.get(b.id) ?? null) : null;
         let surfaceY: number | null = terrainY;
         if (rayY !== null && (surfaceY === null || rayY > surfaceY)) surfaceY = rayY;
 
@@ -1916,123 +2528,111 @@ export class PhysicsSim {
         } else {
           b.grounded = false;
         }
+        this.updateBodyBroadAabb(b);
       }
 
-      // 2. Pairwise multi-shape narrowphase collision + trigger dispatch
-      for (let i = 0; i < this.bodies.length; i++) {
-        for (let j = i + 1; j < this.bodies.length; j++) {
-          const a = this.bodies[i];
-          const b = this.bodies[j];
-          if (a.isStatic && b.isStatic) continue;
-          if (a.shape === 'terrain' || b.shape === 'terrain') continue;
-          const is2dPair = a.is2d || b.is2d;
+      // 2. Broadphase collision dispatch (Spatial Hash Grid for 10+ bodies, direct AABB for tiny scenes)
+      if (!useBroadphase) {
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            resolvePair(i, j, s);
+          }
+        }
+      } else {
+        for (let k = 0; k < this.activeBucketKeys.length; k++) {
+          const arr = this.gridBuckets.get(this.activeBucketKeys[k]);
+          if (arr) arr.length = 0;
+        }
+        this.activeBucketKeys.length = 0;
+        this.largeBodyIndices.length = 0;
+        this.visitedPairs.clear();
 
-          for (const sA of a.shapes) {
-            if (!sA.enabled) continue;
-            for (const sB of b.shapes) {
-              if (!sB.enabled) continue;
-              const contact = collideShapes(a, sA, b, sB, is2dPair);
-              if (!contact) continue;
-
-              const { nx, ny, nz, depth, px, py, pz } = contact;
-
-              if (sA.isTrigger || sB.isTrigger) {
-                const trigId = sA.isTrigger ? a.id : b.id;
-                const otherId = sA.isTrigger ? b.id : a.id;
-                const key = `${trigId}|${otherId}`;
-                a.triggeringWith.add(b.id);
-                b.triggeringWith.add(a.id);
-                if (!nextTriggers.has(key)) {
-                  nextTriggers.set(key, { trigId, otherId });
-                  if (s === steps - 1 || !this.activeTriggers.has(key)) {
-                    engineEvents.emit('trigger', {
-                      aId: trigId,
-                      bId: otherId,
-                      type: !this.activeTriggers.has(key) ? 'enter' : 'stay',
-                    });
-                  }
+        for (let i = 0; i < n; i++) {
+          const b = this.bodies[i];
+          if (b.shape === 'terrain') continue;
+          const x0 = Math.floor(b.aabbMinX * invCell);
+          const x1 = Math.floor(b.aabbMaxX * invCell);
+          const y0 = Math.floor(b.aabbMinY * invCell);
+          const y1 = Math.floor(b.aabbMaxY * invCell);
+          const z0 = b.is2d ? 0 : Math.floor(b.aabbMinZ * invCell);
+          const z1 = b.is2d ? 0 : Math.floor(b.aabbMaxZ * invCell);
+          const span = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+          if (span > 27) {
+            this.largeBodyIndices.push(i);
+            continue;
+          }
+          for (let x = x0; x <= x1; x++) {
+            for (let y = y0; y <= y1; y++) {
+              for (let z = z0; z <= z1; z++) {
+                // Spatial hash folded to positive 32-bit int
+                const hash = (((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) >>> 0);
+                let bucket = this.gridBuckets.get(hash);
+                if (!bucket) {
+                  bucket = [];
+                  this.gridBuckets.set(hash, bucket);
                 }
-                continue;
-              }
-
-              // One-way platform check
-              if (sA.oneWay && b.bodyType !== 'static') {
-                if (ny < 0.35 || b.vel[1] > 0.15) continue;
-              }
-              if (sB.oneWay && a.bodyType !== 'static') {
-                if (ny > -0.35 || a.vel[1] > 0.15) continue;
-              }
-
-              a.collidingWith.add(b.id);
-              b.collidingWith.add(a.id);
-
-              const invA = a.isStatic ? 0 : (a.bodyType === 'kinematic' ? 0.05 / a.mass : 1 / a.mass);
-              const invB = b.isStatic ? 0 : (b.bodyType === 'kinematic' ? 0.05 / b.mass : 1 / b.mass);
-              const invSum = invA + invB;
-              if (invSum <= 0) continue;
-
-              a.pos[0] -= nx * depth * (invA / invSum);
-              a.pos[1] -= ny * depth * (invA / invSum);
-              if (!a.is2d) a.pos[2] -= nz * depth * (invA / invSum);
-              b.pos[0] += nx * depth * (invB / invSum);
-              b.pos[1] += ny * depth * (invB / invSum);
-              if (!b.is2d) b.pos[2] += nz * depth * (invB / invSum);
-
-              if (ny > 0.5 && !b.isStatic && b.vel[1] <= 0.15) b.grounded = true;
-              if (ny < -0.5 && !a.isStatic && a.vel[1] <= 0.15) a.grounded = true;
-
-              const rvx = b.vel[0] - a.vel[0];
-              const rvy = b.vel[1] - a.vel[1];
-              const rvz = is2dPair ? 0 : (b.vel[2] - a.vel[2]);
-              const rel = rvx * nx + rvy * ny + rvz * nz;
-
-              if (rel < 0) {
-                const effRest = Math.min(1, Math.max(0, (a.restitution + b.restitution) * 0.5 || restitution));
-                const e = Math.abs(ny) > 0.5 && Math.abs(rel) < 0.7 ? 0 : effRest;
-                const imp = (-(1 + e) * rel) / invSum;
-
-                a.vel[0] -= nx * imp * invA;
-                a.vel[1] -= ny * imp * invA;
-                if (!a.is2d) a.vel[2] -= nz * imp * invA;
-                b.vel[0] += nx * imp * invB;
-                b.vel[1] += ny * imp * invB;
-                if (!b.is2d) b.vel[2] += nz * imp * invB;
-
-                // Tangential friction impulse
-                const effFric = Math.max(0, Math.min(1, (a.friction + b.friction) * 0.5 || friction));
-                const tx = rvx - rel * nx;
-                const ty = rvy - rel * ny;
-                const tz = rvz - rel * nz;
-                const tLen = Math.hypot(tx, ty, tz);
-                if (tLen > 1e-5 && effFric > 0) {
-                  const ux = tx / tLen, uy = ty / tLen, uz = tz / tLen;
-                  const fricImp = Math.min(tLen / invSum, Math.abs(imp) * effFric);
-                  a.vel[0] += ux * fricImp * invA;
-                  a.vel[1] += uy * fricImp * invA;
-                  if (!a.is2d) a.vel[2] += uz * fricImp * invA;
-                  b.vel[0] -= ux * fricImp * invB;
-                  b.vel[1] -= uy * fricImp * invB;
-                  if (!b.is2d) b.vel[2] -= uz * fricImp * invB;
-                }
-
-                const cKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-                const prevAt = this.lastCollisionEmit.get(cKey) ?? 0;
-                if (nowMs - prevAt > 60) {
-                  this.lastCollisionEmit.set(cKey, nowMs);
-                  engineEvents.emit('collision', {
-                    aId: a.id,
-                    bId: b.id,
-                    impulse: Math.abs(imp),
-                    normal: [nx, ny, nz],
-                    point: [px, py, pz],
-                  });
-                }
+                if (bucket.length === 0) this.activeBucketKeys.push(hash);
+                bucket.push(i);
               }
             }
           }
         }
+        this.lastBroadphaseCells = this.activeBucketKeys.length;
+
+        for (let k = 0; k < this.activeBucketKeys.length; k++) {
+          const bucket = this.gridBuckets.get(this.activeBucketKeys[k]);
+          if (!bucket || bucket.length < 2) continue;
+          const blen = bucket.length;
+          for (let u = 0; u < blen; u++) {
+            const aIdx = bucket[u];
+            for (let v = u + 1; v < blen; v++) {
+              const bIdx = bucket[v];
+              const lo = aIdx < bIdx ? aIdx : bIdx;
+              const hi = aIdx < bIdx ? bIdx : aIdx;
+              const pairKey = lo * STRIDE + hi;
+              if (this.visitedPairs.has(pairKey)) continue;
+              this.visitedPairs.add(pairKey);
+              resolvePair(lo, hi, s);
+            }
+          }
+        }
+
+        // Test large/world-boundary bodies against all other bodies (O(L*N), typically L <= 2)
+        for (let li = 0; li < this.largeBodyIndices.length; li++) {
+          const aIdx = this.largeBodyIndices[li];
+          for (let bIdx = 0; bIdx < n; bIdx++) {
+            if (aIdx === bIdx) continue;
+            const lo = aIdx < bIdx ? aIdx : bIdx;
+            const hi = aIdx < bIdx ? bIdx : aIdx;
+            const pairKey = lo * STRIDE + hi;
+            if (this.visitedPairs.has(pairKey)) continue;
+            this.visitedPairs.add(pairKey);
+            resolvePair(lo, hi, s);
+          }
+        }
       }
     }
+
+    // 3. Sleep check for settled dynamic bodies
+    let sleepingCount = 0;
+    for (let i = 0; i < n; i++) {
+      const b = this.bodies[i];
+      if (b.isStatic || b.isTrigger) continue;
+      const linSq = b.vel[0] * b.vel[0] + b.vel[1] * b.vel[1] + b.vel[2] * b.vel[2];
+      const angSq = b.spin[0] * b.spin[0] + b.spin[1] * b.spin[1] + b.spin[2] * b.spin[2];
+      if (b.grounded && linSq < SLEEP_LIN_SQ && angSq < SLEEP_ANG_SQ) {
+        b.sleepTimer += dt;
+        if (b.sleepTimer >= SLEEP_TIME) {
+          b.sleeping = true;
+          b.vel[0] = 0; b.vel[1] = 0; b.vel[2] = 0;
+          b.spin[0] = 0; b.spin[1] = 0; b.spin[2] = 0;
+        }
+      } else {
+        b.sleepTimer = 0;
+      }
+      if (b.sleeping) sleepingCount++;
+    }
+    this.lastSleepingCount = sleepingCount;
 
     // Emit trigger 'exit' events for triggers left during this step
     for (const [key, info] of this.activeTriggers.entries()) {
@@ -2044,9 +2644,14 @@ export class PhysicsSim {
         });
       }
     }
+    // Swap trigger maps without allocating new Map every frame
+    const prevMap = this.activeTriggers;
     this.activeTriggers = nextTriggers;
-    for (const b of this.bodies) {
-      b.suspendGravity = false;
+    this.nextTriggers = prevMap;
+    this.nextTriggers.clear();
+
+    for (let i = 0; i < n; i++) {
+      this.bodies[i].suspendGravity = false;
     }
   }
 }

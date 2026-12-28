@@ -135,6 +135,23 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
             <NumberField value={cam.far} step={10} min={1} precision={0} onChange={(v) => updateCamera({ far: Math.max(1, v) })} />
           </div>
         </Field>
+        <ToggleRow
+          label="Modo Estéreo XR (XRCamera3D)"
+          hint="Marca esta câmera como headset VR/AR com frustum estéreo"
+          on={Boolean(cam.xrEnabled)}
+          onChange={(v) => updateCamera({ xrEnabled: v, ...(v && cam.fov < 70 ? { fov: 90, focalLength: fovToFocal(90) } : {}) })}
+        />
+        {cam.xrEnabled && (
+          <SliderField
+            label="Distância interpupilar (IPD)"
+            value={cam.ipdMm ?? 63}
+            min={50}
+            max={78}
+            step={0.5}
+            format={(v) => `${v.toFixed(1)} mm`}
+            onChange={(v) => updateCamera({ ipdMm: v })}
+          />
+        )}
         <div className="cam-hint">Equivalente Full Frame: {cam.focalLength?.toFixed(0)} mm · sensor {(cam.sensorWidth ?? 36).toFixed(1)} mm</div>
       </Section>
 

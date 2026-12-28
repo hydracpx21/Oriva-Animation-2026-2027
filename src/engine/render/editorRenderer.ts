@@ -160,6 +160,7 @@ export class EditorRenderer {
   private shakeTimeLeft = 0;
   private compImageCache = new Map<string, HTMLImageElement>();
   private compCanvas: HTMLCanvasElement | null = null;
+  private cameraPipEnabled = false;
   private lastEngineMode: '2d' | '3d' | null = null;
   private axisAnim: {
     active: boolean;
@@ -709,6 +710,20 @@ export class EditorRenderer {
     this.activeCameraId = cameraId;
   }
 
+  setCameraPipEnabled(enabled: boolean) {
+    this.cameraPipEnabled = enabled;
+  }
+
+  getEditorCameraPose(): { position: Vec3; rotation: Vec3 } {
+    this.camera.updateMatrixWorld();
+    const pos = this.camera.position;
+    const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'XYZ');
+    return {
+      position: [pos.x, pos.y, pos.z],
+      rotation: [e.x, e.y, e.z],
+    };
+  }
+
   setOrthographic(on: boolean) {
     if (on === this.orthographic) return;
     const prev = this.camera as THREE.PerspectiveCamera;
@@ -1056,30 +1071,17 @@ export class EditorRenderer {
       if (obj?.ui2d) continue;
       const rt = this.runtime.runtimes.get(id);
       if (!rt) continue;
-      if (rt.kind !== 'light') {
-        const box = new THREE.BoxHelper(rt.group, ACCENT);
+      // Meshes use the crisp GPU silhouette Outline in SceneRuntime; non-mesh nodes show a clean bounding box helper.
+      const hasMeshOutline = rt.kind === 'mesh' && Boolean(rt.mesh);
+      if (rt.kind !== 'light' && !hasMeshOutline) {
+        const box = new THREE.BoxHelper(rt.group, 0x35d6c8);
         box.userData.helper = true;
         box.material.depthTest = false;
         box.material.transparent = true;
-        box.material.opacity = 0.9;
+        box.material.opacity = 0.85;
         box.renderOrder = 8;
         this.scene.add(box);
         this.boxes.set(id, box);
-      }
-      if (rt.mesh) {
-        const triCount = rt.mesh.geometry.index
-          ? rt.mesh.geometry.index.count / 3
-          : (rt.mesh.geometry.getAttribute('position')?.count ?? 0) / 3;
-        if (triCount <= 12000) {
-          const edges = new THREE.LineSegments(
-            new THREE.EdgesGeometry(rt.mesh.geometry, 28),
-            new THREE.LineBasicMaterial({ color: ACCENT, transparent: true, opacity: 0.45, depthTest: false }),
-          );
-          edges.userData.helper = true;
-          edges.renderOrder = 7;
-          rt.mesh.add(edges);
-          this.selectionEdges.set(id, edges);
-        }
       }
     }
 
@@ -2272,6 +2274,47 @@ export class EditorRenderer {
       view.camera.position.copy(savedCamPos);
       view.camera.updateMatrixWorld();
     }
+
+    // Optional live Camera PiP preview rendered with WebGL scissor on the same context
+    if (
+      this.cameraPipEnabled &&
+      this.playStatus === 'stopped' &&
+      !this.cameraView &&
+      !this.outputMode &&
+      this.project
+    ) {
+      const pipCam = this.activeCameraRuntime(false);
+      if (pipCam) {
+        const fullW = this.canvas.clientWidth || this.canvas.width || 1;
+        const fullH = this.canvas.clientHeight || this.canvas.height || 1;
+        const pipData = this.cameraDataFor(pipCam.rt, pipCam.obj);
+        const pipAspect = aspectValue(pipData.aspect) || 16 / 9;
+        const pipW = Math.round(Math.min(fullW * 0.3, Math.max(150, fullW * 0.24)));
+        const pipH = Math.round(Math.min(fullH * 0.34, Math.max(92, pipW / pipAspect)));
+        const pad = 12;
+        const px = Math.max(0, fullW - pipW - pad);
+        const py = pad;
+
+        const prevHelpers = this.showOverlays;
+        const prevGizmo = this.gizmoHelper.visible;
+        this.gizmoHelper.visible = false;
+        this.runtime.setSelectionOutlinesAllowed(false);
+        this.runtime.setHelpersVisible(false);
+        this.applyCameraLens(pipCam.camera, pipData, pipW / Math.max(1, pipH));
+        this.renderer.setScissorTest(true);
+        this.renderer.setScissor(px, py, pipW, pipH);
+        this.renderer.setViewport(px, py, pipW, pipH);
+        this.renderer.setClearColor(0x0b0e14, 1);
+        this.renderer.clear(true, true, false);
+        this.renderer.render(this.scene, pipCam.camera);
+        this.renderer.setScissorTest(false);
+        this.renderer.setViewport(0, 0, fullW, fullH);
+        this.runtime.setHelpersVisible(prevHelpers);
+        this.runtime.setSelectionOutlinesAllowed(true);
+        this.gizmoHelper.visible = prevGizmo;
+      }
+    }
+
     engineProfiler.addTiming('renderMs', performance.now() - renderT);
     engineProfiler.captureRenderer(this.renderer);
     engineProfiler.endFrame(dt);

@@ -6,6 +6,7 @@ import {
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
 import { CameraGuides } from './CameraGuides';
+import { ViewportCameraFramingPanel } from './ViewportCameraFramingPanel';
 import { AxisGizmo3D } from './AxisGizmo3D';
 import { NativeMobileHud } from './NativeMobileHud';
 import { Ui2DOverlay } from './Ui2DOverlay';
@@ -31,6 +32,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<EditorRenderer | null>(null);
+  const [camPip, setCamPip] = useState(false);
   const project = useStudio((s) => s.project);
   const revision = useStudio((s) => s.revision);
   const mode = useStudio((s) => s.mode);
@@ -878,15 +880,28 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       <div className="viewport-overlay">
 
         {playStatus === 'stopped' && mode === 'object' && !is2d && (
-          <button
-            type="button"
-            className="vp-persp-pill"
-            title="Alternar projeção Perspectiva / Ortográfica (5)"
-            onClick={() => setOrthographic(!orthographic)}
-          >
-            <Box size={11} />
-            <span>{orthographic ? 'Ortográfica' : 'Perspectiva'}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className="vp-persp-pill"
+              title="Alternar projeção Perspectiva / Ortográfica (5)"
+              onClick={() => setOrthographic(!orthographic)}
+            >
+              <Box size={11} />
+              <span>{orthographic ? 'Ortográfica' : 'Perspectiva'}</span>
+            </button>
+            {project && (
+              <ViewportCameraFramingPanel
+                project={project}
+                rendererRef={rendererRef}
+                pipEnabled={camPip}
+                onTogglePip={(next) => {
+                  setCamPip(next);
+                  rendererRef.current?.setCameraPipEnabled(next);
+                }}
+              />
+            )}
+          </>
         )}
 
         {playStatus === 'stopped' && (

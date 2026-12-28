@@ -359,19 +359,25 @@ export function instantiateGodotNodeInProject(
       castShadow: b.castShadow ?? false,
     });
   } else if (b.type === 'camera') {
+    const isXr = def.className === 'XRCamera3D';
     obj = baseObject('camera', name, collectionId);
     obj.transform.position = b.projection === 'orthographic' && def.mode === '2d'
       ? [0, 0, 10]
-      : [3.5, 2.2, 4.5];
+      : isXr
+        ? [0, 1.65, 3.8]
+        : [3.5, 2.2, 4.5];
     obj.camera = resolveCamera({
       projection: b.projection,
-      fov: b.fov ?? 45,
-      near: 0.1,
-      far: 500,
+      fov: b.fov ?? (isXr ? 90 : 45),
+      near: isXr ? 0.05 : 0.1,
+      far: isXr ? 1000 : 500,
       orthoSize: b.orthoSize ?? 4,
       dofEnabled: false,
       dofFocus: 5,
       dofAperture: 2.8,
+      xrEnabled: isXr,
+      ipdMm: 63,
+      guides: isXr ? 'center' : 'thirds',
     });
     if (b.makeActive) proj.activeCameraId = obj.id;
   } else if (b.type === 'armature') {

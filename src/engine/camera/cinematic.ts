@@ -56,6 +56,8 @@ export function resolveCamera(camera?: Partial<CameraData> | null): CameraData {
     exposure: c.exposure ?? 0,
     aspect: c.aspect ?? 'auto',
     guides: c.guides ?? 'thirds',
+    xrEnabled: c.xrEnabled ?? false,
+    ipdMm: Number.isFinite(c.ipdMm) ? Number(c.ipdMm) : 63,
   };
 }
 

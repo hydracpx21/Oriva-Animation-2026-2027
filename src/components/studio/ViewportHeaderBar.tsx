@@ -203,8 +203,8 @@ export function ViewportHeaderBar({
           <button
             type="button"
             className={`vp-scene-tab-right${viewportFullscreen ? ' active' : ''}`}
-            title={viewportFullscreen ? 'Sair da tela cheia (Esc)' : 'Expandir viewport 3D em tela cheia'}
-            aria-label={viewportFullscreen ? 'Sair da tela cheia' : 'Expandir viewport 3D em tela cheia'}
+            title={viewportFullscreen ? 'Sair da tela cheia (Esc)' : 'Tela cheia do editor (mantém todos os painéis)'}
+            aria-label={viewportFullscreen ? 'Sair da tela cheia' : 'Tela cheia do editor'}
             onClick={onToggleFullscreen}
           >
             {viewportFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}

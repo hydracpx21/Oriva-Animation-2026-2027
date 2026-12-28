@@ -1036,28 +1036,72 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
 
                   {obj.kind !== 'terrain' && (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
                         <button
                           type="button"
                           className="btn tiny"
-                          style={{ flex: 1 }}
-                          onClick={() => addObjectCollider(obj.id, 'CollisionShape', obj.kind === 'armature' ? 'capsule' : 'box')}
+                          onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'box')}
                         >
-                          <Plus size={11} /> CollisionShape
+                          <Plus size={10} /> {is2d ? 'Box2D' : 'Box3D'}
                         </button>
                         <button
                           type="button"
                           className="btn tiny"
-                          style={{ flex: 1 }}
-                          onClick={() => addObjectCollider(obj.id, 'CollisionPolygon', 'polygon')}
+                          onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'sphere')}
                         >
-                          <Plus size={11} /> CollisionPolygon
+                          <Plus size={10} /> {is2d ? 'Circle2D' : 'Sphere3D'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'capsule')}
+                        >
+                          <Plus size={10} /> Capsule
+                        </button>
+                        {!is2d && (
+                          <button
+                            type="button"
+                            className="btn tiny"
+                            onClick={() => addObjectCollider(obj.id, 'CollisionShape3D', 'cylinder')}
+                          >
+                            <Plus size={10} /> Cylinder3D
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionPolygon2D' : 'CollisionPolygon', 'polygon')}
+                        >
+                          <Plus size={10} /> Polygon
+                        </button>
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'segment')}
+                        >
+                          <Plus size={10} /> {is2d ? 'Segment2D' : 'Ray3D'}
+                        </button>
+                        {!is2d && obj.kind === 'mesh' && (
+                          <button
+                            type="button"
+                            className="btn tiny"
+                            onClick={() => addObjectCollider(obj.id, 'CollisionShape3D', 'trimesh')}
+                          >
+                            <Plus size={10} /> Trimesh
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'plane')}
+                        >
+                          <Plus size={10} /> Boundary
                         </button>
                       </div>
 
                       {cols.length === 0 && (
                         <div className="inspector-subtle-note">
-                          Nenhum colisor explícito. Adicione CollisionShape (Box, Sphere, Capsule) ou CollisionPolygon para colisões precisas.
+                          Nenhum colisor explícito. Adicione CollisionShape (Box, Sphere, Capsule, Cylinder, Segment, Convex, Trimesh, Boundary) ou CollisionPolygon.
                         </div>
                       )}
 
@@ -1132,14 +1176,21 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                     patch.points = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
                                     patch.extrudeDepth = 1;
                                   }
+                                  if (nextShape === 'segment' && !col.segmentEnd) {
+                                    patch.segmentEnd = [0, -1, 0];
+                                  }
                                   updateObjectCollider(obj.id, colKey, patch);
                                 }}
                                 options={[
-                                  { value: 'box', label: 'Box (Caixa / Retângulo)' },
-                                  { value: 'sphere', label: 'Sphere (Esfera / Círculo)' },
-                                  { value: 'capsule', label: 'Capsule (Cápsula)' },
-                                  { value: 'polygon', label: 'Polygon (Polígono)' },
-                                  { value: 'plane', label: 'Plane (Plano)' },
+                                  { value: 'box', label: is2d ? 'RectangleShape2D (Box)' : 'BoxShape3D (Caixa)' },
+                                  { value: 'sphere', label: is2d ? 'CircleShape2D (Círculo)' : 'SphereShape3D (Esfera)' },
+                                  { value: 'capsule', label: is2d ? 'CapsuleShape2D (Cápsula)' : 'CapsuleShape3D (Cápsula)' },
+                                  { value: 'cylinder', label: 'CylinderShape3D (Cilindro)' },
+                                  { value: 'segment', label: is2d ? 'SegmentShape2D (Segmento)' : 'SeparationRayShape3D (Raio)' },
+                                  { value: 'convex', label: 'ConvexPolygonShape3D (Convexo)' },
+                                  { value: 'trimesh', label: 'ConcavePolygonShape3D (Trimesh)' },
+                                  { value: 'polygon', label: is2d ? 'CollisionPolygon2D' : 'CollisionPolygon (Extrudado)' },
+                                  { value: 'plane', label: is2d ? 'WorldBoundaryShape2D' : 'WorldBoundaryShape3D (Plano)' },
                                   { value: 'auto', label: 'Automático (Bounds)' },
                                 ]}
                               />
@@ -1176,7 +1227,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               />
                             </Field>
 
-                            {(col.shape === 'box' || col.shape === 'auto' || col.shape === 'plane') && (
+                            {(col.shape === 'box' || col.shape === 'auto' || col.shape === 'plane' || col.shape === 'convex') && (
                               <Field label="Tamanho" col>
                                 <Vec3Field
                                   value={colSize}
@@ -1186,6 +1237,22 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                   }, true)}
                                 />
                               </Field>
+                            )}
+
+                            {col.shape === 'segment' && (
+                              <Field label="Fim do segmento" col>
+                                <Vec3Field
+                                  value={col.segmentEnd ?? [0, -1, 0]}
+                                  step={0.05}
+                                  onChange={(v) => updateObjectCollider(obj.id, colKey, { segmentEnd: v }, true)}
+                                />
+                              </Field>
+                            )}
+
+                            {col.shape === 'trimesh' && (
+                              <div className="inspector-subtle-note">
+                                Colisão real gerada diretamente dos triângulos da malha ({obj.kind === 'mesh' ? 'ativa' : 'selecione uma malha'}).
+                              </div>
                             )}
 
                             {col.shape === 'sphere' && (
@@ -1199,7 +1266,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               </Field>
                             )}
 
-                            {col.shape === 'capsule' && (
+                            {(col.shape === 'capsule' || col.shape === 'cylinder') && (
                               <>
                                 <Field label="Raio">
                                   <NumberField

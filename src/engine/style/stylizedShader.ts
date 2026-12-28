@@ -445,6 +445,53 @@ export function createOutlineMaterial(): THREE.ShaderMaterial {
   });
 }
 
+const SELECTION_OUTLINE_VERT = /* glsl */ `
+  #include <common>
+  #include <skinning_pars_vertex>
+  uniform float uThickness;
+  uniform float uMaxOffset;
+  void main() {
+    #include <beginnormal_vertex>
+    #include <skinbase_vertex>
+    #include <skinnormal_vertex>
+    #include <begin_vertex>
+    #include <skinning_vertex>
+    vec4 mvPos = modelViewMatrix * vec4(transformed, 1.0);
+    float dist = max(0.35, -mvPos.z);
+    float worldLen = length(normalMatrix * objectNormal);
+    vec3 nDir = worldLen > 1e-5 ? normalize(objectNormal) : vec3(0.0, 1.0, 0.0);
+    float scaleEst = max(0.0005, length(vec3(modelMatrix[0].xyz)));
+    float offset = clamp((dist * uThickness) / scaleEst, 0.002 / scaleEst, uMaxOffset / scaleEst);
+    vec3 displaced = transformed + nDir * offset;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+  }
+`;
+
+const SELECTION_OUTLINE_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  void main() {
+    gl_FragColor = vec4(uColor, uOpacity);
+  }
+`;
+
+export function createSelectionOutlineMaterial(color = '#35d6c8', opacity = 0.92): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+      uThickness: { value: 0.0055 },
+      uMaxOffset: { value: 0.25 },
+    },
+    vertexShader: SELECTION_OUTLINE_VERT,
+    fragmentShader: SELECTION_OUTLINE_FRAG,
+    side: THREE.BackSide,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+  });
+}
+
 const _tmpShadowColor = new THREE.Color();
 
 export function syncStylizedMaterial(

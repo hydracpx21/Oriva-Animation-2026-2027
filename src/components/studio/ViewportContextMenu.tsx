@@ -293,8 +293,11 @@ export function ViewportContextMenu({
                 <button type="button" className="vp-ctx-item" onClick={() => setSection('light')}>
                   <Sun size={13} /> <span>Luz</span> <ChevronRight size={12} className="vp-ctx-arrow" />
                 </button>
-                <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera())}>
-                  <Camera size={13} /> <span>Câmera</span>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera('camera3d'))}>
+                  <Camera size={13} /> <span>Camera3D</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera('xrcamera3d'))}>
+                  <Camera size={13} /> <span>XRCamera3D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addArmature())}>
                   <Bone size={13} /> <span>Armadura / Rig</span>

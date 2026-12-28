@@ -156,7 +156,8 @@ interface StudioState {
   ) => void;
   addLight: (type: LightData['type']) => void;
   aimLightAt: (lightId: ID, targetPos: Vec3) => void;
-  addCamera: () => void;
+  addCamera: (variant?: 'camera3d' | 'xrcamera3d') => void;
+  alignCameraToTransform: (cameraId: ID, position: Vec3, rotation: Vec3) => void;
   addArmature: () => void;
   addCharacter: () => void;
   addParticles: () => void;
@@ -997,21 +998,46 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().setTransform(lightId, { ...lightObj.transform, rotation }, false);
   },
 
-  addCamera: () => {
+  addCamera: (variant) => {
     const p = get().project;
     if (!p) return;
-    get().mutate('Adicionar câmera', (proj) => {
-      const obj = baseObject('camera', nextName(proj, 'Câmera'), p.collections[0]?.id ?? '');
-      obj.transform.position = [3.5, 2.2, 4.5];
+    const isXr = variant === 'xrcamera3d';
+    const baseLabel = isXr ? 'XRCamera3D' : variant === 'camera3d' ? 'Camera3D' : 'Câmera';
+    get().mutate(isXr ? 'Adicionar XRCamera3D' : 'Adicionar câmera', (proj) => {
+      const obj = baseObject('camera', nextName(proj, baseLabel), p.collections[0]?.id ?? '');
+      obj.transform.position = isXr ? [0, 1.65, 3.8] : [3.5, 2.2, 4.5];
       obj.camera = resolveCamera({
-        projection: 'perspective', fov: 40, near: 0.1, far: 500, orthoSize: 4,
-        dofEnabled: false, dofFocus: 5, dofAperture: 2.8,
+        projection: 'perspective',
+        fov: isXr ? 90 : 40,
+        near: isXr ? 0.05 : 0.1,
+        far: isXr ? 1000 : 500,
+        orthoSize: 4,
+        dofEnabled: false,
+        dofFocus: 5,
+        dofAperture: 2.8,
+        xrEnabled: isXr,
+        ipdMm: 63,
+        guides: isXr ? 'center' : 'thirds',
       });
       proj.objects.push(obj);
       proj.activeCameraId = obj.id;
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
-    notify('Nova câmera adicionada e definida como ativa.', { title: 'Câmera adicionada', variant: 'success' });
+    notify(
+      isXr
+        ? 'XRCamera3D adicionada (estéreo XR, IPD 63 mm) e definida como ativa.'
+        : `${baseLabel} adicionada e definida como ativa.`,
+      { title: isXr ? 'XRCamera3D adicionada' : 'Câmera adicionada', variant: 'success' },
+    );
+  },
+
+  alignCameraToTransform: (cameraId, position, rotation) => {
+    const p = get().project;
+    if (!p) return;
+    const cam = p.objects.find((o) => o.id === cameraId && o.kind === 'camera');
+    if (!cam) return;
+    get().setTransform(cameraId, { ...cam.transform, position: [...position], rotation: [...rotation] }, false);
+    notify(`Câmera "${cam.name}" alinhada à vista atual.`);
   },
 
   addArmature: () => {
@@ -1461,9 +1487,22 @@ export const useStudio = create<StudioState>((set, get) => ({
               ? 'box'
               : 'box');
     const idx = existingList.length + 1;
+    const labelMap: Record<ColliderShape, string> = {
+      auto: 'BoundsShape',
+      box: p.engineMode === '2d' ? 'RectangleShape2D' : 'BoxShape3D',
+      sphere: p.engineMode === '2d' ? 'CircleShape2D' : 'SphereShape3D',
+      capsule: p.engineMode === '2d' ? 'CapsuleShape2D' : 'CapsuleShape3D',
+      cylinder: 'CylinderShape3D',
+      segment: p.engineMode === '2d' ? 'SegmentShape2D' : 'SeparationRayShape3D',
+      convex: 'ConvexPolygonShape3D',
+      trimesh: 'ConcavePolygonShape3D',
+      polygon: 'CollisionPolygon2D',
+      plane: p.engineMode === '2d' ? 'WorldBoundaryShape2D' : 'WorldBoundaryShape3D',
+      terrain: 'HeightMapShape3D',
+    };
     const created: ColliderData = {
       id: uid('colsh_'),
-      name: componentKind === 'CollisionPolygon' ? `CollisionPolygon ${idx}` : `CollisionShape ${idx}`,
+      name: `${labelMap[resolvedShape] ?? componentKind} ${idx}`,
       componentKind,
       enabled: true,
       shape: resolvedShape,
@@ -1471,9 +1510,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       oneWay: false,
       center: isArmature ? [0, 0.9, 0] : [0, 0, 0],
       rotation: [0, 0, 0],
-      size: [1, 1, 1],
+      size: resolvedShape === 'plane' ? [8, 0.1, 8] : [1, 1, 1],
       radius: isArmature ? 0.35 : 0.5,
-      height: isArmature ? 1.8 : 1.8,
+      height: isArmature ? 1.8 : 1.5,
+      segmentEnd: resolvedShape === 'segment' ? [0, -1, 0] : undefined,
       points: resolvedShape === 'polygon'
         ? [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
         : undefined,

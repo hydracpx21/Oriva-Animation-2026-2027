@@ -29,16 +29,21 @@ import {
 } from '../../engine/io/modelIO';
 import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 import { Modal, Toast, useToast } from '../ui/controls';
+import { tryLockLandscapeOrientation, useFullscreenEditor } from '../../hooks/useFullscreenEditor';
 
-function tryLockLandscape() {
-  try {
-    const orientation = screen.orientation as ScreenOrientation & {
-      lock?: (orientation: 'landscape' | 'landscape-primary') => Promise<void>;
-    };
-    void orientation?.lock?.('landscape').catch(() => {});
-  } catch {
-    // Orientation lock not supported or requires fullscreen gesture
+function computeMobileDockSizes(viewportWidth: number) {
+  const safeW = Math.max(360, viewportWidth);
+  const maxSideBudget = Math.max(240, safeW - 196);
+  const desiredLeft = Math.round(Math.max(128, Math.min(230, safeW * 0.205)));
+  const desiredRight = Math.round(Math.max(142, Math.min(260, safeW * 0.225)));
+  if (desiredLeft + desiredRight <= maxSideBudget) {
+    return { left: desiredLeft, right: desiredRight };
   }
+  const scale = maxSideBudget / Math.max(1, desiredLeft + desiredRight);
+  return {
+    left: Math.max(112, Math.floor(desiredLeft * scale)),
+    right: Math.max(122, Math.floor(desiredRight * scale)),
+  };
 }
 
 export function MobileStudio({ onExit }: { onExit?: () => void }) {
@@ -49,20 +54,21 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const playStatus = usePlayMode((s) => s.status);
   const isPlayingUi = playStatus !== 'stopped';
   const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('minimized');
-  const [viewportFullscreen, setViewportFullscreen] = useState(false);
+  const { isFullscreen: editorFullscreen, enterFullscreen, toggleFullscreen } = useFullscreenEditor(true);
+  const [dockSizes, setDockSizes] = useState(() => computeMobileDockSizes(window.innerWidth));
+  const [leftSplitPct, setLeftSplitPct] = useState(50);
+  const leftColRef = useRef<HTMLDivElement>(null);
+  const dragSplitRef = useRef<{
+    type: 'left' | 'right' | 'leftY';
+    startPos: number;
+    startVal: number;
+    containerHeight?: number;
+  } | null>(null);
   useEffect(() => {
     const onOpenDock = () => setDockMode('open');
     window.addEventListener('orvia:open-dock', onOpenDock);
     return () => window.removeEventListener('orvia:open-dock', onOpenDock);
   }, []);
-  useEffect(() => {
-    if (!viewportFullscreen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setViewportFullscreen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [viewportFullscreen]);
   const [isPortrait, setIsPortrait] = useState(() => window.innerHeight > window.innerWidth);
   const [showRender, setShowRender] = useState(false);
   const [showExport, setShowExport] = useState(false);
@@ -78,27 +84,26 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const saveAllRef = useRef<() => Promise<void>>(async () => {});
 
   useEffect(() => {
-    tryLockLandscape();
+    tryLockLandscapeOrientation();
     const check = () => {
       setIsPortrait(window.innerHeight > window.innerWidth);
+      const next = computeMobileDockSizes(window.innerWidth);
+      setDockSizes(next);
     };
     window.addEventListener('resize', check);
     window.addEventListener('orientationchange', check);
+    document.addEventListener('fullscreenchange', check);
+    window.visualViewport?.addEventListener('resize', check);
     return () => {
       window.removeEventListener('resize', check);
       window.removeEventListener('orientationchange', check);
+      document.removeEventListener('fullscreenchange', check);
+      window.visualViewport?.removeEventListener('resize', check);
     };
   }, []);
 
   const enterHorizontalFullscreen = async () => {
-    try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen?.();
-      }
-    } catch {
-      // Ignore fullscreen rejection
-    }
-    tryLockLandscape();
+    await enterFullscreen();
   };
 
   const save = async (silent = false, all = false): Promise<boolean> => {
@@ -227,8 +232,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   };
 
   return (
-    <div className={`studio studio-mobile${isPlayingUi ? ' is-playing' : ''}${viewportFullscreen ? ' is-vp-fullscreen' : ''}`}>
-      {!isPlayingUi && !viewportFullscreen && (
+    <div className={`studio studio-mobile${isPlayingUi ? ' is-playing' : ''}${editorFullscreen ? ' is-editor-fullscreen' : ''}`}>
+      {!isPlayingUi && (
         <TopBar
           onSave={() => void save(false, false)}
           onSaveAll={() => void save(false, true)}
@@ -239,22 +244,65 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
           onOpenExportDialog={() => setShowExport(true)}
           onAddImage2D={() => image2dRef.current?.click()}
           onOpenExtensions={(tab) => setExtModalTab(tab)}
+          isEditorFullscreen={editorFullscreen}
+          onToggleFullscreen={() => void toggleFullscreen()}
         />
       )}
 
       <div className="studio-body">
-        {!isPlayingUi && !viewportFullscreen && (
-          <div className="studio-col-left">
-            <div className="studio-left-top" style={{ height: '48%' }}>
-              <Outliner onImportModel={() => fileRef.current?.click()} />
-            </div>
-            <div className="studio-left-bottom">
-              <FilesSidePanel
-                onImportModel={() => fileRef.current?.click()}
-                onAddImage2D={() => image2dRef.current?.click()}
+        {!isPlayingUi && (
+          <>
+            <div className="studio-col-left" ref={leftColRef} style={{ width: dockSizes.left }}>
+              <div className="studio-left-top" style={{ height: `${leftSplitPct}%` }}>
+                <Outliner onImportModel={() => fileRef.current?.click()} />
+              </div>
+              <div
+                className="studio-splitter-y"
+                role="separator"
+                aria-orientation="horizontal"
+                onPointerDown={(e) => {
+                  (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                  dragSplitRef.current = {
+                    type: 'leftY',
+                    startPos: e.clientY,
+                    startVal: leftSplitPct,
+                    containerHeight: leftColRef.current?.clientHeight || 300,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  const d = dragSplitRef.current;
+                  if (!d || d.type !== 'leftY') return;
+                  const deltaPct = ((e.clientY - d.startPos) / Math.max(120, d.containerHeight ?? 300)) * 100;
+                  setLeftSplitPct(Math.max(24, Math.min(76, d.startVal + deltaPct)));
+                }}
+                onPointerUp={() => { dragSplitRef.current = null; }}
               />
+              <div className="studio-left-bottom">
+                <FilesSidePanel
+                  onImportModel={() => fileRef.current?.click()}
+                  onAddImage2D={() => image2dRef.current?.click()}
+                />
+              </div>
             </div>
-          </div>
+
+            <div
+              className="studio-splitter-x"
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={(e) => {
+                (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                dragSplitRef.current = { type: 'left', startPos: e.clientX, startVal: dockSizes.left };
+              }}
+              onPointerMove={(e) => {
+                const d = dragSplitRef.current;
+                if (!d || d.type !== 'left') return;
+                const maxLeft = Math.max(118, Math.min(280, window.innerWidth - dockSizes.right - 190));
+                const nextLeft = Math.max(112, Math.min(maxLeft, d.startVal + (e.clientX - d.startPos)));
+                setDockSizes((prev) => ({ ...prev, left: Math.round(nextLeft) }));
+              }}
+              onPointerUp={() => { dragSplitRef.current = null; }}
+            />
+          </>
         )}
 
         <div className="studio-col-center">
@@ -262,14 +310,14 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
             <ViewportHeaderBar
               onCloseScene={back}
               onAddClick={openAddModal}
-              viewportFullscreen={viewportFullscreen}
-              onToggleFullscreen={() => setViewportFullscreen((v) => !v)}
+              viewportFullscreen={editorFullscreen}
+              onToggleFullscreen={() => void toggleFullscreen()}
             />
           )}
           <div className="studio-center-stage">
             {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport isMobileStudio />}
           </div>
-          {!isPlayingUi && !viewportFullscreen && workspace !== 'nodes' && dockMode !== 'closed' && (
+          {!isPlayingUi && workspace !== 'nodes' && dockMode !== 'closed' && (
             <BottomDock
               compact
               minimized={dockMode === 'minimized'}
@@ -280,10 +328,29 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
           )}
         </div>
 
-        {!isPlayingUi && !viewportFullscreen && (
-          <div className="studio-col-right">
-            <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
-          </div>
+        {!isPlayingUi && (
+          <>
+            <div
+              className="studio-splitter-x"
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={(e) => {
+                (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                dragSplitRef.current = { type: 'right', startPos: e.clientX, startVal: dockSizes.right };
+              }}
+              onPointerMove={(e) => {
+                const d = dragSplitRef.current;
+                if (!d || d.type !== 'right') return;
+                const maxRight = Math.max(128, Math.min(310, window.innerWidth - dockSizes.left - 190));
+                const nextRight = Math.max(122, Math.min(maxRight, d.startVal - (e.clientX - d.startPos)));
+                setDockSizes((prev) => ({ ...prev, right: Math.round(nextRight) }));
+              }}
+              onPointerUp={() => { dragSplitRef.current = null; }}
+            />
+            <div className="studio-col-right" style={{ width: dockSizes.right }}>
+              <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
+            </div>
+          </>
         )}
       </div>
 

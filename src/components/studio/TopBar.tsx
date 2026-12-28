@@ -78,11 +78,14 @@ interface Props {
   onOpenExportDialog?: () => void;
   onAddImage2D?: () => void;
   onOpenExtensions?: (tab: 'extensions' | 'mcp') => void;
+  isEditorFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 export function TopBar({
   onSave, onSaveAll, onBack, onImportModel, onImportSkybox, onRenderImage,
   onOpenExportDialog, onAddImage2D, onOpenExtensions,
+  isEditorFullscreen, onToggleFullscreen,
 }: Props) {
   const t = useT();
   const setSettingsOpen = useSettings((s) => s.setOpen);
@@ -259,7 +262,12 @@ export function TopBar({
     }
   };
 
+  const effectiveFullscreen = isEditorFullscreen ?? isFullscreen;
   const toggleFullscreen = () => {
+    if (onToggleFullscreen) {
+      onToggleFullscreen();
+      return;
+    }
     if (document.fullscreenElement) {
       void document.exitFullscreen?.();
     } else {
@@ -399,7 +407,8 @@ export function TopBar({
                 <Row label="Spot light" icon={Sun} onClick={() => run(() => addLight('spot'))} />
                 <Row label="Area light" icon={Sun} onClick={() => run(() => addLight('area'))} />
                 <Row label="Ambient light" icon={Sun} onClick={() => run(() => addLight('ambient'))} />
-                <Row label="Camera" icon={Camera} onClick={() => run(addCamera)} />
+                <Row label="Camera3D" icon={Camera} onClick={() => run(() => addCamera('camera3d'))} />
+                <Row label="XRCamera3D" icon={Camera} onClick={() => run(() => addCamera('xrcamera3d'))} />
                 <Row label="Empty" icon={Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Effects</div>
@@ -549,7 +558,7 @@ export function TopBar({
             <Row label="Extensions & Plugins" icon={Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
             <Row label="MCP (External Tools)" icon={Plug} onClick={() => run(() => onOpenExtensions?.('mcp'))} />
             <div className="menu-sep" />
-            <Row label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'} icon={isFullscreen ? Minimize2 : Maximize2} onClick={() => run(toggleFullscreen)} />
+            <Row label={effectiveFullscreen ? 'Sair da tela cheia' : 'Tela cheia do editor'} icon={effectiveFullscreen ? Minimize2 : Maximize2} onClick={() => run(toggleFullscreen)} />
           </>
         );
       case 'help':
@@ -606,6 +615,15 @@ export function TopBar({
               <span className="tb-hide-md">{t('topModels')}</span>
             </button>
           )}
+          <button
+            type="button"
+            className={`iconbtn tb-btn${effectiveFullscreen ? ' active' : ''}`}
+            title={effectiveFullscreen ? 'Sair da tela cheia (Esc)' : 'Tela cheia do editor'}
+            aria-label={effectiveFullscreen ? 'Sair da tela cheia' : 'Tela cheia do editor'}
+            onClick={toggleFullscreen}
+          >
+            {effectiveFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+          </button>
           <button
             type="button"
             className="iconbtn tb-btn"

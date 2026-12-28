@@ -105,6 +105,10 @@ export interface CameraData {
   exposure?: number;
   aspect?: CameraAspect;
   guides?: CameraGuide;
+  /** Enables stereo XR headset metadata (XRCamera3D). */
+  xrEnabled?: boolean;
+  /** Interpupillary distance in millimetres for stereo XR cameras. */
+  ipdMm?: number;
 }
 
 export interface BoneData {
@@ -215,8 +219,26 @@ export interface TerrainData {
   };
 }
 
-export type ColliderShape = 'auto' | 'box' | 'sphere' | 'capsule' | 'polygon' | 'plane' | 'terrain';
-export type ColliderComponentKind = 'CollisionShape' | 'CollisionPolygon';
+export type ColliderShape =
+  | 'auto'
+  | 'box'
+  | 'sphere'
+  | 'capsule'
+  | 'cylinder'
+  | 'segment'
+  | 'convex'
+  | 'trimesh'
+  | 'polygon'
+  | 'plane'
+  | 'terrain';
+
+export type ColliderComponentKind =
+  | 'CollisionShape'
+  | 'CollisionPolygon'
+  | 'CollisionShape2D'
+  | 'CollisionPolygon2D'
+  | 'CollisionShape3D';
+
 export type PhysicsBodyType = 'dynamic' | 'static' | 'kinematic';
 
 export interface ColliderData {
@@ -232,6 +254,8 @@ export interface ColliderData {
   size?: Vec3;
   radius?: number;
   height?: number;
+  /** Local endpoint offset for segment/separation-ray shapes (starts at local origin). */
+  segmentEnd?: Vec3;
   /** Local 2D vertices [x, y] for CollisionPolygon (used in 2D and extruded Z-prism in 3D). */
   points?: Array<[number, number]>;
   extrudeDepth?: number;
