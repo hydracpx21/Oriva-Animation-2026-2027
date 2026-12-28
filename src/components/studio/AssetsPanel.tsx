@@ -667,34 +667,36 @@ export function ConsolePanel() {
   };
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div className="row" style={{ gap: 6, padding: '6px 10px', borderBottom: '1px solid var(--line-soft)', flexWrap: 'wrap' }}>
-        <span className="muted" style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.06em' }}>CONSOLE · BLUEPRINTS</span>
-        {CONSOLE_SNIPPETS.map((s) => (
-          <button key={s.label} type="button" className="btn tiny" onClick={() => run(s.cmd)}>
-            {s.label}
-          </button>
-        ))}
-        <button type="button" className="btn tiny" style={{ marginLeft: 'auto' }} onClick={() => useStudio.setState({ console: [] })}>
+    <div className="console-shell">
+      <div className="console-toolbar">
+        <span className="console-title">CONSOLE</span>
+        <div className="console-snippets">
+          {CONSOLE_SNIPPETS.map((s) => (
+            <button key={s.label} type="button" className="btn tiny" onClick={() => run(s.cmd)}>
+              {s.label}
+            </button>
+          ))}
+        </div>
+        <button type="button" className="btn tiny console-clear" onClick={() => useStudio.setState({ console: [] })}>
           Limpar
         </button>
       </div>
-      <div style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '8px 12px', fontFamily: 'var(--mono)', fontSize: 10.5, color: 'var(--text-2)', lineHeight: 1.7 }}>
-        {logs.length === 0 && <div className="empty-note">Sem logs. Saídas de Print String e comandos do motor aparecem aqui. Digite <code>help</code>.</div>}
-        {logs.map((l, i) => <div key={i}><span style={{ color: 'var(--dim)' }}>›</span> {l}</div>)}
+      <div className="console-body mono">
+        {logs.length === 0 && <div className="console-empty">Sem logs. Digite <code>help</code>.</div>}
+        {logs.map((l, i) => (
+          <div key={i} className="console-line">
+            <span className="console-prompt-dim">›</span>
+            <span>{l}</span>
+          </div>
+        ))}
         <div ref={logEndRef} />
       </div>
-      <form
-        className="row"
-        style={{ gap: 6, padding: '6px 10px', borderTop: '1px solid var(--line-soft)', background: 'rgba(10,14,22,.65)' }}
-        onSubmit={(e) => { e.preventDefault(); run(); }}
-      >
-        <span className="mono" style={{ color: 'var(--accent-2)', fontWeight: 700 }}>orvia ›</span>
+      <form className="console-input-bar" onSubmit={(e) => { e.preventDefault(); run(); }}>
+        <span className="mono console-prompt">orvia ›</span>
         <input
-          className="input mono"
-          style={{ flex: 1, height: 26, fontSize: 11 }}
+          className="input mono console-input"
           value={cmd}
-          placeholder="Ex: help, blueprints, emit MeuEvento, move 0 1 0"
+          placeholder="help, objects, blueprints, emit Evento, move 0 1 0"
           onChange={(e) => setCmd(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowUp' && history.length) {
@@ -715,8 +717,8 @@ export function ConsolePanel() {
             }
           }}
         />
-        <button type="submit" className="btn small primary">
-          <Play size={11} /> Executar
+        <button type="submit" className="btn tiny primary console-run">
+          <Play size={10} /> Executar
         </button>
       </form>
     </div>

@@ -207,43 +207,81 @@ export function GraphEditor() {
   const onPointerUp = () => { dragRef.current = null; };
 
   return (
-    <div className="graph-wrap" ref={wrapRef}>
-      <canvas ref={canvasRef} className="graph-canvas" style={{ width: size.w, height: size.h }}
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
-        onWheel={(e) => { e.preventDefault(); setYZoom((z) => Math.max(0.2, Math.min(12, z * (e.deltaY > 0 ? 0.9 : 1.1)))); }} />
-      <div className="graph-side">
-        <div className="muted" style={{ fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', padding: '4px 6px' }}>Canais</div>
-        {tracks.length === 0 && <div className="empty-note" style={{ padding: 10 }}>Sem keyframes.</div>}
-        {tracks.map((t) => {
-          const obj = project?.objects.find((o) => o.id === t.targetId);
-          const on = visible.has(t.id);
-          return (
-            <div key={t.id} className={`graph-ch${on ? ' on' : ''}`} onClick={() => {
-              setVisible((prev) => { const n = new Set(prev); if (n.has(t.id)) n.delete(t.id); else n.add(t.id); return n; });
-            }}>
-              <span className="sw" style={{ background: on ? 'var(--accent-2)' : 'var(--dim)' }} />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{obj?.name} · {channelLabel(t.path)}</span>
-              <span className="dim" style={{ marginLeft: 'auto', fontSize: 9 }}>{t.keys.length}</span>
-            </div>
-          );
-        })}
+    <div className="graph-shell">
+      <div className="graph-toolbar">
+        <div className="graph-legend">
+          <span><i style={{ background: COMP_COLORS[0] }} />X</span>
+          <span><i style={{ background: COMP_COLORS[1] }} />Y</span>
+          <span><i style={{ background: COMP_COLORS[2] }} />Z</span>
+          <span className="graph-legend-sep">|</span>
+          <span className="graph-legend-play">Playhead</span>
+        </div>
+        <span className="graph-hint">Arraste pontos · roda: zoom Y</span>
+        <span className="spacer" />
+        <div className="graph-actions">
+          <button type="button" className="btn tiny icon" title="Ajustar zoom" onClick={() => setYZoom(1)}>
+            <Maximize2 size={11} />
+          </button>
+          <button type="button" className="btn tiny" title="Suavizar curvas" onClick={() => setTrackInterpolation([...visible], 'bezier')}>
+            <Spline size={11} /> Bezier
+          </button>
+          <button type="button" className="btn tiny" title="Interpolação linear" onClick={() => setTrackInterpolation([...visible], 'linear')}>
+            <TrendingUp size={11} /> Linear
+          </button>
+          <button
+            type="button"
+            className="btn tiny primary"
+            title="Keyframe no frame atual"
+            disabled={!selection.objectIds.length}
+            onClick={() => { for (const id of selection.objectIds) keyframeObject(id, ['position', 'rotation', 'scale']); }}
+          >
+            <KeyRound size={11} /> Key
+          </button>
+        </div>
       </div>
-      <div className="graph-legend">
-        <span><span style={{ color: COMP_COLORS[0] }}>●</span> X</span>
-        <span><span style={{ color: COMP_COLORS[1] }}>●</span> Y</span>
-        <span><span style={{ color: COMP_COLORS[2] }}>●</span> Z</span>
-        <span style={{ color: 'var(--accent)' }}>| playhead</span>
+      <div className="graph-split">
+        <aside className="graph-side">
+          <div className="graph-side-title">Canais</div>
+          {tracks.length === 0 && <div className="graph-side-empty">Sem keyframes</div>}
+          {tracks.map((t) => {
+            const obj = project?.objects.find((o) => o.id === t.targetId);
+            const on = visible.has(t.id);
+            return (
+              <button
+                type="button"
+                key={t.id}
+                className={`graph-ch${on ? ' on' : ''}`}
+                onClick={() => {
+                  setVisible((prev) => {
+                    const n = new Set(prev);
+                    if (n.has(t.id)) n.delete(t.id);
+                    else n.add(t.id);
+                    return n;
+                  });
+                }}
+              >
+                <span className="sw" style={{ background: on ? 'var(--accent-2)' : 'var(--dim)' }} />
+                <span className="graph-ch-lbl">{obj?.name} · {channelLabel(t.path)}</span>
+                <span className="graph-ch-cnt">{t.keys.length}</span>
+              </button>
+            );
+          })}
+        </aside>
+        <div className="graph-wrap" ref={wrapRef}>
+          <canvas
+            ref={canvasRef}
+            className="graph-canvas"
+            style={{ width: size.w, height: size.h }}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onWheel={(e) => {
+              e.preventDefault();
+              setYZoom((z) => Math.max(0.2, Math.min(12, z * (e.deltaY > 0 ? 0.9 : 1.1))));
+            }}
+          />
+        </div>
       </div>
-      <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', gap: 5, zIndex: 7 }}>
-        <button className="btn small icon" title="Ajustar zoom" onClick={() => setYZoom(1)}><Maximize2 size={12} /></button>
-        <button className="btn small" title="Suavizar curvas" onClick={() => setTrackInterpolation([...visible], 'bezier')}><Spline size={12} /> Bezier</button>
-        <button className="btn small" title="Interpolação linear" onClick={() => setTrackInterpolation([...visible], 'linear')}><TrendingUp size={12} /> Linear</button>
-        <button className="btn small" title="Keyframe no frame atual" disabled={!selection.objectIds.length}
-          onClick={() => { for (const id of selection.objectIds) keyframeObject(id, ['position', 'rotation', 'scale']); }}>
-          <KeyRound size={12} /> Key
-        </button>
-      </div>
-      <div className="node-hint">Arraste pontos e alças · roda ajusta o zoom vertical</div>
     </div>
   );
 }

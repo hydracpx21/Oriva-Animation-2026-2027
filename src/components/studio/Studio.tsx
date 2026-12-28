@@ -43,11 +43,20 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
   const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('minimized');
+  const [viewportFullscreen, setViewportFullscreen] = useState(false);
   useEffect(() => {
     const onOpenDock = () => setDockMode('open');
     window.addEventListener('orvia:open-dock', onOpenDock);
     return () => window.removeEventListener('orvia:open-dock', onOpenDock);
   }, []);
+  useEffect(() => {
+    if (!viewportFullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setViewportFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [viewportFullscreen]);
   const [leftWidth, setLeftWidth] = useState(() => Math.round(Math.max(210, Math.min(300, window.innerWidth * 0.2))));
   const [rightWidth, setRightWidth] = useState(() => Math.round(Math.max(240, Math.min(340, window.innerWidth * 0.215))));
   const [leftSplitPct, setLeftSplitPct] = useState(48);
@@ -184,8 +193,8 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   };
 
   return (
-    <div className={`studio${isPlayingUi ? ' is-playing' : ''}`}>
-      {!isPlayingUi && (
+    <div className={`studio${isPlayingUi ? ' is-playing' : ''}${viewportFullscreen ? ' is-vp-fullscreen' : ''}`}>
+      {!isPlayingUi && !viewportFullscreen && (
         <TopBar
           onSave={() => void save(false, false)}
           onSaveAll={() => void save(false, true)}
@@ -200,7 +209,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       )}
 
       <div className="studio-body">
-        {!isPlayingUi && (
+        {!isPlayingUi && !viewportFullscreen && (
           <>
             <div className="studio-col-left" ref={leftColRef} style={{ width: leftWidth }}>
               <div className="studio-left-top" style={{ height: `${leftSplitPct}%` }}>
@@ -258,14 +267,14 @@ export function Studio({ onExit }: { onExit?: () => void }) {
             <ViewportHeaderBar
               onCloseScene={back}
               onAddClick={openAddModal}
-              dockExpanded={dockMode === 'open'}
-              onToggleMaximize={() => setDockMode((m) => (m === 'open' ? 'minimized' : 'open'))}
+              viewportFullscreen={viewportFullscreen}
+              onToggleFullscreen={() => setViewportFullscreen((v) => !v)}
             />
           )}
           <div className="studio-center-stage">
             {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
           </div>
-          {!isPlayingUi && workspace !== 'nodes' && dockMode !== 'closed' && (
+          {!isPlayingUi && !viewportFullscreen && workspace !== 'nodes' && dockMode !== 'closed' && (
             <BottomDock
               minimized={dockMode === 'minimized'}
               onMinimize={() => setDockMode('minimized')}
@@ -275,7 +284,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
           )}
         </div>
 
-        {!isPlayingUi && (
+        {!isPlayingUi && !viewportFullscreen && (
           <>
             <div
               className="studio-splitter-x"

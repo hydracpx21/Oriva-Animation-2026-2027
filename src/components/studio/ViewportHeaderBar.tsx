@@ -37,15 +37,15 @@ const SHADING_OPTIONS = [
 interface Props {
   onCloseScene: () => void;
   onAddClick: () => void;
-  dockExpanded?: boolean;
-  onToggleMaximize?: () => void;
+  viewportFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 export function ViewportHeaderBar({
   onCloseScene,
   onAddClick,
-  dockExpanded = true,
-  onToggleMaximize,
+  viewportFullscreen = false,
+  onToggleFullscreen,
 }: Props) {
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
@@ -199,14 +199,15 @@ export function ViewportHeaderBar({
           </button>
         </div>
         <span className="spacer" />
-        {onToggleMaximize && (
+        {onToggleFullscreen && (
           <button
             type="button"
-            className="vp-scene-tab-right"
-            title={dockExpanded ? 'Expandir viewport' : 'Mostrar painel inferior'}
-            onClick={onToggleMaximize}
+            className={`vp-scene-tab-right${viewportFullscreen ? ' active' : ''}`}
+            title={viewportFullscreen ? 'Sair da tela cheia (Esc)' : 'Expandir viewport 3D em tela cheia'}
+            aria-label={viewportFullscreen ? 'Sair da tela cheia' : 'Expandir viewport 3D em tela cheia'}
+            onClick={onToggleFullscreen}
           >
-            {dockExpanded ? <Maximize2 size={11} /> : <Minimize2 size={11} />}
+            {viewportFullscreen ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
           </button>
         )}
       </div>

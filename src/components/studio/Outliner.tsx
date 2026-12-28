@@ -1,17 +1,19 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Bone, Box, Boxes, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
-  Eye, EyeOff, Flame, Focus, FolderPlus, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
-  Sun, Trash2, Unlock, Wind, X,
+  Bone, Box, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
+  Eye, EyeOff, File, FileAudio, FileCode2, Flame, Focus, FolderPlus, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
+  Sun, Trash2, Unlock, Upload, Wind, X,
 } from 'lucide-react';
 import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
-import { useStudio, PRIMITIVE_LABELS } from '../../store/studioStore';
+import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { getBuiltinAssetLibrary, instantiateAssetItem } from '../../engine/assets/assetLibrary';
+import { fetchProjectTree, subscribeProjectFs, type OrviaFsEntry } from '../../storage/orviaFsClient';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { useT } from '../../i18n/useT';
-import { Modal } from '../ui/controls';
 
 type KindFilter = 'all' | 'mesh' | 'light' | 'camera' | 'rig';
 
@@ -96,23 +98,20 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const deleteCollection = useStudio((s) => s.deleteCollection);
   const addCollection = useStudio((s) => s.addCollection);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
-  const addPrimitive = useStudio((s) => s.addPrimitive);
-  const addTerrain = useStudio((s) => s.addTerrain);
-  const addLight = useStudio((s) => s.addLight);
+  const importObjects = useStudio((s) => s.importObjects);
+  const openLuauEditor = useStudio((s) => s.openLuauEditor);
   const addCamera = useStudio((s) => s.addCamera);
-  const addArmature = useStudio((s) => s.addArmature);
-  const addCharacter = useStudio((s) => s.addCharacter);
-  const addParticles = useStudio((s) => s.addParticles);
-  const addCloth = useStudio((s) => s.addCloth);
-  const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addUi2D = useStudio((s) => s.addUi2D);
   const playTargetId = usePlayMode((s) => s.targetId);
 
+  const [leftTab, setLeftTab] = useState<'scene' | 'import'>('scene');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<KindFilter>('all');
+  const [addSearch, setAddSearch] = useState('');
+  const [importSearch, setImportSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [diskFiles, setDiskFiles] = useState<OrviaFsEntry[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [editingCol, setEditingCol] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
@@ -121,8 +120,51 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const [collapsedObjs, setCollapsedObjs] = useState<Set<string>>(() => new Set());
   const [expandedBonesArm, setExpandedBonesArm] = useState<Set<string>>(() => new Set());
   const img2dRef = useRef<HTMLInputElement>(null);
+  const builtinAssets = useMemo(() => getBuiltinAssetLibrary(), []);
+
+  useEffect(() => {
+    const flatten = (entries: OrviaFsEntry[], out: OrviaFsEntry[] = []): OrviaFsEntry[] => {
+      for (const e of entries) {
+        if (e.kind === 'file') out.push(e);
+        if (e.children?.length) flatten(e.children, out);
+      }
+      return out;
+    };
+    if (!project?.id) {
+      setDiskFiles([]);
+      return;
+    }
+    let alive = true;
+    void fetchProjectTree(project.id)
+      .then((res) => { if (alive) setDiskFiles(flatten(res.entries)); })
+      .catch(() => { if (alive) setDiskFiles([]); });
+    const unsub = subscribeProjectFs((id, entries) => {
+      if (id === project.id) setDiskFiles(flatten(entries));
+    });
+    return () => { alive = false; unsub(); };
+  }, [project?.id]);
+
+  useEffect(() => {
+    const onOpenAdd = () => {
+      setAddSearch('');
+      setShowAdd(true);
+    };
+    window.addEventListener('orvia:open-add-modal', onOpenAdd);
+    return () => window.removeEventListener('orvia:open-add-modal', onOpenAdd);
+  }, []);
+
+  useEffect(() => {
+    if (!showAdd) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowAdd(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [showAdd]);
 
   const engineMode = resolveEngineMode(project);
+  const [filter, setFilter] = useState<KindFilter>('all');
+
   const is2d = engineMode === '2d';
   const objects = useMemo(
     () => filterObjectsForMode(project?.objects ?? [], engineMode).filter((o) => !isMobileOnlyUiKind(o.ui2d?.kind)),
@@ -131,6 +173,76 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const objectIdSet = useMemo(() => new Set(objects.map((o) => o.id)), [objects]);
   const isFiltering = Boolean(search.trim()) || filter !== 'all';
   const filterItems = is2d ? FILTER_ITEMS_2D : FILTER_ITEMS_3D;
+
+  const importedItems = useMemo(() => {
+    if (!project) return [];
+    const list: Array<{
+      id: string;
+      name: string;
+      kind: 'model' | 'texture' | 'audio' | 'script' | 'file';
+      onClick: () => void;
+    }> = [];
+    for (const o of objects) {
+      if (!o.parentId && (o.kind === 'mesh' || o.kind === 'group' || o.kind === 'armature')) {
+        list.push({
+          id: `obj:${o.id}`,
+          name: o.name,
+          kind: 'model',
+          onClick: () => {
+            setSelection([o.id]);
+            setLeftTab('scene');
+          },
+        });
+      }
+    }
+    for (const tx of project.textures) {
+      list.push({
+        id: `tex:${tx.id}`,
+        name: tx.name,
+        kind: 'texture',
+        onClick: () => {
+          if (is2d) addImageSprite(tx.name, tx.dataUrl, tx.width || 512, tx.height || 512);
+          else setModelBrowserOpen(true);
+        },
+      });
+    }
+    for (const au of project.audioClips ?? []) {
+      list.push({
+        id: `aud:${au.id}`,
+        name: au.name,
+        kind: 'audio',
+        onClick: () => {
+          useStudio.getState().setBottomTab('audio');
+          window.dispatchEvent(new CustomEvent('orvia:open-dock'));
+        },
+      });
+    }
+    for (const sc of project.luauScripts ?? []) {
+      list.push({
+        id: `luau:${sc.id}`,
+        name: sc.name,
+        kind: 'script',
+        onClick: () => openLuauEditor({ kind: 'project', scriptId: sc.id }),
+      });
+    }
+    for (const f of diskFiles) {
+      const ext = f.ext.toLowerCase();
+      const kind = /\.(glb|gltf|obj|fbx|dae|stl|ply)$/.test(ext) ? 'model'
+        : /\.(png|jpe?g|webp|gif|svg|hdr|exr)$/.test(ext) ? 'texture'
+          : /\.(mp3|wav|ogg|m4a|flac)$/.test(ext) ? 'audio'
+            : /\.(luau|lua|ts|js|json|oscript)$/.test(ext) ? 'script'
+              : 'file';
+      list.push({
+        id: `disk:${f.path}`,
+        name: f.name,
+        kind,
+        onClick: () => {
+          if (kind === 'model' && onImportModel) setModelBrowserOpen(true);
+        },
+      });
+    }
+    return list;
+  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openLuauEditor, onImportModel]);
 
   const handleSpriteFile = (file: File | null) => {
     if (!file) return;
@@ -394,32 +506,101 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           <button
             type="button"
             role="tab"
-            aria-selected="true"
-            className="outliner-tab active"
+            aria-selected={leftTab === 'scene'}
+            className={`outliner-tab${leftTab === 'scene' ? ' active' : ''}`}
+            onClick={() => setLeftTab('scene')}
           >
             Cena
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected="false"
-            className="outliner-tab"
-            title={is2d ? 'Importar imagem / sprite 2D' : 'Importar modelo ou abrir biblioteca 3D'}
-            onClick={() => {
-              if (is2d) img2dRef.current?.click();
-              else if (onImportModel) onImportModel();
-              else setModelBrowserOpen(true);
-            }}
+            aria-selected={leftTab === 'import'}
+            className={`outliner-tab${leftTab === 'import' ? ' active' : ''}`}
+            title="Ver recursos e arquivos importados"
+            onClick={() => setLeftTab('import')}
           >
             Importar
           </button>
         </div>
         <span className="spacer" />
-        <span className="panel-head-meta" title={t('outlinerTitle')}>
-          {isFiltering ? `${filtered.length}/${objects.length}` : `${objects.length}`}
+        <span className="panel-head-meta" title={leftTab === 'import' ? 'Recursos importados' : t('outlinerTitle')}>
+          {leftTab === 'import' ? importedItems.length : (isFiltering ? `${filtered.length}/${objects.length}` : `${objects.length}`)}
         </span>
       </div>
 
+      {leftTab === 'import' ? (
+        <div className="outliner-import-pane">
+          <div className="outliner-import-actions">
+            <button
+              type="button"
+              className="btn small primary"
+              style={{ flex: 1 }}
+              onClick={() => {
+                if (is2d) img2dRef.current?.click();
+                else if (onImportModel) onImportModel();
+                else setModelBrowserOpen(true);
+              }}
+            >
+              <Upload size={11} /> Importar
+            </button>
+            {!is2d && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => setModelBrowserOpen(true)}
+                title="Abrir biblioteca de modelos 3D"
+              >
+                <Package size={11} /> Modelos
+              </button>
+            )}
+          </div>
+          <div className="outliner-search-box" style={{ margin: '0 6px 6px' }}>
+            <input
+              className="outliner-search-input"
+              placeholder="Filtrar importados"
+              value={importSearch}
+              onChange={(e) => setImportSearch(e.target.value)}
+            />
+            {importSearch ? (
+              <button
+                type="button"
+                className="outliner-search-clear"
+                aria-label="Limpar filtro"
+                onClick={() => setImportSearch('')}
+              >
+                <X size={11} />
+              </button>
+            ) : (
+              <Search size={12} className="outliner-search-icon" />
+            )}
+          </div>
+          <div className="outliner-import-list">
+            {(() => {
+              const q = importSearch.trim().toLowerCase();
+              const visible = importedItems.filter((it) => !q || it.name.toLowerCase().includes(q));
+              if (!visible.length) {
+                return <div className="empty-note outliner-empty">Nenhum recurso importado.</div>;
+              }
+              return visible.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  className="outliner-import-row"
+                  onClick={it.onClick}
+                >
+                  {it.kind === 'model' ? <Box size={12} className="imp-ico is-model" />
+                    : it.kind === 'texture' ? <ImageIcon size={12} className="imp-ico is-tex" />
+                      : it.kind === 'audio' ? <FileAudio size={12} className="imp-ico is-audio" />
+                        : it.kind === 'script' ? <FileCode2 size={12} className="imp-ico is-script" />
+                          : <File size={12} className="imp-ico" />}
+                  <span className="outliner-import-name">{it.name}</span>
+                </button>
+              ));
+            })()}
+          </div>
+        </div>
+      ) : (
       <div className="outliner-tree-section">
           <div className="outliner-controls">
             <div className="outliner-search-row">
@@ -428,7 +609,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 className="outliner-plus-btn"
                 data-add-object
                 title="Adicionar objeto à cena"
-                onClick={() => setShowAdd(true)}
+                onClick={() => { setAddSearch(''); setShowAdd(true); }}
               >
                 <Plus size={14} />
               </button>
@@ -669,130 +850,197 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
             </div>
           </div>
         </div>
+      )}
 
-      {showAdd && (
-        <Modal title={is2d ? 'Adicionar à cena (Visão 2D)' : 'Adicionar à cena (Visão 3D)'} onClose={() => setShowAdd(false)} wide>
-          <div className="muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <Boxes size={14} />
-            Cena unificada 2D / 3D: objetos 2D, interfaces e modelos 3D ficam sincronizados entre as duas visualizações.
+      {showAdd && createPortal(
+        <div
+          className="orvia-picker-layer"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) setShowAdd(false);
+          }}
+        >
+          <div className="orvia-node-picker" role="dialog" aria-label={is2d ? 'Adicionar à cena (Visão 2D)' : 'Adicionar à cena (Visão 3D)'}>
+            <div className="orvia-picker-head">
+              <span>{is2d ? 'Adicionar à cena (2D)' : 'Adicionar à cena (3D)'}</span>
+              <button
+                type="button"
+                className="orvia-picker-close"
+                aria-label="Fechar"
+                onClick={() => setShowAdd(false)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="orvia-picker-search">
+              <Search size={12} className="orvia-picker-search-ico" />
+              <input
+                autoFocus
+                className="orvia-picker-input"
+                placeholder="Pesquisar..."
+                value={addSearch}
+                onChange={(e) => setAddSearch(e.target.value)}
+              />
+              {addSearch && (
+                <button
+                  type="button"
+                  className="orvia-picker-clear"
+                  aria-label="Limpar"
+                  onClick={() => setAddSearch('')}
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+            <div className="orvia-picker-list">
+              {(() => {
+                const q = addSearch.trim().toLowerCase();
+                const colId = activeCollectionId ?? project.collections[0]?.id;
+                const entries: Array<{ id: string; label: string; icon: React.ReactNode; onPick: () => void }> = [];
+
+                if (is2d) {
+                  const uiNodes: Array<[Ui2DKind, string]> = [
+                    ['label', 'Label'],
+                    ['button', 'Button'],
+                    ['progress_bar', 'ProgressBar'],
+                    ['texture_rect', 'TextureRect'],
+                    ['color_rect', 'ColorRect'],
+                    ['line_edit', 'LineEdit'],
+                    ['check_box', 'CheckBox'],
+                    ['slider', 'HSlider'],
+                    ['panel', 'Panel'],
+                    ['vbox', 'VBoxContainer'],
+                    ['hbox', 'HBoxContainer'],
+                    ['grid', 'GridContainer'],
+                    ['center', 'CenterContainer'],
+                    ['margin', 'MarginContainer'],
+                  ];
+                  for (const [k, label] of uiNodes) {
+                    entries.push({
+                      id: `ui:${k}`,
+                      label,
+                      icon: <LayoutGrid size={13} className="imp-ico is-script" />,
+                      onPick: () => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); },
+                    });
+                  }
+                  entries.push({
+                    id: '2d:cam',
+                    label: 'Camera2D',
+                    icon: <Camera size={13} className="imp-ico" />,
+                    onPick: () => { addCamera(); setShowAdd(false); },
+                  });
+                  entries.push({
+                    id: '2d:node',
+                    label: 'Node2D',
+                    icon: <Circle size={12} className="imp-ico" />,
+                    onPick: () => { addEmpty(); setShowAdd(false); },
+                  });
+                  for (const tx of project.textures) {
+                    entries.push({
+                      id: `tx:${tx.id}`,
+                      label: tx.name,
+                      icon: <ImageIcon size={13} className="imp-ico is-tex" />,
+                      onPick: () => {
+                        addImageSprite(tx.name, tx.dataUrl, tx.width || 512, tx.height || 512);
+                        setShowAdd(false);
+                      },
+                    });
+                  }
+                  for (const f of diskFiles) {
+                    entries.push({
+                      id: `f2d:${f.path}`,
+                      label: f.name,
+                      icon: <File size={13} className="imp-ico" />,
+                      onPick: () => { setShowAdd(false); },
+                    });
+                  }
+                } else {
+                  for (const asset of builtinAssets) {
+                    entries.push({
+                      id: `asset:${asset.id}`,
+                      label: asset.name,
+                      icon: <Box size={13} className="imp-ico is-model" />,
+                      onPick: () => {
+                        if (!colId) return;
+                        const inst = instantiateAssetItem(asset, colId);
+                        importObjects(inst.objects, inst.materials, inst.textures, inst.actions);
+                        setShowAdd(false);
+                      },
+                    });
+                  }
+                  for (const tx of project.textures) {
+                    entries.push({
+                      id: `tx3d:${tx.id}`,
+                      label: tx.name,
+                      icon: <ImageIcon size={13} className="imp-ico is-tex" />,
+                      onPick: () => {
+                        addImageSprite(tx.name, tx.dataUrl, tx.width || 512, tx.height || 512);
+                        setShowAdd(false);
+                      },
+                    });
+                  }
+                  for (const au of project.audioClips ?? []) {
+                    entries.push({
+                      id: `au3d:${au.id}`,
+                      label: au.name,
+                      icon: <FileAudio size={13} className="imp-ico is-audio" />,
+                      onPick: () => {
+                        useStudio.getState().setBottomTab('audio');
+                        window.dispatchEvent(new CustomEvent('orvia:open-dock'));
+                        setShowAdd(false);
+                      },
+                    });
+                  }
+                  for (const sc of project.luauScripts ?? []) {
+                    entries.push({
+                      id: `sc3d:${sc.id}`,
+                      label: sc.name,
+                      icon: <FileCode2 size={13} className="imp-ico is-script" />,
+                      onPick: () => {
+                        openLuauEditor({ kind: 'project', scriptId: sc.id });
+                        setShowAdd(false);
+                      },
+                    });
+                  }
+                  for (const f of diskFiles) {
+                    const ext = f.ext.toLowerCase();
+                    const isModel = /\.(glb|gltf|obj|fbx|dae|stl|ply)$/.test(ext);
+                    const isTex = /\.(png|jpe?g|webp|gif|svg|hdr|exr)$/.test(ext);
+                    const isAud = /\.(mp3|wav|ogg|m4a|flac)$/.test(ext);
+                    entries.push({
+                      id: `f3d:${f.path}`,
+                      label: f.name,
+                      icon: isModel ? <Box size={13} className="imp-ico is-model" />
+                        : isTex ? <ImageIcon size={13} className="imp-ico is-tex" />
+                          : isAud ? <FileAudio size={13} className="imp-ico is-audio" />
+                            : <File size={13} className="imp-ico" />,
+                      onPick: () => {
+                        setShowAdd(false);
+                        if (isModel) setModelBrowserOpen(true);
+                      },
+                    });
+                  }
+                }
+
+                const filteredEntries = entries.filter((item) => !q || item.label.toLowerCase().includes(q));
+                if (!filteredEntries.length) {
+                  return <div className="orvia-picker-empty">Nenhum item</div>;
+                }
+                return filteredEntries.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className="orvia-picker-row"
+                    onClick={item.onPick}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                ));
+              })()}
+            </div>
           </div>
-
-          {is2d ? (
-            <>
-              <div>
-                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Interface 2D · Controles (Godot 4)</div>
-                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-                  {([
-                    ['label', 'Label', 'texto 2D'],
-                    ['button', 'Button', 'botão clicável'],
-                    ['progress_bar', 'ProgressBar', 'barra de progresso'],
-                    ['texture_rect', 'TextureRect', 'imagem UI'],
-                    ['color_rect', 'ColorRect', 'bloco de cor'],
-                    ['line_edit', 'LineEdit', 'campo de texto'],
-                    ['check_box', 'CheckBox', 'caixa de seleção'],
-                    ['slider', 'HSlider', 'controle deslizante'],
-                  ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
-                    <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
-                      <b>{title}</b><span>{sub}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Containers &amp; Layouts 2D</div>
-                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                  {([
-                    ['panel', 'Panel', 'painel com borda'],
-                    ['vbox', 'VBoxContainer', 'pilha vertical'],
-                    ['hbox', 'HBoxContainer', 'linha horizontal'],
-                    ['grid', 'GridContainer', 'grade responsiva'],
-                    ['center', 'CenterContainer', 'centralizar filho'],
-                    ['margin', 'MarginContainer', 'margem interna'],
-                  ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
-                    <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
-                      <b>{title}</b><span>{sub}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Elementos 2D &amp; Cena</div>
-                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                  <button className="option-card" onClick={() => { setShowAdd(false); img2dRef.current?.click(); }}>
-                    <b>Imagem / Sprite 2D</b><span>PNG, JPG, WebP</span>
-                  </button>
-                  <button className="option-card" onClick={() => { addCamera(); setShowAdd(false); }}><b>Câmera 2D</b><span>enquadramento</span></button>
-                  <button className="option-card" onClick={() => { addEmpty(); setShowAdd(false); }}><b>Nó Vazio 2D</b><span>agrupamento</span></button>
-                  <button className="option-card" onClick={() => { addLight('ambient'); setShowAdd(false); }}><b>Luz ambiente</b><span>global</span></button>
-                  <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
-                  <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div>
-                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Modelos 3D</div>
-                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(2, 1fr)' }}>
-                  <button className="option-card" onClick={() => { setShowAdd(false); setModelBrowserOpen(true); }}>
-                    <b>Modelo 3D</b><span>biblioteca / catálogo</span>
-                  </button>
-                  <button className="option-card" onClick={() => { addCharacter(); setShowAdd(false); }}>
-                    <b>Personagem base</b><span>malha + rig</span>
-                  </button>
-                </div>
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Malhas paramétricas</div>
-                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(5, 1fr)' }}>
-                  {Object.keys(PRIMITIVE_LABELS).map((kind) => (
-                    <button key={kind} className="option-card" onClick={() => { addPrimitive(kind); setShowAdd(false); }}>
-                      <b>{PRIMITIVE_LABELS[kind]}</b><span>malha</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Cena e personagem</div>
-                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-                  <button className="option-card" onClick={() => { addTerrain(); setShowAdd(false); }}><b>Terreno 3D</b><span>plano vazio / escultura</span></button>
-                  <button className="option-card" onClick={() => { addLight('point'); setShowAdd(false); }}><b>Luz pontual</b><span>iluminação</span></button>
-                  <button className="option-card" onClick={() => { addLight('directional'); setShowAdd(false); }}><b>Luz direcional</b><span>sol</span></button>
-                  <button className="option-card" onClick={() => { addLight('spot'); setShowAdd(false); }}><b>Luz spot</b><span>foco</span></button>
-                  <button className="option-card" onClick={() => { addLight('area'); setShowAdd(false); }}><b>Luz de área</b><span>softbox</span></button>
-                  <button className="option-card" onClick={() => { addLight('ambient'); setShowAdd(false); }}><b>Luz ambiente</b><span>global</span></button>
-                  <button className="option-card" onClick={() => { addCamera(); setShowAdd(false); }}><b>Câmera</b><span>cinematográfica</span></button>
-                  <button className="option-card" onClick={() => { addArmature(); setShowAdd(false); }}><b>Esqueleto</b><span>48 ossos</span></button>
-                  <button className="option-card" onClick={() => { addEmpty(); setShowAdd(false); }}><b>Vazio</b><span>controle</span></button>
-                  <button className="option-card" onClick={() => { addParticles(); setShowAdd(false); }}><b>Partículas</b><span>simulação</span></button>
-                  <button className="option-card" onClick={() => { addCloth(); setShowAdd(false); }}><b>Tecido</b><span>verlet</span></button>
-                  <button className="option-card" onClick={() => { addHair(); setShowAdd(false); }}><b>Cabelo</b><span>fios</span></button>
-                </div>
-              </div>
-              <div>
-                <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Interface 2D &amp; Sprites (sincronizados com 2D)</div>
-                <div className="option-cards" style={{ gridTemplateColumns: 'repeat(4, 1fr)' }}>
-                  <button className="option-card" onClick={() => { setShowAdd(false); img2dRef.current?.click(); }}>
-                    <b>Sprite 2D</b><span>imagem plana XY</span>
-                  </button>
-                  {([
-                    ['label', 'Label', 'texto 2D'],
-                    ['button', 'Button', 'botão clicável'],
-                    ['progress_bar', 'ProgressBar', 'barra de progresso'],
-                    ['texture_rect', 'TextureRect', 'imagem UI'],
-                    ['color_rect', 'ColorRect', 'bloco de cor'],
-                    ['panel', 'Panel', 'painel com borda'],
-                    ['vbox', 'VBoxContainer', 'pilha vertical'],
-                  ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
-                    <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
-                      <b>{title}</b><span>{sub}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </>
-          )}
-        </Modal>
+        </div>,
+        document.body,
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -5,11 +6,16 @@ import {
   Bug,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Code2,
   FileCode2,
   Globe,
+  PanelLeftClose,
+  PanelLeftOpen,
   Play,
   Plus,
+  Search,
   Square,
   Terminal,
   Trash2,
@@ -25,17 +31,26 @@ import {
   LUAU_TEMPLATES,
   tokenizeLuauLine,
   type LuauCompletionItem,
+  type LuauToken,
 } from '../../engine/luau/luauLanguage';
 import type { ID, LuauScriptAsset, LuauScriptRunContext } from '../../types';
 
 type ScriptTarget = { kind: 'object'; objectId: ID } | { kind: 'project' };
-type DebugTab = 'console' | 'errors' | 'debug';
+type OutputTab = 'output' | 'errors' | 'debug';
 
 interface ListedScript {
   script: LuauScriptAsset;
   target: ScriptTarget;
   ownerLabel: string;
 }
+
+interface TextMatch {
+  start: number;
+  end: number;
+}
+
+const LINE_HEIGHT = 20;
+const CHAR_WIDTH = 7.5;
 
 const CONTEXT_META: Record<LuauScriptRunContext, { label: string; short: string; cls: string }> = {
   client: { label: 'Cliente (Isolado)', short: 'CLIENT', cls: 'is-client' },
@@ -70,6 +85,96 @@ function getWordPrefixAtCursor(text: string, caret: number): { prefix: string; s
   return { prefix: text.slice(start, caret), start };
 }
 
+function computeLineAndCol(text: string, caret: number): { line: number; col: number } {
+  const before = text.slice(0, caret);
+  const parts = before.split('\n');
+  return { line: parts.length, col: parts[parts.length - 1].length + 1 };
+}
+
+function findMatchesInSource(source: string, query: string, caseSensitive: boolean): TextMatch[] {
+  if (!query) return [];
+  const hay = caseSensitive ? source : source.toLowerCase();
+  const needle = caseSensitive ? query : query.toLowerCase();
+  const out: TextMatch[] = [];
+  let idx = 0;
+  while (idx <= hay.length - needle.length && out.length < 500) {
+    const found = hay.indexOf(needle, idx);
+    if (found === -1) break;
+    out.push({ start: found, end: found + needle.length });
+    idx = found + Math.max(1, needle.length);
+  }
+  return out;
+}
+
+function renderTokenWithMatches(
+  tokens: LuauToken[],
+  lineStartOffset: number,
+  lineLength: number,
+  matches: TextMatch[],
+  activeMatchIndex: number,
+) {
+  if (tokens.length === 0) return ' ';
+  const lineEndOffset = lineStartOffset + lineLength;
+  const lineMatches: Array<{ start: number; end: number; isCurrent: boolean }> = [];
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    if (m.end <= lineStartOffset) continue;
+    if (m.start >= lineEndOffset) break;
+    lineMatches.push({
+      start: Math.max(0, m.start - lineStartOffset),
+      end: Math.min(lineLength, m.end - lineStartOffset),
+      isCurrent: i === activeMatchIndex,
+    });
+  }
+  if (lineMatches.length === 0) {
+    return tokens.map((tok, ti) => (
+      <span key={ti} className={`luau-tok-${tok.type}`}>
+        {tok.text}
+      </span>
+    ));
+  }
+
+  const nodes: React.ReactNode[] = [];
+  let cursor = 0;
+  for (let ti = 0; ti < tokens.length; ti++) {
+    const tok = tokens[ti];
+    const tokStart = cursor;
+    const tokEnd = cursor + tok.text.length;
+    let pos = tokStart;
+    for (let mi = 0; mi < lineMatches.length; mi++) {
+      const m = lineMatches[mi];
+      if (m.end <= pos || m.start >= tokEnd) continue;
+      if (m.start > pos) {
+        nodes.push(
+          <span key={`${ti}-a-${pos}`} className={`luau-tok-${tok.type}`}>
+            {tok.text.slice(pos - tokStart, m.start - tokStart)}
+          </span>,
+        );
+      }
+      const hitStart = Math.max(pos, m.start);
+      const hitEnd = Math.min(tokEnd, m.end);
+      nodes.push(
+        <mark
+          key={`${ti}-m-${hitStart}`}
+          className={`luau-tok-${tok.type} luau-find-hit${m.isCurrent ? ' is-current' : ''}`}
+        >
+          {tok.text.slice(hitStart - tokStart, hitEnd - tokStart)}
+        </mark>,
+      );
+      pos = hitEnd;
+    }
+    if (pos < tokEnd) {
+      nodes.push(
+        <span key={`${ti}-z-${pos}`} className={`luau-tok-${tok.type}`}>
+          {tok.text.slice(pos - tokStart)}
+        </span>,
+      );
+    }
+    cursor = tokEnd;
+  }
+  return nodes;
+}
+
 export function LuauScriptEditor() {
   const open = useStudio((s) => s.luauEditorOpen);
   const editorTarget = useStudio((s) => s.luauEditorTarget);
@@ -85,13 +190,30 @@ export function LuauScriptEditor() {
   const play = usePlayMode((s) => s.play);
   const stop = usePlayMode((s) => s.stop);
 
-  const [debugTab, setDebugTab] = useState<DebugTab>('console');
+  // Studio layout controls
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [projectGroupOpen, setProjectGroupOpen] = useState(true);
+  const [objectsGroupOpen, setObjectsGroupOpen] = useState(true);
+  const [explorerQuery, setExplorerQuery] = useState('');
+  const [openTabIds, setOpenTabIds] = useState<ID[]>([]);
+  const [outputTab, setOutputTab] = useState<OutputTab>('output');
+  const [outputOpen, setOutputOpen] = useState(true);
+  const [outputFilter, setOutputFilter] = useState('');
+
+  // Compile & runtime state
   const [snapshot, setSnapshot] = useState<LuauDebugSnapshot>(EMPTY_SNAPSHOT);
   const [compiling, setCompiling] = useState(false);
   const [compileNotice, setCompileNotice] = useState<string | null>(null);
   const [showNewMenu, setShowNewMenu] = useState(false);
   const [showTemplateMenu, setShowTemplateMenu] = useState(false);
   const [breakpoints, setBreakpoints] = useState<Record<string, number[]>>({});
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+
+  // Find bar (Ctrl+F)
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
+  const [findMatchIdx, setFindMatchIdx] = useState(0);
 
   // Autocomplete state
   const [acOpen, setAcOpen] = useState(false);
@@ -103,10 +225,12 @@ export function LuauScriptEditor() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
+  const findInputRef = useRef<HTMLInputElement>(null);
   const newMenuRef = useRef<HTMLDivElement>(null);
   const tplMenuRef = useRef<HTMLDivElement>(null);
+  const outputBodyRef = useRef<HTMLDivElement>(null);
 
-  // Collect all scripts from project & objects
+  // Collect all scripts from project & scene objects
   const listed = useMemo<ListedScript[]>(() => {
     if (!project) return [];
     const items: ListedScript[] = [];
@@ -121,14 +245,34 @@ export function LuauScriptEditor() {
     return items;
   }, [project]);
 
-  const projectItems = useMemo(() => listed.filter((i) => i.target.kind === 'project'), [listed]);
-  const objectItems = useMemo(() => listed.filter((i) => i.target.kind === 'object'), [listed]);
+  const listedMap = useMemo(() => {
+    const map = new Map<ID, ListedScript>();
+    for (const item of listed) map.set(item.script.id, item);
+    return map;
+  }, [listed]);
 
-  // Resolve currently active script
+  const filteredListed = useMemo(() => {
+    const q = explorerQuery.trim().toLowerCase();
+    if (!q) return listed;
+    return listed.filter(
+      (i) => i.script.name.toLowerCase().includes(q) || i.ownerLabel.toLowerCase().includes(q),
+    );
+  }, [listed, explorerQuery]);
+
+  const projectItems = useMemo(
+    () => filteredListed.filter((i) => i.target.kind === 'project'),
+    [filteredListed],
+  );
+  const objectItems = useMemo(
+    () => filteredListed.filter((i) => i.target.kind === 'object'),
+    [filteredListed],
+  );
+
+  // Resolve active script
   const activeEntry = useMemo<ListedScript | null>(() => {
     if (!editorTarget) return listed[0] ?? null;
     if (editorTarget.scriptId) {
-      const exact = listed.find((i) => i.script.id === editorTarget.scriptId);
+      const exact = listedMap.get(editorTarget.scriptId);
       if (exact) return exact;
     }
     if (editorTarget.kind === 'object') {
@@ -141,14 +285,37 @@ export function LuauScriptEditor() {
       if (projMatch) return projMatch;
     }
     return listed[0] ?? null;
-  }, [editorTarget, listed]);
+  }, [editorTarget, listed, listedMap]);
 
   const activeScript = activeEntry?.script ?? null;
+
+  // Keep open tabs synced with existing scripts and newly selected script
+  useEffect(() => {
+    setOpenTabIds((prev) => {
+      const valid = prev.filter((id) => listedMap.has(id));
+      if (activeScript && !valid.includes(activeScript.id)) {
+        return [...valid, activeScript.id];
+      }
+      return valid.length === prev.length ? prev : valid;
+    });
+  }, [activeScript?.id, listedMap]);
+
   const activeLines = useMemo(() => (activeScript?.source ?? '').split('\n'), [activeScript?.source]);
+  const lineOffsets = useMemo(() => {
+    const offsets: number[] = [];
+    let pos = 0;
+    for (const line of activeLines) {
+      offsets.push(pos);
+      pos += line.length + 1;
+    }
+    return offsets;
+  }, [activeLines]);
+
   const tokenizedLines = useMemo(
     () => activeLines.map((line) => tokenizeLuauLine(line)),
     [activeLines],
   );
+
   const activeBreakpoints = useMemo(
     () => (activeScript ? breakpoints[activeScript.id] ?? [] : []),
     [activeScript, breakpoints],
@@ -161,10 +328,17 @@ export function LuauScriptEditor() {
 
   const activeRuntimeErr = activeScript ? snapshot.scriptErrors[activeScript.id] : undefined;
   const activeRuntimeErrLine = useMemo(() => parseErrorLine(activeRuntimeErr), [activeRuntimeErr]);
-
   const errorLine = activeCompileErrLine ?? activeRuntimeErrLine;
 
-  // Poll Luau runtime debug snapshot while modal is open
+  // Search matches inside active script
+  const findMatches = useMemo(() => {
+    if (!findOpen || !activeScript || !findQuery) return [];
+    return findMatchesInSource(activeScript.source, findQuery, findCaseSensitive);
+  }, [findOpen, activeScript?.source, findQuery, findCaseSensitive]);
+
+  const clampedMatchIdx = findMatches.length > 0 ? findMatchIdx % findMatches.length : -1;
+
+  // Poll Luau runtime debug snapshot while open
   useEffect(() => {
     if (!open) return;
     const readSnap = () => {
@@ -176,7 +350,14 @@ export function LuauScriptEditor() {
     return () => window.clearInterval(id);
   }, [open]);
 
-  // Close dropdowns when clicking outside
+  // Auto-scroll output panel when new logs arrive
+  useEffect(() => {
+    if (outputTab !== 'output' || !outputOpen) return;
+    const el = outputBodyRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [snapshot.logs.length, outputTab, outputOpen]);
+
+  // Close dropdown menus on outside click
   useEffect(() => {
     if (!showNewMenu && !showTemplateMenu) return;
     const onDown = (e: PointerEvent) => {
@@ -191,23 +372,84 @@ export function LuauScriptEditor() {
     return () => window.removeEventListener('pointerdown', onDown);
   }, [showNewMenu, showTemplateMenu]);
 
-  // Clear notice when switching scripts
+  // Clear notice and autocomplete on script switch
   useEffect(() => {
     setCompileNotice(null);
     setAcOpen(false);
+    setFindMatchIdx(0);
+    setCursorPos({ line: 1, col: 1 });
   }, [activeScript?.id]);
 
-  // Close on Escape when autocomplete isn't open
+  // Global keyboard shortcuts while editor is open (Ctrl+F, Escape)
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !acOpen && !showNewMenu && !showTemplateMenu) {
-        closeLuauEditor();
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        setFindOpen(true);
+        requestAnimationFrame(() => findInputRef.current?.focus());
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (acOpen) {
+          setAcOpen(false);
+        } else if (findOpen) {
+          setFindOpen(false);
+          textareaRef.current?.focus();
+        } else if (showNewMenu || showTemplateMenu) {
+          setShowNewMenu(false);
+          setShowTemplateMenu(false);
+        } else {
+          closeLuauEditor();
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, acOpen, showNewMenu, showTemplateMenu, closeLuauEditor]);
+  }, [open, acOpen, findOpen, showNewMenu, showTemplateMenu, closeLuauEditor]);
+
+  // Aggregate compile & runtime errors
+  const allErrors = useMemo(() => {
+    const list: Array<{
+      scriptId: ID;
+      scriptName: string;
+      kind: 'compile' | 'runtime';
+      message: string;
+      line: number | null;
+    }> = [];
+    for (const item of listed) {
+      if (item.script.compileValid === false && item.script.compileError) {
+        list.push({
+          scriptId: item.script.id,
+          scriptName: item.script.name,
+          kind: 'compile',
+          message: item.script.compileError,
+          line: parseErrorLine(item.script.compileError),
+        });
+      }
+      const rtErr = snapshot.scriptErrors[item.script.id];
+      if (rtErr) {
+        list.push({
+          scriptId: item.script.id,
+          scriptName: item.script.name,
+          kind: 'runtime',
+          message: rtErr,
+          line: parseErrorLine(rtErr),
+        });
+      }
+    }
+    return list;
+  }, [listed, snapshot.scriptErrors]);
+
+  const filteredLogs = useMemo(() => {
+    const q = outputFilter.trim().toLowerCase();
+    if (!q) return snapshot.logs;
+    return snapshot.logs.filter(
+      (l) => l.message.toLowerCase().includes(q) || l.scriptName.toLowerCase().includes(q),
+    );
+  }, [snapshot.logs, outputFilter]);
+
+  const totalBreakpoints = Object.values(breakpoints).reduce((acc, arr) => acc + arr.length, 0);
 
   if (!open || !project) return null;
 
@@ -223,18 +465,43 @@ export function LuauScriptEditor() {
     }
   };
 
+  const selectScriptEntry = (entry: ListedScript) => {
+    openLuauEditor(
+      entry.target.kind === 'object'
+        ? { kind: 'object', objectId: entry.target.objectId, scriptId: entry.script.id }
+        : { kind: 'project', scriptId: entry.script.id },
+    );
+  };
+
+  const closeTab = (scriptId: ID, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setOpenTabIds((prev) => {
+      const next = prev.filter((id) => id !== scriptId);
+      if (activeScript?.id === scriptId) {
+        const fallbackId = next[next.length - 1];
+        const fallbackEntry = fallbackId ? listedMap.get(fallbackId) : null;
+        if (fallbackEntry) {
+          selectScriptEntry(fallbackEntry);
+        }
+      }
+      return next;
+    });
+  };
+
+  const updateCursorFromTa = (ta: HTMLTextAreaElement) => {
+    setCursorPos(computeLineAndCol(ta.value, ta.selectionStart ?? 0));
+  };
+
   const computeAcPosition = (ta: HTMLTextAreaElement, caret: number) => {
     const before = ta.value.slice(0, caret);
     const lines = before.split('\n');
     const row = lines.length - 1;
     const col = lines[lines.length - 1].length;
-    const lineHeight = 19.5;
-    const charWidth = 7.4;
-    const rawTop = row * lineHeight + 28 - ta.scrollTop;
-    const rawLeft = col * charWidth + 58 - ta.scrollLeft;
+    const rawTop = row * LINE_HEIGHT + 30 - ta.scrollTop;
+    const rawLeft = col * CHAR_WIDTH + 16 - ta.scrollLeft;
     return {
-      top: Math.max(26, Math.min(ta.clientHeight - 40, rawTop)),
-      left: Math.max(52, Math.min(ta.clientWidth - 260, rawLeft)),
+      top: Math.max(24, Math.min(ta.clientHeight - 40, rawTop)),
+      left: Math.max(12, Math.min(ta.clientWidth - 260, rawLeft)),
     };
   };
 
@@ -280,8 +547,29 @@ export function LuauScriptEditor() {
     requestAnimationFrame(() => {
       ta.focus();
       ta.setSelectionRange(nextCaret, nextCaret);
+      updateCursorFromTa(ta);
       syncScroll();
     });
+  };
+
+  const scrollToRange = (start: number, end: number) => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.focus();
+    ta.setSelectionRange(start, end);
+    const { line } = computeLineAndCol(ta.value, start);
+    ta.scrollTop = Math.max(0, (line - 4) * LINE_HEIGHT);
+    setCursorPos({ line, col: computeLineAndCol(ta.value, start).col });
+    syncScroll();
+  };
+
+  const stepFindMatch = (dir: 1 | -1) => {
+    if (findMatches.length === 0) return;
+    const nextIdx = (clampedMatchIdx + dir + findMatches.length) % findMatches.length;
+    setFindMatchIdx(nextIdx);
+    const m = findMatches[nextIdx];
+    scrollToRange(m.start, m.end);
+    requestAnimationFrame(() => findInputRef.current?.focus());
   };
 
   const runCompileCheck = async (target?: ScriptTarget, script?: LuauScriptAsset) => {
@@ -306,20 +594,15 @@ export function LuauScriptEditor() {
       setCompileNotice('Compilado sem erros (Luau WASM oficial).');
     } else {
       setCompileNotice(res.error ?? 'Erro de compilação Luau.');
-      setDebugTab('errors');
+      setOutputOpen(true);
+      setOutputTab('errors');
     }
   };
 
   const jumpToLine = (lineNum: number, scriptId?: ID) => {
     if (scriptId && scriptId !== activeScript?.id) {
-      const targetEntry = listed.find((i) => i.script.id === scriptId);
-      if (targetEntry) {
-        openLuauEditor(
-          targetEntry.target.kind === 'object'
-            ? { kind: 'object', objectId: targetEntry.target.objectId, scriptId }
-            : { kind: 'project', scriptId },
-        );
-      }
+      const targetEntry = listedMap.get(scriptId);
+      if (targetEntry) selectScriptEntry(targetEntry);
     }
     requestAnimationFrame(() => {
       const ta = textareaRef.current;
@@ -330,7 +613,8 @@ export function LuauScriptEditor() {
       for (let i = 0; i < clamped - 1; i++) offset += lines[i].length + 1;
       ta.focus();
       ta.setSelectionRange(offset, offset + (lines[clamped - 1]?.length ?? 0));
-      ta.scrollTop = Math.max(0, (clamped - 4) * 19.5);
+      ta.scrollTop = Math.max(0, (clamped - 4) * LINE_HEIGHT);
+      setCursorPos({ line: clamped, col: 1 });
       syncScroll();
     });
   };
@@ -391,6 +675,7 @@ export function LuauScriptEditor() {
       updateLuauScript(activeEntry.target, activeScript.id, { source: next }, true);
       requestAnimationFrame(() => {
         ta.selectionStart = ta.selectionEnd = start + 1;
+        updateCursorFromTa(ta);
         syncScroll();
       });
     }
@@ -430,102 +715,129 @@ export function LuauScriptEditor() {
     return project.objects.find((o) => o.id === id)?.name ?? null;
   })();
 
-  const allErrors = useMemo(() => {
-    const list: Array<{ scriptId: ID; scriptName: string; kind: 'compile' | 'runtime'; message: string; line: number | null }> = [];
-    for (const item of listed) {
-      if (item.script.compileValid === false && item.script.compileError) {
-        list.push({
-          scriptId: item.script.id,
-          scriptName: item.script.name,
-          kind: 'compile',
-          message: item.script.compileError,
-          line: parseErrorLine(item.script.compileError),
-        });
-      }
-      const rtErr = snapshot.scriptErrors[item.script.id];
-      if (rtErr) {
-        list.push({
-          scriptId: item.script.id,
-          scriptName: item.script.name,
-          kind: 'runtime',
-          message: rtErr,
-          line: parseErrorLine(rtErr),
-        });
-      }
-    }
-    return list;
-  }, [listed, snapshot.scriptErrors]);
-
-  const totalBreakpoints = Object.values(breakpoints).reduce((acc, arr) => acc + arr.length, 0);
+  const openTabs = openTabIds.map((id) => listedMap.get(id)).filter((e): e is ListedScript => Boolean(e));
 
   return (
     <div className="luau-backdrop" role="dialog" aria-modal="true" aria-label="Editor de Scripts Luau">
-      <div className="luau-window">
-        {/* Top Header */}
-        <div className="luau-header">
-          <div className="luau-header-left">
-            <span className="luau-brand-badge">
-              <Code2 size={14} />
-              <span>Luau</span>
-            </span>
-            <span className="luau-title">Editor de Scripts Oficial</span>
-            <span className="luau-vm-chip-group">
-              <span className={`luau-vm-chip${snapshot.clientVmActive ? ' is-on' : ''}`}>
-                <span className="luau-dot" /> CLIENT
-              </span>
-              <span className={`luau-vm-chip${snapshot.serverVmActive ? ' is-on' : ''}`}>
-                <span className="luau-dot" /> SERVER
-              </span>
-            </span>
-          </div>
-
-          <div className="luau-header-right">
+      <div className="luau-window luau-rbs-shell">
+        {/* ── 1. Roblox Studio-style Top Command Ribbon ── */}
+        <header className="luau-ribbon">
+          <div className="luau-ribbon-group">
             <button
               type="button"
-              className={`btn small${playStatus !== 'stopped' ? ' danger' : ' primary'}`}
+              className="luau-rbs-iconbtn"
+              onClick={() => setSidebarOpen((v) => !v)}
+              title={sidebarOpen ? 'Ocultar Explorer' : 'Mostrar Explorer'}
+              aria-label="Alternar Explorer"
+            >
+              {sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+            </button>
+
+            <span className="luau-brand-badge">
+              <Code2 size={13} />
+              <span>Luau</span>
+            </span>
+
+            <span className="luau-ribbon-sep" />
+
+            <button
+              type="button"
+              className={`luau-rbs-btn${playStatus !== 'stopped' ? ' is-danger' : ' is-play'}`}
               onClick={() => (playStatus === 'stopped' ? play() : stop())}
               title={playStatus === 'stopped' ? 'Executar jogo com scripts Luau' : 'Parar execução'}
             >
               {playStatus === 'stopped' ? <Play size={12} /> : <Square size={11} />}
-              {playStatus === 'stopped' ? 'Play' : 'Parar'}
+              <span>{playStatus === 'stopped' ? 'Executar' : 'Parar'}</span>
             </button>
+
             <button
               type="button"
-              className="iconbtn"
-              onClick={closeLuauEditor}
-              title="Fechar editor Luau (Esc)"
-              aria-label="Fechar editor Luau"
+              className="luau-rbs-btn"
+              disabled={!activeScript || compiling}
+              onClick={() => void runCompileCheck()}
+              title="Compilar script usando Luau WASM oficial (Ctrl+S)"
             >
-              <X size={16} />
+              <Zap size={12} />
+              <span>{compiling ? 'Compilando…' : 'Compilar'}</span>
+            </button>
+
+            <button
+              type="button"
+              className={`luau-rbs-btn${findOpen ? ' is-active' : ''}`}
+              disabled={!activeScript}
+              onClick={() => {
+                setFindOpen((prev) => {
+                  const next = !prev;
+                  if (next) requestAnimationFrame(() => findInputRef.current?.focus());
+                  return next;
+                });
+              }}
+              title="Localizar no script (Ctrl+F)"
+            >
+              <Search size={12} />
+              <span>Localizar</span>
             </button>
           </div>
-        </div>
 
-        {/* Main Body */}
-        <div className="luau-body">
-          {/* Sidebar */}
-          <aside className="luau-sidebar">
-            <div className="luau-sidebar-head">
-              <span>Scripts</span>
-              <div className="luau-dropdown-anchor" ref={newMenuRef}>
+          <div className="luau-ribbon-spacer" />
+
+          {activeScript && activeEntry && (
+            <div className="luau-ribbon-group luau-ribbon-script-controls">
+              <input
+                className="luau-name-input"
+                value={activeScript.name}
+                aria-label="Nome do script Luau"
+                onChange={(e) =>
+                  updateLuauScript(activeEntry.target, activeScript.id, { name: e.target.value }, true)
+                }
+              />
+
+              <select
+                className="select luau-ctx-select"
+                value={activeScript.runContext}
+                aria-label="Contexto de execução"
+                onChange={(e) =>
+                  updateLuauScript(
+                    activeEntry.target,
+                    activeScript.id,
+                    { runContext: e.target.value as LuauScriptRunContext },
+                    false,
+                  )
+                }
+              >
+                <option value="client">CLIENT (Isolado)</option>
+                <option value="server">SERVER (Isolado)</option>
+                <option value="shared">SHARED (Ambos)</option>
+              </select>
+
+              <label className="luau-enable-pill" title="Ativar ou pausar este script no Play Mode">
+                <input
+                  type="checkbox"
+                  checked={activeScript.enabled}
+                  onChange={(e) =>
+                    updateLuauScript(activeEntry.target, activeScript.id, { enabled: e.target.checked }, false)
+                  }
+                />
+                <span>{activeScript.enabled ? 'Ativo' : 'Pausado'}</span>
+              </label>
+
+              <div className="luau-dropdown-anchor" ref={tplMenuRef}>
                 <button
                   type="button"
-                  className="btn tiny primary"
-                  onClick={() => setShowNewMenu((v) => !v)}
+                  className="luau-rbs-btn"
+                  onClick={() => setShowTemplateMenu((v) => !v)}
                 >
-                  <Plus size={11} /> Novo <ChevronDown size={10} />
+                  <span>Templates</span>
+                  <ChevronDown size={11} />
                 </button>
-                {showNewMenu && (
-                  <div className="luau-dropdown-menu">
-                    <div className="luau-dropdown-label">
-                      {selectedObjName ? `Criar em “${selectedObjName}”` : 'Criar no Projeto Global'}
-                    </div>
+                {showTemplateMenu && (
+                  <div className="luau-dropdown-menu align-right">
                     {LUAU_TEMPLATES.map((tpl) => (
                       <button
                         key={tpl.id}
                         type="button"
                         className="luau-dropdown-item"
-                        onClick={() => handleCreateScript(tpl.id, false)}
+                        onClick={() => handleApplyTemplate(tpl.id)}
                       >
                         <div className="luau-dropdown-item-top">
                           <span>{tpl.name}</span>
@@ -536,204 +848,276 @@ export function LuauScriptEditor() {
                         <small>{tpl.description}</small>
                       </button>
                     ))}
-                    {selectedObjName && (
-                      <>
-                        <div className="luau-dropdown-sep" />
-                        <button
-                          type="button"
-                          className="luau-dropdown-item"
-                          onClick={() => handleCreateScript('basic', true)}
-                        >
-                          <div className="luau-dropdown-item-top">
-                            <span>+ Script Global (Projeto)</span>
-                            <span className="luau-ctx-badge is-shared">GLOBAL</span>
-                          </div>
-                        </button>
-                      </>
-                    )}
                   </div>
                 )}
               </div>
             </div>
+          )}
 
-            <div className="luau-sidebar-list">
-              <div className="luau-group-label">
-                <Globe size={11} /> Projeto Global ({projectItems.length})
-              </div>
-              {projectItems.length === 0 && (
-                <div className="luau-empty-hint">Nenhum script global.</div>
-              )}
-              {projectItems.map((item) => {
-                const isActive = activeScript?.id === item.script.id;
-                const hasErr = item.script.compileValid === false || Boolean(snapshot.scriptErrors[item.script.id]);
-                return (
-                  <div
-                    key={item.script.id}
-                    className={`luau-script-row${isActive ? ' active' : ''}${!item.script.enabled ? ' is-disabled' : ''}`}
-                    onClick={() => openLuauEditor({ kind: 'project', scriptId: item.script.id })}
-                  >
-                    <FileCode2 size={13} className="luau-row-ico" />
-                    <div className="luau-row-info">
-                      <span className="luau-row-name">{item.script.name}</span>
-                      <span className="luau-row-sub">
-                        <span className={`luau-ctx-badge ${CONTEXT_META[item.script.runContext].cls}`}>
-                          {CONTEXT_META[item.script.runContext].short}
-                        </span>
-                        {hasErr && <span className="luau-err-dot" title="Erro detectado" />}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="luau-row-del"
-                      title="Excluir script"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteLuauScript(item.target, item.script.id);
-                      }}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                );
-              })}
+          <div className="luau-ribbon-group">
+            <span className="luau-vm-chip-group">
+              <span className={`luau-vm-chip${snapshot.clientVmActive ? ' is-on' : ''}`}>
+                <span className="luau-dot" /> C
+              </span>
+              <span className={`luau-vm-chip${snapshot.serverVmActive ? ' is-on' : ''}`}>
+                <span className="luau-dot" /> S
+              </span>
+            </span>
 
-              <div className="luau-group-label" style={{ marginTop: 10 }}>
-                <Box size={11} /> Objetos da Cena ({objectItems.length})
-              </div>
-              {objectItems.length === 0 && (
-                <div className="luau-empty-hint">Nenhum script anexado a objetos.</div>
-              )}
-              {objectItems.map((item) => {
-                const isActive = activeScript?.id === item.script.id;
-                const hasErr = item.script.compileValid === false || Boolean(snapshot.scriptErrors[item.script.id]);
-                return (
-                  <div
-                    key={item.script.id}
-                    className={`luau-script-row${isActive ? ' active' : ''}${!item.script.enabled ? ' is-disabled' : ''}`}
-                    onClick={() =>
-                      openLuauEditor({
-                        kind: 'object',
-                        objectId: (item.target as { kind: 'object'; objectId: ID }).objectId,
-                        scriptId: item.script.id,
-                      })
-                    }
-                  >
-                    <FileCode2 size={13} className="luau-row-ico" />
-                    <div className="luau-row-info">
-                      <span className="luau-row-name">{item.script.name}</span>
-                      <span className="luau-row-sub">
-                        <span className="luau-row-owner">{item.ownerLabel}</span>
-                        <span className={`luau-ctx-badge ${CONTEXT_META[item.script.runContext].cls}`}>
-                          {CONTEXT_META[item.script.runContext].short}
-                        </span>
-                        {hasErr && <span className="luau-err-dot" title="Erro detectado" />}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="luau-row-del"
-                      title="Excluir script"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteLuauScript(item.target, item.script.id);
-                      }}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          </aside>
+            <button
+              type="button"
+              className="luau-rbs-iconbtn"
+              onClick={closeLuauEditor}
+              title="Fechar editor Luau (Esc)"
+              aria-label="Fechar editor Luau"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        </header>
 
-          {/* Center Editor + Debugger */}
-          <div className="luau-main">
-            {activeScript && activeEntry ? (
-              <>
-                {/* Editor Toolbar */}
-                <div className="luau-toolbar">
-                  <input
-                    className="luau-name-input"
-                    value={activeScript.name}
-                    aria-label="Nome do script Luau"
-                    onChange={(e) =>
-                      updateLuauScript(activeEntry.target, activeScript.id, { name: e.target.value }, true)
-                    }
-                  />
-                  <select
-                    className="select luau-ctx-select"
-                    value={activeScript.runContext}
-                    aria-label="Contexto de execução"
-                    onChange={(e) =>
-                      updateLuauScript(
-                        activeEntry.target,
-                        activeScript.id,
-                        { runContext: e.target.value as LuauScriptRunContext },
-                        false,
-                      )
-                    }
-                  >
-                    <option value="client">CLIENT (Isolado)</option>
-                    <option value="server">SERVER (Isolado)</option>
-                    <option value="shared">SHARED (Ambos)</option>
-                  </select>
-
-                  <label className="luau-enable-pill" title="Ativar ou desativar este script no Play Mode">
-                    <input
-                      type="checkbox"
-                      checked={activeScript.enabled}
-                      onChange={(e) =>
-                        updateLuauScript(activeEntry.target, activeScript.id, { enabled: e.target.checked }, false)
-                      }
-                    />
-                    <span>{activeScript.enabled ? 'Ativo' : 'Pausado'}</span>
-                  </label>
-
-                  <div className="luau-toolbar-spacer" />
-
-                  <div className="luau-dropdown-anchor" ref={tplMenuRef}>
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => setShowTemplateMenu((v) => !v)}
-                    >
-                      Templates <ChevronDown size={11} />
-                    </button>
-                    {showTemplateMenu && (
-                      <div className="luau-dropdown-menu align-right">
-                        {LUAU_TEMPLATES.map((tpl) => (
-                          <button
-                            key={tpl.id}
-                            type="button"
-                            className="luau-dropdown-item"
-                            onClick={() => handleApplyTemplate(tpl.id)}
-                          >
-                            <div className="luau-dropdown-item-top">
-                              <span>{tpl.name}</span>
-                              <span className={`luau-ctx-badge ${CONTEXT_META[tpl.runContext].cls}`}>
-                                {CONTEXT_META[tpl.runContext].short}
-                              </span>
-                            </div>
-                            <small>{tpl.description}</small>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
+        {/* ── 2. Main IDE Split (Explorer | Tabs + Code + Output) ── */}
+        <div className="luau-body">
+          {/* Explorer Sidebar */}
+          {sidebarOpen && (
+            <aside className="luau-sidebar">
+              <div className="luau-sidebar-head">
+                <span>Explorer</span>
+                <div className="luau-dropdown-anchor" ref={newMenuRef}>
                   <button
                     type="button"
-                    className="btn small primary"
-                    disabled={compiling}
-                    onClick={() => void runCompileCheck()}
-                    title="Compilar usando o compilador oficial Luau WASM (Ctrl+S)"
+                    className="luau-rbs-iconbtn is-accent"
+                    onClick={() => setShowNewMenu((v) => !v)}
+                    title="Novo script Luau"
+                    aria-label="Novo script Luau"
                   >
-                    <Zap size={12} />
-                    {compiling ? 'Compilando...' : 'Compilar'}
+                    <Plus size={14} />
                   </button>
+                  {showNewMenu && (
+                    <div className="luau-dropdown-menu">
+                      <div className="luau-dropdown-label">
+                        {selectedObjName ? `Criar em “${selectedObjName}”` : 'Criar no Projeto Global'}
+                      </div>
+                      {LUAU_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.id}
+                          type="button"
+                          className="luau-dropdown-item"
+                          onClick={() => handleCreateScript(tpl.id, false)}
+                        >
+                          <div className="luau-dropdown-item-top">
+                            <span>{tpl.name}</span>
+                            <span className={`luau-ctx-badge ${CONTEXT_META[tpl.runContext].cls}`}>
+                              {CONTEXT_META[tpl.runContext].short}
+                            </span>
+                          </div>
+                          <small>{tpl.description}</small>
+                        </button>
+                      ))}
+                      {selectedObjName && (
+                        <>
+                          <div className="luau-dropdown-sep" />
+                          <button
+                            type="button"
+                            className="luau-dropdown-item"
+                            onClick={() => handleCreateScript('basic', true)}
+                          >
+                            <div className="luau-dropdown-item-top">
+                              <span>+ Script Global (Projeto)</span>
+                              <span className="luau-ctx-badge is-shared">GLOBAL</span>
+                            </div>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
                 </div>
+              </div>
 
-                {/* Inline Compile Status Strip */}
+              {/* Explorer Search Input */}
+              <div className="luau-explorer-search">
+                <Search size={12} className="luau-explorer-search-ico" />
+                <input
+                  value={explorerQuery}
+                  onChange={(e) => setExplorerQuery(e.target.value)}
+                  placeholder="Filtrar scripts..."
+                  aria-label="Filtrar scripts no Explorer"
+                />
+                {explorerQuery && (
+                  <button
+                    type="button"
+                    className="luau-explorer-clear"
+                    onClick={() => setExplorerQuery('')}
+                    aria-label="Limpar filtro"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+
+              <div className="luau-sidebar-list">
+                {/* Projeto Global Tree Node */}
+                <button
+                  type="button"
+                  className="luau-tree-group"
+                  onClick={() => setProjectGroupOpen((v) => !v)}
+                >
+                  {projectGroupOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  <Globe size={11} />
+                  <span>Server &amp; Projeto</span>
+                  <span className="luau-tree-count">{projectItems.length}</span>
+                </button>
+
+                {projectGroupOpen && (
+                  <div className="luau-tree-children">
+                    {projectItems.length === 0 && (
+                      <div className="luau-empty-hint">
+                        {explorerQuery ? 'Nenhum script encontrado.' : 'Nenhum script global.'}
+                      </div>
+                    )}
+                    {projectItems.map((item) => {
+                      const isActive = activeScript?.id === item.script.id;
+                      const hasErr =
+                        item.script.compileValid === false || Boolean(snapshot.scriptErrors[item.script.id]);
+                      return (
+                        <div
+                          key={item.script.id}
+                          className={`luau-script-row${isActive ? ' active' : ''}${!item.script.enabled ? ' is-disabled' : ''}`}
+                          onClick={() => selectScriptEntry(item)}
+                        >
+                          <FileCode2 size={13} className={`luau-row-ico ${CONTEXT_META[item.script.runContext].cls}`} />
+                          <div className="luau-row-info">
+                            <span className="luau-row-name">{item.script.name}</span>
+                            <span className="luau-row-sub">
+                              <span className={`luau-ctx-badge ${CONTEXT_META[item.script.runContext].cls}`}>
+                                {CONTEXT_META[item.script.runContext].short}
+                              </span>
+                              {hasErr && <span className="luau-err-dot" title="Erro detectado" />}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="luau-row-del"
+                            title="Excluir script"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteLuauScript(item.target, item.script.id);
+                            }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Scene Objects Tree Node */}
+                <button
+                  type="button"
+                  className="luau-tree-group"
+                  onClick={() => setObjectsGroupOpen((v) => !v)}
+                  style={{ marginTop: 6 }}
+                >
+                  {objectsGroupOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  <Box size={11} />
+                  <span>Workspace (Objetos)</span>
+                  <span className="luau-tree-count">{objectItems.length}</span>
+                </button>
+
+                {objectsGroupOpen && (
+                  <div className="luau-tree-children">
+                    {objectItems.length === 0 && (
+                      <div className="luau-empty-hint">
+                        {explorerQuery ? 'Nenhum script encontrado.' : 'Nenhum script em objetos.'}
+                      </div>
+                    )}
+                    {objectItems.map((item) => {
+                      const isActive = activeScript?.id === item.script.id;
+                      const hasErr =
+                        item.script.compileValid === false || Boolean(snapshot.scriptErrors[item.script.id]);
+                      return (
+                        <div
+                          key={item.script.id}
+                          className={`luau-script-row${isActive ? ' active' : ''}${!item.script.enabled ? ' is-disabled' : ''}`}
+                          onClick={() => selectScriptEntry(item)}
+                        >
+                          <FileCode2 size={13} className={`luau-row-ico ${CONTEXT_META[item.script.runContext].cls}`} />
+                          <div className="luau-row-info">
+                            <span className="luau-row-name">{item.script.name}</span>
+                            <span className="luau-row-sub">
+                              <span className="luau-row-owner">{item.ownerLabel}</span>
+                              <span className={`luau-ctx-badge ${CONTEXT_META[item.script.runContext].cls}`}>
+                                {CONTEXT_META[item.script.runContext].short}
+                              </span>
+                              {hasErr && <span className="luau-err-dot" title="Erro detectado" />}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="luau-row-del"
+                            title="Excluir script"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              deleteLuauScript(item.target, item.script.id);
+                            }}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </aside>
+          )}
+
+          {/* Center Script Tabs + Code Surface + Bottom Output */}
+          <div className="luau-main">
+            {/* Open Script Tabs Strip (Roblox Studio style) */}
+            <div className="luau-tabs-strip" role="tablist" aria-label="Abas de scripts abertos">
+              {openTabs.map((entry) => {
+                const isActive = activeScript?.id === entry.script.id;
+                const hasErr =
+                  entry.script.compileValid === false || Boolean(snapshot.scriptErrors[entry.script.id]);
+                return (
+                  <div
+                    key={entry.script.id}
+                    role="tab"
+                    aria-selected={isActive}
+                    className={`luau-doc-tab${isActive ? ' is-active' : ''}`}
+                    onClick={() => selectScriptEntry(entry)}
+                    title={`${entry.script.name} (${entry.ownerLabel})`}
+                  >
+                    <span className={`luau-tab-ctx-dot ${CONTEXT_META[entry.script.runContext].cls}`} />
+                    <span className="luau-tab-name">{entry.script.name}</span>
+                    {hasErr && <span className="luau-err-dot" title="Erro de compilação ou execução" />}
+                    <button
+                      type="button"
+                      className="luau-tab-close"
+                      aria-label={`Fechar aba ${entry.script.name}`}
+                      onClick={(e) => closeTab(entry.script.id, e)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                className="luau-tab-add"
+                title="Criar novo script Luau"
+                aria-label="Criar novo script Luau"
+                onClick={() => handleCreateScript('basic', false)}
+              >
+                <Plus size={13} />
+              </button>
+            </div>
+
+            {activeScript && activeEntry ? (
+              <>
+                {/* Optional inline compile result banner */}
                 {(compileNotice || activeScript.compileValid !== undefined) && (
                   <div
                     className={`luau-status-strip${
@@ -763,18 +1147,89 @@ export function LuauScriptEditor() {
                   </div>
                 )}
 
-                {/* Code Surface */}
+                {/* Code Editor Area + Floating Find Widget */}
                 <div className="luau-code-wrap">
+                  {findOpen && (
+                    <div className="luau-find-bar" role="search" aria-label="Localizar no código">
+                      <Search size={12} className="luau-find-ico" />
+                      <input
+                        ref={findInputRef}
+                        className="luau-find-input"
+                        value={findQuery}
+                        placeholder="Localizar..."
+                        onChange={(e) => {
+                          setFindQuery(e.target.value);
+                          setFindMatchIdx(0);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            stepFindMatch(e.shiftKey ? -1 : 1);
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setFindOpen(false);
+                            textareaRef.current?.focus();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className={`luau-find-toggle${findCaseSensitive ? ' is-active' : ''}`}
+                        title="Diferenciar maiúsculas/minúsculas"
+                        onClick={() => setFindCaseSensitive((v) => !v)}
+                      >
+                        Aa
+                      </button>
+                      <span className="luau-find-count mono">
+                        {findMatches.length === 0 ? '0/0' : `${clampedMatchIdx + 1}/${findMatches.length}`}
+                      </span>
+                      <button
+                        type="button"
+                        className="luau-find-btn"
+                        disabled={findMatches.length === 0}
+                        onClick={() => stepFindMatch(-1)}
+                        title="Ocorrência anterior (Shift+Enter)"
+                        aria-label="Ocorrência anterior"
+                      >
+                        <ChevronUp size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="luau-find-btn"
+                        disabled={findMatches.length === 0}
+                        onClick={() => stepFindMatch(1)}
+                        title="Próxima ocorrência (Enter)"
+                        aria-label="Próxima ocorrência"
+                      >
+                        <ChevronDown size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="luau-find-btn"
+                        onClick={() => {
+                          setFindOpen(false);
+                          textareaRef.current?.focus();
+                        }}
+                        title="Fechar busca (Esc)"
+                        aria-label="Fechar busca"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Line-number + Breakpoint Gutter */}
                   <div className="luau-gutter" ref={gutterRef} aria-hidden="true">
                     {activeLines.map((_, idx) => {
                       const ln = idx + 1;
                       const hasBp = activeBreakpoints.includes(ln);
                       const isErr = errorLine === ln;
+                      const isCur = cursorPos.line === ln;
                       return (
                         <button
                           key={ln}
                           type="button"
-                          className={`luau-gutter-line${hasBp ? ' has-bp' : ''}${isErr ? ' is-err' : ''}`}
+                          className={`luau-gutter-line${hasBp ? ' has-bp' : ''}${isErr ? ' is-err' : ''}${isCur ? ' is-active' : ''}`}
                           onClick={() => toggleBreakpoint(ln)}
                           title={`Linha ${ln} — clique para ${hasBp ? 'remover' : 'adicionar'} breakpoint`}
                         >
@@ -785,24 +1240,26 @@ export function LuauScriptEditor() {
                     })}
                   </div>
 
+                  {/* Syntax Highlight Layer + Transparent Textarea */}
                   <div className="luau-editor-layer">
                     <pre className="luau-highlight" ref={highlightRef} aria-hidden="true">
                       {tokenizedLines.map((tokens, idx) => {
                         const ln = idx + 1;
                         const isErr = errorLine === ln;
                         const hasBp = activeBreakpoints.includes(ln);
+                        const isCur = cursorPos.line === ln;
                         return (
                           <div
                             key={ln}
-                            className={`luau-code-line${isErr ? ' is-err' : ''}${hasBp ? ' has-bp' : ''}`}
+                            className={`luau-code-line${isErr ? ' is-err' : ''}${hasBp ? ' has-bp' : ''}${isCur ? ' is-active' : ''}`}
                           >
-                            {tokens.length === 0
-                              ? ' '
-                              : tokens.map((tok, ti) => (
-                                  <span key={ti} className={`luau-tok-${tok.type}`}>
-                                    {tok.text}
-                                  </span>
-                                ))}
+                            {renderTokenWithMatches(
+                              tokens,
+                              lineOffsets[idx],
+                              activeLines[idx].length,
+                              findMatches,
+                              clampedMatchIdx,
+                            )}
                           </div>
                         );
                       })}
@@ -820,16 +1277,19 @@ export function LuauScriptEditor() {
                       aria-label="Código-fonte Luau"
                       onScroll={syncScroll}
                       onKeyDown={handleEditorKeyDown}
+                      onClick={(e) => updateCursorFromTa(e.currentTarget)}
+                      onKeyUp={(e) => updateCursorFromTa(e.currentTarget)}
                       onBlur={() => window.setTimeout(() => setAcOpen(false), 140)}
                       onChange={(e) => {
                         const val = e.target.value;
+                        const ta = e.currentTarget;
                         updateLuauScript(
                           activeEntry.target,
                           activeScript.id,
                           { source: val },
                           true,
                         );
-                        const ta = e.currentTarget;
+                        updateCursorFromTa(ta);
                         requestAnimationFrame(() => triggerAutocomplete(ta, false));
                       }}
                     />
@@ -863,11 +1323,11 @@ export function LuauScriptEditor() {
               </>
             ) : (
               <div className="luau-empty-state">
-                <Code2 size={34} />
-                <b>Nenhum script Luau selecionado</b>
+                <Code2 size={32} />
+                <b>Nenhum script Luau aberto</b>
                 <p>
-                  Crie um script oficial em Luau para Players, NPCs, luzes, câmeras, física, UI ou
-                  servidor isolado. O Visual Scripting continua disponível normalmente.
+                  Crie um script oficial em Luau ou selecione um script no Explorer à esquerda.
+                  O Visual Scripting continua disponível como sistema separado.
                 </p>
                 <div className="luau-empty-actions">
                   <button
@@ -875,14 +1335,14 @@ export function LuauScriptEditor() {
                     className="btn primary"
                     onClick={() => handleCreateScript('basic', false)}
                   >
-                    <Plus size={14} /> Novo Script Básico
+                    <Plus size={14} /> Novo Script
                   </button>
                   <button
                     type="button"
                     className="btn"
                     onClick={() => handleCreateScript('player', false)}
                   >
-                    Controlador de Player
+                    Player Controller
                   </button>
                   <button
                     type="button"
@@ -895,32 +1355,59 @@ export function LuauScriptEditor() {
               </div>
             )}
 
-            {/* Bottom Debugger Panel */}
-            <div className="luau-debugger">
+            {/* ── 3. Bottom Output / Saída Panel (Roblox Studio style) ── */}
+            <section className={`luau-debugger${outputOpen ? '' : ' is-collapsed'}`}>
               <div className="luau-debug-tabs">
                 <button
                   type="button"
-                  className={`luau-debug-tab${debugTab === 'console' ? ' active' : ''}`}
-                  onClick={() => setDebugTab('console')}
+                  className={`luau-debug-tab${outputTab === 'output' && outputOpen ? ' active' : ''}`}
+                  onClick={() => {
+                    setOutputTab('output');
+                    setOutputOpen(true);
+                  }}
                 >
-                  <Terminal size={12} /> Console ({snapshot.logs.length})
+                  <Terminal size={12} /> Saída ({snapshot.logs.length})
                 </button>
                 <button
                   type="button"
-                  className={`luau-debug-tab${debugTab === 'errors' ? ' active' : ''}`}
-                  onClick={() => setDebugTab('errors')}
+                  className={`luau-debug-tab${outputTab === 'errors' && outputOpen ? ' active' : ''}`}
+                  onClick={() => {
+                    setOutputTab('errors');
+                    setOutputOpen(true);
+                  }}
                 >
                   <AlertTriangle size={12} /> Erros ({allErrors.length})
                 </button>
                 <button
                   type="button"
-                  className={`luau-debug-tab${debugTab === 'debug' ? ' active' : ''}`}
-                  onClick={() => setDebugTab('debug')}
+                  className={`luau-debug-tab${outputTab === 'debug' && outputOpen ? ' active' : ''}`}
+                  onClick={() => {
+                    setOutputTab('debug');
+                    setOutputOpen(true);
+                  }}
                 >
                   <Bug size={12} /> Depurador ({totalBreakpoints})
                 </button>
+
                 <div className="luau-toolbar-spacer" />
-                {debugTab === 'console' && (
+
+                {activeScript && (
+                  <span className="luau-caret-stat mono">
+                    Ln {cursorPos.line}, Col {cursorPos.col}
+                  </span>
+                )}
+
+                {outputOpen && outputTab === 'output' && (
+                  <input
+                    className="luau-output-filter"
+                    value={outputFilter}
+                    onChange={(e) => setOutputFilter(e.target.value)}
+                    placeholder="Filtrar saída..."
+                    aria-label="Filtrar painel de saída"
+                  />
+                )}
+
+                {outputOpen && outputTab === 'output' && (
                   <button
                     type="button"
                     className="btn tiny ghost"
@@ -932,108 +1419,122 @@ export function LuauScriptEditor() {
                     Limpar
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  className="luau-rbs-iconbtn"
+                  onClick={() => setOutputOpen((v) => !v)}
+                  title={outputOpen ? 'Minimizar painel de saída' : 'Expandir painel de saída'}
+                  aria-label="Alternar painel de saída"
+                >
+                  {outputOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                </button>
               </div>
 
-              <div className="luau-debug-body mono">
-                {debugTab === 'console' && (
-                  snapshot.logs.length === 0 ? (
-                    <div className="luau-debug-empty">
-                      Saída vazia. Clique em Play para executar os scripts Luau em tempo real.
-                    </div>
-                  ) : (
-                    snapshot.logs.map((entry) => (
-                      <div key={entry.id} className={`luau-log-row level-${entry.level}`}>
-                        <span className={`luau-ctx-badge ${CONTEXT_META[entry.runContext].cls}`}>
-                          {CONTEXT_META[entry.runContext].short}
-                        </span>
-                        <span className="luau-log-src">{entry.scriptName}</span>
-                        <span className="luau-log-msg">{entry.message}</span>
-                        {entry.line && (
-                          <button
-                            type="button"
-                            className="luau-jump-btn"
-                            onClick={() => jumpToLine(entry.line!, entry.scriptId)}
-                          >
-                            L{entry.line}
-                          </button>
-                        )}
-                      </div>
-                    ))
-                  )
-                )}
-
-                {debugTab === 'errors' && (
-                  allErrors.length === 0 ? (
-                    <div className="luau-debug-empty">Nenhum erro de compilação ou execução.</div>
-                  ) : (
-                    allErrors.map((err, i) => (
-                      <div key={`${err.scriptId}-${err.kind}-${i}`} className="luau-log-row level-error">
-                        <span className="luau-ctx-badge is-server">{err.kind.toUpperCase()}</span>
-                        <span className="luau-log-src">{err.scriptName}</span>
-                        <span className="luau-log-msg">{err.message}</span>
-                        {err.line && (
-                          <button
-                            type="button"
-                            className="luau-jump-btn"
-                            onClick={() => jumpToLine(err.line!, err.scriptId)}
-                          >
-                            L{err.line}
-                          </button>
-                        )}
-                      </div>
-                    ))
-                  )
-                )}
-
-                {debugTab === 'debug' && (
-                  <div className="luau-debug-info">
-                    <div className="luau-debug-stats">
-                      <span>Status: <b>{snapshot.running ? 'Executando' : 'Parado'}</b></span>
-                      <span>Scripts ativos: <b>{snapshot.activeScriptCount}</b></span>
-                      <span>VM Cliente: <b>{snapshot.clientVmActive ? 'Ativa' : 'Inativa'}</b></span>
-                      <span>VM Servidor: <b>{snapshot.serverVmActive ? 'Ativa' : 'Inativa'}</b></span>
-                      <span>Sandbox: <b>Isolada (sem DOM/eval)</b></span>
-                    </div>
-                    {totalBreakpoints === 0 ? (
+              {outputOpen && (
+                <div className="luau-debug-body mono" ref={outputBodyRef}>
+                  {outputTab === 'output' && (
+                    filteredLogs.length === 0 ? (
                       <div className="luau-debug-empty">
-                        Clique nos números das linhas à esquerda do código para marcar breakpoints.
+                        {outputFilter
+                          ? 'Nenhuma saída corresponde ao filtro.'
+                          : 'Saída pronta. Clique em Executar para rodar os scripts Luau na Engine.'}
                       </div>
                     ) : (
-                      Object.entries(breakpoints).map(([sid, lines]) => {
-                        const s = listed.find((item) => item.script.id === sid);
-                        if (!s || lines.length === 0) return null;
-                        return lines.map((ln) => (
-                          <div key={`${sid}-${ln}`} className="luau-log-row">
-                            <span className="luau-bp-dot is-inline" />
-                            <span className="luau-log-src">{s.script.name}</span>
-                            <span className="luau-log-msg">Breakpoint na linha {ln}</span>
+                      filteredLogs.map((entry) => (
+                        <div key={entry.id} className={`luau-log-row level-${entry.level}`}>
+                          <span className={`luau-ctx-badge ${CONTEXT_META[entry.runContext].cls}`}>
+                            {CONTEXT_META[entry.runContext].short}
+                          </span>
+                          <span className="luau-log-src">{entry.scriptName}</span>
+                          <span className="luau-log-msg">{entry.message}</span>
+                          {entry.line && (
                             <button
                               type="button"
                               className="luau-jump-btn"
-                              onClick={() => jumpToLine(ln, sid)}
+                              onClick={() => jumpToLine(entry.line!, entry.scriptId)}
                             >
-                              Ir
+                              L{entry.line}
                             </button>
+                          )}
+                        </div>
+                      ))
+                    )
+                  )}
+
+                  {outputTab === 'errors' && (
+                    allErrors.length === 0 ? (
+                      <div className="luau-debug-empty">Nenhum erro de compilação ou execução.</div>
+                    ) : (
+                      allErrors.map((err, i) => (
+                        <div key={`${err.scriptId}-${err.kind}-${i}`} className="luau-log-row level-error">
+                          <span className="luau-ctx-badge is-server">{err.kind.toUpperCase()}</span>
+                          <span className="luau-log-src">{err.scriptName}</span>
+                          <span className="luau-log-msg">{err.message}</span>
+                          {err.line && (
                             <button
                               type="button"
                               className="luau-jump-btn"
-                              onClick={() =>
-                                setBreakpoints((prev) => ({
-                                  ...prev,
-                                  [sid]: (prev[sid] ?? []).filter((x) => x !== ln),
-                                }))
-                              }
+                              onClick={() => jumpToLine(err.line!, err.scriptId)}
                             >
-                              Remover
+                              L{err.line}
                             </button>
-                          </div>
-                        ));
-                      })
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+                          )}
+                        </div>
+                      ))
+                    )
+                  )}
+
+                  {outputTab === 'debug' && (
+                    <div className="luau-debug-info">
+                      <div className="luau-debug-stats">
+                        <span>Status: <b>{snapshot.running ? 'Executando' : 'Parado'}</b></span>
+                        <span>Scripts ativos: <b>{snapshot.activeScriptCount}</b></span>
+                        <span>VM Cliente: <b>{snapshot.clientVmActive ? 'Ativa' : 'Inativa'}</b></span>
+                        <span>VM Servidor: <b>{snapshot.serverVmActive ? 'Ativa' : 'Inativa'}</b></span>
+                        <span>Sandbox: <b>Isolada (sem DOM/eval)</b></span>
+                      </div>
+                      {totalBreakpoints === 0 ? (
+                        <div className="luau-debug-empty">
+                          Clique nos números das linhas à esquerda do código para adicionar breakpoints.
+                        </div>
+                      ) : (
+                        Object.entries(breakpoints).map(([sid, lines]) => {
+                          const s = listedMap.get(sid);
+                          if (!s || lines.length === 0) return null;
+                          return lines.map((ln) => (
+                            <div key={`${sid}-${ln}`} className="luau-log-row">
+                              <span className="luau-bp-dot is-inline" />
+                              <span className="luau-log-src">{s.script.name}</span>
+                              <span className="luau-log-msg">Breakpoint na linha {ln}</span>
+                              <button
+                                type="button"
+                                className="luau-jump-btn"
+                                onClick={() => jumpToLine(ln, sid)}
+                              >
+                                Ir
+                              </button>
+                              <button
+                                type="button"
+                                className="luau-jump-btn"
+                                onClick={() =>
+                                  setBreakpoints((prev) => ({
+                                    ...prev,
+                                    [sid]: (prev[sid] ?? []).filter((x) => x !== ln),
+                                  }))
+                                }
+                              >
+                                Remover
+                              </button>
+                            </div>
+                          ));
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
           </div>
         </div>
       </div>

@@ -31,86 +31,66 @@ export function ProfilerPanel() {
   const fpsColor = snap.fps >= 50 ? 'var(--ok)' : snap.fps >= 28 ? 'var(--warn)' : 'var(--danger)';
 
   return (
-    <div
-      style={{
-        height: '100%',
-        overflow: 'auto',
-        padding: '10px 12px',
-        display: 'grid',
-        gridTemplateColumns: 'minmax(240px, 1.1fr) minmax(260px, 1.4fr) minmax(180px, 0.9fr)',
-        gap: 10,
-        background: 'var(--bg-2)',
-      }}
-    >
-      <div className="pro-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className="row between" style={{ alignItems: 'center' }}>
-          <span className="row" style={{ gap: 6, fontSize: 11, fontWeight: 650, color: 'var(--text)' }}>
-            <Activity size={13} style={{ color: 'var(--accent)' }} /> Desempenho em Tempo Real
-          </span>
-          <span className="mono" style={{ fontSize: 11.5, fontWeight: 700, color: fpsColor }}>
-            {snap.fps} FPS · {snap.frameTimeMs.toFixed(2)} ms
-          </span>
+    <div className="profiler-root">
+      <div className="profiler-grid">
+        <div className="profiler-card">
+          <div className="profiler-card-head">
+            <span className="profiler-card-title">
+              <Activity size={12} style={{ color: 'var(--accent-2)' }} /> Desempenho
+            </span>
+            <span className="mono profiler-fps" style={{ color: fpsColor }}>
+              {snap.fps} FPS · {snap.frameTimeMs.toFixed(1)} ms
+            </span>
+          </div>
+
+          <svg viewBox={`0 0 ${w} ${h}`} className="profiler-chart">
+            <line x1={0} y1={budgetY} x2={w} y2={budgetY} stroke="#4ade80" strokeOpacity={0.35} strokeDasharray="3 3" />
+            <polyline fill="none" stroke="var(--accent-2)" strokeWidth={1.8} points={pts} />
+          </svg>
+
+          <div className="profiler-card-foot">
+            <span>Meta 60 FPS: 16.67 ms</span>
+            <span>Steps/frame: {snap.fixedSteps}</span>
+          </div>
         </div>
 
-        <svg
-          viewBox={`0 0 ${w} ${h}`}
-          style={{
-            width: '100%',
-            height: 74,
-            background: '#080b11',
-            borderRadius: 6,
-            border: '1px solid var(--line)',
-            display: 'block',
-          }}
-        >
-          <line x1={0} y1={budgetY} x2={w} y2={budgetY} stroke="#4ade80" strokeOpacity={0.35} strokeDasharray="3 3" />
-          <polyline fill="none" stroke="#8b7cff" strokeWidth={1.8} points={pts} />
-        </svg>
-
-        <div className="row between" style={{ fontSize: 10.5, color: 'var(--muted)' }}>
-          <span>Meta 60 FPS: 16.67 ms</span>
-          <span>Fixed Steps/frame: {snap.fixedSteps}</span>
+        <div className="profiler-card">
+          <div className="profiler-card-head">
+            <span className="profiler-card-title">
+              <Cpu size={12} style={{ color: 'var(--accent-2)' }} /> Subsistemas CPU (ms)
+            </span>
+            <span className="mono profiler-sub-budget">16.67 ms</span>
+          </div>
+          <div className="profiler-bars">
+            {subsystems.map((sub) => {
+              const pct = Math.min(100, (sub.ms / 16.67) * 100);
+              return (
+                <div key={sub.label} className="profiler-bar-row">
+                  <span className="profiler-bar-lbl">{sub.label}</span>
+                  <div className="profiler-bar-track">
+                    <div style={{ width: `${Math.max(pct, sub.ms > 0 ? 3 : 0)}%`, height: '100%', background: sub.color }} />
+                  </div>
+                  <span className="mono profiler-bar-val">{sub.ms.toFixed(2)}ms</span>
+                </div>
+              );
+            })}
+          </div>
         </div>
-      </div>
 
-      <div className="pro-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 5 }}>
-        <div className="row between" style={{ marginBottom: 2 }}>
-          <span className="row" style={{ gap: 6, fontSize: 11, fontWeight: 650, color: 'var(--text)' }}>
-            <Cpu size={13} style={{ color: 'var(--accent-2)' }} /> Subsistemas CPU (ms)
-          </span>
-          <span className="mono" style={{ fontSize: 10, color: 'var(--dim)' }}>
-            Orçamento 16.67 ms
-          </span>
-        </div>
-        {subsystems.map((sub) => {
-          const pct = Math.min(100, (sub.ms / 16.67) * 100);
-          return (
-            <div key={sub.label} style={{ display: 'grid', gridTemplateColumns: '130px 1fr 48px', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 10.5, color: 'var(--text-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {sub.label}
-              </span>
-              <div style={{ height: 6, background: '#080b11', borderRadius: 4, border: '1px solid var(--line-soft)', overflow: 'hidden' }}>
-                <div style={{ width: `${Math.max(pct, sub.ms > 0 ? 3 : 0)}%`, height: '100%', background: sub.color }} />
-              </div>
-              <span className="mono" style={{ fontSize: 10, color: 'var(--muted)', textAlign: 'right' }}>
-                {sub.ms.toFixed(2)}ms
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="pro-card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <div className="row" style={{ gap: 6, fontSize: 11, fontWeight: 650, color: 'var(--text)', marginBottom: 2 }}>
-          <Layers size={13} style={{ color: 'var(--accent)' }} /> WebGL &amp; Memória
-        </div>
-        <div className="inspector-stat-pair">
-          <div className="inspector-stat"><span>Draw Calls</span><b>{snap.drawCalls}</b></div>
-          <div className="inspector-stat"><span>Triângulos</span><b>{snap.triangles.toLocaleString('pt-BR')}</b></div>
-          <div className="inspector-stat"><span>Geometrias GPU</span><b>{snap.geometries}</b></div>
-          <div className="inspector-stat"><span>Texturas GPU</span><b>{snap.textures}</b></div>
-          <div className="inspector-stat"><span>Shaders</span><b>{snap.programs}</b></div>
-          <div className="inspector-stat"><span>JS Heap</span><b>{snap.jsHeapMb !== null ? `${snap.jsHeapMb} MB` : 'N/D'}</b></div>
+        <div className="profiler-card">
+          <div className="profiler-card-head">
+            <span className="profiler-card-title">
+              <Layers size={12} style={{ color: 'var(--accent-2)' }} /> WebGL &amp; Memória
+            </span>
+          </div>
+          <div className="inspector-stat-pair">
+            <div className="inspector-stat"><span>Draw Calls</span><b>{snap.drawCalls}</b></div>
+            <div className="inspector-stat"><span>Triângulos</span><b>{snap.triangles.toLocaleString('pt-BR')}</b></div>
+            <div className="inspector-stat"><span>Geometrias</span><b>{snap.geometries}</b></div>
+            <div className="inspector-stat"><span>Texturas</span><b>{snap.textures}</b></div>
+            <div className="inspector-stat"><span>Shaders</span><b>{snap.programs}</b></div>
+            <div className="inspector-stat"><span>JS Heap</span><b>{snap.jsHeapMb !== null ? `${snap.jsHeapMb} MB` : 'N/D'}</b></div>
+          </div>
         </div>
       </div>
     </div>

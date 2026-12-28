@@ -101,63 +101,72 @@ export function Timeline({ mode }: { mode: Mode }) {
   return (
     <div className="timeline">
       <div className="tl-toolbar">
-        <SelectField
-          size="sm"
-          style={{ width: 156 }}
-          value={action.id}
-          onChange={(v) => setActiveAction(v)}
-          options={project.actions.map((a) => ({ value: a.id, label: a.name }))}
-        />
-        <button className="btn small icon" title="Nova ação" onClick={addAction}><Plus size={12} /></button>
-        <button className="btn small icon" title="Duplicar ação" onClick={duplicateAction}><Copy size={12} /></button>
-        <div className="vsep" style={{ width: 1, height: 18, background: 'var(--line)' }} />
-        <span className="muted mono" style={{ fontSize: 10 }}>{start}</span>
-        <input className="num" style={{ width: 50, height: 24 }} type="number" value={start}
-          onChange={(e) => setActionRange(action.id, Number(e.target.value), end)} title="Início" />
-        <span className="muted mono" style={{ fontSize: 10 }}>→</span>
-        <input className="num" style={{ width: 50, height: 24 }} type="number" value={end}
-          onChange={(e) => setActionRange(action.id, start, Number(e.target.value))} title="Fim" />
-        <button className={`iconbtn${loop ? ' active' : ''}`} title="Repetir" onClick={() => setLoop(!loop)}><Repeat size={13} /></button>
-        <div className="vsep" style={{ width: 1, height: 18, background: 'var(--line)' }} />
-        <button className="btn small" onClick={() => { for (const id of selection.objectIds) keyframeObject(id, ['position', 'rotation', 'scale']); }} disabled={!selection.objectIds.length}>
-          <KeyRound size={12} /> Keyframe
-        </button>
-        <button className="btn small" onClick={() => { for (const id of selection.objectIds) deleteKeysAtFrame(id); }} disabled={!selection.objectIds.length} title="Excluir keyframes no frame atual">
-          <Trash2 size={12} />
-        </button>
-        <button className="btn small" onClick={deleteSelected} disabled={!selectedKeys.size} title="Excluir keyframes selecionados">
-          Excluir {selectedKeys.size || ''}
-        </button>
-        {mode === 'dope' ? (
-          <>
-            <input className="input" style={{ width: 150, height: 24 }} placeholder="Filtrar canais…" value={channelFilter}
-              onChange={(e) => setChannelFilter(e.target.value)} />
-            <button className="btn small" onClick={() => setCollapsed(new Set())}>Expandir tudo</button>
-            <button className="btn small" onClick={() => setCollapsed(new Set(groups.map((g) => g.object.id)))}>Recolher tudo</button>
-          </>
-        ) : (
-          <>
-            <SelectField
-              size="sm"
-              style={{ width: 118 }}
-              value=""
-              placeholder="Interpolação…"
-              onChange={(v) => { if (v) applyInterp(v as any); }}
-              options={[
-                { value: 'bezier', label: 'Bezier' },
-                { value: 'linear', label: 'Linear' },
-                { value: 'constant', label: 'Constante' },
-              ]}
-            />
-            <button className={`btn small${autoKey ? ' active' : ''}`} onClick={() => setAutoKey(!autoKey)}>Auto-key</button>
-          </>
-        )}
-        <div className="vsep" style={{ width: 1, height: 18, background: 'var(--line)' }} />
-        <label className="row" style={{ gap: 4, fontSize: 10.5, color: 'var(--muted)' }} title="Passo manual de frames (1 = fluido, 2 = em 2s, 3 = em 3s)">
+        <div className="tl-group">
+          <SelectField
+            size="sm"
+            style={{ width: 132 }}
+            value={action.id}
+            onChange={(v) => setActiveAction(v)}
+            options={project.actions.map((a) => ({ value: a.id, label: a.name }))}
+          />
+          <button type="button" className="btn tiny icon" title="Nova ação" onClick={addAction}><Plus size={11} /></button>
+          <button type="button" className="btn tiny icon" title="Duplicar ação" onClick={duplicateAction}><Copy size={11} /></button>
+        </div>
+        <span className="tl-sep" />
+        <div className="tl-group">
+          <input className="num tl-num" type="number" value={start}
+            onChange={(e) => setActionRange(action.id, Number(e.target.value), end)} title="Início" />
+          <span className="dim">→</span>
+          <input className="num tl-num" type="number" value={end}
+            onChange={(e) => setActionRange(action.id, start, Number(e.target.value))} title="Fim" />
+          <button type="button" className={`tl-icon-btn${loop ? ' active' : ''}`} title="Repetir" onClick={() => setLoop(!loop)}><Repeat size={12} /></button>
+        </div>
+        <span className="tl-sep" />
+        <div className="tl-group">
+          <button type="button" className="btn tiny" onClick={() => { for (const id of selection.objectIds) keyframeObject(id, ['position', 'rotation', 'scale']); }} disabled={!selection.objectIds.length}>
+            <KeyRound size={11} /> Key
+          </button>
+          <button type="button" className="btn tiny icon" onClick={() => { for (const id of selection.objectIds) deleteKeysAtFrame(id); }} disabled={!selection.objectIds.length} title="Excluir keyframes no frame atual">
+            <Trash2 size={11} />
+          </button>
+          {selectedKeys.size > 0 && (
+            <button type="button" className="btn tiny danger" onClick={deleteSelected} title="Excluir keyframes selecionados">
+              Excluir {selectedKeys.size}
+            </button>
+          )}
+        </div>
+        <span className="tl-sep" />
+        <div className="tl-group">
+          {mode === 'dope' ? (
+            <>
+              <input className="input tl-filter" placeholder="Filtrar canais…" value={channelFilter}
+                onChange={(e) => setChannelFilter(e.target.value)} />
+              <button type="button" className="btn tiny" onClick={() => setCollapsed(new Set())}>Expandir</button>
+              <button type="button" className="btn tiny" onClick={() => setCollapsed(new Set(groups.map((g) => g.object.id)))}>Recolher</button>
+            </>
+          ) : (
+            <>
+              <SelectField
+                size="sm"
+                style={{ width: 108 }}
+                value=""
+                placeholder="Curva…"
+                onChange={(v) => { if (v) applyInterp(v as any); }}
+                options={[
+                  { value: 'bezier', label: 'Bezier' },
+                  { value: 'linear', label: 'Linear' },
+                  { value: 'constant', label: 'Constante' },
+                ]}
+              />
+              <button type="button" className={`btn tiny${autoKey ? ' active' : ''}`} onClick={() => setAutoKey(!autoKey)}>Auto-key</button>
+            </>
+          )}
+        </div>
+        <span className="tl-sep" />
+        <label className="tl-group tl-step-lbl" title="Passo manual de frames (1 = fluido, 2 = em 2s, 3 = em 3s)">
           <span>Passo</span>
           <input
-            className="num"
-            style={{ width: 40, height: 24 }}
+            className="num tl-num-sm"
             type="number"
             min={1}
             max={12}
@@ -169,10 +178,12 @@ export function Timeline({ mode }: { mode: Mode }) {
             }}
           />
         </label>
-        <span className="spacer" style={{ flex: 1 }} />
-        <button className="iconbtn" title="Menos zoom" onClick={() => setPpf(Math.max(0.5, Number((ppf - (ppf <= 3 ? 0.5 : 2)).toFixed(1))))}><ZoomOut size={13} /></button>
-        <input type="range" min={0.5} max={40} step={0.5} value={ppf} onChange={(e) => setPpf(Number(e.target.value))} style={{ width: 90 }} />
-        <button className="iconbtn" title="Mais zoom" onClick={() => setPpf(Math.min(40, Number((ppf + (ppf < 3 ? 0.5 : 2)).toFixed(1))))}><ZoomIn size={13} /></button>
+        <span className="spacer" />
+        <div className="tl-group">
+          <button type="button" className="tl-icon-btn" title="Menos zoom" onClick={() => setPpf(Math.max(0.5, Number((ppf - (ppf <= 3 ? 0.5 : 2)).toFixed(1))))}><ZoomOut size={12} /></button>
+          <input type="range" className="tl-zoom-range" min={0.5} max={40} step={0.5} value={ppf} onChange={(e) => setPpf(Number(e.target.value))} />
+          <button type="button" className="tl-icon-btn" title="Mais zoom" onClick={() => setPpf(Math.min(40, Number((ppf + (ppf < 3 ? 0.5 : 2)).toFixed(1))))}><ZoomIn size={12} /></button>
+        </div>
       </div>
       <div className="tl-scroll" ref={scrollRef}>
         <div className="tl-grid" style={{ width: 188 + width }}>

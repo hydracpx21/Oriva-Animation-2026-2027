@@ -2,8 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
-  Bot,
-  Check,
   Play,
   Plug,
   Plus,
@@ -13,7 +11,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Trash2,
-  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -22,10 +19,8 @@ import {
 } from '../../engine/extensions/extensionManager';
 import {
   DEFAULT_MCP_PERMISSIONS,
-  getToolPermission,
   MCP_PERMISSION_INFO,
   mcpManager,
-  ORVIA_MCP_TOOLS,
   validateMcpUrl,
 } from '../../engine/mcp/mcpClient';
 import type {
@@ -33,40 +28,10 @@ import type {
   McpPermission,
   McpServerConfig,
 } from '../../types';
-import { useStudio } from '../../store/studioStore';
-import { clock } from '../../store/clock';
 
-type HubTab = 'extensions' | 'mcp' | 'ai' | 'tools' | 'logs';
-
-interface AiActionProposal {
-  tool: string;
-  args: Record<string, unknown>;
-  reason: string;
-  executed?: boolean;
-  result?: string;
-  error?: string;
-}
-
-interface AiMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  actions?: AiActionProposal[];
-}
-
-interface AiMcpAuthState {
-  authorized: boolean;
-  permissions: McpPermission[];
-  authorizedAt?: number;
-}
-
-const AI_AUTH_STORAGE_KEY = 'orvia_ai_mcp_auth_v1';
+type HubTab = 'extensions' | 'mcp' | 'logs';
 
 const ALL_MCP_PERMISSIONS = Object.keys(MCP_PERMISSION_INFO) as McpPermission[];
-const AI_MCP_PERMISSIONS = ALL_MCP_PERMISSIONS.filter(
-  (p) => p !== 'network:external' && p !== 'ai:invoke',
-);
-const DEFAULT_AI_PERMISSIONS: McpPermission[] = ['scene:read', 'audio:read'];
 const ALL_EXT_PERMISSIONS = Object.keys(PERMISSION_LABELS) as ExtensionPermission[];
 
 const RISK_LABEL: Record<'low' | 'medium' | 'high', string> = {
@@ -84,30 +49,6 @@ const EXT_RISK: Record<ExtensionPermission, 'low' | 'medium' | 'high'> = {
   'scene:write': 'high',
   'network:webhook': 'high',
 };
-
-function loadAiAuth(): AiMcpAuthState {
-  try {
-    const raw = localStorage.getItem(AI_AUTH_STORAGE_KEY);
-    if (!raw) return { authorized: false, permissions: [] };
-    const parsed = JSON.parse(raw) as Partial<AiMcpAuthState>;
-    if (!parsed.authorized || !Array.isArray(parsed.permissions)) {
-      return { authorized: false, permissions: [] };
-    }
-    const valid = parsed.permissions.filter((p): p is McpPermission =>
-      ALL_MCP_PERMISSIONS.includes(p as McpPermission),
-    );
-    return { authorized: valid.length > 0, permissions: valid, authorizedAt: parsed.authorizedAt };
-  } catch {
-    return { authorized: false, permissions: [] };
-  }
-}
-
-function saveAiAuth(state: AiMcpAuthState) {
-  try {
-    if (!state.authorized) localStorage.removeItem(AI_AUTH_STORAGE_KEY);
-    else localStorage.setItem(AI_AUTH_STORAGE_KEY, JSON.stringify(state));
-  } catch { /* ignore quota */ }
-}
 
 function safeOrigin(url: string): string {
   try {
@@ -146,7 +87,6 @@ export function ExtensionsMcpModal({
   const [mcpTransport, setMcpTransport] = useState<McpServerConfig['transport']>('http');
   const [mcpUrl, setMcpUrl] = useState('');
   const [mcpToken, setMcpToken] = useState('');
-  const [mcpReqPerms, setMcpReqPerms] = useState<McpPermission[]>([...DEFAULT_MCP_PERMISSIONS]);
   const [mcpFormError, setMcpFormError] = useState<string | null>(null);
   const [probeMsg, setProbeMsg] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
@@ -155,57 +95,11 @@ export function ExtensionsMcpModal({
   const [authServerId, setAuthServerId] = useState<string | null>(null);
   const [authSelectedPerms, setAuthSelectedPerms] = useState<McpPermission[]>([]);
 
-  // Explicit AI ↔ MCP authorization state
-  const [aiAuth, setAiAuth] = useState<AiMcpAuthState>(() => loadAiAuth());
-  const [aiDraftPerms, setAiDraftPerms] = useState<McpPermission[]>(() => {
-    const saved = loadAiAuth();
-    return saved.permissions.length ? saved.permissions : [...DEFAULT_AI_PERMISSIONS];
-  });
-  const [aiEditingPerms, setAiEditingPerms] = useState(false);
-  const [aiStatus, setAiStatus] = useState<{
-    checked: boolean;
-    configured: boolean;
-    model?: string;
-    provider?: string;
-  }>({ checked: false, configured: false });
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [aiBusy, setAiBusy] = useState(false);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiMessages, setAiMessages] = useState<AiMessage[]>([]);
-
-  // Tools runner state
-  const [toolServerId, setToolServerId] = useState<string>('orvia-local');
-  const [selectedToolName, setSelectedToolName] = useState<string>(ORVIA_MCP_TOOLS[0].name);
-  const [toolArgsJson, setToolArgsJson] = useState<string>('{}');
-  const [toolResult, setToolResult] = useState<string | null>(null);
-  const [toolError, setToolError] = useState<string | null>(null);
-  const [toolBusy, setToolBusy] = useState(false);
-
   useEffect(() => {
     mcpManager.bindLocalHost();
     const u1 = extensionManager.subscribe(() => forceTick((v) => v + 1));
     const u2 = mcpManager.subscribe(() => forceTick((v) => v + 1));
     return () => { u1(); u2(); };
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    fetch('/api/ai/status')
-      .then((r) => r.json())
-      .then((d) => {
-        if (!cancelled) {
-          setAiStatus({
-            checked: true,
-            configured: Boolean(d?.configured),
-            model: d?.model,
-            provider: d?.provider,
-          });
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setAiStatus({ checked: true, configured: false });
-      });
-    return () => { cancelled = true; };
   }, []);
 
   useEffect(() => {
@@ -247,26 +141,6 @@ export function ExtensionsMcpModal({
     }
     return out.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 120);
   }, [mcpLogs, extLogs]);
-
-  const availableTools = useMemo(() => {
-    if (toolServerId === 'orvia-local') {
-      return ORVIA_MCP_TOOLS.map((t) => ({
-        name: t.name,
-        description: t.description,
-        permission: t.permission,
-        inputSchema: t.inputSchema,
-      }));
-    }
-    const st = mcpManager.getState(toolServerId);
-    return (st.tools ?? []).map((t) => ({
-      name: t.name,
-      description: t.description ?? '',
-      permission: 'network:external' as McpPermission,
-      inputSchema: t.inputSchema,
-    }));
-  }, [toolServerId, servers]);
-
-  const activeTool = availableTools.find((t) => t.name === selectedToolName) ?? availableTools[0] ?? null;
 
   const openAuthPrompt = (server: McpServerConfig) => {
     const initial = Array.from(new Set<McpPermission>([
@@ -381,7 +255,7 @@ export function ExtensionsMcpModal({
       token: mcpToken.trim() || undefined,
       enabled: true,
       autoConnect: false,
-      permissions: Array.from(new Set<McpPermission>(['network:external', ...mcpReqPerms])),
+      permissions: Array.from(new Set<McpPermission>(['network:external', ...DEFAULT_MCP_PERMISSIONS])),
     });
     setAddingMcp(false);
     setMcpName('');
@@ -390,159 +264,9 @@ export function ExtensionsMcpModal({
     openAuthPrompt(created);
   };
 
-  const authorizeAiSession = () => {
-    const granted: McpPermission[] = Array.from(
-      new Set<McpPermission>(['ai:invoke', ...aiDraftPerms]),
-    );
-    const next: AiMcpAuthState = {
-      authorized: true,
-      permissions: granted,
-      authorizedAt: Date.now(),
-    };
-    setAiAuth(next);
-    saveAiAuth(next);
-    setAiEditingPerms(false);
-    setAiError(null);
-  };
-
-  const revokeAiSession = () => {
-    const cleared: AiMcpAuthState = { authorized: false, permissions: [] };
-    setAiAuth(cleared);
-    saveAiAuth(cleared);
-    setAiEditingPerms(false);
-    setAiMessages([]);
-    setAiError(null);
-  };
-
-  const handleRunTool = async () => {
-    if (!activeTool) return;
-    setToolBusy(true);
-    setToolError(null);
-    setToolResult(null);
-    try {
-      const args = toolArgsJson.trim() ? JSON.parse(toolArgsJson) : {};
-      const out = await mcpManager.callTool(toolServerId, activeTool.name, args);
-      setToolResult(JSON.stringify(out, null, 2));
-    } catch (e: any) {
-      setToolError(e?.message || 'Erro ao executar ferramenta.');
-    } finally {
-      setToolBusy(false);
-    }
-  };
-
-  const handleAskAi = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!aiAuth.authorized) return;
-    const prompt = aiPrompt.trim();
-    if (!prompt || aiBusy) return;
-    setAiError(null);
-    setAiBusy(true);
-    const userMsg: AiMessage = { id: `u_${Date.now()}`, role: 'user', text: prompt };
-    setAiMessages((prev) => [...prev, userMsg]);
-    setAiPrompt('');
-
-    try {
-      const st = useStudio.getState();
-      const p = st.project;
-      const authorizedTools = ORVIA_MCP_TOOLS.filter((t) =>
-        aiAuth.permissions.includes(t.permission),
-      );
-      const res = await fetch('/api/ai/plan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt,
-          sceneSummary: p
-            ? {
-                name: p.name,
-                mode: p.engineMode ?? '3d',
-                frame: Math.round(clock.frame),
-                fps: p.render.fps,
-                objectCount: p.objects.length,
-                materialCount: p.materials.length,
-                selectedIds: st.selection.objectIds,
-              }
-            : {},
-          objects: (p?.objects ?? []).slice(0, 60).map((o) => ({
-            id: o.id,
-            name: o.name,
-            kind: o.kind,
-            position: o.transform.position,
-          })),
-          tools: authorizedTools.map(({ name, description, permission, inputSchema }) => ({
-            name,
-            description,
-            permission,
-            inputSchema,
-          })),
-          history: aiMessages.slice(-8).map((m) => ({ role: m.role, text: m.text })),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error || `Erro HTTP ${res.status}`);
-      const actions: AiActionProposal[] = Array.isArray(data?.actions)
-        ? data.actions.map((a: any) => ({
-            tool: String(a.tool),
-            args: a.args && typeof a.args === 'object' ? a.args : {},
-            reason: String(a.reason || ''),
-          }))
-        : [];
-      setAiMessages((prev) => [
-        ...prev,
-        { id: `a_${Date.now()}`, role: 'assistant', text: String(data?.reply || ''), actions },
-      ]);
-    } catch (err: any) {
-      setAiError(err?.message || 'Falha ao consultar a IA.');
-    } finally {
-      setAiBusy(false);
-    }
-  };
-
-  const executeAiAction = async (msgId: string, actionIdx: number) => {
-    if (!aiAuth.authorized) return;
-    const msg = aiMessages.find((m) => m.id === msgId);
-    const act = msg?.actions?.[actionIdx];
-    if (!act || act.executed) return;
-    try {
-      const out = await mcpManager.callTool('orvia-local', act.tool, act.args, {
-        grantedPermissions: aiAuth.permissions,
-      });
-      setAiMessages((prev) =>
-        prev.map((m) =>
-          m.id !== msgId
-            ? m
-            : {
-                ...m,
-                actions: m.actions?.map((a, idx) =>
-                  idx === actionIdx ? { ...a, executed: true, result: JSON.stringify(out) } : a,
-                ),
-              },
-        ),
-      );
-    } catch (e: any) {
-      setAiMessages((prev) =>
-        prev.map((m) =>
-          m.id !== msgId
-            ? m
-            : {
-                ...m,
-                actions: m.actions?.map((a, idx) =>
-                  idx === actionIdx ? { ...a, error: e?.message || 'Erro ao executar.' } : a,
-                ),
-              },
-        ),
-      );
-    }
-  };
-
   const toggleExtPerm = (perm: ExtensionPermission) => {
     if (extKind === 'webhook' && perm === 'network:webhook') return;
     setExtPerms((prev) => (prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]));
-  };
-
-  const toggleMcpReqPerm = (perm: McpPermission) => {
-    if (perm === 'network:external') return;
-    setMcpReqPerms((prev) => (prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]));
   };
 
   const toggleAuthPerm = (perm: McpPermission) => {
@@ -550,26 +274,18 @@ export function ExtensionsMcpModal({
     setAuthSelectedPerms((prev) => (prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]));
   };
 
-  const toggleAiDraftPerm = (perm: McpPermission) => {
-    setAiDraftPerms((prev) => (prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]));
-  };
-
   const navTabs: Array<{ id: HubTab; label: string; Icon: typeof Puzzle; count?: number }> = [
     { id: 'extensions', label: 'Extensões', Icon: Puzzle, count: extensions.length || undefined },
     { id: 'mcp', label: 'Servidores MCP', Icon: Plug, count: servers.length || undefined },
-    { id: 'ai', label: 'IA', Icon: Bot },
-    { id: 'tools', label: 'Ferramentas', Icon: Wrench },
     { id: 'logs', label: 'Registro', Icon: ScrollText, count: combinedLogs.length || undefined },
   ];
 
-  const showAiAuthGate = !aiAuth.authorized || aiEditingPerms;
-
   return (
     <div className="oxm-backdrop" onClick={onClose}>
-      <div className="oxm-shell" role="dialog" aria-modal="true" aria-label="Extensões, MCP e IA" onClick={(e) => e.stopPropagation()}>
+      <div className="oxm-shell" role="dialog" aria-modal="true" aria-label="Extensões e MCP" onClick={(e) => e.stopPropagation()}>
         {/* Clean Single-Row Studio Header */}
         <header className="oxm-header">
-          <span className="oxm-title">Extensões, MCP e IA</span>
+          <span className="oxm-title">Extensões e MCP</span>
 
           <nav className="oxm-tabs" aria-label="Seções">
             {navTabs.map(({ id, label, Icon, count }) => (
@@ -997,31 +713,6 @@ export function ExtensionsMcpModal({
                         </div>
                       </div>
 
-                      <div className="oxm-field">
-                        <label>Permissões solicitadas na etapa seguinte</label>
-                        <div className="oxm-perm-list">
-                          {ALL_MCP_PERMISSIONS.map((perm) => {
-                            const info = MCP_PERMISSION_INFO[perm];
-                            const checked = mcpReqPerms.includes(perm);
-                            return (
-                              <label key={perm} className={`oxm-perm-row${checked ? ' is-checked' : ''}`}>
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  disabled={perm === 'network:external'}
-                                  onChange={() => toggleMcpReqPerm(perm)}
-                                />
-                                <span className="oxm-perm-info">
-                                  <span className="oxm-perm-label">{info.label}</span>
-                                  <span className="oxm-perm-desc">{info.description}</span>
-                                </span>
-                                <span className={`oxm-risk is-${info.risk}`}>{RISK_LABEL[info.risk]}</span>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-
                       <div className="oxm-actions is-end">
                         <button type="button" className="btn ghost" onClick={() => setAddingMcp(false)}>
                           Cancelar
@@ -1118,260 +809,7 @@ export function ExtensionsMcpModal({
             </>
           )}
 
-          {/* ── 3. ASSISTENTE IA VIA MCP (Mandatory Permission Gate) ── */}
-          {tab === 'ai' && (
-            <div className="oxm-ai-wrap">
-              <div className="oxm-stage-head">
-                <div>
-                  <h3 className="oxm-stage-title">Assistente IA via MCP</h3>
-                  <p className="oxm-stage-desc">
-                    {aiAuth.authorized
-                      ? `Autorizado · ${aiAuth.permissions.filter((p) => p !== 'ai:invoke').length} permissão(ões) ativa(s)${aiStatus.model ? ` · ${aiStatus.model}` : ''}`
-                      : 'Autorize explicitamente as permissões MCP antes de conectar a IA ao projeto.'}
-                  </p>
-                </div>
-                {aiAuth.authorized && (
-                  <div className="oxm-actions">
-                    <button
-                      type="button"
-                      className="btn ghost oxm-btn-sm"
-                      onClick={() => {
-                        setAiDraftPerms(aiAuth.permissions.filter((p) => p !== 'ai:invoke'));
-                        setAiEditingPerms((v) => !v);
-                      }}
-                    >
-                      {aiEditingPerms ? 'Voltar ao chat' : 'Permissões'}
-                    </button>
-                    <button type="button" className="btn danger oxm-btn-sm" onClick={revokeAiSession}>
-                      Revogar acesso
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {aiStatus.checked && !aiStatus.configured && (
-                <div className="oxm-banner-pad">
-                  <div className="oxm-notice is-warn">
-                    A integração do servidor de IA ainda não está configurada neste ambiente.
-                  </div>
-                </div>
-              )}
-
-              {showAiAuthGate ? (
-                <div className="oxm-scroll">
-                  <section className="oxm-auth-card">
-                    <div className="oxm-auth-head">
-                      <ShieldAlert size={20} className="oxm-auth-ico" />
-                      <div>
-                        <h4>{aiAuth.authorized ? 'Atualizar permissões da IA' : 'Autorizar conexão da IA via MCP'}</h4>
-                        <p>
-                          A IA solicita acesso controlado ao host MCP local da ORVIA ENGINE. Escolha exatamente o que ela pode consultar ou propor antes de estabelecer a conexão.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="oxm-perm-list">
-                      {AI_MCP_PERMISSIONS.map((perm) => {
-                        const info = MCP_PERMISSION_INFO[perm];
-                        const checked = aiDraftPerms.includes(perm);
-                        return (
-                          <label key={perm} className={`oxm-perm-row${checked ? ' is-checked' : ''}`}>
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleAiDraftPerm(perm)}
-                            />
-                            <span className="oxm-perm-info">
-                              <span className="oxm-perm-label">{info.label}</span>
-                              <span className="oxm-perm-desc">{info.description}</span>
-                            </span>
-                            <span className={`oxm-risk is-${info.risk}`}>{RISK_LABEL[info.risk]}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-
-                    <div className="oxm-actions is-between">
-                      <span className="oxm-meta">
-                        Nenhuma ação é executada na cena sem sua confirmação individual.
-                      </span>
-                      <div className="oxm-actions">
-                        {aiEditingPerms && (
-                          <button type="button" className="btn ghost" onClick={() => setAiEditingPerms(false)}>
-                            Cancelar
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn primary"
-                          disabled={aiDraftPerms.length === 0}
-                          onClick={authorizeAiSession}
-                        >
-                          <ShieldCheck size={14} />
-                          <span>{aiAuth.authorized ? 'Salvar permissões' : 'Autorizar e conectar IA'}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-                </div>
-              ) : (
-                <>
-                  <div className="oxm-ai-messages">
-                    {aiMessages.length === 0 && (
-                      <div className="oxm-empty">
-                        <Bot size={22} className="oxm-empty-ico" />
-                        <h4>IA conectada ao MCP</h4>
-                        <p>
-                          Descreva o que deseja inspecionar ou alterar na cena atual. As ações propostas usam apenas as permissões concedidas e aguardam sua confirmação antes de rodar.
-                        </p>
-                      </div>
-                    )}
-
-                    {aiMessages.map((msg) => (
-                      <div key={msg.id} className={`oxm-msg is-${msg.role}`}>
-                        <div className="oxm-msg-text">{msg.text}</div>
-                        {msg.actions && msg.actions.length > 0 && (
-                          <div className="oxm-msg-actions">
-                            {msg.actions.map((act, idx) => {
-                              const perm = getToolPermission(act.tool);
-                              const info = MCP_PERMISSION_INFO[perm];
-                              const allowed = aiAuth.permissions.includes(perm);
-                              return (
-                                <div key={`${msg.id}_${idx}`} className="oxm-action-row">
-                                  <div className="oxm-action-info">
-                                    <div className="oxm-action-head">
-                                      <code className="oxm-mono">{act.tool}</code>
-                                      <span className={`oxm-risk is-${info.risk}`}>{info.label}</span>
-                                    </div>
-                                    <div className="oxm-row-desc">{act.reason}</div>
-                                    <div className="oxm-meta oxm-mono">{JSON.stringify(act.args)}</div>
-                                    {act.error && <div className="oxm-notice is-error">{act.error}</div>}
-                                    {act.executed && (
-                                      <div className="oxm-notice is-ok">Executada: {act.result}</div>
-                                    )}
-                                  </div>
-                                  {act.executed ? (
-                                    <span className="oxm-done-label">
-                                      <Check size={12} /> Executada
-                                    </span>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      className="btn primary oxm-btn-sm"
-                                      disabled={!allowed}
-                                      title={allowed ? 'Executar esta chamada MCP' : 'Permissão não concedida'}
-                                      onClick={() => void executeAiAction(msg.id, idx)}
-                                    >
-                                      Executar
-                                    </button>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                    {aiError && <div className="oxm-notice is-error">{aiError}</div>}
-                  </div>
-
-                  <form className="oxm-ai-composer" onSubmit={handleAskAi}>
-                    <input
-                      className="oxm-input"
-                      value={aiPrompt}
-                      onChange={(e) => setAiPrompt(e.target.value)}
-                      placeholder="Descreva a tarefa ou consulta para a cena atual…"
-                      disabled={aiBusy}
-                    />
-                    <button type="submit" className="btn primary" disabled={aiBusy || !aiPrompt.trim()}>
-                      {aiBusy ? 'Consultando…' : 'Enviar'}
-                    </button>
-                  </form>
-                </>
-              )}
-            </div>
-          )}
-
-          {/* ── 4. FERRAMENTAS MCP ── */}
-          {tab === 'tools' && (
-            <>
-              <div className="oxm-stage-head">
-                <div>
-                  <h3 className="oxm-stage-title">Ferramentas</h3>
-                  <p className="oxm-stage-desc">
-                    Execute chamadas diretas no host local ou em servidores MCP conectados.
-                  </p>
-                </div>
-                <select
-                  className="oxm-select"
-                  style={{ width: 220 }}
-                  value={toolServerId}
-                  onChange={(e) => setToolServerId(e.target.value)}
-                >
-                  <option value="orvia-local">Host local (ORVIA)</option>
-                  {servers
-                    .filter((s) => mcpManager.getState(s.id).status === 'connected')
-                    .map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                </select>
-              </div>
-
-              <div className="oxm-tools-split">
-                <div className="oxm-tools-list">
-                  {availableTools.map((t) => (
-                    <button
-                      key={t.name}
-                      type="button"
-                      className={`oxm-tool-item${activeTool?.name === t.name ? ' is-active' : ''}`}
-                      onClick={() => {
-                        setSelectedToolName(t.name);
-                        setToolResult(null);
-                        setToolError(null);
-                      }}
-                    >
-                      <span className="oxm-mono">{t.name}</span>
-                    </button>
-                  ))}
-                </div>
-
-                <div className="oxm-tool-detail">
-                  {activeTool ? (
-                    <>
-                      <div className="oxm-row-head">
-                        <code className="oxm-tool-name">{activeTool.name}</code>
-                        <span className={`oxm-risk is-${MCP_PERMISSION_INFO[activeTool.permission]?.risk ?? 'low'}`}>
-                          {MCP_PERMISSION_INFO[activeTool.permission]?.label ?? activeTool.permission}
-                        </span>
-                      </div>
-                      <p className="oxm-row-desc">{activeTool.description}</p>
-                      <div className="oxm-field" style={{ marginTop: 14 }}>
-                        <label htmlFor="oxm-tool-args">Argumentos (JSON)</label>
-                        <textarea
-                          id="oxm-tool-args"
-                          className="oxm-textarea"
-                          value={toolArgsJson}
-                          onChange={(e) => setToolArgsJson(e.target.value)}
-                        />
-                      </div>
-                      <div className="oxm-actions" style={{ marginTop: 10 }}>
-                        <button type="button" className="btn primary" disabled={toolBusy} onClick={() => void handleRunTool()}>
-                          <Play size={13} />
-                          <span>{toolBusy ? 'Executando…' : 'Executar'}</span>
-                        </button>
-                      </div>
-                      {toolError && <div className="oxm-notice is-error" style={{ marginTop: 10 }}>{toolError}</div>}
-                      {toolResult && <pre className="oxm-pre">{toolResult}</pre>}
-                    </>
-                  ) : (
-                    <div className="oxm-meta">Nenhuma ferramenta disponível neste servidor.</div>
-                  )}
-                </div>
-              </div>
-            </>
-          )}
-
-          {/* ── 5. REGISTRO DE AUDITORIA ── */}
+          {/* ── 3. REGISTRO DE AUDITORIA ── */}
           {tab === 'logs' && (
             <>
               <div className="oxm-stage-head">
