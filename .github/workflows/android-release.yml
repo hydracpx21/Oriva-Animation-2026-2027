@@ -1,0 +1,123 @@
+name: Android Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag da release (ex.: v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      release_name:
+        description: 'Título da release no GitHub'
+        required: true
+        default: 'ORVIA ENGINE v1.0.0 (Android)'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck & build web bundle
+        run: |
+          npm run lint
+          npm run build
+
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+
+      - name: Configure APK signing keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/orvia-release.jks"
+            echo "ORVIA_KEYSTORE_PATH=$RUNNER_TEMP/orvia-release.jks" >> "$GITHUB_ENV"
+            echo "ORVIA_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "ORVIA_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "ORVIA_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "::warning::ANDROID_KEYSTORE_BASE64 não configurado; gerando keystore de release para assinar o APK."
+            PASS=$(openssl rand -hex 16)
+            keytool -genkeypair \
+              -keystore "$RUNNER_TEMP/orvia-release.jks" \
+              -alias orvia \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$PASS" -keypass "$PASS" \
+              -dname "CN=ORVIA ENGINE, OU=Release, O=ORVIA, L=BR, S=SP, C=BR"
+            echo "ORVIA_KEYSTORE_PATH=$RUNNER_TEMP/orvia-release.jks" >> "$GITHUB_ENV"
+            echo "ORVIA_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "ORVIA_KEY_ALIAS=orvia" >> "$GITHUB_ENV"
+            echo "ORVIA_KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build signed Release APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Verify APK signature and package info
+        id: pkg
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+          fi
+          APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          APK_OUT="ORVIA-ENGINE-${TAG}.apk"
+          cp "$APK_SRC" "$APK_OUT"
+          BT_DIR=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -type d | sort -V | tail -n 1)
+          "$BT_DIR/apksigner" verify --verbose "$APK_OUT"
+          "$BT_DIR/aapt2" dump badging "$APK_OUT" | head -n 12
+          sha256sum "$APK_OUT" > "${APK_OUT}.sha256"
+          echo "apk_file=$APK_OUT" >> "$GITHUB_OUTPUT"
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: orvia-engine-android-apk
+          path: |
+            ${{ steps.pkg.outputs.apk_file }}
+            ${{ steps.pkg.outputs.apk_file }}.sha256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.pkg.outputs.tag_name }}
+          name: ${{ github.event.inputs.release_name || format('ORVIA ENGINE {0} (Android)', steps.pkg.outputs.tag_name) }}
+          generate_release_notes: true
+          make_latest: 'true'
+          files: |
+            ${{ steps.pkg.outputs.apk_file }}
+            ${{ steps.pkg.outputs.apk_file }}.sha256

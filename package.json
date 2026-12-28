@@ -9,9 +9,15 @@
     "lint": "tsc --noEmit",
     "start": "node server.ts",
     "preview": "vite preview --port 3000 --host 0.0.0.0",
-    "publish:github": "node scripts/publish-github.mjs"
+    "publish:github": "node scripts/publish-github.mjs",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:apk:debug": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "android:apk:release": "npm run android:sync && cd android && ./gradlew assembleRelease"
   },
   "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
     "@fontsource/noto-sans-jp": "^5.3.2",
     "@fontsource/noto-sans-kr": "^5.3.2",
     "@fontsource/noto-sans-sc": "^5.3.2",

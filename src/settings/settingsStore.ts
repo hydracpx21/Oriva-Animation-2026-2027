@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { isSupportedLanguage, normalizeLanguage, type LanguageCode, type TKey } from '../i18n';
+import { isNativeApp } from '../lib/runtimeEnv';
 
 export type ThemeId = 'dark' | 'midnight' | 'graphite' | 'light' | 'system';
 export type Density = 'comfortable' | 'compact';
@@ -236,12 +237,13 @@ export function getStoredSettingsSnapshot(): StoredSettings {
 let settingsSyncTimer: number | null = null;
 
 async function pushSettingsToDiskNow(stored: StoredSettings): Promise<void> {
+  if (isNativeApp()) return;
   const { saveDiskSettings } = await import('../storage/orviaFsClient');
   await saveDiskSettings(stored as unknown as Record<string, unknown>);
 }
 
 function scheduleSettingsDiskSync(stored: StoredSettings): void {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || isNativeApp()) return;
   if (settingsSyncTimer !== null) window.clearTimeout(settingsSyncTimer);
   settingsSyncTimer = window.setTimeout(() => {
     settingsSyncTimer = null;
@@ -318,15 +320,16 @@ if (typeof window !== 'undefined') {
     if (state.theme === 'system') applySettings(state);
   });
 
-  // Hydrate persisted engine settings from disk once on startup (if available)
-  void import('../storage/orviaFsClient')
-    .then(({ fetchDiskSettings }) => fetchDiskSettings<Partial<StoredSettings>>())
-    .then((remote) => {
-      if (!remote || Object.keys(remote).length === 0) return;
-      const merged = sanitizeLoadedSettings(remote, getStoredSettingsSnapshot());
-      applySettings(merged);
-      try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(merged)); } catch { /* ignore */ }
-      useSettings.setState(merged);
-    })
-    .catch(() => { /* fallback cleanly to localStorage */ });
+  if (!isNativeApp()) {
+    void import('../storage/orviaFsClient')
+      .then(({ fetchDiskSettings }) => fetchDiskSettings<Partial<StoredSettings>>())
+      .then((remote) => {
+        if (!remote || Object.keys(remote).length === 0) return;
+        const merged = sanitizeLoadedSettings(remote, getStoredSettingsSnapshot());
+        applySettings(merged);
+        try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(merged)); } catch { /* ignore */ }
+        useSettings.setState(merged);
+      })
+      .catch(() => { /* fallback cleanly to localStorage */ });
+  }
 }

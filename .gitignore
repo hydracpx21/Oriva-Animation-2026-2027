@@ -7,4 +7,10 @@ dist/
 
 .openhands/
 data/
-
+release/
+*.jks
+*.keystore
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/

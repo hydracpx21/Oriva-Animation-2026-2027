@@ -5,6 +5,7 @@ import { normalizeLightData } from '../engine/render/lightingUtils';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
 import { syncUi2DToTransform, UI2D_DEFAULT_VIEW } from '../engine/scene/ui2dSync';
 import { deleteDiskProject, fetchDiskProjects, loadDiskProject, syncProjectToDisk } from './orviaFsClient';
+import { isNativeApp } from '../lib/runtimeEnv';
 
 const DB_NAME = 'over-studio-animation';
 const DB_VERSION = 1;
@@ -126,7 +127,9 @@ export async function saveProject(project: Project, thumbnail?: string, icon?: s
 
   // Always persist real .orvia project directory, Projeto.orvia, full snapshot, and resources on disk.
   // Propagate real server/disk errors so the UI never fakes a successful save.
-  await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
+  if (!isNativeApp()) {
+    await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
+  }
 
   const dir = await getStorageFolder();
   if (dir) {
@@ -168,6 +171,7 @@ export async function updateProjectAppearance(
     }
   }
   if (!project) {
+    if (isNativeApp()) return null;
     const remote = await loadDiskProject(id).catch(() => null);
     if (!remote?.project) return null;
     project = normalizeProject(remote.project);
@@ -207,7 +211,9 @@ export async function updateProjectAppearance(
   const record: StoredProject = { id: project.id, meta, json, thumb: nextThumb, icon: nextIcon };
   await tx('projects', 'readwrite', (s) => s.put(record));
 
-  await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
+  if (!isNativeApp()) {
+    await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
+  }
 
   const dir = await getStorageFolder();
   if (dir) {
@@ -310,7 +316,7 @@ export async function listProjects(): Promise<ProjectMeta[]> {
     }
   } catch { /* continue and recover from disk */ }
 
-  try {
+  if (!isNativeApp()) try {
     const diskProjects = await fetchDiskProjects();
     for (const dp of diskProjects) {
       const existing = byId.get(dp.id);
@@ -347,7 +353,7 @@ export async function loadProject(id: string): Promise<Project | null> {
   let remoteProject: Project | null = null;
   let remoteThumb = '';
   let remoteIcon = '';
-  try {
+  if (!isNativeApp()) try {
     const remote = await loadDiskProject(id);
     if (remote?.project) {
       remoteProject = normalizeProject(remote.project);
@@ -387,7 +393,9 @@ export async function loadProject(id: string): Promise<Project | null> {
 export async function deleteProject(id: string): Promise<void> {
   const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id));
   await tx('projects', 'readwrite', (s) => s.delete(id));
-  await deleteDiskProject(id);
+  if (!isNativeApp()) {
+    await deleteDiskProject(id);
+  }
   if (rec) {
     const dir = await getStorageFolder();
     if (dir) {
