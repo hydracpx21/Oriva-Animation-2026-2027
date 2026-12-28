@@ -1,5 +1,6 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { create } from 'zustand';
+import { isStandaloneApp } from '../lib/appRuntime';
 
 export interface ReleaseAssetInfo {
   name: string;
@@ -156,6 +157,112 @@ async function ensureProgressListener(set: (partial: Partial<UpdaterState>) => v
   } catch { /* ignore listener failure on unsupported environments */ }
 }
 
+
+interface GithubReleaseAsset {
+  name: string;
+  size: number;
+  browser_download_url: string;
+}
+
+interface GithubRelease {
+  tag_name?: string;
+  name?: string;
+  body?: string;
+  published_at?: string;
+  html_url?: string;
+  assets?: GithubReleaseAsset[];
+}
+
+function normalizeVersionString(raw: string): string {
+  return raw.trim().replace(/^[vV]/, '').split('+')[0].trim();
+}
+
+export function compareVersionStrings(aRaw: string, bRaw: string): number {
+  const [aBase, aPre = ''] = normalizeVersionString(aRaw).split('-', 2);
+  const [bBase, bPre = ''] = normalizeVersionString(bRaw).split('-', 2);
+  const aParts = aBase.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const bParts = bBase.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const len = Math.max(aParts.length, bParts.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const av = aParts[i] ?? 0;
+    const bv = bParts[i] ?? 0;
+    if (av !== bv) return av > bv ? 1 : -1;
+  }
+  if (!aPre && bPre) return 1;
+  if (aPre && !bPre) return -1;
+  if (aPre && bPre) return aPre.localeCompare(bPre);
+  return 0;
+}
+
+/**
+ * The packaged app cannot reach the /api backend, so it reads the official
+ * GitHub Releases feed directly. The release payload keeps the same shape the
+ * server returns, which lets the rest of the updater stay unchanged.
+ */
+async function fetchReleaseFromGithub(currentVersion: string, repo: string): Promise<UpdateCheckApiResponse> {
+  const res = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+    headers: { Accept: 'application/vnd.github+json' },
+    cache: 'no-store',
+  });
+  if (res.status === 404) {
+    return { ok: true, repo, currentVersion, hasRelease: false, updateAvailable: false, latest: null };
+  }
+  if (!res.ok) {
+    throw new Error(
+      res.status === 403
+        ? 'Limite de consultas ao GitHub atingido. Tente novamente em alguns minutos.'
+        : `GitHub respondeu ${res.status} ao consultar as releases.`,
+    );
+  }
+
+  const release = (await res.json()) as GithubRelease;
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  const apkAsset = assets.find((a) => /\.apk$/i.test(a.name));
+  const tagName = release.tag_name ?? '';
+  if (!apkAsset || !tagName) {
+    return { ok: true, repo, currentVersion, hasRelease: false, updateAvailable: false, latest: null };
+  }
+
+  let sha256: string | null = null;
+  const shaAsset = assets.find((a) => a.name === `${apkAsset.name}.sha256`);
+  if (shaAsset) {
+    try {
+      const shaRes = await fetch(shaAsset.browser_download_url, { cache: 'no-store' });
+      if (shaRes.ok) {
+        const text = await shaRes.text();
+        const match = text.match(/\b[a-fA-F0-9]{64}\b/);
+        if (match) sha256 = match[0].toLowerCase();
+      }
+    } catch {
+      // Checksum is optional; the APK stays installable without it.
+    }
+  }
+
+  const latest: LatestReleaseInfo = {
+    version: normalizeVersionString(tagName),
+    tagName,
+    name: release.name || tagName,
+    notes: release.body || '',
+    publishedAt: release.published_at || new Date().toISOString(),
+    htmlUrl: release.html_url || `https://github.com/${repo}/releases`,
+    apk: {
+      name: apkAsset.name,
+      size: apkAsset.size,
+      downloadUrl: apkAsset.browser_download_url,
+      sha256,
+    },
+  };
+
+  return {
+    ok: true,
+    repo,
+    currentVersion,
+    hasRelease: true,
+    updateAvailable: compareVersionStrings(latest.version, currentVersion) > 0,
+    latest,
+  };
+}
+
 export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   currentVersion: FALLBACK_VERSION,
   isAndroidNative: isNativeAndroid(),
@@ -177,19 +284,24 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
     set({ currentVersion, isAndroidNative: isNativeAndroid() });
 
     try {
-      const qs = new URLSearchParams({
-        current: currentVersion,
-        ...(manual ? { force: '1' } : {}),
-      });
-      const res = await fetch(`/api/app/update?${qs.toString()}`, {
-        method: 'GET',
-        cache: 'no-store',
-        headers: { 'X-Requested-With': 'Orvia' },
-      });
-      const data = (await res.json().catch(() => null)) as UpdateCheckApiResponse | null;
-      if (!res.ok || !data) {
-        throw new Error(data?.error || 'Não foi possível consultar as atualizações no GitHub Releases.');
-      }
+      const data = isStandaloneApp()
+        ? await fetchReleaseFromGithub(currentVersion, get().repo)
+        : await (async () => {
+            const qs = new URLSearchParams({
+              current: currentVersion,
+              ...(manual ? { force: '1' } : {}),
+            });
+            const res = await fetch(`/api/app/update?${qs.toString()}`, {
+              method: 'GET',
+              cache: 'no-store',
+              headers: { 'X-Requested-With': 'Orvia' },
+            });
+            const payload = (await res.json().catch(() => null)) as UpdateCheckApiResponse | null;
+            if (!res.ok || !payload) {
+              throw new Error(payload?.error || 'Não foi possível consultar as atualizações no GitHub Releases.');
+            }
+            return payload;
+          })();
 
       const now = Date.now();
       if (!data.hasRelease || !data.latest) {

@@ -4,13 +4,7 @@
   "webDir": "dist",
   "backgroundColor": "#04060b",
   "server": {
-    "url": "https://ais-pre-us7oah26wiqnk3oja37xcx-114690786787.us-west2.run.app",
-    "cleartext": false,
-    "androidScheme": "https",
-    "errorPath": "offline.html",
-    "allowNavigation": [
-      "ais-pre-us7oah26wiqnk3oja37xcx-114690786787.us-west2.run.app"
-    ]
+    "androidScheme": "https"
   },
   "android": {
     "allowMixedContent": false,
