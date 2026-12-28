@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
-  Eye, EyeOff, Flame, Focus, FolderPlus, Gamepad2, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
+  Eye, EyeOff, Flame, Focus, FolderPlus, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
   Sun, Trash2, Unlock, Wind, X,
 } from 'lucide-react';
 import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
@@ -71,7 +71,7 @@ function KindIcon({ kind, isSprite2d, isUi2d, size = 13 }: { kind: ObjectKind; i
   }
 }
 
-export function Outliner() {
+export function Outliner({ onImportModel }: { onImportModel?: () => void } = {}) {
   const t = useT();
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
@@ -390,44 +390,78 @@ export function Outliner() {
       )}
 
       <div className="panel-head outliner-head">
-        <span className="panel-head-title">{t('outlinerTitle')}</span>
-        <span className="spacer" />
-        {!is2d && (
+        <div className="outliner-header-tabs" role="tablist" aria-label="Cena e importação">
           <button
             type="button"
-            className="btn tiny"
-            title="Abrir Navegador de Modelos & Biblioteca 3D"
-            onClick={() => setModelBrowserOpen(true)}
-            style={{ marginRight: 5 }}
+            role="tab"
+            aria-selected="true"
+            className="outliner-tab active"
           >
-            <Package size={11} /> Biblioteca
+            Cena
           </button>
-        )}
-        <span className="panel-head-meta">
+          <button
+            type="button"
+            role="tab"
+            aria-selected="false"
+            className="outliner-tab"
+            title={is2d ? 'Importar imagem / sprite 2D' : 'Importar modelo ou abrir biblioteca 3D'}
+            onClick={() => {
+              if (is2d) img2dRef.current?.click();
+              else if (onImportModel) onImportModel();
+              else setModelBrowserOpen(true);
+            }}
+          >
+            Importar
+          </button>
+        </div>
+        <span className="spacer" />
+        <span className="panel-head-meta" title={t('outlinerTitle')}>
           {isFiltering ? `${filtered.length}/${objects.length}` : `${objects.length}`}
         </span>
       </div>
 
       <div className="outliner-tree-section">
           <div className="outliner-controls">
-            <div className="outliner-search-box">
-              <Search size={12} className="outliner-search-icon" />
-              <input
-                className="outliner-search-input"
-                placeholder={is2d ? 'Filtrar sprites, câmeras e luzes…' : 'Filtrar objetos e modelos 3D…'}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-              />
-              {search && (
+            <div className="outliner-search-row">
+              <button
+                type="button"
+                className="outliner-plus-btn"
+                data-add-object
+                title="Adicionar objeto à cena"
+                onClick={() => setShowAdd(true)}
+              >
+                <Plus size={14} />
+              </button>
+              {!is2d && (
                 <button
                   type="button"
-                  className="outliner-search-clear"
-                  aria-label="Limpar filtro"
-                  onClick={() => setSearch('')}
+                  className="outliner-plus-btn"
+                  title="Abrir biblioteca de modelos 3D"
+                  onClick={() => setModelBrowserOpen(true)}
                 >
-                  <X size={11} />
+                  <Package size={12} />
                 </button>
               )}
+              <div className="outliner-search-box">
+                <input
+                  className="outliner-search-input"
+                  placeholder="Pesquisar nós"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+                {search ? (
+                  <button
+                    type="button"
+                    className="outliner-search-clear"
+                    aria-label="Limpar filtro"
+                    onClick={() => setSearch('')}
+                  >
+                    <X size={11} />
+                  </button>
+                ) : (
+                  <Search size={12} className="outliner-search-icon" />
+                )}
+              </div>
             </div>
 
             <div className="outliner-filter-bar" role="group" aria-label="Filtrar por tipo">
@@ -503,7 +537,7 @@ export function Outliner() {
                             setCollectionColor(col.id, next);
                           }}
                         />
-                        <span className="col-folder-icon" aria-hidden="true" style={{ fontSize: 12, lineHeight: 1 }}>📁</span>
+                        <Globe size={13} className="col-world-icon" aria-hidden="true" style={{ color: col.color || 'var(--accent-2)', flex: 'none' }} />
                         {editingCol === col.id ? (
                           <input
                             className="outliner-rename"
@@ -597,40 +631,40 @@ export function Outliner() {
           )}
 
           <div className="outliner-footer">
-            <button className="btn small outliner-add-btn" data-add-object onClick={() => setShowAdd(true)}>
-              <Plus size={13} /> Adicionar
-            </button>
-            <div className="outliner-footer-icons">
+            <div className="outliner-footer-icons" style={{ width: '100%', justifyContent: 'space-between' }}>
               <button
                 type="button"
                 className="btn small icon"
                 title="Adicionar imagem / sprite 2D"
                 onClick={() => img2dRef.current?.click()}
               >
-                <ImageIcon size={13} />
+                <ImageIcon size={12} />
               </button>
               <button
+                type="button"
                 className="btn small icon"
                 title="Duplicar seleção"
                 onClick={duplicateSelected}
                 disabled={!selection.objectIds.length}
               >
-                <Copy size={13} />
+                <Copy size={12} />
               </button>
               <button
+                type="button"
                 className="btn small icon danger-hover"
                 title="Excluir seleção"
                 onClick={deleteSelected}
                 disabled={!selection.objectIds.length}
               >
-                <Trash2 size={13} />
+                <Trash2 size={12} />
               </button>
               <button
+                type="button"
                 className="btn small icon"
                 title="Nova coleção"
                 onClick={() => addCollection()}
               >
-                <FolderPlus size={13} />
+                <FolderPlus size={12} />
               </button>
             </div>
           </div>

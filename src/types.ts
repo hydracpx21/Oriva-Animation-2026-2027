@@ -296,6 +296,7 @@ export interface SceneObject {
   aiAgent?: AIAgentData;
   motionStyle?: ObjectMotionStyle;
   blueprint?: BlueprintGraph;
+  luauScripts?: LuauScriptAsset[];
   isSprite2d?: boolean;
   ui2d?: Ui2DData;
   tags?: string[];
@@ -441,6 +442,35 @@ export interface BlueprintCompileResult {
   functionCount: number;
   diagnostics: BlueprintCompileDiagnostic[];
   compiledAt: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Luau Scripting                                                      */
+/* ------------------------------------------------------------------ */
+
+export type LuauScriptRunContext = 'client' | 'server' | 'shared';
+
+export interface LuauScriptAsset {
+  id: ID;
+  name: string;
+  source: string;
+  enabled: boolean;
+  runContext: LuauScriptRunContext;
+  targetObjectId: ID | null;
+  lastCompiledAt?: number;
+  compileValid?: boolean;
+  compileError?: string | null;
+}
+
+export interface LuauLogEntry {
+  id: string;
+  scriptId: string;
+  scriptName: string;
+  runContext: LuauScriptRunContext;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+  line?: number;
+  timestamp: number;
 }
 
 export interface ObjectMotionStyle {
@@ -706,6 +736,16 @@ export interface PostProcessingSettings {
   chromaticAberration?: number;
 }
 
+export interface SceneEntry {
+  id: ID;
+  name: string;
+  engineMode: '2d' | '3d';
+  objects: SceneObject[];
+  collections: CollectionData[];
+  activeCameraId?: ID | null;
+  environment: EnvironmentData;
+}
+
 export interface Project {
   id: ID;
   name: string;
@@ -714,6 +754,8 @@ export interface Project {
   updatedAt: number;
   objects: SceneObject[];
   collections: CollectionData[];
+  scenes?: SceneEntry[];
+  activeSceneId?: ID;
   materials: MaterialData[];
   textures: TextureAsset[];
   actions: ActionData[];
@@ -730,6 +772,7 @@ export interface Project {
   expressionSlots?: ExpressionSlot[];
   compositor?: CompositorState;
   blueprints?: BlueprintGraph[];
+  luauScripts?: LuauScriptAsset[];
   exportPresets?: ExportPreset[];
   vcs?: 'git' | 'none';
   projectPath?: string;

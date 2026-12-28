@@ -7,6 +7,7 @@ import { EngineCore } from '../core/EngineCore';
 import { engineProfiler } from '../core/Profiler';
 import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { BlueprintRunner, type BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
+import { LuauRuntime } from '../luau/LuauRuntime';
 import { audioEngine } from '../audio/audioEngine';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../camera/cinematic';
@@ -32,6 +33,7 @@ export class StandaloneRuntime {
   readonly engineCore: EngineCore;
   readonly aiSystem: AISystem;
   readonly blueprintRunner: BlueprintRunner;
+  readonly luauRuntime: LuauRuntime;
   readonly camera: THREE.PerspectiveCamera;
   readonly orthoCamera: THREE.OrthographicCamera;
 
@@ -91,6 +93,7 @@ export class StandaloneRuntime {
     this.engineCore = new EngineCore();
     this.aiSystem = new AISystem();
     this.blueprintRunner = new BlueprintRunner();
+    this.luauRuntime = new LuauRuntime();
 
     this.aiSystem.reset(this.project);
     this.uiOverlay = new StandaloneUi2DOverlay(opts.canvas, this.project);
@@ -386,6 +389,7 @@ export class StandaloneRuntime {
     };
 
     this.blueprintRunner.stepProject(this.project, dt, bpHost);
+    this.luauRuntime.stepProject(this.project, dt, bpHost);
 
     this.runtime.updateStylizedMaterials(this.elapsedSec);
     this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
@@ -455,6 +459,7 @@ export class StandaloneRuntime {
     clearAllMobileControls();
     this.uiOverlay.dispose();
     this.blueprintRunner.dispose();
+    this.luauRuntime.dispose();
     this.engineCore.stopSession(this.project.id);
     this.postPipeline.dispose();
     this.runtime.dispose();

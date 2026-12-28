@@ -138,11 +138,13 @@ function clamp1(v: number): number {
 
 function damp(cur: number, target: number, smoothing: number, dt: number): number {
   const s = Math.max(0, Math.min(0.95, smoothing));
-  // Convert smoothing [0..0.95] into exponential Godot-like damping speed
-  const rate = s <= 0.01 ? 60 : Math.max(6, (1 - s) * 34);
+  // Godot 4-style heavier, weighted acceleration & smooth coast-down deceleration.
+  const isAccelerating = Math.abs(target) > Math.abs(cur) + 1e-4 && Math.sign(target) === (cur === 0 ? Math.sign(target) : Math.sign(cur));
+  const baseRate = s <= 0.01 ? 24 : Math.max(2.2, (1 - s) * 12.5);
+  const rate = isAccelerating ? baseRate * 1.1 : baseRate * 0.78;
   const alpha = 1 - Math.exp(-rate * Math.max(0.001, dt));
   const next = cur + (target - cur) * alpha;
-  return Math.abs(target) < 1e-4 && Math.abs(next) < 0.004 ? 0 : next;
+  return Math.abs(target) < 1e-4 && Math.abs(next) < 0.003 ? 0 : next;
 }
 
 /**
@@ -162,7 +164,7 @@ export function stepMobileControls(dt: number, consumeJump = true): MergedMobile
   let tAxisZ = 0;
   let tVert = 0;
   let speedScale = 1;
-  let smoothing = 0.18;
+  let smoothing = 0.56;
   let axisSpace: 'world' | 'camera' = 'world';
   let rotateToMovement = true;
   let targetObjectId: string | null = null;

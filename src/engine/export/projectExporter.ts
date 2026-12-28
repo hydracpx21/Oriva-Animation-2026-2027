@@ -374,6 +374,25 @@ function buildRuntimeSceneSummary(project: Project) {
       .map((o) => ({ ...o.blueprint!, targetObjectId: o.blueprint!.targetObjectId || o.id })),
   ];
 
+  const luauScripts = [
+    ...(project.luauScripts ?? []).filter((s) => s?.enabled).map((s) => ({
+      id: s.id, name: s.name, source: s.source, runContext: s.runContext, targetObjectId: s.targetObjectId,
+    })),
+    ...project.objects.flatMap((o) =>
+      o.visible === false
+        ? []
+        : (o.luauScripts ?? [])
+            .filter((s) => s?.enabled)
+            .map((s) => ({
+              id: s.id,
+              name: s.name,
+              source: s.source,
+              runContext: s.runContext,
+              targetObjectId: s.targetObjectId || o.id,
+            })),
+    ),
+  ];
+
   const colVis = new Map(project.collections.map((c) => [c.id, c.visible]));
   const uiNodes = project.objects
     .filter((o) => Boolean(o.ui2d) && !isMobileOnlyUiKind(o.ui2d?.kind) && (colVis.get(o.collectionId) ?? true))
@@ -405,6 +424,7 @@ function buildRuntimeSceneSummary(project: Project) {
       groundVisible: project.environment?.groundVisible ?? true,
     },
     blueprints,
+    luauScripts,
     cameras,
     lights,
     particles,
@@ -1380,7 +1400,91 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       ctx.restore();
       requestAnimationFrame(draw);
     }
+    window.__ORVIA_EXPORT_KEYS__ = keys;
+    window.__ORVIA_EXPORT_SCENE__ = SCENE;
     requestAnimationFrame(draw);
+  </script>
+  <script type="module">
+    (async () => {
+      const SCENE = window.__ORVIA_EXPORT_SCENE__;
+      const keys = window.__ORVIA_EXPORT_KEYS__;
+      const scripts = (SCENE && SCENE.luauScripts) || [];
+      if (!scripts.length) return;
+      try {
+        const { LuauState, Mutable } = await import('https://cdn.jsdelivr.net/npm/luau-web@1.5.1/src/index.js');
+        const serverVm = await LuauState.createAsync({});
+        const clientVm = await LuauState.createAsync({});
+        const toServer = [], toClient = [];
+        const srvHandlers = new Map(), cliHandlers = new Map();
+        const findObj = (q) => (SCENE.objects || []).find((o) => o.id === q || o.name === q);
+        const makeHandle = (id) => {
+          const obj = findObj(id);
+          if (!obj) return null;
+          return Mutable({
+            id: obj.id, name: obj.name,
+            GetPosition: () => ({ x: obj.position[0], y: obj.position[1], z: obj.position[2] }),
+            SetPosition: (x, y, z) => { obj.position = [Number(x)||0, Number(y)||0, Number(z)||0]; },
+            Move: (dx, dy, dz) => { obj.position[0] += Number(dx)||0; obj.position[1] += Number(dy)||0; obj.position[2] += Number(dz)||0; },
+            GetRotation: () => ({ x: obj.rotation[0], y: obj.rotation[1], z: obj.rotation[2] }),
+            SetRotation: (rx, ry, rz) => { obj.rotation = [Number(rx)||0, Number(ry)||0, Number(rz)||0]; },
+            Rotate: (dx, dy, dz) => { obj.rotation[0] += Number(dx)||0; obj.rotation[1] += Number(dy)||0; obj.rotation[2] += Number(dz)||0; },
+            GetScale: () => ({ x: obj.scale[0], y: obj.scale[1], z: obj.scale[2] }),
+            SetScale: (sx, sy, sz) => { obj.scale = [Number(sx)||1, Number(sy)||1, Number(sz)||1]; },
+            SetColor: (hex) => { obj.color = String(hex); },
+            SetVisible: (v) => { obj.visible = Boolean(v); },
+            SetText: (t) => { const n = (SCENE.uiNodes || []).find((u) => u.id === obj.id); if (n && n.ui2d) n.ui2d.text = String(t); },
+            SetValue: (v) => { const n = (SCENE.uiNodes || []).find((u) => u.id === obj.id); if (n && n.ui2d) n.ui2d.value = Number(v)||0; },
+          });
+        };
+        const insts = [];
+        for (const sc of scripts) {
+          const vm = sc.runContext === 'server' ? serverVm : clientVm;
+          const isSrv = sc.runContext === 'server';
+          const env = {
+            print: (...a) => console.log('[Luau:' + sc.name + ']', ...a),
+            warn: (...a) => console.warn('[Luau:' + sc.name + ']', ...a),
+            Time: { deltaTime: 0.016, elapsed: 0, frame: 0 },
+            Input: { IsKeyDown: (k) => Boolean(keys && (keys.has(k) || keys.has(String(k).toLowerCase()))), GetMobileVector: () => ({ x: 0, y: 0, vertical: 0 }) },
+            game: { GetObject: makeHandle, GetPlayer: () => SCENE.playerTargetId ? makeHandle(SCENE.playerTargetId) : null },
+            Orvia: {
+              RunContext: sc.runContext,
+              Remote: {
+                FireServer: (n, p) => { if (!isSrv) toServer.push({ n, p }); },
+                OnServerEvent: (n, fn) => { if (sc.runContext !== 'client') srvHandlers.set(n, [...(srvHandlers.get(n) || []), fn]); },
+                FireClient: (n, p) => { if (sc.runContext !== 'client') toClient.push({ n, p }); },
+                OnClientEvent: (n, fn) => { if (!isSrv) cliHandlers.set(n, [...(cliHandlers.get(n) || []), fn]); },
+              },
+            },
+            script: { id: sc.id, name: sc.name, runContext: sc.runContext, object: sc.targetObjectId ? makeHandle(sc.targetObjectId) : null },
+          };
+          for (const [k, v] of Object.entries(env)) vm.env.set(k, v, true);
+          const wrapped = 'local __e = {}\\ndo\\n' + sc.source + '\\nif type(Start)=="function" then __e.Start=Start end\\nif type(Update)=="function" then __e.Update=Update end\\nend\\nreturn __e';
+          const fn = vm.loadstring(wrapped, sc.name, true);
+          const res = await fn();
+          const exp = Array.isArray(res) ? res[0] : res;
+          const get = (k) => exp && (typeof exp.get === 'function' ? exp.get(k) : exp[k]);
+          insts.push({ vm, env, start: get('Start'), update: get('Update') });
+        }
+        let elapsed = 0, frame = 0, last = performance.now();
+        for (const i of insts) { if (i.start) await i.start(); }
+        const loop = async () => {
+          const now = performance.now();
+          const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
+          last = now; elapsed += dt; frame++;
+          while (toServer.length) { const m = toServer.shift(); for (const h of (srvHandlers.get(m.n) || [])) await h(m.p); }
+          while (toClient.length) { const m = toClient.shift(); for (const h of (cliHandlers.get(m.n) || [])) await h(m.p); }
+          for (const i of insts) {
+            i.vm.env.set('script', i.env.script, true);
+            i.vm.env.set('Time', { deltaTime: dt, elapsed, frame }, true);
+            if (i.update) await i.update(dt);
+          }
+          requestAnimationFrame(() => { loop().catch((e) => console.error('[Luau Export]', e)); });
+        };
+        requestAnimationFrame(() => { loop().catch((e) => console.error('[Luau Export]', e)); });
+      } catch (err) {
+        console.error('[Orvia Luau Export]', err);
+      }
+    })();
   </script>
 </body>
 </html>`;

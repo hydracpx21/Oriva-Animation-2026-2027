@@ -1,12 +1,12 @@
-import { useRef, useState } from 'react';
-import { AlertTriangle, Clapperboard, Download, Layers, Save, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Download, Maximize2, RotateCw, Save, X } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
-import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
 import { Outliner } from './Outliner';
 import { FilesSidePanel } from './FilesSidePanel';
+import { ViewportHeaderBar } from './ViewportHeaderBar';
 import { Viewport } from './Viewport';
 import { Inspector } from './Inspector';
 import { BottomDock } from './BottomDock';
@@ -14,14 +14,13 @@ import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
 import { VisualScriptingEditor } from './VisualScriptingEditor';
+import { LuauScriptEditor } from './LuauScriptEditor';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
 import { SettingsMenu } from '../settings/SettingsMenu';
-import { useT } from '../../i18n/useT';
 import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
 import { getViewportRenderer } from '../../engine/render/bridge';
-import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import {
   SUPPORTED_MODEL_ACCEPT,
   SUPPORTED_SKYBOX_ACCEPT,
@@ -31,30 +30,36 @@ import {
 import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 import { Modal, Toast, useToast } from '../ui/controls';
 
+function tryLockLandscape() {
+  try {
+    const orientation = screen.orientation as ScreenOrientation & {
+      lock?: (orientation: 'landscape' | 'landscape-primary') => Promise<void>;
+    };
+    void orientation?.lock?.('landscape').catch(() => {});
+  } catch {
+    // Orientation lock not supported or requires fullscreen gesture
+  }
+}
+
 export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const project = useStudio((s) => s.project);
-  const dirty = useStudio((s) => s.dirty);
   const workspace = useStudio((s) => s.workspace);
-  const mode = useStudio((s) => s.mode);
-  const selection = useStudio((s) => s.selection);
-  const autoKey = useStudio((s) => s.autoKey);
   const modelBrowserOpen = useStudio((s) => s.modelBrowserOpen);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const playStatus = usePlayMode((s) => s.status);
   const isPlayingUi = playStatus !== 'stopped';
-  const { frame, fps } = useClock();
-  const t = useT();
-  const [compactLeft, setCompactLeft] = useState(false);
-  const [compactFiles, setCompactFiles] = useState(false);
-  const [compactRight, setCompactRight] = useState(false);
-  const [compactDock, setCompactDock] = useState(false);
+  const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('minimized');
+  useEffect(() => {
+    const onOpenDock = () => setDockMode('open');
+    window.addEventListener('orvia:open-dock', onOpenDock);
+    return () => window.removeEventListener('orvia:open-dock', onOpenDock);
+  }, []);
+  const [isPortrait, setIsPortrait] = useState(() => window.innerHeight > window.innerWidth);
   const [showRender, setShowRender] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
-  const saving = useStudio((s) => s.saving);
-  const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const skyboxRef = useRef<HTMLInputElement>(null);
   const image2dRef = useRef<HTMLInputElement>(null);
@@ -62,6 +67,30 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const exit = onExit ?? (() => useStudio.getState().closeProject());
   const saveRef = useRef<() => Promise<void>>(async () => {});
   const saveAllRef = useRef<() => Promise<void>>(async () => {});
+
+  useEffect(() => {
+    tryLockLandscape();
+    const check = () => {
+      setIsPortrait(window.innerHeight > window.innerWidth);
+    };
+    window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
+    };
+  }, []);
+
+  const enterHorizontalFullscreen = async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen?.();
+      }
+    } catch {
+      // Ignore fullscreen rejection
+    }
+    tryLockLandscape();
+  };
 
   const save = async (silent = false, all = false): Promise<boolean> => {
     const res = await executeSave({ all });
@@ -120,7 +149,6 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     if (!file) return;
     const p = useStudio.getState().project;
     if (!p) return;
-    setImporting(true);
     try {
       const res = await importModelFiles([file], p.collections[0].id, {
         autoNormalizeScale: true,
@@ -134,14 +162,12 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
-      setImporting(false);
       if (fileRef.current) fileRef.current.value = '';
     }
   };
 
   const importSkybox = async (file: File | null) => {
     if (!file) return;
-    setImporting(true);
     try {
       const skybox = await importSkyboxFile(file);
       useStudio.getState().mutate('Definir skybox oficial', (p) => {
@@ -153,7 +179,6 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
     } finally {
-      setImporting(false);
       if (skyboxRef.current) skyboxRef.current.value = '';
     }
   };
@@ -176,12 +201,14 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     if (image2dRef.current) image2dRef.current.value = '';
   };
 
-  const closeCompactPanels = () => { setCompactLeft(false); setCompactFiles(false); setCompactRight(false); };
-  const engineMode = resolveEngineMode(project);
-  const modeObjectCount = filterObjectsForMode(project.objects, engineMode).length;
+  const openAddModal = () => {
+    const btn = document.querySelector<HTMLElement>('[data-add-object]');
+    if (btn) btn.click();
+    else window.dispatchEvent(new CustomEvent('orvia:open-add-modal'));
+  };
 
   return (
-    <div className={`studio compact${isPlayingUi ? ' is-playing' : ''}`}>
+    <div className={`studio studio-mobile${isPlayingUi ? ' is-playing' : ''}`}>
       {!isPlayingUi && (
         <TopBar
           onSave={() => void save(false, false)}
@@ -195,78 +222,62 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
           onOpenExtensions={(tab) => setExtModalTab(tab)}
         />
       )}
+
       <div className="studio-body">
-        <div className="studio-main">
-          {!isPlayingUi && (compactLeft || compactFiles || compactRight) && (
-            <div className="compact-backdrop" onClick={closeCompactPanels} />
-          )}
-          <div className="studio-viewport-row">
-            {!isPlayingUi && compactLeft && <Outliner />}
-            {!isPlayingUi && compactFiles && (
+        {!isPlayingUi && (
+          <div className="studio-col-left">
+            <div className="studio-left-top" style={{ height: '48%' }}>
+              <Outliner onImportModel={() => fileRef.current?.click()} />
+            </div>
+            <div className="studio-left-bottom">
               <FilesSidePanel
                 onImportModel={() => fileRef.current?.click()}
                 onAddImage2D={() => image2dRef.current?.click()}
               />
-            )}
-            {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport isMobileStudio />}
-            {!isPlayingUi && compactRight && (
-              <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
-            )}
+            </div>
           </div>
-          {!isPlayingUi && workspace !== 'nodes' && compactDock && (
-            <BottomDock
-              compact
-              onClose={() => setCompactDock(false)}
+        )}
+
+        <div className="studio-col-center">
+          {!isPlayingUi && (
+            <ViewportHeaderBar
+              onCloseScene={back}
+              onAddClick={openAddModal}
+              dockExpanded={dockMode === 'open'}
+              onToggleMaximize={() => setDockMode((m) => (m === 'open' ? 'minimized' : 'open'))}
             />
           )}
-          {!isPlayingUi && !compactDock && (
-            <div className="compact-bar">
-              <button className={compactLeft ? 'active' : ''} title={t('outlinerTitle')}
-                onClick={() => { setCompactLeft((v) => !v); setCompactFiles(false); setCompactRight(false); }}>
-                <Layers size={13} /><span>{t('outlinerTitle')}</span>
-              </button>
-              <button className={compactFiles ? 'active' : ''} title={t('filesTitle')}
-                onClick={() => { setCompactFiles((v) => !v); setCompactLeft(false); setCompactRight(false); }}>
-                <span aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span><span>{t('filesTitle')}</span>
-              </button>
-              <button className={compactRight ? 'active' : ''} title={t('inspectorTitle')}
-                onClick={() => { setCompactRight((v) => !v); setCompactLeft(false); setCompactFiles(false); }}>
-                <SlidersHorizontal size={13} /><span>{t('inspectorTitle')}</span>
-              </button>
-              {workspace !== 'nodes' && (
-                <button title={t('dockAnim')}
-                  onClick={() => {
-                    closeCompactPanels();
-                    useStudio.getState().setBottomTab('anim');
-                    setCompactDock(true);
-                  }}>
-                  <Clapperboard size={13} /><span>{t('animation')}</span>
-                </button>
-              )}
-            </div>
+          <div className="studio-center-stage">
+            {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport isMobileStudio />}
+          </div>
+          {!isPlayingUi && workspace !== 'nodes' && dockMode !== 'closed' && (
+            <BottomDock
+              compact
+              minimized={dockMode === 'minimized'}
+              onMinimize={() => setDockMode('minimized')}
+              onExpand={() => setDockMode('open')}
+              onClose={() => setDockMode('closed')}
+            />
           )}
         </div>
+
+        {!isPlayingUi && (
+          <div className="studio-col-right">
+            <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
+          </div>
+        )}
       </div>
-      {!isPlayingUi && (
-        <div className="statusbar">
-          <span className="dot-status" style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }} />
-          <b>{project.name}</b>
-          <span>·</span>
-          <span>{engineMode === '2d' ? '2D' : '3D'}</span>
-          <span>{dirty ? 'não salvo' : 'salvo'}</span>
-          <span>·</span>
-          <span>{workspace}</span>
-          <span>·</span>
-          <span>{mode}</span>
-          <span className="right">
-            <span>{modeObjectCount} objetos</span>
-            <span>{selection.objectIds.length} sel.</span>
-            <span>frame {Math.round(frame)}</span>
-            <span>{fps} fps</span>
-            {autoKey && <span style={{ color: 'var(--accent-2)' }}>AUTO-KEY</span>}
-            {saving && <span>salvando…</span>}
-            {importing && <span>importando…</span>}
-          </span>
+
+      {isPortrait && (
+        <div className="mobile-landscape-guard" role="dialog" aria-modal="true" aria-label="Orientação horizontal recomendada">
+          <div className="mobile-landscape-card">
+            <RotateCw size={28} />
+            <b>Modo Horizontal Obrigatório</b>
+            <p>Gire seu celular para a posição horizontal para utilizar a ORVIA ENGINE com o layout completo.</p>
+            <button type="button" className="btn primary" onClick={() => void enterHorizontalFullscreen()}>
+              <Maximize2 size={14} /> Ativar Tela Cheia Horizontal
+            </button>
+          </div>
         </div>
       )}
 
@@ -290,6 +301,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
       <VisualScriptingEditor />
+      <LuauScriptEditor />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
       <SettingsMenu hideTrigger onCloseApp={back} />

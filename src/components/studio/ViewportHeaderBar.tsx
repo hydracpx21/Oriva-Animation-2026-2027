@@ -1,0 +1,480 @@
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  Bone, Box, Brush, Camera, Check, ChevronDown, Crosshair, Eye, Focus,
+  Globe, Grid2x2, Lock, Magnet, Maximize2, Minimize2, Mountain, MousePointer2,
+  Move3d, Palette, Plus, Rotate3d, Scaling, Scan, SlidersHorizontal, Square,
+  SquareDashedMousePointer, Sun, Unlock, X,
+} from 'lucide-react';
+import { useStudio } from '../../store/studioStore';
+import { getViewportRenderer, openViewportContextMenu } from '../../engine/render/bridge';
+import type { PivotMode } from '../../types';
+
+const VIEW_OPTIONS = [
+  { value: 'perspective', label: 'Perspectiva' },
+  { value: 'front', label: 'Frontal' },
+  { value: 'back', label: 'Traseira' },
+  { value: 'left', label: 'Esquerda' },
+  { value: 'right', label: 'Direita' },
+  { value: 'top', label: 'Superior' },
+  { value: 'bottom', label: 'Inferior' },
+] as const;
+
+const PIVOT_OPTIONS: Array<{ value: PivotMode; label: string }> = [
+  { value: 'median', label: 'Pivô Médio' },
+  { value: 'active', label: 'Ativo' },
+  { value: 'cursor', label: 'Cursor 3D' },
+  { value: 'origin', label: 'Origem' },
+];
+
+const SHADING_OPTIONS = [
+  { value: 'material', label: 'Material', icon: Palette },
+  { value: 'solid', label: 'Sólido', icon: Box },
+  { value: 'wireframe', label: 'Arame', icon: Grid2x2 },
+  { value: 'rendered', label: 'Renderizado', icon: Sun },
+] as const;
+
+interface Props {
+  onCloseScene: () => void;
+  onAddClick: () => void;
+  dockExpanded?: boolean;
+  onToggleMaximize?: () => void;
+}
+
+export function ViewportHeaderBar({
+  onCloseScene,
+  onAddClick,
+  dockExpanded = true,
+  onToggleMaximize,
+}: Props) {
+  const project = useStudio((s) => s.project);
+  const workspace = useStudio((s) => s.workspace);
+  const setWorkspace = useStudio((s) => s.setWorkspace);
+  const setEngineMode = useStudio((s) => s.setEngineMode);
+  const mode = useStudio((s) => s.mode);
+  const setMode = useStudio((s) => s.setMode);
+  const enterTerrainMode = useStudio((s) => s.enterTerrainMode);
+  const tool = useStudio((s) => s.tool);
+  const setTool = useStudio((s) => s.setTool);
+  const transformSpace = useStudio((s) => s.transformSpace);
+  const setTransformSpace = useStudio((s) => s.setTransformSpace);
+  const pivotMode = useStudio((s) => s.pivotMode);
+  const setPivotMode = useStudio((s) => s.setPivotMode);
+  const snap = useStudio((s) => s.snap);
+  const setSnap = useStudio((s) => s.setSnap);
+  const boxSelectMode = useStudio((s) => s.boxSelectMode);
+  const setBoxSelectMode = useStudio((s) => s.setBoxSelectMode);
+  const snapCursorToSelection = useStudio((s) => s.snapCursorToSelection);
+  const shading = useStudio((s) => s.shading);
+  const setShading = useStudio((s) => s.setShading);
+  const showOverlays = useStudio((s) => s.showOverlays);
+  const setShowOverlays = useStudio((s) => s.setShowOverlays);
+  const showGrid = useStudio((s) => s.showGrid);
+  const setShowGrid = useStudio((s) => s.setShowGrid);
+  const cameraView = useStudio((s) => s.cameraView);
+  const setCameraView = useStudio((s) => s.setCameraView);
+  const orthographic = useStudio((s) => s.orthographic);
+  const setOrthographic = useStudio((s) => s.setOrthographic);
+  const orbitLocked = useStudio((s) => s.orbitLocked);
+  const setOrbitLocked = useStudio((s) => s.setOrbitLocked);
+  const selection = useStudio((s) => s.selection);
+  const createNewScene = useStudio((s) => s.createNewScene);
+  const switchScene = useStudio((s) => s.switchScene);
+  const closeSceneTab = useStudio((s) => s.closeSceneTab);
+  const sceneTabs = project?.scenes?.length
+    ? project.scenes
+    : [{ id: 'default', name: project?.name || '(vazio)' }];
+  const activeSceneId = project?.activeSceneId ?? sceneTabs[0]?.id;
+
+  const engineMode = project?.engineMode === '2d' ? '2d' : '3d';
+  const is2d = engineMode === '2d';
+
+  const selectedObjects = (project?.objects ?? []).filter((o) => selection.objectIds.includes(o.id));
+  const activeCameraId =
+    (project?.activeCameraId && project.objects.some((o) => o.id === project.activeCameraId && o.kind === 'camera')
+      ? project.activeCameraId
+      : null)
+    ?? (selectedObjects[0]?.kind === 'camera' ? selectedObjects[0].id : null)
+    ?? project?.objects.find((o) => o.kind === 'camera')?.id
+    ?? null;
+
+  const [popOpen, setPopOpen] = useState<'transform' | 'view' | null>(null);
+  const [popPos, setPopPos] = useState<{ top: number; left: number } | null>(null);
+  const transformBtnRef = useRef<HTMLButtonElement>(null);
+  const viewBtnRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('.menu-pop-portal')) return;
+      if (transformBtnRef.current?.contains(target) || viewBtnRef.current?.contains(target)) return;
+      setPopOpen(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPopOpen(null);
+    };
+    const onResize = () => setPopOpen(null);
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
+    };
+  }, []);
+
+  const togglePop = (which: 'transform' | 'view') => {
+    if (popOpen === which) {
+      setPopOpen(null);
+      return;
+    }
+    const el = which === 'transform' ? transformBtnRef.current : viewBtnRef.current;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      const width = 236;
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+      setPopPos({ top: r.bottom + 4, left });
+    }
+    setPopOpen(which);
+  };
+
+  const selectModeTarget = (m: 'object' | 'edit' | 'sculpt' | 'pose' | 'terrain') => {
+    if (m === 'sculpt') setWorkspace('sculpt');
+    else if (m === 'pose') setWorkspace('rig');
+    else if (m === 'terrain') enterTerrainMode();
+    else setMode(m);
+    setPopOpen(null);
+  };
+
+  const modeDisplayLabel =
+    mode === 'edit' ? 'Edição'
+      : mode === 'sculpt' ? 'Escultura'
+        : mode === 'pose' ? 'Pose'
+          : mode === 'terrain' ? 'Terreno'
+            : 'Transformar';
+
+  return (
+    <div className="vp-header-chrome">
+      {/* Scene Tab Bar (Godot 4-style multi-scene tabs) */}
+      <div className="vp-scene-tabs">
+        <div className="vp-scene-tabs-scroll" role="tablist" aria-label="Cenas abertas">
+          {sceneTabs.map((sc) => {
+            const isActiveTab = sc.id === activeSceneId;
+            return (
+              <div
+                key={sc.id}
+                role="tab"
+                aria-selected={isActiveTab}
+                className={`vp-scene-tab${isActiveTab ? ' active' : ''}`}
+                title={sc.name}
+                onClick={() => {
+                  if (!isActiveTab && project?.scenes?.length) switchScene(sc.id);
+                }}
+              >
+                <span className="vp-scene-tab-name">{sc.name}</span>
+                <button
+                  type="button"
+                  className="vp-scene-tab-close"
+                  title={sceneTabs.length > 1 ? `Fechar cena ${sc.name}` : 'Fechar cena / Voltar aos projetos'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const closed = project?.scenes?.length ? closeSceneTab(sc.id) : false;
+                    if (!closed) onCloseScene();
+                  }}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            );
+          })}
+          <button
+            type="button"
+            className="vp-scene-tab-add"
+            title="Nova cena (Godot 4)"
+            aria-label="Criar nova cena"
+            onClick={() => createNewScene()}
+          >
+            <Plus size={12} />
+          </button>
+        </div>
+        <span className="spacer" />
+        {onToggleMaximize && (
+          <button
+            type="button"
+            className="vp-scene-tab-right"
+            title={dockExpanded ? 'Expandir viewport' : 'Mostrar painel inferior'}
+            onClick={onToggleMaximize}
+          >
+            {dockExpanded ? <Maximize2 size={11} /> : <Minimize2 size={11} />}
+          </button>
+        )}
+      </div>
+
+      {/* Viewport Inline Tool Strip */}
+      {workspace !== 'nodes' && (
+        <div className="vp-inline-toolbar" role="toolbar" aria-label="Ferramentas da viewport">
+          <div className="vp-it-group" role="group" aria-label="Ferramenta de transformação">
+            <button
+              type="button"
+              className={`vp-it-btn${tool === 'select' ? ' active' : ''}`}
+              title="Selecionar"
+              onClick={() => setTool('select')}
+            >
+              <MousePointer2 size={13} />
+            </button>
+            <button
+              type="button"
+              className={`vp-it-btn${tool === 'move' ? ' active' : ''}`}
+              title="Mover (G)"
+              onClick={() => setTool('move')}
+            >
+              <Move3d size={13} />
+            </button>
+            <button
+              type="button"
+              className={`vp-it-btn${tool === 'rotate' ? ' active' : ''}`}
+              title="Girar (R)"
+              onClick={() => setTool('rotate')}
+            >
+              <Rotate3d size={13} />
+            </button>
+            <button
+              type="button"
+              className={`vp-it-btn${tool === 'scale' ? ' active' : ''}`}
+              title="Escalar (S)"
+              onClick={() => setTool('scale')}
+            >
+              <Scaling size={13} />
+            </button>
+          </div>
+
+          <span className="vp-it-sep" aria-hidden="true" />
+
+          <div className="vp-it-group" role="group" aria-label="Espaço, encaixe e seleção">
+            <button
+              type="button"
+              className={`vp-it-btn${transformSpace === 'local' ? ' active' : ''}`}
+              title={`Espaço: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
+              onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
+            >
+              <Globe size={12} />
+            </button>
+            <button
+              type="button"
+              className={`vp-it-btn${snap ? ' active' : ''}`}
+              title="Encaixe (Snap)"
+              onClick={() => setSnap(!snap)}
+            >
+              <Magnet size={12} />
+            </button>
+            <button
+              type="button"
+              className={`vp-it-btn${boxSelectMode ? ' active' : ''}`}
+              title="Seleção por caixa"
+              onClick={() => setBoxSelectMode(!boxSelectMode)}
+            >
+              <SquareDashedMousePointer size={12} />
+            </button>
+            <button
+              type="button"
+              className="vp-it-btn"
+              title="Levar Cursor 3D para seleção"
+              onClick={() => snapCursorToSelection()}
+            >
+              <Crosshair size={12} />
+            </button>
+          </div>
+
+          <span className="vp-it-sep" aria-hidden="true" />
+
+          <div className="vp-it-group">
+            <button
+              ref={transformBtnRef}
+              type="button"
+              className={`vp-it-drop${popOpen === 'transform' || mode !== 'object' ? ' active' : ''}`}
+              title="Modo de edição, pivô e 2D/3D"
+              aria-expanded={popOpen === 'transform'}
+              onClick={() => togglePop('transform')}
+            >
+              <span>{modeDisplayLabel}</span>
+            </button>
+
+            <button
+              ref={viewBtnRef}
+              type="button"
+              className={`vp-it-drop${popOpen === 'view' ? ' active' : ''}`}
+              title="Visualizar, sombreamento e vistas"
+              aria-expanded={popOpen === 'view'}
+              onClick={() => togglePop('view')}
+            >
+              <span>Visualizar</span>
+              <ChevronDown size={11} />
+            </button>
+          </div>
+
+          <span className="spacer" />
+
+          <div className="vp-it-group">
+            <button
+              type="button"
+              className="vp-it-btn"
+              title="Focar seleção (F)"
+              onClick={() => getViewportRenderer()?.focusSelection()}
+            >
+              <Focus size={12} />
+            </button>
+            <button
+              type="button"
+              className={`vp-it-btn${orbitLocked ? ' active' : ''}`}
+              title={orbitLocked ? 'Destravar câmera' : 'Travar câmera'}
+              onClick={() => setOrbitLocked(!orbitLocked)}
+            >
+              {orbitLocked ? <Lock size={12} /> : <Unlock size={12} />}
+            </button>
+            <button
+              type="button"
+              className="vp-it-btn"
+              title="Menu rápido da cena (Shift+A)"
+              onClick={(e) => {
+                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                openViewportContextMenu(rect.left - 120, rect.bottom + 4);
+              }}
+            >
+              <SlidersHorizontal size={12} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Transformar Popover */}
+      {popOpen === 'transform' && popPos && createPortal(
+        <div
+          className="menu-pop menu-pop-portal"
+          role="menu"
+          style={{ position: 'fixed', top: popPos.top, left: popPos.left, width: 224 }}
+        >
+          <div className="menu-title">Modo de edição</div>
+          <button type="button" className="menu-row" onClick={() => selectModeTarget('object')}>
+            {mode === 'object' ? <Check size={13} /> : <MousePointer2 size={13} />}
+            <span>Modo Objeto</span>
+            <span className="kbd">Tab</span>
+          </button>
+          {!is2d && (
+            <>
+              <button type="button" className="menu-row" onClick={() => selectModeTarget('edit')}>
+                {mode === 'edit' ? <Check size={13} /> : <Scan size={13} />}
+                <span>Modo Edição</span>
+              </button>
+              <button type="button" className="menu-row" onClick={() => selectModeTarget('sculpt')}>
+                {mode === 'sculpt' ? <Check size={13} /> : <Brush size={13} />}
+                <span>Modo Escultura</span>
+              </button>
+              <button type="button" className="menu-row" onClick={() => selectModeTarget('pose')}>
+                {mode === 'pose' ? <Check size={13} /> : <Bone size={13} />}
+                <span>Modo Pose (Rigging)</span>
+              </button>
+              <button type="button" className="menu-row" onClick={() => selectModeTarget('terrain')}>
+                {mode === 'terrain' ? <Check size={13} /> : <Mountain size={13} />}
+                <span>Editor de Terreno</span>
+              </button>
+            </>
+          )}
+          <div className="menu-sep" />
+          <div className="menu-title">Ponto de pivô</div>
+          {PIVOT_OPTIONS.map((p) => (
+            <button
+              key={p.value}
+              type="button"
+              className="menu-row"
+              onClick={() => { setPivotMode(p.value); setPopOpen(null); }}
+            >
+              {pivotMode === p.value ? <Check size={13} /> : <span style={{ width: 13 }} />}
+              <span>{p.label}</span>
+            </button>
+          ))}
+          <div className="menu-sep" />
+          <div className="menu-title">Dimensão da Cena</div>
+          <button type="button" className="menu-row" onClick={() => { setEngineMode('3d'); setPopOpen(null); }}>
+            {engineMode === '3d' ? <Check size={13} /> : <Box size={13} />}
+            <span>Cena 3D (XYZ)</span>
+          </button>
+          <button type="button" className="menu-row" onClick={() => { setEngineMode('2d'); setPopOpen(null); }}>
+            {engineMode === '2d' ? <Check size={13} /> : <Square size={13} />}
+            <span>Cena 2D (XY)</span>
+          </button>
+        </div>,
+        document.body,
+      )}
+
+      {/* Visualizar Popover */}
+      {popOpen === 'view' && popPos && createPortal(
+        <div
+          className="menu-pop menu-pop-portal"
+          role="menu"
+          style={{ position: 'fixed', top: popPos.top, left: popPos.left, width: 236, maxHeight: '72vh' }}
+        >
+          <div className="menu-title">Sombreamento</div>
+          {SHADING_OPTIONS.map((opt) => {
+            const Icon = opt.icon;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                className="menu-row"
+                onClick={() => { setShading(opt.value); setPopOpen(null); }}
+              >
+                {shading === opt.value ? <Check size={13} /> : <Icon size={13} />}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+          {!is2d && (
+            <>
+              <div className="menu-sep" />
+              <div className="menu-title">Vistas da câmera</div>
+              {VIEW_OPTIONS.map((v) => (
+                <button
+                  key={v.value}
+                  type="button"
+                  className="menu-row"
+                  onClick={() => { getViewportRenderer()?.setView(v.value as any); setPopOpen(null); }}
+                >
+                  <span style={{ width: 13 }} />
+                  <span>{v.label}</span>
+                </button>
+              ))}
+            </>
+          )}
+          <div className="menu-sep" />
+          <div className="menu-title">Exibição</div>
+          <button type="button" className="menu-row" onClick={() => setShowOverlays(!showOverlays)}>
+            {showOverlays ? <Check size={13} /> : <Eye size={13} />}
+            <span>Sobreposições</span>
+          </button>
+          <button type="button" className="menu-row" onClick={() => setShowGrid(!showGrid)}>
+            {showGrid ? <Check size={13} /> : <Grid2x2 size={13} />}
+            <span>Grade do piso</span>
+          </button>
+          <button
+            type="button"
+            className="menu-row"
+            disabled={!activeCameraId}
+            onClick={() => { setCameraView(!cameraView); setPopOpen(null); }}
+          >
+            {cameraView ? <Check size={13} /> : <Camera size={13} />}
+            <span>Ver pela câmera ativa</span>
+          </button>
+          {!is2d && (
+            <button type="button" className="menu-row" onClick={() => { setOrthographic(!orthographic); setPopOpen(null); }}>
+              {orthographic ? <Check size={13} /> : <Square size={13} />}
+              <span>Projeção ortográfica</span>
+              <span className="kbd">5</span>
+            </button>
+          )}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}

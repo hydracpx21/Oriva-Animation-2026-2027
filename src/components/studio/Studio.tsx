@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Download, Save, X } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
-import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
 import { Outliner } from './Outliner';
 import { FilesSidePanel } from './FilesSidePanel';
+import { ViewportHeaderBar } from './ViewportHeaderBar';
 import { Viewport } from './Viewport';
 import { Inspector } from './Inspector';
 import { BottomDock } from './BottomDock';
@@ -14,13 +14,13 @@ import { NodeEditor } from './NodeEditor';
 import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
 import { VisualScriptingEditor } from './VisualScriptingEditor';
+import { LuauScriptEditor } from './LuauScriptEditor';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
 import { SettingsMenu } from '../settings/SettingsMenu';
 import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
 import { getViewportRenderer } from '../../engine/render/bridge';
-import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import {
   SUPPORTED_MODEL_ACCEPT,
   SUPPORTED_SKYBOX_ACCEPT,
@@ -32,23 +32,32 @@ import { Modal, Toast, useToast } from '../ui/controls';
 
 export function Studio({ onExit }: { onExit?: () => void }) {
   const project = useStudio((s) => s.project);
-  const dirty = useStudio((s) => s.dirty);
   const workspace = useStudio((s) => s.workspace);
-  const mode = useStudio((s) => s.mode);
-  const selection = useStudio((s) => s.selection);
-  const autoKey = useStudio((s) => s.autoKey);
   const modelBrowserOpen = useStudio((s) => s.modelBrowserOpen);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const playStatus = usePlayMode((s) => s.status);
   const isPlayingUi = playStatus !== 'stopped';
-  const { frame, fps } = useClock();
   const [showRender, setShowRender] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
-  const saving = useStudio((s) => s.saving);
-  const [importing, setImporting] = useState(false);
+  const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('minimized');
+  useEffect(() => {
+    const onOpenDock = () => setDockMode('open');
+    window.addEventListener('orvia:open-dock', onOpenDock);
+    return () => window.removeEventListener('orvia:open-dock', onOpenDock);
+  }, []);
+  const [leftWidth, setLeftWidth] = useState(() => Math.round(Math.max(210, Math.min(300, window.innerWidth * 0.2))));
+  const [rightWidth, setRightWidth] = useState(() => Math.round(Math.max(240, Math.min(340, window.innerWidth * 0.215))));
+  const [leftSplitPct, setLeftSplitPct] = useState(48);
+  const leftColRef = useRef<HTMLDivElement>(null);
+  const dragSplitRef = useRef<{
+    type: 'left' | 'right' | 'leftY';
+    startPos: number;
+    startVal: number;
+    containerHeight?: number;
+  } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const skyboxRef = useRef<HTMLInputElement>(null);
   const image2dRef = useRef<HTMLInputElement>(null);
@@ -109,7 +118,6 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     const p = st.project;
     if (!p) return;
     const targetColId = st.activeCollectionId ?? p.collections[0].id;
-    setImporting(true);
     try {
       const res = await importModelFiles(files, targetColId, {
         autoNormalizeScale: true,
@@ -122,14 +130,12 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
-      setImporting(false);
       if (fileRef.current) fileRef.current.value = '';
     }
   };
 
   const importSkybox = async (file: File | null) => {
     if (!file) return;
-    setImporting(true);
     try {
       const skybox = await importSkyboxFile(file);
       useStudio.getState().mutate('Definir skybox oficial', (p) => {
@@ -141,7 +147,6 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
     } finally {
-      setImporting(false);
       if (skyboxRef.current) skyboxRef.current.value = '';
     }
   };
@@ -172,8 +177,11 @@ export function Studio({ onExit }: { onExit?: () => void }) {
 
   if (!project) return null;
 
-  const engineMode = resolveEngineMode(project);
-  const modeObjectCount = filterObjectsForMode(project.objects, engineMode).length;
+  const openAddModal = () => {
+    const btn = document.querySelector<HTMLElement>('[data-add-object]');
+    if (btn) btn.click();
+    else window.dispatchEvent(new CustomEvent('orvia:open-add-modal'));
+  };
 
   return (
     <div className={`studio${isPlayingUi ? ' is-playing' : ''}`}>
@@ -190,48 +198,107 @@ export function Studio({ onExit }: { onExit?: () => void }) {
           onOpenExtensions={(tab) => setExtModalTab(tab)}
         />
       )}
+
       <div className="studio-body">
-        <div className="studio-main">
-          <div className="studio-viewport-row">
-            {!isPlayingUi && <Outliner />}
-            {!isPlayingUi && (
-              <FilesSidePanel
-                onImportModel={() => fileRef.current?.click()}
-                onAddImage2D={() => image2dRef.current?.click()}
+        {!isPlayingUi && (
+          <>
+            <div className="studio-col-left" ref={leftColRef} style={{ width: leftWidth }}>
+              <div className="studio-left-top" style={{ height: `${leftSplitPct}%` }}>
+                <Outliner onImportModel={() => fileRef.current?.click()} />
+              </div>
+              <div
+                className="studio-splitter-y"
+                role="separator"
+                aria-orientation="horizontal"
+                onPointerDown={(e) => {
+                  (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                  dragSplitRef.current = {
+                    type: 'leftY',
+                    startPos: e.clientY,
+                    startVal: leftSplitPct,
+                    containerHeight: leftColRef.current?.clientHeight || 600,
+                  };
+                }}
+                onPointerMove={(e) => {
+                  const d = dragSplitRef.current;
+                  if (!d || d.type !== 'leftY') return;
+                  const deltaPct = ((e.clientY - d.startPos) / Math.max(200, d.containerHeight ?? 600)) * 100;
+                  setLeftSplitPct(Math.max(24, Math.min(76, d.startVal + deltaPct)));
+                }}
+                onPointerUp={() => { dragSplitRef.current = null; }}
               />
-            )}
+              <div className="studio-left-bottom">
+                <FilesSidePanel
+                  onImportModel={() => fileRef.current?.click()}
+                  onAddImage2D={() => image2dRef.current?.click()}
+                />
+              </div>
+            </div>
+
+            <div
+              className="studio-splitter-x"
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={(e) => {
+                (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                dragSplitRef.current = { type: 'left', startPos: e.clientX, startVal: leftWidth };
+              }}
+              onPointerMove={(e) => {
+                const d = dragSplitRef.current;
+                if (!d || d.type !== 'left') return;
+                setLeftWidth(Math.max(175, Math.min(420, d.startVal + (e.clientX - d.startPos))));
+              }}
+              onPointerUp={() => { dragSplitRef.current = null; }}
+            />
+          </>
+        )}
+
+        <div className="studio-col-center">
+          {!isPlayingUi && (
+            <ViewportHeaderBar
+              onCloseScene={back}
+              onAddClick={openAddModal}
+              dockExpanded={dockMode === 'open'}
+              onToggleMaximize={() => setDockMode((m) => (m === 'open' ? 'minimized' : 'open'))}
+            />
+          )}
+          <div className="studio-center-stage">
             {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
-            {!isPlayingUi && (
-              <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
-            )}
           </div>
-          {!isPlayingUi && workspace !== 'nodes' && (
-            <BottomDock />
+          {!isPlayingUi && workspace !== 'nodes' && dockMode !== 'closed' && (
+            <BottomDock
+              minimized={dockMode === 'minimized'}
+              onMinimize={() => setDockMode('minimized')}
+              onExpand={() => setDockMode('open')}
+              onClose={() => setDockMode('closed')}
+            />
           )}
         </div>
+
+        {!isPlayingUi && (
+          <>
+            <div
+              className="studio-splitter-x"
+              role="separator"
+              aria-orientation="vertical"
+              onPointerDown={(e) => {
+                (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                dragSplitRef.current = { type: 'right', startPos: e.clientX, startVal: rightWidth };
+              }}
+              onPointerMove={(e) => {
+                const d = dragSplitRef.current;
+                if (!d || d.type !== 'right') return;
+                setRightWidth(Math.max(210, Math.min(460, d.startVal - (e.clientX - d.startPos))));
+              }}
+              onPointerUp={() => { dragSplitRef.current = null; }}
+            />
+
+            <div className="studio-col-right" style={{ width: rightWidth }}>
+              <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
+            </div>
+          </>
+        )}
       </div>
-      {!isPlayingUi && (
-        <div className="statusbar">
-          <span className="dot-status" style={{ background: dirty ? 'var(--warn)' : 'var(--ok)' }} />
-          <b>{project.name}</b>
-          <span>·</span>
-          <span>{engineMode === '2d' ? '2D' : '3D'}</span>
-          <span>{dirty ? 'não salvo' : 'salvo'}</span>
-          <span>·</span>
-          <span>{workspace}</span>
-          <span>·</span>
-          <span>{mode}</span>
-          <span className="right">
-            <span>{modeObjectCount} objetos</span>
-            <span>{selection.objectIds.length} sel.</span>
-            <span>frame {Math.round(frame)}</span>
-            <span>{fps} fps</span>
-            {autoKey && <span style={{ color: 'var(--accent-2)' }}>AUTO-KEY</span>}
-            {saving && <span>salvando…</span>}
-            {importing && <span>importando…</span>}
-          </span>
-        </div>
-      )}
 
       <input ref={fileRef} type="file" multiple accept={SUPPORTED_MODEL_ACCEPT} hidden
         onChange={(e) => importModel(e.target.files)} />
@@ -253,6 +320,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
       <VisualScriptingEditor />
+      <LuauScriptEditor />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
       <SettingsMenu hideTrigger onCloseApp={back} />

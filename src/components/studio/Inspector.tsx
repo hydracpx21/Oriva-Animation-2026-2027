@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bone, Bot, Box, Camera, Check, ChevronDown, ChevronUp, Circle, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
-  Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Lock, Mountain, Package, Palette, Plus, Replace,
-  RotateCcw, Scissors, Shirt, SlidersHorizontal, Sparkles, Sun, Trash2, Unlink, Unlock, Upload, Video, Wind, Workflow,
+  Bone, Bot, Box, Camera, Check, ChevronDown, ChevronUp, Circle, Code2, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
+  Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Link2, Lock, Mountain, Package, Palette, Plus, Replace,
+  RotateCcw, Scissors, Search, Shirt, SlidersHorizontal, Sparkles, Sun, Trash2, Unlink, Unlink2, Unlock, Upload, Video, Wind, Workflow, X,
 } from 'lucide-react';
 import type {
   AIState, ColliderComponentKind, ColliderData, ColliderShape, ExpressionWeights,
@@ -152,6 +152,10 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const removeObjectBlueprint = useStudio((s) => s.removeObjectBlueprint);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
   const updateObjectBlueprint = useStudio((s) => s.updateObjectBlueprint);
+  const openLuauEditor = useStudio((s) => s.openLuauEditor);
+  const addLuauScript = useStudio((s) => s.addLuauScript);
+  const updateLuauScript = useStudio((s) => s.updateLuauScript);
+  const deleteLuauScript = useStudio((s) => s.deleteLuauScript);
   const addTexture = useStudio((s) => s.addTexture);
   const playTargetId = usePlayMode((s) => s.targetId);
   const setPlayTargetId = usePlayMode((s) => s.setTargetId);
@@ -159,6 +163,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const setPlayerMovementEnabled = usePlayMode((s) => s.setPlayerMovementEnabled);
   const [tab, setTab] = useState<Tab>('object');
   const [handSide, setHandSide] = useState<'L' | 'R'>('L');
+  const [propFilter, setPropFilter] = useState('');
+  const [scaleLocked, setScaleLocked] = useState(true);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const texFileRef = useRef<HTMLInputElement>(null);
   const texSlotRef = useRef<'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'aoTextureId' | 'bumpTextureId' | 'emissiveTextureId'>('textureId');
   const partTexFileRef = useRef<HTMLInputElement>(null);
@@ -184,6 +191,21 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
     else if (workspace === 'render') setTab('render');
     else if (workspace === 'fx' || workspace === 'rig' || workspace === 'model' || workspace === 'sculpt' || workspace === 'animate') setTab('object');
   }, [workspace]);
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const q = propFilter.trim().toLowerCase();
+    const sections = el.querySelectorAll<HTMLElement>('.section');
+    sections.forEach((sec) => {
+      if (!q) {
+        sec.style.display = '';
+        return;
+      }
+      const txt = (sec.textContent ?? '').toLowerCase();
+      sec.style.display = txt.includes(q) ? '' : 'none';
+    });
+  }, [propFilter, tab, obj?.id]);
 
   if (!project) return null;
 
@@ -291,15 +313,32 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
         onChange={setTab}
         items={[
           { value: 'object', label: 'Objeto', icon: <Box size={12} /> },
-          { value: 'camera', label: 'Câmera', icon: <Camera size={12} /> },
-          { value: 'material', label: 'Material', icon: <Palette size={12} /> },
-          { value: 'style', label: 'Estilo', icon: <SlidersHorizontal size={12} /> },
-          { value: 'scene', label: 'Cena', icon: <Globe size={12} /> },
-          { value: 'render', label: 'Render', icon: <Film size={12} /> },
         ]}
       />
 
-      <div className="inspector-body">
+      <div className="inspector-filter-box">
+        <input
+          className="inspector-filter-input"
+          placeholder="Filtrar propriedades"
+          aria-label="Filtrar propriedades"
+          value={propFilter}
+          onChange={(e) => setPropFilter(e.target.value)}
+        />
+        {propFilter ? (
+          <button
+            type="button"
+            className="inspector-filter-clear"
+            aria-label="Limpar filtro"
+            onClick={() => setPropFilter('')}
+          >
+            <X size={11} />
+          </button>
+        ) : (
+          <Search size={12} className="inspector-filter-icon" />
+        )}
+      </div>
+
+      <div className="inspector-body" ref={bodyRef}>
         {tab === 'style' && <StyleInspector />}
 
         {tab === 'camera' && (obj?.kind === 'camera' && obj.camera ? (
@@ -463,10 +502,55 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </div>
             </Section>
 
-            <Section title="Transformação" right={<KeyBtn path="position" />}>
+            <Section title="Transform" right={<KeyBtn path="position" />}>
               <Field label="Posição"><Vec3Field value={obj.transform.position} step={0.05} onChange={(v) => setT({ position: v })} /></Field>
               <Field label="Rotação"><Vec3Field value={[deg(obj.transform.rotation[0]), deg(obj.transform.rotation[1]), deg(obj.transform.rotation[2])]} step={1} precision={1} onChange={(v) => setT({ rotation: [rad(v[0]), rad(v[1]), rad(v[2])] })} /></Field>
-              <Field label="Escala"><Vec3Field value={obj.transform.scale} step={0.01} onChange={(v) => setT({ scale: v })} /></Field>
+              <Field label="Escala">
+                <div className="inspector-scale-row">
+                  <Vec3Field
+                    value={obj.transform.scale}
+                    step={0.01}
+                    onChange={(v) => {
+                      if (!scaleLocked) {
+                        setT({ scale: v });
+                        return;
+                      }
+                      const prev = obj.transform.scale;
+                      const changedIdx = [0, 1, 2].find((i) => Math.abs(v[i] - prev[i]) > 1e-6);
+                      if (changedIdx === undefined) {
+                        setT({ scale: v });
+                        return;
+                      }
+                      const ratio = prev[changedIdx] !== 0 ? v[changedIdx] / prev[changedIdx] : 1;
+                      const next: Vec3 = [
+                        changedIdx === 0 ? v[0] : (prev[0] !== 0 ? prev[0] * ratio : v[changedIdx]),
+                        changedIdx === 1 ? v[1] : (prev[1] !== 0 ? prev[1] * ratio : v[changedIdx]),
+                        changedIdx === 2 ? v[2] : (prev[2] !== 0 ? prev[2] * ratio : v[changedIdx]),
+                      ];
+                      setT({ scale: next });
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className={`inspector-scale-lock${scaleLocked ? ' active' : ''}`}
+                    title={scaleLocked ? 'Escala proporcional ativada' : 'Escala livre por eixo'}
+                    aria-pressed={scaleLocked}
+                    onClick={() => setScaleLocked((l) => !l)}
+                  >
+                    {scaleLocked ? <Link2 size={11} /> : <Unlink2 size={11} />}
+                  </button>
+                </div>
+              </Field>
+            </Section>
+
+            <Section title="Visibility">
+              <div className="inspector-vis-row">
+                <span className="inspector-vis-label">Visible</span>
+                <div className="inspector-vis-control">
+                  <Toggle on={obj.visible} onChange={() => toggleVisible(obj.id)} label="Visible" />
+                  <span className="inspector-vis-state">{obj.visible ? 'Ativado' : 'Oculto'}</span>
+                </div>
+              </div>
             </Section>
 
             {!is2d && (
@@ -1920,6 +2004,76 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     onClick={() => attachBlueprintToObject(obj.id)}
                   >
                     <Plus size={12} /> Adicionar Blueprint
+                  </button>
+                </>
+              )}
+            </Section>
+
+            <Section title="Scripts Luau" defaultOpen={Boolean(obj.luauScripts?.length)}>
+              {obj.luauScripts && obj.luauScripts.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {obj.luauScripts.map((sc) => (
+                    <div key={sc.id} className="luau-inspector-card">
+                      <div className="row between" style={{ gap: 6 }}>
+                        <span className="mono" style={{ fontSize: 11, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {sc.name}
+                        </span>
+                        <Toggle
+                          on={sc.enabled}
+                          label="Ativar script Luau"
+                          onChange={(v) => updateLuauScript({ kind: 'object', objectId: obj.id }, sc.id, { enabled: v }, false)}
+                        />
+                      </div>
+                      <div className="row between" style={{ gap: 6, marginTop: 4 }}>
+                        <span className={`luau-ctx-badge is-${sc.runContext}`}>
+                          {sc.runContext.toUpperCase()}
+                        </span>
+                        {sc.compileValid === false && (
+                          <span className="mono" style={{ fontSize: 9.5, color: 'var(--danger)' }} title={sc.compileError ?? 'Erro de compilação'}>
+                            Erro
+                          </span>
+                        )}
+                        <div className="row" style={{ gap: 4, marginLeft: 'auto' }}>
+                          <button
+                            type="button"
+                            className="btn tiny primary"
+                            onClick={() => openLuauEditor({ kind: 'object', objectId: obj.id, scriptId: sc.id })}
+                          >
+                            <Code2 size={11} /> Editar
+                          </button>
+                          <button
+                            type="button"
+                            className="btn tiny danger"
+                            title="Remover script Luau"
+                            onClick={() => deleteLuauScript({ kind: 'object', objectId: obj.id }, sc.id)}
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn small"
+                    style={{ width: '100%' }}
+                    onClick={() => addLuauScript({ kind: 'object', objectId: obj.id })}
+                  >
+                    <Plus size={12} /> Adicionar Script Luau
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="inspector-subtle-note">
+                    Anexe scripts oficiais em Luau para controlar propriedades, física, animações, eventos, IA, UI e comunicação cliente-servidor em tempo real.
+                  </div>
+                  <button
+                    type="button"
+                    className="btn small primary"
+                    style={{ width: '100%' }}
+                    onClick={() => addLuauScript({ kind: 'object', objectId: obj.id })}
+                  >
+                    <Code2 size={12} /> Adicionar Script Luau
                   </button>
                 </>
               )}

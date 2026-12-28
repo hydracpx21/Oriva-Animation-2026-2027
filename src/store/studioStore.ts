@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
-  ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, ID, LightData, MaterialData,
+  ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, ID, LightData, LuauScriptAsset, LuauScriptRunContext, MaterialData,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectStyleSettings,
-  SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
+  SceneEntry, SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
   Ui2DData, Ui2DKind, Vec3, Workspace,
 } from '../types';
 import { createEmptyBlueprint } from '../engine/blueprint/blueprintNodes';
+import { LUAU_TEMPLATES } from '../engine/luau/luauLanguage';
 import { getViewportRenderer } from '../engine/render/bridge';
 import {
-  baseObject, clamp, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
+  DEFAULT_ENVIRONMENT, baseObject, clamp, cloneObjectDeep, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
 } from '../lib/utils';
 import { isMobileOnlyUiKind } from '../lib/uiMode';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
@@ -84,9 +85,14 @@ interface StudioState {
   historyLabel: string;
   blueprintTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null;
   blueprintWorkspaceOpen: boolean;
+  luauEditorOpen: boolean;
+  luauEditorTarget: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null;
 
   openProject: (project: Project) => void;
   closeProject: () => void;
+  createNewScene: () => void;
+  switchScene: (sceneId: ID) => void;
+  closeSceneTab: (sceneId: ID) => boolean;
   markSaved: (savedRevision?: number, savedAt?: number) => void;
   setSaving: (saving: boolean) => void;
   renameProject: (name: string) => void;
@@ -282,6 +288,11 @@ interface StudioState {
   attachBlueprintToObject: (objectId: ID) => void;
   updateObjectBlueprint: (objectId: ID, updater: (bp: BlueprintGraph) => void, coalesce?: boolean) => void;
   removeObjectBlueprint: (objectId: ID) => void;
+  openLuauEditor: (target?: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null) => void;
+  closeLuauEditor: () => void;
+  addLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, opts?: { name?: string; templateId?: string; runContext?: LuauScriptRunContext }) => ID | null;
+  updateLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, patch: Partial<LuauScriptAsset>, coalesce?: boolean) => void;
+  deleteLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID) => void;
   addProjectFolder: (path: string) => void;
   removeProjectFolder: (path: string) => void;
 
@@ -345,26 +356,214 @@ export const useStudio = create<StudioState>((set, get) => ({
   historyLabel: '',
   blueprintTarget: null,
   blueprintWorkspaceOpen: false,
+  luauEditorOpen: false,
+  luauEditorTarget: null,
 
   openProject: (project) => {
     const action = activeActionOf(project);
     const is2d = project.engineMode === '2d';
+    const initialScenes: SceneEntry[] = project.scenes?.length
+      ? project.scenes
+      : [{
+          id: uid('scn_'),
+          name: project.name || 'Cena Principal',
+          engineMode: is2d ? '2d' : '3d',
+          objects: cloneObjectDeep(project.objects),
+          collections: cloneObjectDeep(project.collections),
+          activeCameraId: project.activeCameraId ?? null,
+          environment: cloneObjectDeep(project.environment),
+        }];
+    const initialActiveSceneId = project.activeSceneId && initialScenes.some((sc) => sc.id === project.activeSceneId)
+      ? project.activeSceneId
+      : initialScenes[0].id;
+    const normalizedProject: Project = {
+      ...project,
+      scenes: initialScenes,
+      activeSceneId: initialActiveSceneId,
+    };
     clock.setRange(action.frameStart, action.frameEnd);
     clock.setFps(project.render.fps);
     clock.setFrame(action.frameStart);
     clock.pause();
     set({
-      project, revision: get().revision + 1, past: [], future: [], dirty: false,
+      project: normalizedProject, revision: get().revision + 1, past: [], future: [], dirty: false,
       selection: emptySelection(), mode: 'object', workspace: 'layout', tool: 'select',
       transformSpace: 'world', pivotMode: 'median', cursor3d: [0, 0, 0],
       shading: 'material', showOverlays: true, showGrid: true,
       boxSelectMode: false, orbitLocked: false, snap: false,
       orthographic: is2d,
       cameraView: false,
-      activeCollectionId: project.collections[0]?.id ?? null,
-      activeMaterialId: project.materials[0]?.id ?? null,
+      activeCollectionId: normalizedProject.collections[0]?.id ?? null,
+      activeMaterialId: normalizedProject.materials[0]?.id ?? null,
       console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto na Orvia Engine.`],
     });
+  },
+  createNewScene: () => {
+    const state = get();
+    const project = state.project;
+    if (!project) return;
+    const is2d = project.engineMode === '2d';
+    const currentScenes: SceneEntry[] = project.scenes?.length
+      ? cloneObjectDeep(project.scenes)
+      : [{
+          id: project.activeSceneId ?? uid('scn_'),
+          name: project.name || 'Cena Principal',
+          engineMode: is2d ? '2d' : '3d',
+          objects: cloneObjectDeep(project.objects),
+          collections: cloneObjectDeep(project.collections),
+          activeCameraId: project.activeCameraId ?? null,
+          environment: cloneObjectDeep(project.environment),
+        }];
+    const activeId = project.activeSceneId ?? currentScenes[0].id;
+    const activeIdx = currentScenes.findIndex((sc) => sc.id === activeId);
+    if (activeIdx >= 0) {
+      currentScenes[activeIdx] = {
+        ...currentScenes[activeIdx],
+        engineMode: is2d ? '2d' : '3d',
+        objects: cloneObjectDeep(project.objects),
+        collections: cloneObjectDeep(project.collections),
+        activeCameraId: project.activeCameraId ?? null,
+        environment: cloneObjectDeep(project.environment),
+      };
+    }
+    const nextCol: CollectionData = {
+      id: uid('col_'),
+      name: 'Cena',
+      visible: true,
+      color: is2d ? '#35d6c8' : '#8b7cff',
+    };
+    const nextEnv = is2d
+      ? { ...cloneObjectDeep(DEFAULT_ENVIRONMENT), groundVisible: false, gridVisible: true, fogEnabled: false }
+      : cloneObjectDeep(DEFAULT_ENVIRONMENT);
+    let idx = currentScenes.length + 1;
+    const existingNames = new Set(currentScenes.map((sc) => sc.name));
+    while (existingNames.has(`Cena ${idx}`)) idx += 1;
+    const newScene: SceneEntry = {
+      id: uid('scn_'),
+      name: `Cena ${idx}`,
+      engineMode: is2d ? '2d' : '3d',
+      objects: [],
+      collections: [nextCol],
+      activeCameraId: null,
+      environment: nextEnv,
+    };
+    currentScenes.push(newScene);
+    const nextProject: Project = {
+      ...project,
+      scenes: currentScenes,
+      activeSceneId: newScene.id,
+      objects: [],
+      collections: [cloneObjectDeep(nextCol)],
+      activeCameraId: null,
+      environment: cloneObjectDeep(nextEnv),
+      engineMode: newScene.engineMode,
+      updatedAt: Date.now(),
+    };
+    set({
+      project: nextProject,
+      revision: state.revision + 1,
+      dirty: true,
+      selection: emptySelection(),
+      activeCollectionId: nextCol.id,
+      cameraView: false,
+      mode: 'object',
+      console: [...state.console.slice(-80), `Nova cena criada: “${newScene.name}”.`],
+    });
+  },
+  switchScene: (sceneId) => {
+    const state = get();
+    const project = state.project;
+    if (!project || !project.scenes?.length) return;
+    if (project.activeSceneId === sceneId) return;
+    const targetIdx = project.scenes.findIndex((sc) => sc.id === sceneId);
+    if (targetIdx < 0) return;
+    const is2d = project.engineMode === '2d';
+    const nextScenes = cloneObjectDeep(project.scenes);
+    const currentIdx = nextScenes.findIndex((sc) => sc.id === project.activeSceneId);
+    if (currentIdx >= 0) {
+      nextScenes[currentIdx] = {
+        ...nextScenes[currentIdx],
+        engineMode: is2d ? '2d' : '3d',
+        objects: cloneObjectDeep(project.objects),
+        collections: cloneObjectDeep(project.collections),
+        activeCameraId: project.activeCameraId ?? null,
+        environment: cloneObjectDeep(project.environment),
+      };
+    }
+    const target = nextScenes[targetIdx];
+    const nextProject: Project = {
+      ...project,
+      scenes: nextScenes,
+      activeSceneId: target.id,
+      engineMode: target.engineMode,
+      objects: cloneObjectDeep(target.objects),
+      collections: cloneObjectDeep(target.collections),
+      activeCameraId: target.activeCameraId ?? null,
+      environment: cloneObjectDeep(target.environment),
+      updatedAt: Date.now(),
+    };
+    set({
+      project: nextProject,
+      revision: state.revision + 1,
+      selection: emptySelection(),
+      activeCollectionId: nextProject.collections[0]?.id ?? null,
+      orthographic: target.engineMode === '2d',
+      cameraView: false,
+      mode: 'object',
+    });
+  },
+  closeSceneTab: (sceneId) => {
+    const state = get();
+    const project = state.project;
+    if (!project || !project.scenes || project.scenes.length <= 1) return false;
+    const idx = project.scenes.findIndex((sc) => sc.id === sceneId);
+    if (idx < 0) return false;
+    const isClosingActive = project.activeSceneId === sceneId;
+    const nextScenes = cloneObjectDeep(project.scenes);
+    if (!isClosingActive) {
+      const activeIdx = nextScenes.findIndex((sc) => sc.id === project.activeSceneId);
+      if (activeIdx >= 0) {
+        nextScenes[activeIdx] = {
+          ...nextScenes[activeIdx],
+          engineMode: project.engineMode === '2d' ? '2d' : '3d',
+          objects: cloneObjectDeep(project.objects),
+          collections: cloneObjectDeep(project.collections),
+          activeCameraId: project.activeCameraId ?? null,
+          environment: cloneObjectDeep(project.environment),
+        };
+      }
+      nextScenes.splice(idx, 1);
+      set({
+        project: { ...project, scenes: nextScenes, updatedAt: Date.now() },
+        revision: state.revision + 1,
+        dirty: true,
+      });
+      return true;
+    }
+    nextScenes.splice(idx, 1);
+    const nextActive = nextScenes[Math.min(idx, nextScenes.length - 1)];
+    const nextProject: Project = {
+      ...project,
+      scenes: nextScenes,
+      activeSceneId: nextActive.id,
+      engineMode: nextActive.engineMode,
+      objects: cloneObjectDeep(nextActive.objects),
+      collections: cloneObjectDeep(nextActive.collections),
+      activeCameraId: nextActive.activeCameraId ?? null,
+      environment: cloneObjectDeep(nextActive.environment),
+      updatedAt: Date.now(),
+    };
+    set({
+      project: nextProject,
+      revision: state.revision + 1,
+      dirty: true,
+      selection: emptySelection(),
+      activeCollectionId: nextProject.collections[0]?.id ?? null,
+      orthographic: nextActive.engineMode === '2d',
+      cameraView: false,
+      mode: 'object',
+    });
+    return true;
   },
   closeProject: () => {
     clock.pause();
@@ -389,6 +588,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       modelBrowserOpen: false,
       blueprintTarget: null,
       blueprintWorkspaceOpen: false,
+      luauEditorOpen: false,
+      luauEditorTarget: null,
     });
   },
   markSaved: (savedRevision, savedAt) => set((state) => {
@@ -2707,6 +2908,86 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (cur?.kind === 'object' && cur.objectId === objectId) {
       const nextProj = st.project?.blueprints?.[0];
       set({ blueprintTarget: nextProj ? { kind: 'project', blueprintId: nextProj.id } : null });
+    }
+  },
+
+  openLuauEditor: (target) => set((state) => {
+    const resolved = target !== undefined ? target : state.luauEditorTarget;
+    return {
+      luauEditorOpen: true,
+      luauEditorTarget: resolved ?? { kind: 'project' },
+    };
+  }),
+
+  closeLuauEditor: () => set({ luauEditorOpen: false }),
+
+  addLuauScript: (target, opts) => {
+    const project = get().project;
+    if (!project) return null;
+    const tpl = LUAU_TEMPLATES.find((t) => t.id === (opts?.templateId ?? 'basic')) ?? LUAU_TEMPLATES[0];
+    const existingCount = target.kind === 'project'
+      ? (project.luauScripts?.length ?? 0)
+      : (project.objects.find((o) => o.id === target.objectId)?.luauScripts?.length ?? 0);
+    const scriptName = (opts?.name ?? `${tpl.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${existingCount + 1}.luau`).trim();
+    const asset: LuauScriptAsset = {
+      id: uid('luau_'),
+      name: scriptName.endsWith('.luau') ? scriptName : `${scriptName}.luau`,
+      source: tpl.source,
+      enabled: true,
+      runContext: opts?.runContext ?? tpl.runContext,
+      targetObjectId: target.kind === 'object' ? target.objectId : null,
+      compileValid: undefined,
+      compileError: null,
+    };
+    get().mutate('Adicionar script Luau', (p) => {
+      if (target.kind === 'project') {
+        if (!p.luauScripts) p.luauScripts = [];
+        p.luauScripts.push(asset);
+      } else {
+        const obj = p.objects.find((o) => o.id === target.objectId);
+        if (!obj) return;
+        if (!obj.luauScripts) obj.luauScripts = [];
+        obj.luauScripts.push(asset);
+      }
+    });
+    set({
+      luauEditorOpen: true,
+      luauEditorTarget: target.kind === 'object'
+        ? { kind: 'object', objectId: target.objectId, scriptId: asset.id }
+        : { kind: 'project', scriptId: asset.id },
+    });
+    get().log(`Script Luau criado: ${asset.name} (${asset.runContext.toUpperCase()})`);
+    return asset.id;
+  },
+
+  updateLuauScript: (target, scriptId, patch, coalesce = true) => {
+    get().mutate('Editar script Luau', (p) => {
+      const list = target.kind === 'project'
+        ? p.luauScripts
+        : p.objects.find((o) => o.id === target.objectId)?.luauScripts;
+      const sc = list?.find((s) => s.id === scriptId);
+      if (sc) Object.assign(sc, patch);
+    }, coalesce);
+  },
+
+  deleteLuauScript: (target, scriptId) => {
+    get().mutate('Remover script Luau', (p) => {
+      if (target.kind === 'project') {
+        p.luauScripts = (p.luauScripts ?? []).filter((s) => s.id !== scriptId);
+      } else {
+        const obj = p.objects.find((o) => o.id === target.objectId);
+        if (obj?.luauScripts) {
+          obj.luauScripts = obj.luauScripts.filter((s) => s.id !== scriptId);
+        }
+      }
+    });
+    const cur = get().luauEditorTarget;
+    if (cur?.scriptId === scriptId) {
+      set({
+        luauEditorTarget: target.kind === 'object'
+          ? { kind: 'object', objectId: target.objectId }
+          : { kind: 'project' },
+      });
     }
   },
 

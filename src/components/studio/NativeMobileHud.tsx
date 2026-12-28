@@ -72,8 +72,8 @@ export function NativeMobileHud({ active }: NativeMobileHudProps) {
       axisZ: 0,
       vertical: nextDir,
       verticalMode: 'move',
-      speedScale: 1,
-      smoothing: 0.14,
+      speedScale: 0.9,
+      smoothing: 0.58,
       targetObjectId: null,
       active: true,
     });
@@ -98,7 +98,7 @@ export function NativeMobileHud({ active }: NativeMobileHudProps) {
     // Normalize (-1..1), inverting Y so pushing upward produces +1 forward
     const rawX = kx / maxRadius;
     const rawY = -ky / maxRadius;
-    const filtered = applyGodotDeadzone(rawX, rawY, 0.12, 1.15);
+    const filtered = applyGodotDeadzone(rawX, rawY, 0.14, 1.85);
 
     // Knob width is 44% of container; translate(%) is relative to knob's own box
     const knobSize = Math.max(1, size * 0.44);
@@ -118,8 +118,8 @@ export function NativeMobileHud({ active }: NativeMobileHudProps) {
       axisZ: 0,
       vertical: 0,
       rotateToMovement: true,
-      speedScale: 1,
-      smoothing: 0.16,
+      speedScale: 0.95,
+      smoothing: 0.62,
       targetObjectId: null,
       active: true,
     });

@@ -12,6 +12,7 @@ import { usePlayMode, type PlayModeStatus } from '../../store/playMode';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { getLiveKeys } from '../input/keyboardState';
 import { BlueprintRunner, type BlueprintDebugSnapshot, type BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
+import { LuauRuntime, type LuauDebugSnapshot } from '../luau/LuauRuntime';
 import { audioEngine } from '../audio/audioEngine';
 import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
 import { computeAdaptiveUiFrame, resolveUi2DRect, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
@@ -134,6 +135,7 @@ export class EditorRenderer {
   private fpsLastAt = 0;
   private playRayDir = new THREE.Vector3();
   private blueprintRunner = new BlueprintRunner();
+  private luauRuntime = new LuauRuntime();
   private bpCameraOverrideId: string | null = null;
   private bpPlayerOverrideId: string | null = null;
   private bpActionOverride: { actionId: string; speed: number; loop: boolean; startSec: number } | null = null;
@@ -602,6 +604,8 @@ export class EditorRenderer {
     this.orbit.enableRotate = !is2d;
     this.orbit.minDistance = 0.01;
     this.orbit.maxDistance = 20000;
+    this.orbit.minZoom = 0.05;
+    this.orbit.maxZoom = 20;
     this.orbit.minPolarAngle = 0;
     this.orbit.maxPolarAngle = Math.PI;
     this.orbit.zoomToCursor = true;
@@ -752,6 +756,7 @@ export class EditorRenderer {
       this.shakeIntensity = 0;
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
+      this.luauRuntime.reset();
       this.engineCore.stopSession(this.project?.id ?? 'editor');
     } else if (prevStatus === 'stopped') {
       clearAllMobileControls();
@@ -766,6 +771,7 @@ export class EditorRenderer {
       this.shakeIntensity = 0;
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
+      this.luauRuntime.reset();
       if (this.project) {
         this.aiSystem.reset(this.project);
         this.engineCore.startSession(this.project.id);
@@ -800,6 +806,14 @@ export class EditorRenderer {
     return this.blueprintRunner.getDebugSnapshot(blueprintId, blueprint);
   }
 
+  getLuauDebugSnapshot(): LuauDebugSnapshot {
+    return this.luauRuntime.getDebugSnapshot();
+  }
+
+  clearLuauLogs() {
+    this.luauRuntime.clearLogs();
+  }
+
   resetPlayRuntime(restoreFrame?: number) {
     const targetFrame = restoreFrame ?? clock.frame;
     this.bpCameraOverrideId = null;
@@ -813,6 +827,7 @@ export class EditorRenderer {
     this.shakeIntensity = 0;
     this.shakeDuration = 0;
     this.blueprintRunner.reset();
+    this.luauRuntime.reset();
     usePlayMode.getState().clearUi2DOverrides();
     if (this.project) this.aiSystem.reset(this.project);
     this.runtime.resetPlayState();
@@ -1424,6 +1439,73 @@ export class EditorRenderer {
     this.orbit.update();
   }
 
+  getZoomState(): {
+    mode: 'persp' | 'ortho';
+    ratio: number;
+    current: number;
+    min: number;
+    max: number;
+    label: string;
+    minLabel: string;
+    maxLabel: string;
+  } {
+    if (this.orthographic || this.project?.engineMode === '2d') {
+      const min = Math.max(0.01, this.orbit.minZoom || 0.05);
+      const max = Math.max(min + 0.1, this.orbit.maxZoom || 20);
+      const cur = Math.max(min, Math.min(max, this.orthoCamera.zoom || 1));
+      const ratio = (Math.log(cur) - Math.log(min)) / (Math.log(max) - Math.log(min));
+      return {
+        mode: 'ortho',
+        ratio: Math.max(0, Math.min(1, ratio)),
+        current: cur,
+        min,
+        max,
+        label: `${Math.round(cur * 100)}%`,
+        minLabel: `${Math.round(min * 100)}%`,
+        maxLabel: `${Math.round(max * 100)}%`,
+      };
+    }
+    const minDist = Math.max(0.01, this.orbit.minDistance || 0.01);
+    const maxDist = Math.max(minDist + 1, this.orbit.maxDistance || 20000);
+    const dist = Math.max(minDist, Math.min(maxDist, this.perspCamera.position.distanceTo(this.orbit.target)));
+    // Closer camera = higher zoom percentage (left = maxDist / far, right = minDist / near)
+    const ratio = (Math.log(maxDist) - Math.log(dist)) / (Math.log(maxDist) - Math.log(minDist));
+    const fmt = (d: number) => (d >= 1000 ? `${(d / 1000).toFixed(d >= 10000 ? 0 : 1)}km` : d < 1 ? `${d.toFixed(2)}m` : `${d.toFixed(d >= 100 ? 0 : 1)}m`);
+    return {
+      mode: 'persp',
+      ratio: Math.max(0, Math.min(1, ratio)),
+      current: dist,
+      min: minDist,
+      max: maxDist,
+      label: fmt(dist),
+      minLabel: fmt(maxDist),
+      maxLabel: fmt(minDist),
+    };
+  }
+
+  setZoomRatio(ratio: number) {
+    const r = Math.max(0, Math.min(1, ratio));
+    if (this.orthographic || this.project?.engineMode === '2d') {
+      const min = Math.max(0.01, this.orbit.minZoom || 0.05);
+      const max = Math.max(min + 0.1, this.orbit.maxZoom || 20);
+      this.orthoCamera.zoom = Math.exp(Math.log(min) + r * (Math.log(max) - Math.log(min)));
+      this.orthoCamera.updateProjectionMatrix();
+      this.orbit.update();
+      return;
+    }
+    const minDist = Math.max(0.01, this.orbit.minDistance || 0.01);
+    const maxDist = Math.max(minDist + 1, this.orbit.maxDistance || 20000);
+    const nextDist = Math.exp(Math.log(maxDist) - r * (Math.log(maxDist) - Math.log(minDist)));
+    const dir = this._axisTmpVec.copy(this.perspCamera.position).sub(this.orbit.target);
+    if (dir.lengthSq() < 1e-8) dir.set(0.7, 0.55, 0.7);
+    dir.normalize();
+    this.perspCamera.position.copy(this.orbit.target).addScaledVector(dir, nextDist);
+    const hadDamping = this.orbit.enableDamping;
+    this.orbit.enableDamping = false;
+    this.orbit.update();
+    this.orbit.enableDamping = hadDamping;
+  }
+
   animateViewToAxis(axis: AxisGizmoDirection, duration = 0.24) {
     if (this.playStatus !== 'stopped' || this.project?.engineMode === '2d') return;
     if (this.orbitLocked) return;
@@ -1928,6 +2010,7 @@ export class EditorRenderer {
     };
 
     this.blueprintRunner.stepProject(proj, simDt, host);
+    this.luauRuntime.stepProject(proj, simDt, host);
     engineProfiler.addTiming('visualScriptMs', performance.now() - bpT);
   }
 
@@ -2092,7 +2175,7 @@ export class EditorRenderer {
         if (mob && mob.active) {
           const cam = this.camera;
           const dist = Math.max(1.5, cam.position.distanceTo(this.orbit.target));
-          const speed = Math.min(28, Math.max(2.5, dist * 0.85));
+          const speed = Math.min(18, Math.max(1.8, dist * 0.58));
           const is2d = this.project?.engineMode === '2d';
           const move = this._axisTmpVec.set(0, 0, 0);
           if (is2d) {
@@ -2505,6 +2588,7 @@ export class EditorRenderer {
     this.postPipeline.dispose();
     clearAllMobileControls();
     this.blueprintRunner.dispose();
+    this.luauRuntime.dispose();
     this.engineCore.stopSession(this.project?.id ?? 'editor');
     this.runtime.dispose();
     this.renderer.dispose();

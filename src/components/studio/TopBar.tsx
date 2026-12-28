@@ -2,27 +2,24 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity, ArrowUpFromLine, AudioLines, Bone, Box, Brush, Camera, Check,
-  ChevronLeft, ChevronRight, Circle, Clapperboard, Component, Copy, CopyPlus, Crosshair,
-  Eye, EyeOff, Film, FlipHorizontal2, Focus, FolderOpen, Grid2x2, HelpCircle,
-  Image as ImageIcon, Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Magnet,
-  Maximize2, Minimize2, MoreVertical, Mountain, MousePointer2, Move3d, Package, PaintBucket, Palette,
-  Pause, Play, Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, Scaling, Scan, Scissors,
-  Settings, SlidersHorizontal, Square, SquareDashed,
-  SquareDashedMousePointer, Sun, Terminal, Trash2, Undo2, Unlock, Upload, UserRound,
-  Wind, Workflow,
+  Circle, Clapperboard, Code2, Component, Copy, CopyPlus, Eye, EyeOff, Film,
+  FlipHorizontal2, Focus, FolderOpen, Grid2x2, HelpCircle, Image as ImageIcon,
+  Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Maximize2, Minimize2,
+  Mountain, MousePointer2, Move3d, Package, PaintBucket, Palette, Pause, Play,
+  Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, SaveAll, Scaling, Scan,
+  Scissors, Settings, SlidersHorizontal, Square, SquareDashed, Sun, Terminal,
+  Trash2, Undo2, Unlock, Upload, UserRound, Wind, Workflow,
 } from 'lucide-react';
-import { useStudio, activeAction } from '../../store/studioStore';
-import { useClock } from '../../store/useClock';
-import { clock } from '../../store/clock';
+import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
-import { getViewportRenderer, openViewportContextMenu } from '../../engine/render/bridge';
+import { getViewportRenderer } from '../../engine/render/bridge';
 import { filterObjectsForMode } from '../../engine/scene/modeIsolation';
 import { useSettings } from '../../settings/settingsStore';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 import { Brand } from '../ui/Brand';
-import { Modal, SelectField } from '../ui/controls';
-import type { PivotMode, ToolId, Workspace } from '../../types';
+import { Modal } from '../ui/controls';
+import type { ToolId, Workspace } from '../../types';
 
 const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
   { id: 'layout', labelKey: 'wsLayout', icon: LayoutDashboard },
@@ -31,30 +28,6 @@ const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
   { id: 'shading', labelKey: 'wsShading', icon: Palette },
   { id: 'nodes', labelKey: 'wsNodes', icon: Workflow },
   { id: 'fx', labelKey: 'wsFx', icon: Wind },
-];
-
-const VIEW_OPTIONS = [
-  { value: 'perspective', label: 'Perspectiva' },
-  { value: 'front', label: 'Frontal' },
-  { value: 'back', label: 'Traseira' },
-  { value: 'left', label: 'Esquerda' },
-  { value: 'right', label: 'Direita' },
-  { value: 'top', label: 'Superior' },
-  { value: 'bottom', label: 'Inferior' },
-];
-
-const PIVOT_OPTIONS = [
-  { value: 'median', label: 'Pivô Médio' },
-  { value: 'active', label: 'Ativo' },
-  { value: 'cursor', label: 'Cursor 3D' },
-  { value: 'origin', label: 'Origem' },
-];
-
-const SHADING_OPTIONS = [
-  { value: 'material', label: 'Material' },
-  { value: 'solid', label: 'Sólido' },
-  { value: 'wireframe', label: 'Arame' },
-  { value: 'rendered', label: 'Renderizado' },
 ];
 
 const MENU_CATEGORIES = [
@@ -117,6 +90,7 @@ export function TopBar({
   const setWorkspace = useStudio((s) => s.setWorkspace);
   const setEngineMode = useStudio((s) => s.setEngineMode);
   const openBlueprintWorkspace = useStudio((s) => s.openBlueprintWorkspace);
+  const openLuauEditor = useStudio((s) => s.openLuauEditor);
   const engineMode = project?.engineMode === '2d' ? '2d' : '3d';
   const is2d = engineMode === '2d';
   const modeObjects = filterObjectsForMode(project?.objects ?? [], engineMode);
@@ -136,9 +110,6 @@ export function TopBar({
   const setSnap = useStudio((s) => s.setSnap);
   const transformSpace = useStudio((s) => s.transformSpace);
   const setTransformSpace = useStudio((s) => s.setTransformSpace);
-  const pivotMode = useStudio((s) => s.pivotMode);
-  const setPivotMode = useStudio((s) => s.setPivotMode);
-  const snapCursorToSelection = useStudio((s) => s.snapCursorToSelection);
   const shading = useStudio((s) => s.shading);
   const setShading = useStudio((s) => s.setShading);
   const cameraView = useStudio((s) => s.cameraView);
@@ -149,10 +120,6 @@ export function TopBar({
   const setShowOverlays = useStudio((s) => s.setShowOverlays);
   const showGrid = useStudio((s) => s.showGrid);
   const setShowGrid = useStudio((s) => s.setShowGrid);
-  const boxSelectMode = useStudio((s) => s.boxSelectMode);
-  const setBoxSelectMode = useStudio((s) => s.setBoxSelectMode);
-  const orbitLocked = useStudio((s) => s.orbitLocked);
-  const setOrbitLocked = useStudio((s) => s.setOrbitLocked);
   const addPrimitive = useStudio((s) => s.addPrimitive);
   const addLight = useStudio((s) => s.addLight);
   const addCamera = useStudio((s) => s.addCamera);
@@ -171,17 +138,12 @@ export function TopBar({
   const setTransform = useStudio((s) => s.setTransform);
   const toggleVisible = useStudio((s) => s.toggleVisible);
   const toggleLock = useStudio((s) => s.toggleLock);
-  const keyframeObject = useStudio((s) => s.keyframeObject);
   const keyframeBone = useStudio((s) => s.keyframeBone);
   const resetPose = useStudio((s) => s.resetPose);
-  const deleteKeysAtFrame = useStudio((s) => s.deleteKeysAtFrame);
-  const addAction = useStudio((s) => s.addAction);
-  const duplicateAction = useStudio((s) => s.duplicateAction);
   const selection = useStudio((s) => s.selection);
   const setMode = useStudio((s) => s.setMode);
   const enterTerrainMode = useStudio((s) => s.enterTerrainMode);
   const mode = useStudio((s) => s.mode);
-  const tool = useStudio((s) => s.tool);
   const setTool = useStudio((s) => s.setTool);
   const applyMeshTool = useStudio((s) => s.applyMeshTool);
   const selectLinkedGeometry = useStudio((s) => s.selectLinkedGeometry);
@@ -193,7 +155,6 @@ export function TopBar({
   const selectAllGeometry = useStudio((s) => s.selectAllGeometry);
   const bottomTab = useStudio((s) => s.bottomTab);
   const setBottomTab = useStudio((s) => s.setBottomTab);
-  const { fps } = useClock();
   const playStatus = usePlayMode((s) => s.status);
   const startPlay = usePlayMode((s) => s.play);
   const pausePlay = usePlayMode((s) => s.pause);
@@ -204,34 +165,23 @@ export function TopBar({
 
   const [openMenu, setOpenMenu] = useState<MenuCategoryId | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
-  const [displayOpen, setDisplayOpen] = useState(false);
-  const [displayPos, setDisplayPos] = useState<{ top: number; left: number } | null>(null);
   const [helpModal, setHelpModal] = useState<'shortcuts' | 'about' | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(document.fullscreenElement));
 
   const barRef = useRef<HTMLDivElement>(null);
   const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const displayBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const close = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('.menu-pop-portal')) return;
       if (target?.closest('.menu-trigger')) return;
-      if (displayBtnRef.current?.contains(target)) return;
       setOpenMenu(null);
-      setDisplayOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpenMenu(null);
-        setDisplayOpen(false);
-      }
+      if (e.key === 'Escape') setOpenMenu(null);
     };
-    const onResize = () => {
-      setOpenMenu(null);
-      setDisplayOpen(false);
-    };
+    const onResize = () => setOpenMenu(null);
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', onKey);
@@ -259,7 +209,6 @@ export function TopBar({
       setOpenMenu(null);
       return;
     }
-    setDisplayOpen(false);
     positionMenu(cat);
     setOpenMenu(cat);
   };
@@ -269,28 +218,6 @@ export function TopBar({
     positionMenu(cat);
     setOpenMenu(cat);
   };
-
-  const toggleDisplay = () => {
-    if (displayOpen) {
-      setDisplayOpen(false);
-      return;
-    }
-    setOpenMenu(null);
-    const btn = displayBtnRef.current;
-    if (btn) {
-      const r = btn.getBoundingClientRect();
-      const width = 232;
-      const left = Math.max(8, Math.min(r.left - 80, window.innerWidth - width - 8));
-      setDisplayPos({ top: r.bottom + 5, left });
-    }
-    setDisplayOpen(true);
-  };
-
-  const action = activeAction(project);
-  const frameStart = action?.frameStart ?? 0;
-  const frameEnd = action?.frameEnd ?? 120;
-  const allFrames = (action?.tracks ?? []).flatMap((t) => t.keys.map((k) => k.frame));
-  const unique = [...new Set(allFrames)].sort((a, b) => a - b);
 
   const selectedObjects = (project?.objects ?? []).filter((o) => selection.objectIds.includes(o.id));
   const activeCameraId =
@@ -309,20 +236,12 @@ export function TopBar({
     })();
   const firstArmature = selectedArmature ?? project?.objects.find((o) => o.kind === 'armature') ?? null;
 
-  const stepKey = (dir: 1 | -1) => {
-    const cur = Math.round(clock.frame);
-    const candidates = dir > 0 ? unique.filter((f) => f > cur) : unique.filter((f) => f < cur).reverse();
-    if (candidates.length) clock.setFrame(candidates[0]);
-    else clock.setFrame(dir > 0 ? frameEnd : frameStart);
-  };
-
   const run = (fn: () => void) => {
     setOpenMenu(null);
-    setDisplayOpen(false);
     fn();
   };
 
-  const runMesh = (t: ToolId) => {
+  const runMesh = (toolId: ToolId) => {
     const st = useStudio.getState();
     if (!st.project) return;
     if (!st.selection.objectIds.length) {
@@ -330,11 +249,7 @@ export function TopBar({
       if (first) st.setSelection([first.id]);
     }
     if (mode !== 'edit') setMode('edit');
-    applyMeshTool(t);
-  };
-
-  const keySelected = (paths: string[]) => {
-    for (const id of selection.objectIds) keyframeObject(id, paths);
+    applyMeshTool(toolId);
   };
 
   const resetSelectedTransforms = () => {
@@ -349,13 +264,6 @@ export function TopBar({
     } else {
       void document.documentElement.requestFullscreen?.();
     }
-  };
-
-  const selectModeTarget = (m: 'object' | 'edit' | 'sculpt' | 'pose' | 'terrain') => {
-    if (m === 'sculpt') setWorkspace('sculpt');
-    else if (m === 'pose') setWorkspace('rig');
-    else if (m === 'terrain') enterTerrainMode();
-    else setMode(m);
   };
 
   const Row = ({ label, onClick, kbd, icon: Icon, danger, disabled }: {
@@ -386,7 +294,7 @@ export function TopBar({
         return (
           <>
             <Row label="Salvar projeto" kbd="Ctrl+S" icon={Save} onClick={() => run(onSave)} />
-            <Row label="Salvar tudo" kbd="Ctrl+Shift+S" icon={Save} onClick={() => run(() => (onSaveAll ?? onSave)())} />
+            <Row label="Salvar tudo" kbd="Ctrl+Shift+S" icon={SaveAll} onClick={() => run(() => (onSaveAll ?? onSave)())} />
             <div className="menu-sep" />
             {!is2d && (
               <>
@@ -442,7 +350,7 @@ export function TopBar({
           <>
             {is2d ? (
               <>
-                <div className="menu-title">Interface 2D (Godot 4)</div>
+                <div className="menu-title">Interface 2D</div>
                 <Row label="Label (Texto)" icon={Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />
                 <Row label="Button (Botão)" icon={Square} onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))} />
                 <Row label="ProgressBar" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
@@ -627,13 +535,14 @@ export function TopBar({
               />
             ))}
             <Row label="Visual Scripting (Blueprints)" kbd="Ctrl+B" icon={Workflow} onClick={() => run(openBlueprintWorkspace)} />
+            <Row label="Scripts Luau (Código)" icon={Code2} onClick={() => run(() => openLuauEditor())} />
             <div className="menu-sep" />
             <div className="menu-title">Painéis Inferiores</div>
-            <Row label="Editor de Animação" icon={bottomTab === 'anim' ? Check : Clapperboard} onClick={() => run(() => setBottomTab('anim'))} />
-            <Row label="Dope Sheet" icon={bottomTab === 'dope' ? Check : Film} onClick={() => run(() => setBottomTab('dope'))} />
-            <Row label="Graph Editor" icon={bottomTab === 'graph' ? Check : Activity} onClick={() => run(() => setBottomTab('graph'))} />
-            <Row label="Áudio & Lip Sync" icon={bottomTab === 'audio' ? Check : AudioLines} onClick={() => run(() => setBottomTab('audio'))} />
-            <Row label="Console" icon={bottomTab === 'console' ? Check : Terminal} onClick={() => run(() => setBottomTab('console'))} />
+            <Row label="Editor de Animação" icon={bottomTab === 'anim' ? Check : Clapperboard} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Dope Sheet" icon={bottomTab === 'dope' ? Check : Film} onClick={() => run(() => { setBottomTab('dope'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Graph Editor" icon={bottomTab === 'graph' ? Check : Activity} onClick={() => run(() => { setBottomTab('graph'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Áudio & Lip Sync" icon={bottomTab === 'audio' ? Check : AudioLines} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Console" icon={bottomTab === 'console' ? Check : Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
             <div className="menu-sep" />
             <div className="menu-title">Integrations</div>
             <Row label="Extensions & Plugins" icon={Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
@@ -653,12 +562,12 @@ export function TopBar({
     }
   };
 
-  const displayActiveCount = Number(showOverlays) + Number(showGrid) + Number(cameraView) + Number(orthographic);
-
   return (
-    <header className="topbar topbar-classic" ref={barRef}>
-      {/* Row 1: Original Classic Menu Strip */}
+    <header className="topbar topbar-two-row" ref={barRef}>
+      {/* Row 1: ORVIA Brand + Menu Categories | Models + Settings */}
       <div className="topbar-strip">
+        <Brand compact />
+
         <div className="menubar" role="menubar" aria-label="Menus do Orvia Engine">
           {visibleMenuCategories.map((c) => (
             <div className="menu-item" key={c.id}>
@@ -681,15 +590,6 @@ export function TopBar({
         <span className="topbar-strip-spacer" aria-hidden="true" />
 
         <div className="topbar-strip-actions">
-          <button
-            type="button"
-            className="topbar-chip-btn"
-            title="Abrir Visual Scripting em Blueprints (Ctrl+B)"
-            onClick={openBlueprintWorkspace}
-          >
-            <Workflow size={12} />
-            <span>{t('topVisualScripting')}</span>
-          </button>
           {!is2d && (
             <button
               type="button"
@@ -701,32 +601,51 @@ export function TopBar({
               <span className="tb-hide-md">{t('topModels')}</span>
             </button>
           )}
-          <span className="tb-strip-sep" aria-hidden="true" />
           <button
             type="button"
-            className="topbar-chip-btn tb-hide-md"
-            title="Extensions & Plugins"
-            onClick={() => onOpenExtensions?.('extensions')}
+            className="iconbtn tb-btn"
+            title={t('settings')}
+            onClick={() => setSettingsOpen(true)}
           >
-            <Puzzle size={11} />
-            <span>{t('topExtensions')}</span>
-          </button>
-          <button
-            type="button"
-            className="topbar-chip-btn tb-hide-md"
-            title="MCP (External Tools)"
-            onClick={() => onOpenExtensions?.('mcp')}
-          >
-            <Plug size={11} />
-            <span>MCP</span>
+            <Settings size={13} />
           </button>
         </div>
       </div>
 
-      {/* Row 2: Brand, Workspaces | Dedicated Play Cluster | History, Timeline, Back & Save */}
+      {/* Row 2: Quick Tools & Workspaces | Play Cluster | Projects & Save Actions */}
       <div className="topbar-main">
         <div className="topbar-left">
-          <Brand compact />
+          <div className="tb-group" role="group" aria-label="Histórico">
+            <button type="button" className="iconbtn tb-btn" title="Desfazer (Ctrl+Z)" disabled={!past} onClick={undo}>
+              <Undo2 size={13} />
+            </button>
+            <button type="button" className="iconbtn tb-btn" title="Refazer (Ctrl+Shift+Z)" disabled={!future} onClick={redo}>
+              <Redo2 size={13} />
+            </button>
+          </div>
+
+          <span className="tb-sep" aria-hidden="true" />
+
+          <div className="tb-group tb-dim-switch" role="group" aria-label="Modo 2D ou 3D">
+            <button
+              type="button"
+              className={engineMode === '2d' ? 'active dim-2d' : ''}
+              title="Alternar para cena 2D (Ortográfico XY)"
+              onClick={() => setEngineMode('2d')}
+            >
+              <Square size={10} />
+              <span>2D</span>
+            </button>
+            <button
+              type="button"
+              className={engineMode === '3d' ? 'active dim-3d' : ''}
+              title="Alternar para cena 3D (Perspectiva XYZ)"
+              onClick={() => setEngineMode('3d')}
+            >
+              <Box size={10} />
+              <span>3D</span>
+            </button>
+          </div>
 
           <nav className="workspace-tabs" aria-label="Áreas de trabalho">
             {visibleWorkspaces.map((w) => {
@@ -740,7 +659,7 @@ export function TopBar({
                   title={wsLabel}
                   onClick={() => setWorkspace(w.id)}
                 >
-                  <Icon size={13} />
+                  <Icon size={12} />
                   <span>{wsLabel}</span>
                 </button>
               );
@@ -749,13 +668,6 @@ export function TopBar({
         </div>
 
         <div className="topbar-right">
-          <button type="button" className="iconbtn tb-btn tb-hide-sm" title="Desfazer (Ctrl+Z)" disabled={!past} onClick={undo}>
-            <Undo2 size={14} />
-          </button>
-          <button type="button" className="iconbtn tb-btn tb-hide-sm" title="Refazer (Ctrl+Shift+Z)" disabled={!future} onClick={redo}>
-            <Redo2 size={14} />
-          </button>
-
           <div className="topbar-play-cluster" role="group" aria-label="Execução do jogo">
             <button
               type="button"
@@ -765,7 +677,7 @@ export function TopBar({
               onClick={startPlay}
             >
               <Play size={11} fill="currentColor" />
-              <span className="tb-hide-sm">{t('topPlay')}</span>
+              <span>{t('topPlay')}</span>
             </button>
             <button
               type="button"
@@ -776,7 +688,7 @@ export function TopBar({
               onClick={pausePlay}
             >
               <Pause size={11} fill="currentColor" />
-              <span className="tb-hide-sm">{t('topPause')}</span>
+              <span>{t('topPause')}</span>
             </button>
             <button
               type="button"
@@ -786,7 +698,7 @@ export function TopBar({
               onClick={stopPlay}
             >
               <Square size={10} fill="currentColor" />
-              <span className="tb-hide-sm">{t('topStop')}</span>
+              <span>{t('topStop')}</span>
             </button>
             <button
               type="button"
@@ -798,257 +710,11 @@ export function TopBar({
             </button>
           </div>
 
-          <button type="button" className="iconbtn tb-btn" title={t('supportBack')} onClick={onBack}>
-            <FolderOpen size={14} />
-          </button>
-          <button
-            type="button"
-            className="btn tb-save-btn tb-hide-sm"
-            onClick={() => (onSaveAll ?? onSave)()}
-            title="Salvar tudo (Ctrl+Shift+S)"
-          >
-            <Save size={13} />
-            <span className="tb-hide-md">Salvar tudo</span>
-          </button>
           <button type="button" className="btn primary tb-save-btn" onClick={onSave} title={`${t('topSave')} (Ctrl+S)`}>
-            <Save size={13} />
-            <span className="tb-hide-xs">{t('topSave')}</span>
+            <Save size={12} />
+            <span>{t('topSave')}</span>
           </button>
         </div>
-      </div>
-
-      {/* Row 3: Viewport Modes, Transform, Pivot, Snap & Camera Tools */}
-      <div className="topbar-tools" role="toolbar" aria-label="Ferramentas da viewport">
-        <div className="tb-group tb-modes" role="group" aria-label="Modo de edição">
-          <button
-            type="button"
-            className={mode === 'object' ? 'active' : ''}
-            title="Modo Objeto (Tab)"
-            onClick={() => selectModeTarget('object')}
-          >
-            <MousePointer2 size={12} />
-            <span>Objeto</span>
-          </button>
-          {!is2d && (
-            <>
-              <button
-                type="button"
-                className={mode === 'edit' ? 'active' : ''}
-                title="Modo Edição (Tab)"
-                onClick={() => selectModeTarget('edit')}
-              >
-                <Scan size={12} />
-                <span>Edição</span>
-              </button>
-              <button
-                type="button"
-                className={mode === 'sculpt' ? 'active' : ''}
-                title="Modo Escultura"
-                onClick={() => selectModeTarget('sculpt')}
-              >
-                <Brush size={12} />
-                <span>Escultura</span>
-              </button>
-              <button
-                type="button"
-                className={mode === 'pose' ? 'active' : ''}
-                title="Modo Pose (Rigging)"
-                onClick={() => selectModeTarget('pose')}
-              >
-                <Bone size={12} />
-                <span>Pose</span>
-              </button>
-              <button
-                type="button"
-                className={mode === 'terrain' ? 'active' : ''}
-                title="Editor de Terreno (Escultura e Pintura)"
-                onClick={() => selectModeTarget('terrain')}
-              >
-                <Mountain size={12} />
-                <span>Terreno</span>
-              </button>
-            </>
-          )}
-        </div>
-
-        <span className="tb-sep" aria-hidden="true" />
-
-        <div className="tb-group tb-dim-switch" role="group" aria-label="Modo 2D ou 3D">
-          <button
-            type="button"
-            className={engineMode === '2d' ? 'active dim-2d' : ''}
-            title="Alternar para cena 2D (Ortográfico XY)"
-            onClick={() => setEngineMode('2d')}
-          >
-            <Square size={11} />
-            <span>2D</span>
-          </button>
-          <button
-            type="button"
-            className={engineMode === '3d' ? 'active dim-3d' : ''}
-            title="Alternar para cena 3D (Perspectiva XYZ)"
-            onClick={() => setEngineMode('3d')}
-          >
-            <Box size={11} />
-            <span>3D</span>
-          </button>
-        </div>
-
-        <span className="tb-sep" aria-hidden="true" />
-
-        <div className="tb-group" role="group" aria-label="Transformação e seleção">
-          <button
-            type="button"
-            className={`iconbtn tb-btn${tool === 'select' ? ' active' : ''}`}
-            title="Selecionar"
-            onClick={() => setTool('select')}
-          >
-            <MousePointer2 size={13} />
-          </button>
-          <button
-            type="button"
-            className={`iconbtn tb-btn${tool === 'move' ? ' active' : ''}`}
-            title="Mover (G)"
-            onClick={() => setTool('move')}
-          >
-            <Move3d size={13} />
-          </button>
-          <button
-            type="button"
-            className={`iconbtn tb-btn${tool === 'rotate' ? ' active' : ''}`}
-            title="Girar (R)"
-            onClick={() => setTool('rotate')}
-          >
-            <Rotate3d size={13} />
-          </button>
-          <button
-            type="button"
-            className={`iconbtn tb-btn${tool === 'scale' ? ' active' : ''}`}
-            title="Escalar (S)"
-            onClick={() => setTool('scale')}
-          >
-            <Scaling size={13} />
-          </button>
-          <button
-            type="button"
-            className="iconbtn tb-btn tb-space-btn"
-            title={`Espaço de transformação: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
-            onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
-          >
-            <span>{transformSpace === 'world' ? 'W' : 'L'}</span>
-          </button>
-          <button
-            type="button"
-            className={`iconbtn tb-btn${boxSelectMode ? ' active' : ''}`}
-            title="Seleção por caixa (arraste para selecionar múltiplos)"
-            onClick={() => setBoxSelectMode(!boxSelectMode)}
-          >
-            <SquareDashedMousePointer size={13} />
-          </button>
-        </div>
-
-        <span className="tb-sep" aria-hidden="true" />
-
-        <div className="tb-group" role="group" aria-label="Pivô e encaixe">
-          <SelectField
-            size="sm"
-            style={{ width: 92 }}
-            value={pivotMode}
-            title="Ponto de pivô de edição"
-            onChange={(v) => setPivotMode(v as PivotMode)}
-            options={PIVOT_OPTIONS}
-          />
-          <button
-            type="button"
-            className="iconbtn tb-btn"
-            title="Levar Cursor 3D para seleção (ou origem [0,0,0])"
-            onClick={() => snapCursorToSelection()}
-          >
-            <Crosshair size={13} />
-          </button>
-          <button
-            type="button"
-            className={`iconbtn tb-btn${snap ? ' active' : ''}`}
-            title="Encaixe (Snap)"
-            onClick={() => setSnap(!snap)}
-          >
-            <Magnet size={13} />
-          </button>
-        </div>
-
-        <span className="tb-sep" aria-hidden="true" />
-
-        <div className="tb-group" role="group" aria-label="Visualização e câmera">
-          <SelectField
-            size="sm"
-            style={{ width: 92 }}
-            value={shading}
-            title="Sombreamento"
-            onChange={(v) => setShading(v as any)}
-            options={SHADING_OPTIONS}
-          />
-          {!is2d && (
-            <SelectField
-              size="sm"
-              style={{ width: 82 }}
-              value=""
-              placeholder="Vistas"
-              title="Vistas da câmera"
-              onChange={(v) => { if (v) getViewportRenderer()?.setView(v as any); }}
-              options={VIEW_OPTIONS}
-            />
-          )}
-          <button
-            ref={displayBtnRef}
-            type="button"
-            className={`iconbtn tb-btn${displayOpen || cameraView || orthographic ? ' active' : ''}`}
-            title={`Exibição da viewport (${displayActiveCount} ativos)`}
-            aria-expanded={displayOpen}
-            aria-haspopup="menu"
-            onClick={toggleDisplay}
-          >
-            <SlidersHorizontal size={13} />
-          </button>
-          <button
-            type="button"
-            className="iconbtn tb-btn"
-            title="Focar seleção (F)"
-            onClick={() => getViewportRenderer()?.focusSelection()}
-          >
-            <Focus size={13} />
-          </button>
-          <button
-            type="button"
-            className={`iconbtn tb-btn${orbitLocked ? ' active' : ''}`}
-            title={orbitLocked ? 'Destravar câmera' : 'Travar câmera (evita movimento acidental)'}
-            onClick={() => setOrbitLocked(!orbitLocked)}
-          >
-            {orbitLocked ? <Lock size={13} /> : <Unlock size={13} />}
-          </button>
-          <button
-            type="button"
-            className="iconbtn tb-btn"
-            title="Menu rápido da cena (Shift+A ou botão direito)"
-            onClick={(e) => {
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-              openViewportContextMenu(rect.left, rect.bottom + 6);
-            }}
-          >
-            <MoreVertical size={13} />
-          </button>
-        </div>
-
-        <span className="topbar-strip-spacer" aria-hidden="true" />
-
-        <button
-          type="button"
-          className="tb-help-quick"
-          title="Keyboard shortcuts"
-          onClick={() => setHelpModal('shortcuts')}
-        >
-          <Keyboard size={12} />
-          <span className="tb-hide-md">Atalhos</span>
-        </button>
       </div>
 
       {/* Individual Dropdown Menu Portal */}
@@ -1060,60 +726,6 @@ export function TopBar({
           style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: 264, maxHeight: 'min(76vh, 560px)' }}
         >
           {renderMenuContent(openMenu)}
-        </div>,
-        document.body,
-      )}
-
-      {/* Viewport Display Options Portal */}
-      {displayOpen && displayPos && createPortal(
-        <div
-          className="menu-pop menu-pop-portal"
-          role="menu"
-          style={{ position: 'fixed', top: displayPos.top, left: displayPos.left, minWidth: 224 }}
-        >
-          <div className="menu-title">Exibição da viewport</div>
-          <Row
-            label="Sobreposições"
-            icon={showOverlays ? Check : Eye}
-            onClick={() => setShowOverlays(!showOverlays)}
-          />
-          <Row
-            label="Grade do piso"
-            icon={showGrid ? Check : Grid2x2}
-            onClick={() => setShowGrid(!showGrid)}
-          />
-          <Row
-            label="Ver pela câmera ativa"
-            icon={cameraView ? Check : Camera}
-            disabled={!activeCameraId}
-            onClick={() => setCameraView(!cameraView)}
-          />
-          {!is2d && (
-            <Row
-              label="Projeção ortográfica"
-              kbd="5"
-              icon={orthographic ? Check : Square}
-              onClick={() => setOrthographic(!orthographic)}
-            />
-          )}
-          <div className="menu-sep" />
-          <Row
-            label="Keyframe anterior"
-            icon={ChevronLeft}
-            onClick={() => run(() => stepKey(-1))}
-          />
-          <Row
-            label="Próximo keyframe"
-            icon={ChevronRight}
-            onClick={() => run(() => stepKey(1))}
-          />
-          <div className="menu-sep" />
-          <Row
-            label={`Quadros por segundo: ${fps} fps`}
-            icon={Film}
-            disabled
-            onClick={() => {}}
-          />
         </div>,
         document.body,
       )}

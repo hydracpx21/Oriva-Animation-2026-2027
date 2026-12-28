@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  ArrowUpFromLine, Mountain, Play, Pause, Square, Upload,
+  ArrowUpFromLine, Box, Mountain, Play, Pause, Square, Upload,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
@@ -9,10 +9,10 @@ import { CameraGuides } from './CameraGuides';
 import { AxisGizmo3D } from './AxisGizmo3D';
 import { NativeMobileHud } from './NativeMobileHud';
 import { Ui2DOverlay } from './Ui2DOverlay';
+import { ViewportZoomBar } from './ViewportZoomBar';
 import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
-import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
 import type { MeshData, SelectionState, TerrainBrushTool, ToolId, Vec3 } from '../../types';
 import { cloneMeshData } from '../../engine/geometry/meshData';
@@ -60,12 +60,11 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const revealHidden = useStudio((s) => s.revealHidden);
   const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
   const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
-  const { frame, playing, fps } = useClock();
+  const setOrthographic = useStudio((s) => s.setOrthographic);
   const playStatus = usePlayMode((s) => s.status);
   const playTargetId = usePlayMode((s) => s.targetId);
   const playUseActiveCam = usePlayMode((s) => s.useActiveCamera);
   const playClean = usePlayMode((s) => s.cleanViewport);
-  const liveFps = usePlayMode((s) => s.liveFps);
   const startPlay = usePlayMode((s) => s.play);
   const pausePlay = usePlayMode((s) => s.pause);
   const stopPlay = usePlayMode((s) => s.stop);
@@ -75,7 +74,6 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const setBoxSelectMode = useStudio((s) => s.setBoxSelectMode);
   const orbitLocked = useStudio((s) => s.orbitLocked);
   const setOrbitLocked = useStudio((s) => s.setOrbitLocked);
-  const [stats, setStats] = useState({ tris: 0, verts: 0, objects: 0 });
   const [amount, setAmount] = useState(0.22);
   const [newTerrainW, setNewTerrainW] = useState(40);
   const [newTerrainD, setNewTerrainD] = useState(40);
@@ -146,9 +144,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     }
     const ro = new ResizeObserver(() => r.resize());
     if (containerRef.current) ro.observe(containerRef.current);
-    const statsTimer = window.setInterval(() => setStats(r.getStats()), 700);
     return () => {
-      window.clearInterval(statsTimer);
       ro.disconnect();
       r.dispose();
       setViewportRenderer(null);
@@ -865,7 +861,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
         }}
       />
       {project && ((is2d && playStatus === 'stopped') || (playStatus !== 'stopped' && Boolean(validPlayCamera))) && <Ui2DOverlay />}
-      {project && playStatus === 'stopped' && showMobileHud && (
+      {project && playStatus === 'stopped' && !is2d && showMobileHud && (
         <NativeMobileHud active={!isMobileStudio ? isMobileControlsAllowed() : true} />
       )}
       {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
@@ -879,6 +875,18 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
         <CameraGuides project={project} framingOnly={playStatus !== 'stopped'} />
       )}
       <div className="viewport-overlay">
+
+        {playStatus === 'stopped' && mode === 'object' && !is2d && (
+          <button
+            type="button"
+            className="vp-persp-pill"
+            title="Alternar projeção Perspectiva / Ortográfica (5)"
+            onClick={() => setOrthographic(!orthographic)}
+          >
+            <Box size={11} />
+            <span>{orthographic ? 'Ortográfica' : 'Perspectiva'}</span>
+          </button>
+        )}
 
         {playStatus === 'stopped' && (
         <div className={`vp-right${!is2d ? ' has-axis-gizmo' : ''}`}>
@@ -1145,30 +1153,8 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
           </div>
         )}
 
-        {playStatus === 'stopped' && (
-          <>
-            <div className="vp-stats">
-              <span><b>{stats.objects}</b> objetos</span>
-              <span><b>{stats.verts.toLocaleString('pt-BR')}</b> vértices</span>
-              <span><b>{stats.tris.toLocaleString('pt-BR')}</b> tris</span>
-              <span><b>{Math.round(frame)}</b>/{project?.render.frameEnd ?? 120}</span>
-              {playing && <span style={{ color: 'var(--accent-2)' }}>▶ {liveFps || project?.render.fps || 30}fps</span>}
-            </div>
-            <div className="vp-hint">
-              {mode === 'object' ? (
-                <>Botão direito: menu (Shift+A) · meio orbita · roda zoom · Alt+clique conjunto · <b>F</b> foca{orbitLocked ? ' · 🔒 câmera travada' : ''}</>
-              ) : mode === 'edit' ? (
-                <>Edição de malha · Botão direito: opções · <b>Tab</b> alterna modo</>
-              ) : mode === 'sculpt' ? (
-                <>Pincel ativo · ajuste pincel, raio e força no painel</>
-              ) : mode === 'terrain' ? (
-                <>Editor de Terreno · clique/arraste no relevo · meio orbita · roda zoom</>
-              ) : (
-                <>Pose · clique no osso · arraste para girar</>
-              )}
-            </div>
-          </>
-        )}
+        {playStatus === 'stopped' && <ViewportZoomBar rendererRef={rendererRef} />}
+
       </div>
       {ctxMenu && playStatus === 'stopped' && (
         <ViewportContextMenu
