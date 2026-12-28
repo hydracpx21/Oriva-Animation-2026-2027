@@ -54,7 +54,7 @@ interface OrviaUpdaterPlugin {
 
 const OrviaUpdater = registerPlugin<OrviaUpdaterPlugin>('OrviaUpdater');
 
-const FALLBACK_VERSION = '1.0.0';
+const FALLBACK_VERSION = '1.1.2';
 const DISMISSED_KEY = 'orvia.updater.dismissedVersion';
 const ALLOWED_HOSTS = new Set([
   'github.com',
