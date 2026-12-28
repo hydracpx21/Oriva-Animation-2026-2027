@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
-  Check, ChevronRight, Cpu, Download, Loader2, LogOut, MonitorCog, Palette, Power,
-  RefreshCw, RotateCcw, Settings, User,
+  Award, Check, ChevronRight, Cpu, Download, FileText, Info, Loader2, LogOut,
+  MonitorCog, Palette, Power, RefreshCw, RotateCcw, Settings, Shield, User,
 } from 'lucide-react';
 import { Modal, SelectField, type SelectOption } from '../ui/controls';
 import { ColorWheelPicker } from '../ui/ColorWheelPicker';
@@ -18,6 +18,7 @@ import { useT } from '../../i18n/useT';
 import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
 import { useUpdaterStore } from '../../updater/updateService';
+import { openAboutLegal } from '../../data/aboutLegalDocs';
 
 type SettingsTab = 'appearance' | 'engine' | 'system';
 
@@ -457,6 +458,27 @@ export function SettingsMenu({
                         aria-label={t('reduceMotion')}
                         onClick={() => choose(() => setReduceMotion(!reduceMotion))}
                       />
+                    </div>
+                  </section>
+
+                  <section className="settings-section">
+                    <div className="settings-section-head">
+                      <h3>Institucional &amp; Legal</h3>
+                      <p>DMC Studio LTD. · ORVIA ENGINE · Licenças de código aberto e documentos editáveis.</p>
+                    </div>
+                    <div className="settings-actions">
+                      <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('about'); }}>
+                        <Info size={13} /> Sobre
+                      </button>
+                      <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('credits'); }}>
+                        <Award size={13} /> Créditos &amp; Licenças
+                      </button>
+                      <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('terms'); }}>
+                        <FileText size={13} /> Termos de Uso
+                      </button>
+                      <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('privacy'); }}>
+                        <Shield size={13} /> Privacidade
+                      </button>
                     </div>
                   </section>
 

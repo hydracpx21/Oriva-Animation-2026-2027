@@ -15,6 +15,7 @@ import { detectUiMode, type UiMode } from './lib/uiMode';
 import { cinematicAudio } from './audio/cinematicAudio';
 import { ToastHost } from './components/ui/controls';
 import { UpdateModal } from './components/updater/UpdateModal';
+import { AboutLegalModal } from './components/studio/AboutLegalModal';
 import { initAutoUpdateCheck } from './updater/updateService';
 import type { Project } from './types';
 
@@ -250,6 +251,7 @@ export default function App() {
 
       <ToastHost />
       <UpdateModal />
+      <AboutLegalModal />
     </>
   );
 }

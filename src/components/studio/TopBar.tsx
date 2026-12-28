@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Activity, ArrowUpFromLine, AudioLines, Bone, Box, Brush, Camera, Check,
-  Circle, Clapperboard, Code2, Component, Copy, CopyPlus, Eye, EyeOff, Film,
-  FlipHorizontal2, Focus, FolderOpen, Grid2x2, HelpCircle, Image as ImageIcon,
+  Activity, ArrowUpFromLine, AudioLines, Award, Bone, Box, Brush, Camera, Check,
+  Circle, Clapperboard, Code2, Component, Copy, CopyPlus, Eye, EyeOff, FileText, Film,
+  FlipHorizontal2, Focus, FolderOpen, Grid2x2, Image as ImageIcon,
   Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Maximize2, Minimize2,
   Mountain, MousePointer2, Move3d, Package, PaintBucket, Palette, Pause, Play,
   Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, SaveAll, Scaling, Scan,
-  Scissors, Settings, SlidersHorizontal, Square, SquareDashed, Sun, Terminal,
+  Scissors, Settings, Shield, SlidersHorizontal, Square, SquareDashed, Sun, Terminal,
   Trash2, Undo2, Unlock, Upload, UserRound, Wind, Workflow,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
@@ -19,6 +19,7 @@ import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 import { Brand } from '../ui/Brand';
 import { Modal } from '../ui/controls';
+import { openAboutLegal } from '../../data/aboutLegalDocs';
 import type { ToolId, Workspace } from '../../types';
 
 const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
@@ -165,7 +166,7 @@ export function TopBar({
 
   const [openMenu, setOpenMenu] = useState<MenuCategoryId | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
-  const [helpModal, setHelpModal] = useState<'shortcuts' | 'about' | null>(null);
+  const [helpModal, setHelpModal] = useState<'shortcuts' | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(document.fullscreenElement));
 
   const barRef = useRef<HTMLDivElement>(null);
@@ -554,9 +555,13 @@ export function TopBar({
       case 'help':
         return (
           <>
-            <Row label="Keyboard shortcuts" icon={Keyboard} onClick={() => run(() => setHelpModal('shortcuts'))} />
+            <Row label="Atalhos de teclado" icon={Keyboard} onClick={() => run(() => setHelpModal('shortcuts'))} />
             <div className="menu-sep" />
-            <Row label="About Orvia Engine" icon={Info} onClick={() => run(() => setHelpModal('about'))} />
+            <Row label="Sobre a ORVIA ENGINE" icon={Info} onClick={() => run(() => openAboutLegal('about'))} />
+            <Row label="Créditos e Licenças" icon={Award} onClick={() => run(() => openAboutLegal('credits'))} />
+            <div className="menu-sep" />
+            <Row label="Termos de Uso" icon={FileText} onClick={() => run(() => openAboutLegal('terms'))} />
+            <Row label="Política de Privacidade" icon={Shield} onClick={() => run(() => openAboutLegal('privacy'))} />
           </>
         );
     }
@@ -747,30 +752,6 @@ export function TopBar({
         </Modal>
       )}
 
-      {helpModal === 'about' && (
-        <Modal
-          title="Sobre o Orvia Engine"
-          onClose={() => setHelpModal(null)}
-          footer={<button className="btn primary" onClick={() => setHelpModal(null)}>Fechar</button>}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <HelpCircle size={18} color="var(--accent-fg)" />
-              <div>
-                <b style={{ fontSize: 13.5 }}>ORVIA ENGINE</b>
-                <div className="muted">Engine profissional para desenvolvimento de jogos 2D e 3D com Visual Scripting em Blueprints e animação por keyframes.</div>
-              </div>
-            </div>
-            {project && (
-              <div className="inspector-stat-pair" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                <div className="inspector-stat"><span>Objetos ({engineMode.toUpperCase()})</span><b>{modeObjects.length}</b></div>
-                <div className="inspector-stat"><span>Materiais</span><b>{project.materials.length}</b></div>
-                <div className="inspector-stat"><span>Animações</span><b>{project.actions.length}</b></div>
-              </div>
-            )}
-          </div>
-        </Modal>
-      )}
     </header>
   );
 }
