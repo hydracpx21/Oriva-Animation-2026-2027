@@ -111,6 +111,60 @@ export async function syncProjectToDisk(
   return data;
 }
 
+export interface OrviaProjectListItem extends OrviaProjectManifest {
+  objectCount?: number;
+  thumbnail?: string;
+  icon?: string;
+}
+
+export interface OrviaDiskProjectResponse {
+  project: Project;
+  manifest: OrviaProjectManifest | null;
+  thumbnail?: string;
+  icon?: string;
+}
+
+export async function fetchDiskProjects(): Promise<OrviaProjectListItem[]> {
+  const res = await fetch('/api/projects', {
+    method: 'GET',
+    credentials: 'include',
+    headers: headers(false),
+  });
+  const data = await parseJson<{ projects: OrviaProjectListItem[] }>(res);
+  return Array.isArray(data.projects) ? data.projects : [];
+}
+
+export async function loadDiskProject(projectId: string): Promise<OrviaDiskProjectResponse | null> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: headers(false),
+  });
+  if (res.status === 404) return null;
+  return parseJson<OrviaDiskProjectResponse>(res);
+}
+
+export async function fetchDiskSettings<T = Record<string, unknown>>(): Promise<T | null> {
+  const res = await fetch('/api/settings', {
+    method: 'GET',
+    credentials: 'include',
+    headers: headers(false),
+  });
+  const data = await parseJson<{ settings: T | null }>(res);
+  return data.settings ?? null;
+}
+
+export async function saveDiskSettings<T extends Record<string, unknown>>(settings: T): Promise<T> {
+  const res = await fetch('/api/settings', {
+    method: 'PUT',
+    credentials: 'include',
+    headers: headers(true),
+    body: JSON.stringify({ settings }),
+  });
+  const data = await parseJson<{ ok: boolean; settings: T }>(res);
+  return data.settings;
+}
+
 export async function fetchProjectTree(projectId: string): Promise<OrviaTreeResponse> {
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/tree`, {
     method: 'GET',

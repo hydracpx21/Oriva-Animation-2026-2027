@@ -6,9 +6,11 @@ import { audioEngine } from '../../engine/audio/audioEngine';
 import { mcpManager } from '../../engine/mcp/mcpClient';
 import { renderFarm } from '../../engine/render/renderFarm';
 import { getViewportRenderer } from '../../engine/render/bridge';
+import { hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 
 export function useStudioServices(options: {
   onSave: () => Promise<void>;
+  onSaveAll?: () => Promise<void>;
   onNotify: (msg: string) => void;
 }) {
   const project = useStudio((s) => s.project);
@@ -17,8 +19,10 @@ export function useStudioServices(options: {
   const playSpeed = usePlayMode((s) => s.speed);
 
   const saveRef = useRef(options.onSave);
+  const saveAllRef = useRef(options.onSaveAll ?? options.onSave);
   const notifyRef = useRef(options.onNotify);
   saveRef.current = options.onSave;
+  saveAllRef.current = options.onSaveAll ?? options.onSave;
   notifyRef.current = options.onNotify;
 
   useEffect(() => {
@@ -27,6 +31,11 @@ export function useStudioServices(options: {
       pointer.x = e.clientX;
       pointer.y = e.clientY;
     };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!hasAnyUnsavedChanges()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const typing = Boolean(target && (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable));
@@ -34,7 +43,8 @@ export function useStudioServices(options: {
       const r = getViewportRenderer();
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void saveRef.current();
+        if (e.shiftKey) void saveAllRef.current();
+        else void saveRef.current();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
@@ -143,15 +153,17 @@ export function useStudioServices(options: {
       if (key === 'q') { st.setTool('select'); return; }
       if (key === 'g') { st.setTool('move'); return; }
       if (key === 'r') { st.setTool('rotate'); return; }
-      if (key === 's' && !e.ctrlKey) { st.setTool('scale'); return; }
+      if (key === 's' && !e.ctrlKey && !e.metaKey) { st.setTool('scale'); return; }
       if (key === 'e') { st.setTool('extrude'); if (st.mode !== 'edit') st.setMode('edit'); return; }
       if (key === 'i') { st.setTool('inset'); if (st.mode !== 'edit') st.setMode('edit'); }
     };
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('keydown', onKey);
+    window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, []);
 

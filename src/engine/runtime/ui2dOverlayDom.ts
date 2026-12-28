@@ -1,13 +1,8 @@
 import type { Project, SceneObject, Ui2DData, Ui2DKind } from '../../types';
 import { engineEvents } from '../core/EventBus';
 import { computeAdaptiveUiFrame, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
-import { isMobileDevice, isMobileOnlyUiKind } from '../../lib/uiMode';
-import {
-  applyGodotDeadzone,
-  clearAllMobileControls,
-  clearMobileControlSample,
-  setMobileControlSample,
-} from '../input/mobileControlsState';
+import { isMobileOnlyUiKind } from '../../lib/uiMode';
+import { clearAllMobileControls } from '../input/mobileControlsState';
 
 interface Ui2DRuntimePatch {
   text?: string;
@@ -294,11 +289,10 @@ export class StandaloneUi2DOverlay {
     if (!stage) return;
     stage.innerHTML = '';
 
-    const onMobile = isMobileDevice();
     const colVis = new Map(this.project.collections.map((c) => [c.id, c.visible]));
     const nodes = this.project.objects.filter((o) => {
       if (!o.ui2d) return false;
-      if (isMobileOnlyUiKind(o.ui2d.kind) && !onMobile) return false;
+      if (isMobileOnlyUiKind(o.ui2d.kind)) return false;
       if (!(colVis.get(o.collectionId) ?? true)) return false;
       const eff = this.effectiveData(o);
       return Boolean(eff?.visible);
@@ -325,8 +319,7 @@ export class StandaloneUi2DOverlay {
         d.kind === 'button' ||
         d.kind === 'line_edit' ||
         d.kind === 'check_box' ||
-        d.kind === 'slider' ||
-        isMobileOnlyUiKind(d.kind);
+        d.kind === 'slider';
 
       const wrap = document.createElement('div');
       wrap.className = `ui2d-node is-playing${!isFlexOrGridChild ? ' is-root' : ''}`;
@@ -527,255 +520,6 @@ export class StandaloneUi2DOverlay {
         });
         box.appendChild(rng);
         wrap.appendChild(box);
-      } else if (d.kind === 'mobile_joystick') {
-        const joy = document.createElement('div');
-        joy.className = 'ui2d-joystick';
-        joy.style.backgroundColor = d.bgColor ?? 'rgba(22, 24, 30, 0.88)';
-        const ring = document.createElement('div');
-        ring.className = 'ui2d-joystick-inner-ring';
-        ring.style.borderColor = d.borderColor ?? 'rgba(255,255,255,0.9)';
-        joy.appendChild(ring);
-
-        const showArrows = d.showDirectionArrows !== false;
-        const arrows: Record<'up' | 'down' | 'left' | 'right', HTMLDivElement> | null = showArrows
-          ? {
-              up: Object.assign(document.createElement('div'), { className: 'ui2d-joystick-arrow is-up' }),
-              down: Object.assign(document.createElement('div'), { className: 'ui2d-joystick-arrow is-down' }),
-              left: Object.assign(document.createElement('div'), { className: 'ui2d-joystick-arrow is-left' }),
-              right: Object.assign(document.createElement('div'), { className: 'ui2d-joystick-arrow is-right' }),
-            }
-          : null;
-        if (arrows) joy.append(arrows.up, arrows.down, arrows.left, arrows.right);
-
-        const knobScale = Math.max(0.24, Math.min(0.68, d.knobScale ?? 0.44));
-        const knob = document.createElement('div');
-        knob.className = 'ui2d-joystick-knob';
-        knob.style.width = `${Math.round(knobScale * 100)}%`;
-        knob.style.height = `${Math.round(knobScale * 100)}%`;
-        knob.style.backgroundColor = d.knobColor ?? '#4a4e57';
-        joy.appendChild(knob);
-
-        let pid: number | null = null;
-        const updateStick = (cx: number, cy: number) => {
-          const rect = joy.getBoundingClientRect();
-          const maxR = Math.max(12, Math.min(rect.width, rect.height) * 0.5 * (1 - knobScale * 0.68));
-          const dx = cx - (rect.left + rect.width * 0.5);
-          const dy = cy - (rect.top + rect.height * 0.5);
-          const dist = Math.hypot(dx, dy);
-          const clamped = Math.min(maxR, dist);
-          const ang = Math.atan2(dy, dx);
-          const kx = dist > 1e-4 ? Math.cos(ang) * clamped : 0;
-          const ky = dist > 1e-4 ? Math.sin(ang) * clamped : 0;
-          const f = applyGodotDeadzone(kx / maxR, -ky / maxR, d.deadzone ?? 0.12);
-          knob.style.transform = `translate(${((kx / Math.max(1, rect.width)) * 100) * 2.2}%, ${((ky / Math.max(1, rect.height)) * 100) * 2.2}%)`;
-          if (arrows) {
-            arrows.up.classList.toggle('is-active', f.y > 0.25);
-            arrows.down.classList.toggle('is-active', f.y < -0.25);
-            arrows.left.classList.toggle('is-active', f.x < -0.25);
-            arrows.right.classList.toggle('is-active', f.x > 0.25);
-          }
-          setMobileControlSample(obj.id, {
-            kind: 'joystick',
-            joyX: f.x,
-            joyY: f.y,
-            axisX: 0,
-            axisY: 0,
-            axisZ: 0,
-            vertical: 0,
-            rotateToMovement: d.rotateToMovement !== false,
-            speedScale: d.sensitivity ?? 1,
-            smoothing: d.smoothing ?? 0.18,
-            targetObjectId: d.targetObjectId ?? null,
-            active: true,
-          });
-        };
-        const resetStick = () => {
-          pid = null;
-          knob.style.transform = '';
-          if (arrows) Object.values(arrows).forEach((a) => a.classList.remove('is-active'));
-          clearMobileControlSample(obj.id);
-        };
-        joy.addEventListener('pointerdown', (e) => {
-          e.stopPropagation();
-          pid = e.pointerId;
-          try { joy.setPointerCapture(e.pointerId); } catch { /* noop */ }
-          updateStick(e.clientX, e.clientY);
-        });
-        joy.addEventListener('pointermove', (e) => {
-          if (pid !== e.pointerId) return;
-          e.stopPropagation();
-          updateStick(e.clientX, e.clientY);
-        });
-        joy.addEventListener('pointerup', (e) => {
-          if (pid !== e.pointerId) return;
-          e.stopPropagation();
-          resetStick();
-        });
-        joy.addEventListener('pointercancel', resetStick);
-        wrap.appendChild(joy);
-      } else if (d.kind === 'mobile_vertical') {
-        const pad = document.createElement('div');
-        pad.className = 'ui2d-vertical-pad';
-        const makeBtn = (dir: 1 | -1, triCls: string, label: string) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = 'ui2d-vertical-btn';
-          btn.setAttribute('aria-label', label);
-          btn.style.backgroundColor = d.bgColor ?? 'rgba(24, 26, 32, 0.9)';
-          const tri = document.createElement('span');
-          tri.className = triCls;
-          btn.appendChild(tri);
-          let pid: number | null = null;
-          btn.addEventListener('pointerdown', (e) => {
-            e.stopPropagation();
-            pid = e.pointerId;
-            btn.classList.add('is-active');
-            try { btn.setPointerCapture(e.pointerId); } catch { /* noop */ }
-            setMobileControlSample(obj.id, {
-              kind: 'vertical',
-              joyX: 0,
-              joyY: 0,
-              axisX: 0,
-              axisY: 0,
-              axisZ: 0,
-              vertical: dir,
-              verticalMode: d.verticalMode ?? 'move',
-              speedScale: d.sensitivity ?? 1,
-              smoothing: d.smoothing ?? 0.16,
-              targetObjectId: d.targetObjectId ?? null,
-              active: true,
-            });
-          });
-          const stop = (e?: PointerEvent) => {
-            if (e && pid !== e.pointerId) return;
-            pid = null;
-            btn.classList.remove('is-active');
-            clearMobileControlSample(obj.id);
-          };
-          btn.addEventListener('pointerup', stop);
-          btn.addEventListener('pointercancel', () => stop());
-          return btn;
-        };
-        pad.append(
-          makeBtn(1, 'ui2d-vertical-tri-up', 'Subir'),
-          makeBtn(-1, 'ui2d-vertical-tri-down', 'Descer'),
-        );
-        wrap.appendChild(pad);
-      } else if (d.kind === 'mobile_axis_pad') {
-        const pad = document.createElement('div');
-        pad.className = 'ui2d-axis-pad';
-        const svgNS = 'http://www.w3.org/2000/svg';
-        const svg = document.createElementNS(svgNS, 'svg');
-        svg.setAttribute('viewBox', '0 0 100 100');
-        svg.setAttribute('class', 'ui2d-axis-svg');
-
-        const poles: Array<{ key: string; x: number; y: number; color: string; stroke: string; label?: string; vec: [number, number, number] }> = [
-          { key: '+y', x: 50, y: 17, color: '#84cc16', stroke: '#a3e635', label: 'Y', vec: [0, 1, 0] },
-          { key: '-y', x: 50, y: 83, color: 'rgba(101, 163, 13, 0.56)', stroke: '#84cc16', vec: [0, -1, 0] },
-          { key: '+x', x: 80, y: 63, color: '#ef4444', stroke: '#f87171', label: 'X', vec: [1, 0, 0] },
-          { key: '-x', x: 20, y: 37, color: 'rgba(185, 28, 28, 0.56)', stroke: '#ef4444', vec: [-1, 0, 0] },
-          { key: '+z', x: 20, y: 63, color: '#3b82f6', stroke: '#60a5fa', label: 'Z', vec: [0, 0, 1] },
-          { key: '-z', x: 80, y: 37, color: 'rgba(37, 99, 235, 0.56)', stroke: '#3b82f6', vec: [0, 0, -1] },
-        ];
-        for (const p of poles.filter((item) => !item.label)) {
-          const c = document.createElementNS(svgNS, 'circle');
-          c.setAttribute('cx', String(p.x));
-          c.setAttribute('cy', String(p.y));
-          c.setAttribute('r', '9.5');
-          c.setAttribute('fill', p.color);
-          c.setAttribute('stroke', p.stroke);
-          c.setAttribute('stroke-width', '1.6');
-          svg.appendChild(c);
-        }
-        for (const [x2, y2, col] of [[50, 17, '#84cc16'], [80, 63, '#ef4444'], [20, 63, '#3b82f6']] as const) {
-          const ln = document.createElementNS(svgNS, 'line');
-          ln.setAttribute('x1', '50'); ln.setAttribute('y1', '50');
-          ln.setAttribute('x2', String(x2)); ln.setAttribute('y2', String(y2));
-          ln.setAttribute('stroke', col); ln.setAttribute('stroke-width', '3.2'); ln.setAttribute('stroke-linecap', 'round');
-          svg.appendChild(ln);
-        }
-        const centerDot = document.createElementNS(svgNS, 'circle');
-        centerDot.setAttribute('cx', '50'); centerDot.setAttribute('cy', '50'); centerDot.setAttribute('r', '3');
-        centerDot.setAttribute('fill', 'rgba(241, 245, 249, 0.85)');
-        svg.appendChild(centerDot);
-        for (const p of poles.filter((item) => Boolean(item.label))) {
-          const c = document.createElementNS(svgNS, 'circle');
-          c.setAttribute('cx', String(p.x)); c.setAttribute('cy', String(p.y)); c.setAttribute('r', '10.5');
-          c.setAttribute('fill', p.color); c.setAttribute('stroke', p.stroke); c.setAttribute('stroke-width', '1');
-          const tx = document.createElementNS(svgNS, 'text');
-          tx.setAttribute('x', String(p.x)); tx.setAttribute('y', String(p.y + 0.8));
-          tx.setAttribute('text-anchor', 'middle'); tx.setAttribute('dominant-baseline', 'central');
-          tx.setAttribute('fill', '#0b0f17'); tx.setAttribute('font-size', '11.5'); tx.setAttribute('font-weight', '700');
-          tx.textContent = p.label!;
-          svg.append(c, tx);
-        }
-        pad.appendChild(svg);
-
-        let pid: number | null = null;
-        let lockedPole: string = 'free';
-        const handleAxis = (cx: number, cy: number, isDown: boolean) => {
-          const rect = pad.getBoundingClientRect();
-          const nx = ((cx - rect.left) / Math.max(1, rect.width)) * 100;
-          const ny = ((cy - rect.top) / Math.max(1, rect.height)) * 100;
-          if (isDown) {
-            lockedPole = 'free';
-            let bestDist = 17;
-            for (const p of poles) {
-              const dist = Math.hypot(nx - p.x, ny - p.y);
-              if (dist < bestDist) { bestDist = dist; lockedPole = p.key; }
-            }
-          }
-          let ax = 0, ay = 0, az = 0;
-          if (lockedPole !== 'free') {
-            const p = poles.find((item) => item.key === lockedPole)!;
-            [ax, ay, az] = p.vec;
-          } else {
-            const dz = applyGodotDeadzone(Math.max(-1, Math.min(1, (nx - 50) / 36)), Math.max(-1, Math.min(1, -(ny - 50) / 36)), d.deadzone ?? 0.1);
-            ax = dz.x;
-            if (Math.abs(dz.y) > Math.abs(dz.x) * 0.45) ay = dz.y;
-            else az = -dz.x * 0.35 - dz.y * 0.65;
-            const mm = Math.max(1, Math.hypot(ax, ay, az));
-            ax /= mm; ay /= mm; az /= mm;
-          }
-          setMobileControlSample(obj.id, {
-            kind: 'axis_pad',
-            joyX: 0,
-            joyY: 0,
-            axisX: ax,
-            axisY: d.invertY ? -ay : ay,
-            axisZ: d.invertZ ? -az : az,
-            vertical: 0,
-            axisSpace: d.axisSpace ?? 'world',
-            rotateToMovement: Boolean(d.rotateToMovement),
-            speedScale: d.sensitivity ?? 1,
-            smoothing: d.smoothing ?? 0.18,
-            targetObjectId: d.targetObjectId ?? null,
-            active: true,
-          });
-        };
-        const resetPad = () => {
-          pid = null;
-          lockedPole = 'free';
-          clearMobileControlSample(obj.id);
-        };
-        pad.addEventListener('pointerdown', (e) => {
-          e.stopPropagation();
-          pid = e.pointerId;
-          try { pad.setPointerCapture(e.pointerId); } catch { /* noop */ }
-          handleAxis(e.clientX, e.clientY, true);
-        });
-        pad.addEventListener('pointermove', (e) => {
-          if (pid !== e.pointerId) return;
-          e.stopPropagation();
-          handleAxis(e.clientX, e.clientY, false);
-        });
-        pad.addEventListener('pointerup', (e) => {
-          if (pid !== e.pointerId) return;
-          e.stopPropagation();
-          resetPad();
-        });
-        pad.addEventListener('pointercancel', resetPad);
-        wrap.appendChild(pad);
       }
 
       if (isContainer) {

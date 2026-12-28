@@ -36,7 +36,7 @@ import { useStudio } from '../../store/studioStore';
 import { ColorWheelPicker } from '../ui/ColorWheelPicker';
 import { usePlayMode } from '../../store/playMode';
 import { useToastStore } from '../../store/toastStore';
-import { saveProject } from '../../storage/projectStorage';
+import { executeSave } from '../../storage/saveCoordinator';
 import { compileBlueprint } from '../../engine/blueprint/blueprintCompiler';
 import {
   arePinTypesCompatible,
@@ -226,7 +226,6 @@ export function VisualScriptingEditor() {
   const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
   const updateObjectBlueprint = useStudio((s) => s.updateObjectBlueprint);
   const removeObjectBlueprint = useStudio((s) => s.removeObjectBlueprint);
-  const markSaved = useStudio((s) => s.markSaved);
   const undo = useStudio((s) => s.undo);
   const redo = useStudio((s) => s.redo);
 
@@ -441,20 +440,23 @@ export function VisualScriptingEditor() {
     [activeGraph, zoom],
   );
 
-  const handleSave = useCallback(async () => {
-    const p = useStudio.getState().project;
-    if (!p || saving) return;
+  const handleSave = useCallback(async (all = false) => {
+    if (saving) return;
     setSaving(true);
     try {
-      await saveProject(p);
-      markSaved();
-      notify('Blueprint e projeto salvos com sucesso.', { title: 'Salvo', variant: 'success' });
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Falha ao salvar projeto.', { title: 'Erro ao salvar', variant: 'error' });
+      const res = await executeSave({ all });
+      if (!res.ok) {
+        notify(res.error ?? 'Falha ao salvar projeto.', { title: 'Erro ao salvar', variant: 'error' });
+        return;
+      }
+      notify(
+        all ? 'Projeto, Blueprints, arquivos e configurações salvos no disco.' : 'Blueprint e projeto salvos no disco.',
+        { title: all ? 'Tudo salvo' : 'Salvo', variant: 'success' },
+      );
     } finally {
       setSaving(false);
     }
-  }, [saving, markSaved, notify]);
+  }, [saving, notify]);
 
   const spawnNode = useCallback(
     (
@@ -653,7 +655,7 @@ export function VisualScriptingEditor() {
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void handleSave();
+        void handleSave(e.shiftKey);
         return;
       }
       if (e.key === 'Escape') {

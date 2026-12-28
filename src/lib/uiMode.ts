@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import type { Ui2DKind } from '../types';
 
 export type UiMode = 'desktop' | 'mobile';
 
@@ -9,13 +8,24 @@ export type UiMode = 'desktop' | 'mobile';
  */
 export function isMobileDevice(): boolean {
   if (typeof window === 'undefined') return false;
+  const nav = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
+  if (nav?.userAgentData?.mobile === true) return true;
   const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-  const hasTouch = (navigator?.maxTouchPoints ?? 0) > 0;
+  const hasTouch = (nav?.maxTouchPoints ?? 0) > 0;
   const hasFineMouse = window.matchMedia?.('(any-hover: hover) and (any-pointer: fine)').matches ?? false;
   const mobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(
-    navigator?.userAgent ?? '',
+    nav?.userAgent ?? '',
   );
   return coarse || mobileUa || (hasTouch && !hasFineMouse);
+}
+
+/**
+ * True when native mobile touch HUD/controls should be mounted and active:
+ * real mobile/touch devices OR compact mobile layout (MobileStudio, width <= 800px).
+ * Always returns false on desktop PC mice/trackpads at standard viewport widths.
+ */
+export function isMobileControlsAllowed(): boolean {
+  return isMobileDevice() || detectUiMode() === 'mobile';
 }
 
 export function useIsMobileDevice(): boolean {
@@ -33,12 +43,12 @@ export function useIsMobileDevice(): boolean {
   return mobile;
 }
 
-export function isMobileOnlyUiKind(kind?: Ui2DKind | null): boolean {
+export function isMobileOnlyUiKind(kind?: string | null): boolean {
   return kind === 'mobile_joystick' || kind === 'mobile_axis_pad' || kind === 'mobile_vertical';
 }
 
 export function detectUiMode(): UiMode {
   if (typeof window === 'undefined') return 'desktop';
   const coarse = window.matchMedia('(pointer: coarse)').matches;
-  return coarse || window.innerWidth <= 800 ? 'mobile' : 'desktop';
+  return coarse || isMobileDevice() || window.innerWidth <= 800 ? 'mobile' : 'desktop';
 }

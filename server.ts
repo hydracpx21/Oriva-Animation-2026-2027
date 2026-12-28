@@ -4,13 +4,20 @@ import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createObjaverseRouter } from './server/objaverseXL';
 import { createAuthRouter } from './server/auth';
-import { createProjectsFsRouter } from './server/projectsFs';
+import { createProjectsFsRouter, createSettingsRouter } from './server/projectsFs';
 import { createAiRouter } from './server/aiRouter';
 
 const app = express();
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+const defaultJsonParser = express.json({ limit: '2mb' });
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.path.startsWith('/api/projects')) {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
@@ -19,6 +26,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 app.use('/api/auth', createAuthRouter());
 app.use('/api/projects', createProjectsFsRouter());
+app.use('/api/settings', createSettingsRouter());
 app.use('/api/objaverse', createObjaverseRouter());
 app.use('/api/ai', createAiRouter());
 

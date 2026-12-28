@@ -11,7 +11,7 @@ import { getViewportRenderer } from '../engine/render/bridge';
 import {
   baseObject, clamp, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
 } from '../lib/utils';
-import { isMobileDevice, isMobileOnlyUiKind } from '../lib/uiMode';
+import { isMobileOnlyUiKind } from '../lib/uiMode';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
 import { bounds, cloneMeshData, createPrimitive, getVertex, visibleVertices } from '../engine/geometry/meshData';
 import {
@@ -55,6 +55,8 @@ interface StudioState {
   past: Project[];
   future: Project[];
   dirty: boolean;
+  saving: boolean;
+  lastSavedAt: number | null;
   selection: SelectionState;
   mode: EditMode;
   selectMode: SelectMode;
@@ -85,7 +87,8 @@ interface StudioState {
 
   openProject: (project: Project) => void;
   closeProject: () => void;
-  markSaved: () => void;
+  markSaved: (savedRevision?: number, savedAt?: number) => void;
+  setSaving: (saving: boolean) => void;
   renameProject: (name: string) => void;
 
   mutate: (label: string, fn: (p: Project) => void, coalesce?: boolean) => void;
@@ -313,6 +316,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   past: [],
   future: [],
   dirty: false,
+  saving: false,
+  lastSavedAt: null,
   selection: emptySelection(),
   mode: 'object',
   selectMode: 'vertex',
@@ -378,13 +383,26 @@ export const useStudio = create<StudioState>((set, get) => ({
       past: [],
       future: [],
       dirty: false,
+      saving: false,
+      lastSavedAt: null,
       activeCollectionId: null,
       modelBrowserOpen: false,
       blueprintTarget: null,
       blueprintWorkspaceOpen: false,
     });
   },
-  markSaved: () => set({ dirty: false }),
+  markSaved: (savedRevision, savedAt) => set((state) => {
+    const isLatest = savedRevision === undefined || state.revision === savedRevision;
+    const nextProject = state.project && typeof savedAt === 'number'
+      ? { ...state.project, updatedAt: savedAt }
+      : state.project;
+    return {
+      project: nextProject,
+      dirty: isLatest ? false : state.dirty,
+      lastSavedAt: savedAt ?? Date.now(),
+    };
+  }),
+  setSaving: (saving) => set({ saving }),
   renameProject: (name) => get().mutate('Renomear projeto', (p) => { p.name = name; }),
 
   mutate: (label, fn, coalesce = false) => {
@@ -2480,13 +2498,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   addUi2D: (kind, parentId = null) => {
     const p = get().project;
     if (!p) return null;
-    if (isMobileOnlyUiKind(kind) && !isMobileDevice()) {
-      notify('Controles touch mobile ficam disponíveis exclusivamente em dispositivos móveis.', {
-        title: 'Exclusivo Mobile',
-        variant: 'info',
-      });
-      return null;
-    }
+    if (isMobileOnlyUiKind(kind)) return null;
     const defaults: Record<Ui2DKind, { label: string; data: Ui2DData }> = {
       label: {
         label: 'Label',
@@ -2543,78 +2555,6 @@ export const useStudio = create<StudioState>((set, get) => ({
       slider: {
         label: 'HSlider',
         data: { kind: 'slider', anchor: 'top_left', offsetX: 32, offsetY: 296, width: 220, height: 32, zIndex: 10, opacity: 1, value: 50, min: 0, max: 100, fillColor: '#6366f1', bgColor: '#1e293b', borderWidth: 0, borderRadius: 999 },
-      },
-      mobile_joystick: {
-        label: 'Joystick Mobile',
-        data: {
-          kind: 'mobile_joystick',
-          anchor: 'bottom_left',
-          offsetX: 28,
-          offsetY: 28,
-          width: 128,
-          height: 128,
-          zIndex: 25,
-          opacity: 0.96,
-          deadzone: 0.12,
-          sensitivity: 1,
-          smoothing: 0.18,
-          knobScale: 0.44,
-          knobColor: '#4a4e57',
-          showDirectionArrows: true,
-          rotateToMovement: true,
-          targetObjectId: null,
-          bgColor: 'rgba(22, 24, 30, 0.88)',
-          borderColor: '#f1f5f9',
-          borderWidth: 0,
-          borderRadius: 999,
-        },
-      },
-      mobile_vertical: {
-        label: 'Subir / Descer Mobile',
-        data: {
-          kind: 'mobile_vertical',
-          anchor: 'bottom_right',
-          offsetX: 28,
-          offsetY: 28,
-          width: 64,
-          height: 138,
-          zIndex: 25,
-          opacity: 0.96,
-          sensitivity: 1,
-          smoothing: 0.16,
-          verticalMode: 'move',
-          targetObjectId: null,
-          bgColor: 'rgba(22, 24, 30, 0.9)',
-          borderColor: '#f1f5f9',
-          borderWidth: 0,
-          borderRadius: 0,
-          textColor: '#ffffff',
-        },
-      },
-      mobile_axis_pad: {
-        label: 'Controle Eixos XYZ',
-        data: {
-          kind: 'mobile_axis_pad',
-          anchor: 'bottom_right',
-          offsetX: 28,
-          offsetY: 28,
-          width: 148,
-          height: 148,
-          zIndex: 25,
-          opacity: 0.98,
-          deadzone: 0.1,
-          sensitivity: 1,
-          smoothing: 0.18,
-          axisSpace: 'world',
-          rotateToMovement: false,
-          invertY: false,
-          invertZ: false,
-          targetObjectId: null,
-          bgColor: 'rgba(15, 20, 30, 0.28)',
-          borderColor: 'rgba(148, 163, 184, 0.28)',
-          borderWidth: 1,
-          borderRadius: 999,
-        },
       },
     };
     const preset = defaults[kind];

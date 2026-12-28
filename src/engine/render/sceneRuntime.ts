@@ -32,7 +32,7 @@ import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation'
 import { buildTerrainGeometry, createDefaultTerrainData, updateTerrainGeometryInPlace } from '../terrain/TerrainSystem';
 import { assetManager } from '../core/AssetManager';
 import { stepMobileControls } from '../input/mobileControlsState';
-import { isMobileDevice } from '../../lib/uiMode';
+import { isMobileControlsAllowed } from '../../lib/uiMode';
 
 function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -2928,7 +2928,7 @@ export class SceneRuntime {
 
   stepPlayControls(dt: number, targetId: string | null, keys: Set<string>, camera: THREE.Camera, enabled = false) {
     if (!enabled || dt <= 0) return;
-    const mobile = isMobileDevice() ? stepMobileControls(dt) : null;
+    const mobile = isMobileControlsAllowed() ? stepMobileControls(dt) : null;
     const effTargetId = (mobile?.active && mobile.targetObjectId) ? mobile.targetObjectId : targetId;
     if (!effTargetId) return;
     const rt = this.runtimes.get(effTargetId);

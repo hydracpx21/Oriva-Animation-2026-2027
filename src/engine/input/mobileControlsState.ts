@@ -1,4 +1,4 @@
-import { isMobileDevice } from '../../lib/uiMode';
+import { isMobileControlsAllowed } from '../../lib/uiMode';
 
 export interface MobileControlSample {
   kind: 'joystick' | 'axis_pad' | 'vertical';
@@ -82,7 +82,7 @@ let pendingJumpPulse = false;
 let prevJumpActive = false;
 
 export function setMobileControlSample(id: string, sample: MobileControlSample): void {
-  if (!isMobileDevice()) return;
+  if (!isMobileControlsAllowed()) return;
   if (!sample.active &&
       Math.abs(sample.joyX) < 1e-4 &&
       Math.abs(sample.joyY) < 1e-4 &&
@@ -150,7 +150,7 @@ function damp(cur: number, target: number, smoothing: number, dt: number): numbe
  * Returns zeroed state immediately when not running on a mobile device.
  */
 export function stepMobileControls(dt: number, consumeJump = true): MergedMobileInput {
-  if (!isMobileDevice()) {
+  if (!isMobileControlsAllowed()) {
     if (smoothedState.active) clearAllMobileControls();
     return smoothedState;
   }

@@ -20,7 +20,7 @@ import { SettingsMenu } from '../settings/SettingsMenu';
 import { useT } from '../../i18n/useT';
 import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
-import { captureThumbnail, getViewportRenderer } from '../../engine/render/bridge';
+import { getViewportRenderer } from '../../engine/render/bridge';
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import {
   SUPPORTED_MODEL_ACCEPT,
@@ -28,7 +28,7 @@ import {
   importModelFiles,
   importSkyboxFile,
 } from '../../engine/io/modelIO';
-import { saveProject } from '../../storage/projectStorage';
+import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 import { Modal, Toast, useToast } from '../ui/controls';
 
 export function MobileStudio({ onExit }: { onExit?: () => void }) {
@@ -53,7 +53,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
-  const [saving, setSaving] = useState(false);
+  const saving = useStudio((s) => s.saving);
   const [importing, setImporting] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const skyboxRef = useRef<HTMLInputElement>(null);
@@ -61,36 +61,43 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const { message, show } = useToast();
   const exit = onExit ?? (() => useStudio.getState().closeProject());
   const saveRef = useRef<() => Promise<void>>(async () => {});
+  const saveAllRef = useRef<() => Promise<void>>(async () => {});
 
-  const save = async (silent = false) => {
-    const st = useStudio.getState();
-    const p = st.project;
-    if (!p) return;
-    setSaving(true);
-    try {
-      const thumb = await captureThumbnail(640, 360);
-      await saveProject(p, thumb);
-      st.markSaved();
-      st.log('Projeto salvo.');
-      extensionManager.emitEvent('onSave', { projectId: p.id, name: p.name });
-      if (!silent) show(`“${p.name}” salvo localmente com sucesso.`, { title: 'Projeto salvo', variant: 'success' });
-    } catch (e: any) {
-      show(e?.message ?? 'Não foi possível salvar o projeto.', { title: 'Falha ao salvar', variant: 'error' });
-    } finally {
-      setSaving(false);
+  const save = async (silent = false, all = false): Promise<boolean> => {
+    const res = await executeSave({ all });
+    if (!res.ok) {
+      show(res.error ?? 'Não foi possível salvar o projeto.', { title: 'Falha ao salvar', variant: 'error' });
+      return false;
     }
+    if (!silent) {
+      if (all) {
+        const extra = res.savedFiles.length ? `, ${res.savedFiles.length} arquivo(s)` : '';
+        show(`“${res.projectName ?? 'Projeto'}”${extra} e configurações salvos no disco.`, {
+          title: 'Tudo salvo',
+          variant: 'success',
+        });
+      } else {
+        show(`“${res.projectName ?? 'Projeto'}” salvo no disco com sucesso.`, {
+          title: 'Projeto salvo',
+          variant: 'success',
+        });
+      }
+    }
+    return true;
   };
-  saveRef.current = save;
+  saveRef.current = async () => { await save(false, false); };
+  saveAllRef.current = async () => { await save(false, true); };
 
   useStudioServices({
     onSave: () => saveRef.current(),
+    onSaveAll: () => saveAllRef.current(),
     onNotify: (msg) => show(msg),
   });
 
   if (!project) return null;
 
   const back = () => {
-    if (useStudio.getState().dirty) setShowExit(true);
+    if (hasAnyUnsavedChanges()) setShowExit(true);
     else exit();
   };
 
@@ -177,7 +184,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     <div className={`studio compact${isPlayingUi ? ' is-playing' : ''}`}>
       {!isPlayingUi && (
         <TopBar
-          onSave={() => void save()}
+          onSave={() => void save(false, false)}
+          onSaveAll={() => void save(false, true)}
           onBack={back}
           onImportModel={() => fileRef.current?.click()}
           onImportSkybox={() => skyboxRef.current?.click()}
@@ -200,7 +208,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
                 onAddImage2D={() => image2dRef.current?.click()}
               />
             )}
-            {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport />}
+            {!isPlayingUi && workspace === 'nodes' ? <NodeEditor /> : <Viewport isMobileStudio />}
             {!isPlayingUi && compactRight && (
               <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
             )}
@@ -293,7 +301,13 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
             <button className="btn danger" onClick={() => { setShowExit(false); exit(); }}>
               <X size={13} /> Sair sem salvar
             </button>
-            <button className="btn primary" onClick={async () => { await save(true); setShowExit(false); exit(); }}>
+            <button className="btn primary" onClick={async () => {
+              const ok = await save(true, true);
+              if (ok) {
+                setShowExit(false);
+                exit();
+              }
+            }}>
               <Save size={13} /> Salvar e sair
             </button>
           </>}>

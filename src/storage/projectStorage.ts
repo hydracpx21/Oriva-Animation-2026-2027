@@ -4,7 +4,7 @@ import { resolveCamera } from '../engine/camera/cinematic';
 import { normalizeLightData } from '../engine/render/lightingUtils';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
 import { syncUi2DToTransform, UI2D_DEFAULT_VIEW } from '../engine/scene/ui2dSync';
-import { deleteDiskProject, syncProjectToDisk } from './orviaFsClient';
+import { deleteDiskProject, fetchDiskProjects, loadDiskProject, syncProjectToDisk } from './orviaFsClient';
 
 const DB_NAME = 'over-studio-animation';
 const DB_VERSION = 1;
@@ -107,36 +107,35 @@ export async function saveProject(project: Project, thumbnail?: string, icon?: s
   const existing = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(project.id));
   const nextThumb = thumbnail ?? existing?.thumb ?? '';
   const nextIcon = icon ?? existing?.icon ?? existing?.meta?.icon ?? '';
+  const updatedAt = Date.now();
+  const projectToSave: Project = { ...project, updatedAt };
   const meta: ProjectMeta = {
-    id: project.id,
-    name: project.name,
-    createdAt: project.createdAt,
-    updatedAt: Date.now(),
+    id: projectToSave.id,
+    name: projectToSave.name,
+    createdAt: projectToSave.createdAt,
+    updatedAt,
     thumbnail: nextThumb || undefined,
     icon: nextIcon || undefined,
     storage: 'local',
-    objectCount: project.objects.length,
-    engineMode: project.engineMode === '2d' ? '2d' : '3d',
+    objectCount: projectToSave.objects.length,
+    engineMode: projectToSave.engineMode === '2d' ? '2d' : '3d',
   };
-  const json = JSON.stringify(project);
-  const record: StoredProject = { id: project.id, meta, json, thumb: nextThumb, icon: nextIcon };
+  const json = JSON.stringify(projectToSave);
+  const record: StoredProject = { id: projectToSave.id, meta, json, thumb: nextThumb, icon: nextIcon };
   await tx('projects', 'readwrite', (s) => s.put(record));
 
-  // Always persist real .orvia project directory, Projeto.orvia, and resources on disk
-  try {
-    await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
-  } catch {
-    // Non-fatal fallback if offline temporarily
-  }
+  // Always persist real .orvia project directory, Projeto.orvia, full snapshot, and resources on disk.
+  // Propagate real server/disk errors so the UI never fakes a successful save.
+  await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
 
   const dir = await getStorageFolder();
   if (dir) {
     const perm = await (dir as any).queryPermission?.({ mode: 'readwrite' });
     if (perm === 'granted') {
-      const base = safeFileName(project.name);
+      const base = safeFileName(projectToSave.name);
       await writeFile(dir, `${base}.over.json`, json);
-      if (thumbnail) await writeFile(dir, `${base}.thumb.png`, base64ToBlob(thumbnail));
-      if (icon) await writeFile(dir, `${base}.icon.png`, base64ToBlob(icon));
+      if (nextThumb) await writeFile(dir, `${base}.thumb.png`, base64ToBlob(nextThumb));
+      if (nextIcon) await writeFile(dir, `${base}.icon.png`, base64ToBlob(nextIcon));
       meta.storage = 'folder';
       meta.path = `${dir.name}/${base}.over.json`;
       record.meta = meta;
@@ -151,27 +150,52 @@ export async function updateProjectAppearance(
   patch: { name?: string; thumbnail?: string | null; icon?: string | null },
 ): Promise<ProjectMeta | null> {
   const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id));
-  if (!rec) return null;
-  let project: Project;
-  try {
-    project = normalizeProject(JSON.parse(rec.json));
-  } catch {
-    return null;
+  let project: Project | null = null;
+  let prevName = '';
+  let baseThumb = '';
+  let baseIcon = '';
+  let baseMeta: Partial<ProjectMeta> = {};
+
+  if (rec) {
+    try {
+      project = normalizeProject(JSON.parse(rec.json));
+      prevName = rec.meta.name;
+      baseThumb = rec.thumb || rec.meta.thumbnail || '';
+      baseIcon = rec.icon || rec.meta.icon || '';
+      baseMeta = rec.meta;
+    } catch {
+      project = null;
+    }
   }
-  const prevBase = safeFileName(rec.meta.name);
+  if (!project) {
+    const remote = await loadDiskProject(id).catch(() => null);
+    if (!remote?.project) return null;
+    project = normalizeProject(remote.project);
+    prevName = project.name;
+    baseThumb = remote.thumbnail ?? '';
+    baseIcon = remote.icon ?? '';
+    baseMeta = {
+      id: project.id,
+      name: project.name,
+      createdAt: project.createdAt,
+      updatedAt: project.updatedAt,
+      storage: 'local',
+    };
+  }
+
+  const prevBase = safeFileName(prevName);
   const nextName = patch.name?.trim() || project.name;
   project.name = nextName;
   project.updatedAt = Date.now();
 
-  const nextThumb = patch.thumbnail === undefined
-    ? (rec.thumb || rec.meta.thumbnail || '')
-    : (patch.thumbnail ?? '');
-  const nextIcon = patch.icon === undefined
-    ? (rec.icon || rec.meta.icon || '')
-    : (patch.icon ?? '');
+  const nextThumb = patch.thumbnail === undefined ? baseThumb : (patch.thumbnail ?? '');
+  const nextIcon = patch.icon === undefined ? baseIcon : (patch.icon ?? '');
 
   const meta: ProjectMeta = {
-    ...rec.meta,
+    id: project.id,
+    createdAt: baseMeta.createdAt ?? project.createdAt,
+    storage: baseMeta.storage ?? 'local',
+    path: baseMeta.path,
     name: nextName,
     updatedAt: project.updatedAt,
     thumbnail: nextThumb || undefined,
@@ -183,9 +207,7 @@ export async function updateProjectAppearance(
   const record: StoredProject = { id: project.id, meta, json, thumb: nextThumb, icon: nextIcon };
   await tx('projects', 'readwrite', (s) => s.put(record));
 
-  try {
-    await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
-  } catch { /* ignore temporary network hiccup */ }
+  await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
 
   const dir = await getStorageFolder();
   if (dir) {
@@ -276,20 +298,90 @@ export async function processHdProjectImage(file: File, kind: 'cover' | 'icon'):
 }
 
 export async function listProjects(): Promise<ProjectMeta[]> {
-  const all = await getAll<StoredProject>('projects');
-  return all
-    .map((p) => ({
-      ...p.meta,
-      thumbnail: p.thumb || p.meta.thumbnail,
-      icon: p.icon || p.meta.icon,
-    }))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+  const byId = new Map<string, ProjectMeta>();
+  try {
+    const all = await getAll<StoredProject>('projects');
+    for (const p of all) {
+      byId.set(p.id, {
+        ...p.meta,
+        thumbnail: p.thumb || p.meta.thumbnail,
+        icon: p.icon || p.meta.icon,
+      });
+    }
+  } catch { /* continue and recover from disk */ }
+
+  try {
+    const diskProjects = await fetchDiskProjects();
+    for (const dp of diskProjects) {
+      const existing = byId.get(dp.id);
+      const diskMeta: ProjectMeta = {
+        id: dp.id,
+        name: dp.name,
+        createdAt: dp.createdAt || dp.updatedAt || Date.now(),
+        updatedAt: dp.updatedAt || dp.createdAt || Date.now(),
+        thumbnail: dp.thumbnail || existing?.thumbnail,
+        icon: dp.icon || existing?.icon,
+        storage: existing?.storage ?? 'local',
+        path: existing?.path,
+        objectCount: typeof dp.objectCount === 'number' ? dp.objectCount : (existing?.objectCount ?? 0),
+        engineMode: dp.engineMode === '2d' ? '2d' : '3d',
+      };
+      if (!existing || diskMeta.updatedAt > existing.updatedAt) {
+        byId.set(dp.id, diskMeta);
+      } else if (!existing.thumbnail && dp.thumbnail) {
+        byId.set(dp.id, { ...existing, thumbnail: dp.thumbnail, icon: existing.icon || dp.icon });
+      }
+    }
+  } catch { /* offline fallback to IndexedDB */ }
+
+  return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function loadProject(id: string): Promise<Project | null> {
-  const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id));
-  if (!rec) return null;
-  try { return normalizeProject(JSON.parse(rec.json)); } catch { return null; }
+  const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id)).catch(() => undefined);
+  let localProject: Project | null = null;
+  if (rec) {
+    try { localProject = normalizeProject(JSON.parse(rec.json)); } catch { localProject = null; }
+  }
+
+  let remoteProject: Project | null = null;
+  let remoteThumb = '';
+  let remoteIcon = '';
+  try {
+    const remote = await loadDiskProject(id);
+    if (remote?.project) {
+      remoteProject = normalizeProject(remote.project);
+      remoteThumb = remote.thumbnail ?? '';
+      remoteIcon = remote.icon ?? '';
+    }
+  } catch { /* fallback to local IndexedDB copy */ }
+
+  if (!localProject && !remoteProject) return null;
+  if (remoteProject && (!localProject || (remoteProject.updatedAt || 0) > (localProject.updatedAt || 0))) {
+    const thumb = remoteThumb || rec?.thumb || rec?.meta?.thumbnail || '';
+    const icon = remoteIcon || rec?.icon || rec?.meta?.icon || '';
+    const meta: ProjectMeta = {
+      id: remoteProject.id,
+      name: remoteProject.name,
+      createdAt: remoteProject.createdAt,
+      updatedAt: remoteProject.updatedAt,
+      thumbnail: thumb || undefined,
+      icon: icon || undefined,
+      storage: rec?.meta?.storage ?? 'local',
+      path: rec?.meta?.path,
+      objectCount: remoteProject.objects.length,
+      engineMode: remoteProject.engineMode === '2d' ? '2d' : '3d',
+    };
+    await tx('projects', 'readwrite', (s) => s.put({
+      id: remoteProject!.id,
+      meta,
+      json: JSON.stringify(remoteProject),
+      thumb,
+      icon,
+    })).catch(() => undefined);
+    return remoteProject;
+  }
+  return localProject;
 }
 
 export async function deleteProject(id: string): Promise<void> {

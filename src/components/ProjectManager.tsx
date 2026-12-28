@@ -133,6 +133,8 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       setShowNew(false);
       const origin = document.querySelector<HTMLElement>('.pm-new')?.getBoundingClientRect() ?? null;
       onOpenProject(project, origin);
+    } catch (err) {
+      show(err instanceof Error ? err.message : 'Não foi possível criar e salvar o projeto.');
     } finally {
       setCreating(false);
     }
@@ -193,14 +195,22 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
 
   const doRename = async () => {
     if (!renaming) return;
-    await updateProjectAppearance(renaming.id, {
-      name: renameText.trim() || renaming.name,
-      thumbnail: editCoverDirty ? editCover : undefined,
-      icon: editIconDirty ? editIcon : undefined,
-    });
-    await refresh();
-    setRenaming(null);
-    show('Projeto atualizado.');
+    try {
+      const updated = await updateProjectAppearance(renaming.id, {
+        name: renameText.trim() || renaming.name,
+        thumbnail: editCoverDirty ? editCover : undefined,
+        icon: editIconDirty ? editIcon : undefined,
+      });
+      if (!updated) {
+        show('Projeto não encontrado para salvar alterações.');
+        return;
+      }
+      await refresh();
+      setRenaming(null);
+      show('Projeto atualizado e salvo.');
+    } catch (err) {
+      show(err instanceof Error ? err.message : 'Não foi possível salvar as alterações do projeto.');
+    }
   };
 
 

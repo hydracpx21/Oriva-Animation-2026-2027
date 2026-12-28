@@ -25,12 +25,21 @@ export interface OrviaProjectManifest {
   createdAt: number;
   updatedAt: number;
   ownerId?: string | null;
+  objectCount?: number;
   render?: Record<string, unknown>;
   environment?: Record<string, unknown>;
   folders: string[];
 }
 
-const PROJECTS_ROOT = path.resolve(process.cwd(), 'data', 'projects');
+export interface OrviaProjectListItem extends OrviaProjectManifest {
+  thumbnail?: string;
+  icon?: string;
+}
+
+const DATA_ROOT = path.resolve(process.cwd(), 'data');
+const PROJECTS_ROOT = path.resolve(DATA_ROOT, 'projects');
+const SETTINGS_FILE = path.resolve(DATA_ROOT, 'settings.json');
+const PROJECT_FULL_CACHE_REL = '.orvia-cache/project.full.json';
 
 const DEFAULT_FOLDERS_3D = [
   'Scenes',
@@ -211,9 +220,34 @@ function isProtectedPath(projectDir: string, target: string): boolean {
   return PROTECTED_ROOT_FILES.has(rel);
 }
 
+function writeFileAtomic(targetPath: string, content: string): void {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = path.resolve(dir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: 0o644 });
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+function writeBinaryAtomic(targetPath: string, buf: Buffer): void {
+  const dir = path.dirname(targetPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmpPath = path.resolve(dir, `.${path.basename(targetPath)}.${process.pid}.${Date.now()}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, buf, { mode: 0o644 });
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    try { if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
 function ensureFileWritten(targetPath: string, content: string): void {
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-  fs.writeFileSync(targetPath, content, { encoding: 'utf8', mode: 0o644 });
+  writeFileAtomic(targetPath, content);
 }
 
 function writeBinaryDataUrl(targetPath: string, dataUrl: string): boolean {
@@ -221,12 +255,43 @@ function writeBinaryDataUrl(targetPath: string, dataUrl: string): boolean {
   if (!match) return false;
   try {
     const buf = Buffer.from(match[2], 'base64');
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, buf, { mode: 0o644 });
+    writeBinaryAtomic(targetPath, buf);
     return true;
   } catch {
     return false;
   }
+}
+
+function readCachedImageDataUrl(projectDir: string, kind: 'cover' | 'icon'): string | undefined {
+  const candidates = kind === 'cover'
+    ? [
+        { rel: '.orvia-cache/cover.png', mime: 'image/png' },
+        { rel: '.orvia-cache/cover.jpg', mime: 'image/jpeg' },
+      ]
+    : [{ rel: '.orvia-cache/icon.png', mime: 'image/png' }];
+  let best: { dataUrl: string; mtimeMs: number } | undefined;
+  for (const c of candidates) {
+    const full = resolveInsideProject(projectDir, c.rel);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const stat = fs.statSync(full);
+      if (!best || stat.mtimeMs > best.mtimeMs) {
+        const buf = fs.readFileSync(full);
+        best = { dataUrl: `data:${c.mime};base64,${buf.toString('base64')}`, mtimeMs: stat.mtimeMs };
+      }
+    } catch { /* ignore unreadable cache */ }
+  }
+  return best?.dataUrl;
+}
+
+function touchManifestUpdatedAt(projectDir: string): void {
+  try {
+    const manifestPath = resolveInsideProject(projectDir, 'Projeto.orvia');
+    if (!fs.existsSync(manifestPath)) return;
+    const prev = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest;
+    prev.updatedAt = Date.now();
+    writeFileAtomic(manifestPath, JSON.stringify(prev, null, 2));
+  } catch { /* ignore */ }
 }
 
 function scanTree(projectDir: string, currentDir: string): OrviaFsEntry[] {
@@ -336,7 +401,7 @@ function materializeProject(
   const textures = Array.isArray(project.textures) ? project.textures as Array<Record<string, unknown>> : [];
   const audioClips = Array.isArray(project.audioClips) ? project.audioClips as Array<Record<string, unknown>> : [];
 
-  // 1. Write real scene files (.oscene)
+  // 1. Write real scene files (.oscene) preserving full object properties & components
   const writtenScenes: string[] = [];
   for (const col of collections) {
     const colId = String(col.id ?? '');
@@ -350,15 +415,10 @@ function materializeProject(
       name: col.name ?? colName,
       visible: col.visible !== false,
       locked: Boolean(col.locked),
+      color: col.color ?? null,
       objectCount: sceneObjects.length,
       objects: sceneObjects.map((o) => ({
-        id: o.id,
-        name: o.name,
-        kind: o.kind,
-        isSprite2d: Boolean(o.isSprite2d),
-        ui2d: o.ui2d ?? null,
-        transform: o.transform,
-        visible: o.visible !== false,
+        ...o,
         materialId: o.materialId ?? null,
         hasBlueprint: Boolean(o.blueprint),
       })),
@@ -375,7 +435,7 @@ function materializeProject(
     writtenScenes.push(`res://${rel}`);
   }
 
-  // 2. Write real model / sprite files (.omodel / .osprite)
+  // 2. Write real model / sprite files (.omodel / .osprite) with full component data
   for (const obj of objects) {
     const objName = sanitizeSlug(String(obj.name ?? obj.id ?? 'Objeto'), 'Objeto');
     if (obj.isSprite2d) {
@@ -389,6 +449,11 @@ function materializeProject(
           name: obj.name,
           transform: obj.transform,
           sprite: obj.sprite ?? null,
+          visible: obj.visible !== false,
+          tags: obj.tags ?? [],
+          physics: obj.physics ?? null,
+          collider: obj.collider ?? null,
+          colliders: obj.colliders ?? null,
         }, null, 2),
       );
     } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
@@ -404,6 +469,13 @@ function materializeProject(
           primitive: obj.primitive ?? null,
           transform: obj.transform,
           materialId: obj.materialId ?? null,
+          mesh: obj.mesh ?? null,
+          armature: obj.armature ?? null,
+          modifiers: obj.modifiers ?? [],
+          physics: obj.physics ?? null,
+          collider: obj.collider ?? null,
+          colliders: obj.colliders ?? null,
+          tags: obj.tags ?? [],
           vertexCount: Array.isArray((obj.mesh as { positions?: unknown[] } | undefined)?.positions)
             ? Math.floor(((obj.mesh as { positions: unknown[] }).positions.length) / 3)
             : 0,
@@ -474,7 +546,10 @@ function materializeProject(
     );
   }
 
-  // 7. Write real configuration files
+  // 7. Write real configuration files preserving all project settings
+  const updatedAt = typeof project.updatedAt === 'number' && Number.isFinite(project.updatedAt)
+    ? project.updatedAt
+    : Date.now();
   const engineCfgPath = resolveInsideProject(projectDir, 'Config/Engine.cfg.json');
   ensureFileWritten(
     engineCfgPath,
@@ -484,8 +559,13 @@ function materializeProject(
       mode: engineMode,
       render: project.render ?? {},
       environment: project.environment ?? {},
-      fps: project.fps ?? 60,
-      updatedAt: Date.now(),
+      physics: project.physics ?? {},
+      style: project.style ?? {},
+      compositor: project.compositor ?? null,
+      exportPresets: project.exportPresets ?? [],
+      vcs: project.vcs ?? 'git',
+      fps: (project.render as { fps?: number } | undefined)?.fps ?? project.fps ?? 60,
+      updatedAt,
     }, null, 2),
   );
 
@@ -507,9 +587,19 @@ function materializeProject(
     );
   }
 
-  // 8. Cache cover / icon images physically inside .orvia-cache
+  // 8. Cache full authoritative project snapshot + cover / icon images inside .orvia-cache
+  const fullProjectSnapshot = { ...project, updatedAt };
+  ensureFileWritten(
+    resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL),
+    JSON.stringify(fullProjectSnapshot),
+  );
   if (typeof options.thumbnail === 'string' && options.thumbnail.startsWith('data:image/')) {
     const ext = options.thumbnail.startsWith('data:image/png') ? 'png' : 'jpg';
+    const other = ext === 'png' ? 'jpg' : 'png';
+    const otherPath = resolveInsideProject(projectDir, `.orvia-cache/cover.${other}`);
+    if (fs.existsSync(otherPath)) {
+      try { fs.unlinkSync(otherPath); } catch { /* ignore */ }
+    }
     writeBinaryDataUrl(resolveInsideProject(projectDir, `.orvia-cache/cover.${ext}`), options.thumbnail);
   }
   if (typeof options.icon === 'string' && options.icon.startsWith('data:image/')) {
@@ -534,9 +624,10 @@ function materializeProject(
     name: String(project.name ?? 'Novo Projeto'),
     engineMode,
     mainScene: writtenScenes[0],
-    createdAt: typeof project.createdAt === 'number' ? project.createdAt : Date.now(),
-    updatedAt: Date.now(),
+    createdAt: typeof project.createdAt === 'number' ? project.createdAt : updatedAt,
+    updatedAt,
     ownerId: existingOwner ?? null,
+    objectCount: objects.length,
     render: stripLargeDataUrls(project.render),
     environment: stripLargeDataUrls(project.environment),
     folders: defaultFolders,
@@ -547,32 +638,69 @@ function materializeProject(
 
 export function createProjectsFsRouter(): Router {
   const router = express.Router();
-  router.use(express.json({ limit: '16mb' }));
+  router.use(express.json({ limit: '64mb' }));
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
   });
 
-  // List real .orvia projects physically stored on disk
+  // List real .orvia projects physically stored on disk (including cached cover/icon)
   router.get('/', (_req: Request, res: Response) => {
     try {
       if (!fs.existsSync(PROJECTS_ROOT)) {
         res.json({ projects: [] });
         return;
       }
-      const list: OrviaProjectManifest[] = [];
+      const list: OrviaProjectListItem[] = [];
       for (const entry of fs.readdirSync(PROJECTS_ROOT, { withFileTypes: true })) {
         if (!entry.isDirectory() || !isValidProjectId(entry.name)) continue;
-        const manifestPath = path.resolve(PROJECTS_ROOT, entry.name, 'Projeto.orvia');
+        const projectDir = path.resolve(PROJECTS_ROOT, entry.name);
+        const manifestPath = path.resolve(projectDir, 'Projeto.orvia');
         if (!manifestPath.startsWith(PROJECTS_ROOT + path.sep) || !fs.existsSync(manifestPath)) continue;
         try {
-          list.push(JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest);
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest;
+          list.push({
+            ...manifest,
+            thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
+            icon: readCachedImageDataUrl(projectDir, 'icon'),
+          });
         } catch { /* skip broken manifest */ }
       }
       list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       res.json({ projects: list });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao listar projetos.' });
+    }
+  });
+
+  // Load full saved project JSON from disk for real recovery across reloads/sessions
+  router.get('/:id', (req: Request, res: Response) => {
+    try {
+      const projectId = String(req.params.id ?? '');
+      const projectDir = getProjectDir(projectId);
+      if (!fs.existsSync(projectDir)) {
+        res.status(404).json({ error: 'Projeto não encontrado no disco.' });
+        return;
+      }
+      const manifestPath = resolveInsideProject(projectDir, 'Projeto.orvia');
+      const fullPath = resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL);
+      let manifest: OrviaProjectManifest | null = null;
+      if (fs.existsSync(manifestPath)) {
+        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest; } catch { /* ignore */ }
+      }
+      if (!fs.existsSync(fullPath)) {
+        res.status(404).json({ error: 'Snapshot completo do projeto não encontrado.' });
+        return;
+      }
+      const project = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as Record<string, unknown>;
+      res.json({
+        project,
+        manifest,
+        thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
+        icon: readCachedImageDataUrl(projectDir, 'icon'),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao carregar projeto do disco.' });
     }
   });
 
@@ -782,6 +910,7 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       ensureFileWritten(target, content);
+      touchManifestUpdatedAt(projectDir);
       res.json({ path: toPosixRelative(projectDir, target), entries: scanTree(projectDir, projectDir) });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao salvar arquivo.' });
@@ -903,6 +1032,83 @@ export function createProjectsFsRouter(): Router {
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao remover pasta do projeto.' });
+    }
+  });
+
+  return router;
+}
+
+const VALID_THEMES = new Set(['dark', 'midnight', 'graphite', 'light', 'system']);
+const VALID_DENSITIES = new Set(['comfortable', 'compact']);
+const VALID_ACCENTS = new Set(['black', 'violet', 'blue', 'cyan', 'emerald', 'amber', 'rose', 'custom']);
+const VALID_LANGUAGES = new Set(['pt', 'en', 'es', 'fr', 'de', 'ja', 'ko', 'zh']);
+const VALID_ENGINE_VERSIONS = new Set(['2026.1.0-lts']);
+
+function sanitizeEngineSettings(raw: unknown): Record<string, unknown> {
+  const input = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  if (typeof input.engineVersion === 'string' && VALID_ENGINE_VERSIONS.has(input.engineVersion)) {
+    out.engineVersion = input.engineVersion;
+  }
+  if (typeof input.theme === 'string' && VALID_THEMES.has(input.theme)) {
+    out.theme = input.theme;
+  }
+  if (typeof input.accent === 'string' && VALID_ACCENTS.has(input.accent)) {
+    out.accent = input.accent;
+  }
+  if (typeof input.customColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(input.customColor.trim())) {
+    out.customColor = input.customColor.trim();
+  }
+  if (typeof input.density === 'string' && VALID_DENSITIES.has(input.density)) {
+    out.density = input.density;
+  }
+  if (typeof input.language === 'string' && VALID_LANGUAGES.has(input.language)) {
+    out.language = input.language;
+  }
+  if (typeof input.reduceMotion === 'boolean') {
+    out.reduceMotion = input.reduceMotion;
+  }
+  return out;
+}
+
+export function createSettingsRouter(): Router {
+  const router = express.Router();
+  router.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
+
+  router.get('/', (_req: Request, res: Response) => {
+    try {
+      if (!fs.existsSync(SETTINGS_FILE)) {
+        res.json({ settings: null });
+        return;
+      }
+      const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) as {
+        settings?: unknown;
+        updatedAt?: number;
+      };
+      res.json({
+        settings: sanitizeEngineSettings(parsed?.settings ?? parsed),
+        updatedAt: typeof parsed?.updatedAt === 'number' ? parsed.updatedAt : null,
+      });
+    } catch {
+      res.json({ settings: null });
+    }
+  });
+
+  router.put('/', (req: Request, res: Response) => {
+    if (!isValidCsrfOrigin(req)) {
+      res.status(403).json({ error: 'Origem inválida.' });
+      return;
+    }
+    try {
+      const sanitized = sanitizeEngineSettings(req.body?.settings ?? req.body);
+      const updatedAt = Date.now();
+      writeFileAtomic(SETTINGS_FILE, JSON.stringify({ settings: sanitized, updatedAt }, null, 2));
+      res.json({ ok: true, settings: sanitized, updatedAt });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao salvar configurações.' });
     }
   });
 

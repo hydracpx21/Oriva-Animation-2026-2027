@@ -21,8 +21,8 @@ import { engineProfiler } from '../core/Profiler';
 import { EngineCore } from '../core/EngineCore';
 import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
-import { clearAllMobileControls, peekMobileControls } from '../input/mobileControlsState';
-import { isMobileOnlyUiKind } from '../../lib/uiMode';
+import { clearAllMobileControls, peekMobileControls, stepMobileControls } from '../input/mobileControlsState';
+import { isMobileControlsAllowed, isMobileOnlyUiKind } from '../../lib/uiMode';
 
 RectAreaLightUniformsLib.init();
 
@@ -37,6 +37,8 @@ export interface RendererCallbacks {
   onPlayInteract?: (objectId: string, name: string) => void;
   onEditTransformCommit?: (objectId: string, mesh: MeshData) => void;
 }
+
+export type AxisGizmoDirection = 'px' | 'nx' | 'py' | 'ny' | 'pz' | 'nz';
 
 export interface EditorStateInput {
   mode: 'object' | 'edit' | 'sculpt' | 'pose' | 'terrain';
@@ -145,6 +147,33 @@ export class EditorRenderer {
   private compImageCache = new Map<string, HTMLImageElement>();
   private compCanvas: HTMLCanvasElement | null = null;
   private lastEngineMode: '2d' | '3d' | null = null;
+  private axisAnim: {
+    active: boolean;
+    startDir: THREE.Vector3;
+    targetDir: THREE.Vector3;
+    orthoAxis: THREE.Vector3;
+    angle: number;
+    distance: number;
+    progress: number;
+    duration: number;
+  } = {
+    active: false,
+    startDir: new THREE.Vector3(0, 0, 1),
+    targetDir: new THREE.Vector3(0, 0, 1),
+    orthoAxis: new THREE.Vector3(0, 1, 0),
+    angle: 0,
+    distance: 5,
+    progress: 0,
+    duration: 0.24,
+  };
+  private readonly _axisTmpVec = new THREE.Vector3();
+  private readonly _axisTmpQuat = new THREE.Quaternion();
+  private readonly _axisTmpSpherical = new THREE.Spherical();
+  private readonly _axisUpRef = new THREE.Vector3(0, 1, 0);
+  private readonly _axisRightRef = new THREE.Vector3(1, 0, 0);
+  private readonly onOrbitStart = () => {
+    this.axisAnim.active = false;
+  };
 
   constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks) {
     this.canvas = canvas;
@@ -186,6 +215,7 @@ export class EditorRenderer {
     this.configureOrbit();
     this.orbit.target.set(0, 1, 0);
     this.orbit.update();
+    this.orbit.addEventListener('start', this.onOrbitStart);
 
     this.gizmo = new TransformControls(this.perspCamera, canvas);
     this.gizmo.setSize(this.isCoarsePointer ? 1.24 : 0.9);
@@ -670,11 +700,13 @@ export class EditorRenderer {
       next.updateProjectionMatrix();
     }
     const target = this.orbit.target.clone();
+    this.orbit.removeEventListener('start', this.onOrbitStart);
     this.orbit.dispose();
     this.orbit = new OrbitControls(next, this.canvas);
     this.configureOrbit();
     this.orbit.target.copy(target);
     this.orbit.update();
+    this.orbit.addEventListener('start', this.onOrbitStart);
     this.gizmo.camera = next;
     this.refreshSelectionVisuals();
   }
@@ -696,6 +728,7 @@ export class EditorRenderer {
     this.playUseActiveCam = opts.useActiveCamera;
     this.playTargetId = opts.targetId;
     if (prevStatus !== opts.status) {
+      this.axisAnim.active = false;
       const hadDamping = this.orbit.enableDamping;
       this.orbit.enableDamping = false;
       this.orbit.update();
@@ -1358,6 +1391,7 @@ export class EditorRenderer {
   };
 
   focusSelection() {
+    this.axisAnim.active = false;
     const ids = this.selection.objectIds;
     const box = new THREE.Box3();
     let found = false;
@@ -1377,6 +1411,7 @@ export class EditorRenderer {
   }
 
   setView(view: 'front' | 'back' | 'left' | 'right' | 'top' | 'bottom' | 'perspective') {
+    this.axisAnim.active = false;
     const t = this.orbit.target;
     const d = Math.max(2, this.camera.position.distanceTo(t));
     const positions: Record<string, Vec3> = {
@@ -1387,6 +1422,83 @@ export class EditorRenderer {
     this.camera.position.set(t.x + p[0], t.y + p[1], t.z + p[2]);
     this.camera.lookAt(t);
     this.orbit.update();
+  }
+
+  animateViewToAxis(axis: AxisGizmoDirection, duration = 0.24) {
+    if (this.playStatus !== 'stopped' || this.project?.engineMode === '2d') return;
+    if (this.orbitLocked) return;
+    const t = this.orbit.target;
+    const dist = Math.max(0.5, this.camera.position.distanceTo(t));
+    const startDir = this.axisAnim.startDir.copy(this.camera.position).sub(t);
+    if (startDir.lengthSq() < 1e-8) startDir.set(0, 0, 1);
+    startDir.normalize();
+
+    const targetDir = this.axisAnim.targetDir;
+    switch (axis) {
+      case 'px': targetDir.set(1, 0, 0); break;
+      case 'nx': targetDir.set(-1, 0, 0); break;
+      case 'py': targetDir.set(0, 1, 0.0002).normalize(); break;
+      case 'ny': targetDir.set(0, -1, 0.0002).normalize(); break;
+      case 'pz': targetDir.set(0, 0, 1); break;
+      case 'nz': targetDir.set(0, 0, -1); break;
+    }
+
+    const dot = THREE.MathUtils.clamp(startDir.dot(targetDir), -1, 1);
+    const angle = Math.acos(dot);
+    if (angle < 0.0005) {
+      this.axisAnim.active = false;
+      this.camera.position.copy(t).addScaledVector(targetDir, dist);
+      this.camera.lookAt(t);
+      const hadDamping = this.orbit.enableDamping;
+      this.orbit.enableDamping = false;
+      this.orbit.update();
+      this.orbit.enableDamping = hadDamping;
+      return;
+    }
+
+    const ortho = this.axisAnim.orthoAxis;
+    if (dot < -0.999) {
+      ortho.crossVectors(startDir, this._axisUpRef);
+      if (ortho.lengthSq() < 1e-5) ortho.crossVectors(startDir, this._axisRightRef);
+      ortho.normalize();
+    } else {
+      ortho.crossVectors(startDir, targetDir).normalize();
+    }
+
+    this.axisAnim.angle = angle;
+    this.axisAnim.distance = dist;
+    this.axisAnim.progress = 0;
+    this.axisAnim.duration = Math.max(0.08, duration);
+    this.axisAnim.active = true;
+  }
+
+  orbitByDelta(deltaX: number, deltaY: number) {
+    if (this.playStatus !== 'stopped' || this.orbitLocked || this.project?.engineMode === '2d') return;
+    this.axisAnim.active = false;
+    const t = this.orbit.target;
+    const offset = this._axisTmpVec.copy(this.camera.position).sub(t);
+    if (offset.lengthSq() < 1e-8) offset.set(0, 0, 2);
+    this._axisTmpSpherical.setFromVector3(offset);
+    const scale = Math.max(240, this.canvas.clientHeight || 600);
+    const sensitivity = 1.65;
+    this._axisTmpSpherical.theta -= (2 * Math.PI * deltaX * sensitivity) / scale;
+    this._axisTmpSpherical.phi -= (2 * Math.PI * deltaY * sensitivity) / scale;
+    this._axisTmpSpherical.phi = THREE.MathUtils.clamp(this._axisTmpSpherical.phi, 0.0005, Math.PI - 0.0005);
+    offset.setFromSpherical(this._axisTmpSpherical);
+    this.camera.position.copy(t).add(offset);
+    this.camera.lookAt(t);
+    const hadDamping = this.orbit.enableDamping;
+    this.orbit.enableDamping = false;
+    this.orbit.update();
+    this.orbit.enableDamping = hadDamping;
+  }
+
+  getViewCameraQuaternion(out: THREE.Quaternion): THREE.Quaternion {
+    if (this.cameraView && this.playStatus === 'stopped') {
+      const active = this.activeCameraRuntime(false);
+      if (active?.camera) return active.camera.getWorldQuaternion(out);
+    }
+    return this.camera.getWorldQuaternion(out);
   }
 
   resize() {
@@ -1957,7 +2069,55 @@ export class EditorRenderer {
       this.orthoCamera.updateProjectionMatrix();
     }
     if (this.playStatus === 'stopped') {
-      this.orbit.update();
+      if (this.axisAnim.active) {
+        this.axisAnim.progress = Math.min(1, this.axisAnim.progress + dt / this.axisAnim.duration);
+        const eased = 1 - Math.pow(1 - this.axisAnim.progress, 3);
+        if (this.axisAnim.progress >= 1) {
+          this._axisTmpVec.copy(this.axisAnim.targetDir);
+          this.axisAnim.active = false;
+        } else {
+          this._axisTmpQuat.setFromAxisAngle(this.axisAnim.orthoAxis, this.axisAnim.angle * eased);
+          this._axisTmpVec.copy(this.axisAnim.startDir).applyQuaternion(this._axisTmpQuat).normalize();
+        }
+        this.camera.position.copy(this.orbit.target).addScaledVector(this._axisTmpVec, this.axisAnim.distance);
+        this.camera.lookAt(this.orbit.target);
+        const hadDamping = this.orbit.enableDamping;
+        this.orbit.enableDamping = false;
+        this.orbit.update();
+        this.orbit.enableDamping = hadDamping;
+      } else {
+        const mob = (!this.orbitLocked && !this.cameraView && isMobileControlsAllowed())
+          ? stepMobileControls(dt)
+          : null;
+        if (mob && mob.active) {
+          const cam = this.camera;
+          const dist = Math.max(1.5, cam.position.distanceTo(this.orbit.target));
+          const speed = Math.min(28, Math.max(2.5, dist * 0.85));
+          const is2d = this.project?.engineMode === '2d';
+          const move = this._axisTmpVec.set(0, 0, 0);
+          if (is2d) {
+            move.set(mob.joyX * speed * dt, (mob.joyY + mob.vertical) * speed * dt, 0);
+          } else {
+            const forward = new THREE.Vector3();
+            cam.getWorldDirection(forward);
+            forward.y = 0;
+            if (forward.lengthSq() < 1e-6) forward.set(0, 0, -1);
+            else forward.normalize();
+            const right = new THREE.Vector3().crossVectors(forward, THREE.Object3D.DEFAULT_UP).normalize();
+            move.addScaledVector(forward, mob.joyY * speed * dt);
+            move.addScaledVector(right, mob.joyX * speed * dt);
+            move.y += mob.vertical * speed * dt;
+          }
+          cam.position.add(move);
+          this.orbit.target.add(move);
+          const hadDamping = this.orbit.enableDamping;
+          this.orbit.enableDamping = false;
+          this.orbit.update();
+          this.orbit.enableDamping = hadDamping;
+        } else {
+          this.orbit.update();
+        }
+      }
     }
     if (!this.outputMode) {
       const target = this.resolveGizmoTarget();
@@ -2340,6 +2500,7 @@ export class EditorRenderer {
       else m.material?.dispose?.();
     });
     this.gizmo.dispose();
+    this.orbit.removeEventListener('start', this.onOrbitStart);
     this.orbit.dispose();
     this.postPipeline.dispose();
     clearAllMobileControls();

@@ -9,7 +9,7 @@ import { useStudio, PRIMITIVE_LABELS } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
-import { useIsMobileDevice } from '../../lib/uiMode';
+import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { useT } from '../../i18n/useT';
 import { Modal } from '../ui/controls';
 
@@ -108,7 +108,6 @@ export function Outliner() {
   const addEmpty = useStudio((s) => s.addEmpty);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addUi2D = useStudio((s) => s.addUi2D);
-  const isMobileDev = useIsMobileDevice();
   const playTargetId = usePlayMode((s) => s.targetId);
 
   const [search, setSearch] = useState('');
@@ -126,7 +125,7 @@ export function Outliner() {
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
   const objects = useMemo(
-    () => filterObjectsForMode(project?.objects ?? [], engineMode),
+    () => filterObjectsForMode(project?.objects ?? [], engineMode).filter((o) => !isMobileOnlyUiKind(o.ui2d?.kind)),
     [project?.objects, engineMode],
   );
   const objectIdSet = useMemo(() => new Set(objects.map((o) => o.id)), [objects]);
@@ -665,38 +664,6 @@ export function Outliner() {
                   ))}
                 </div>
               </div>
-              {isMobileDev && (
-                <div>
-                  <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Controles Mobile (Exclusivo Touch)</div>
-                  <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                    {([
-                      ['mobile_joystick', 'Joystick Mobile', 'direcional suave'],
-                      ['mobile_axis_pad', 'Eixos X Y Z', 'controle 3D Godot'],
-                      ['mobile_vertical', 'Subir / Descer', 'movimento vertical Y'],
-                    ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
-                      <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
-                        <b>{title}</b><span>{sub}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {isMobileDev && (
-                <div>
-                  <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Controles Mobile (Exclusivo Touch)</div>
-                  <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
-                    {([
-                      ['mobile_joystick', 'Joystick Mobile', 'direcional suave'],
-                      ['mobile_axis_pad', 'Eixos X Y Z', 'controle 3D Godot'],
-                      ['mobile_vertical', 'Subir / Descer', 'movimento vertical Y'],
-                    ] as Array<[Ui2DKind, string, string]>).map(([k, title, sub]) => (
-                      <button key={k} className="option-card" onClick={() => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); }}>
-                        <b>{title}</b><span>{sub}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
               <div>
                 <div className="muted" style={{ fontSize: 10, letterSpacing: '0.1em', textTransform: 'uppercase', marginBottom: 7 }}>Containers &amp; Layouts 2D</div>
                 <div className="option-cards" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>

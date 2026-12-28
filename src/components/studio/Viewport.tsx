@@ -6,6 +6,8 @@ import {
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
 import { CameraGuides } from './CameraGuides';
+import { AxisGizmo3D } from './AxisGizmo3D';
+import { NativeMobileHud } from './NativeMobileHud';
 import { Ui2DOverlay } from './Ui2DOverlay';
 import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
 import { useStudio } from '../../store/studioStore';
@@ -21,9 +23,11 @@ import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
 import { SUPPORTED_MODEL_ACCEPT, importModelFiles } from '../../engine/io/modelIO';
 import { isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { resolveValidPlayCamera } from '../../engine/camera/cinematic';
+import { isMobileControlsAllowed, useIsMobileDevice } from '../../lib/uiMode';
+import { clearAllMobileControls } from '../../engine/input/mobileControlsState';
 import { ColorField, Field, NumberField, Toast, useToast } from '../ui/controls';
 
-export function Viewport() {
+export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean } = {}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<EditorRenderer | null>(null);
@@ -98,6 +102,8 @@ export function Viewport() {
   ctxMenuOpenRef.current = Boolean(ctxMenu);
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
+  const isMobileDev = useIsMobileDevice();
+  const showMobileHud = isMobileStudio || isMobileDev;
 
   const selectedObj = useMemo(
     () => project?.objects.find((o) => o.id === selection.objectIds[0] && isObjectCompatibleWithMode(o, engineMode, project.objects)) ?? null,
@@ -218,6 +224,9 @@ export function Viewport() {
   useEffect(() => {
     playKeysRef.current.clear();
     rendererRef.current?.setPlayKeys([]);
+    if (playStatus !== 'stopped') {
+      clearAllMobileControls();
+    }
   }, [playStatus]);
 
   useEffect(() => {
@@ -856,6 +865,9 @@ export function Viewport() {
         }}
       />
       {project && ((is2d && playStatus === 'stopped') || (playStatus !== 'stopped' && Boolean(validPlayCamera))) && <Ui2DOverlay />}
+      {project && playStatus === 'stopped' && showMobileHud && (
+        <NativeMobileHud active={!isMobileStudio ? isMobileControlsAllowed() : true} />
+      )}
       {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
       {dragOverScene && (
         <div className="vp-drop-overlay" aria-hidden="true">
@@ -869,8 +881,17 @@ export function Viewport() {
       <div className="viewport-overlay">
 
         {playStatus === 'stopped' && (
-        <div className="vp-right">
-          <div className="axis-widget"><span className="y">Y</span><span className="x">X</span>{!is2d && <span className="z">Z</span>}</div>
+        <div className={`vp-right${!is2d ? ' has-axis-gizmo' : ''}`}>
+          {!is2d ? (
+            <AxisGizmo3D
+              rendererRef={rendererRef}
+              cameraView={cameraView}
+              orbitLocked={orbitLocked}
+              onExitCameraView={() => useStudio.getState().setCameraView(false)}
+            />
+          ) : (
+            <div className="axis-widget"><span className="y">Y</span><span className="x">X</span></div>
+          )}
         </div>
         )}
 

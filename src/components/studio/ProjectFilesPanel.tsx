@@ -48,6 +48,7 @@ import {
   uploadDiskImage,
   writeDiskFile,
 } from '../../storage/orviaFsClient';
+import { registerSaveParticipant } from '../../storage/saveCoordinator';
 
 interface Props {
   compact?: boolean;
@@ -295,6 +296,96 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     };
   }, [ctxMenu]);
 
+  const applyDiskEditToActiveProject = useCallback((relPath: string, content: string) => {
+    const norm = relPath.replace(/\\/g, '/');
+    const lower = norm.toLowerCase();
+    if (!lower.endsWith('.omat') && !lower.endsWith('.obp') && lower !== 'config/engine.cfg.json') return;
+    let parsed: Record<string, unknown>;
+    try {
+      const val = JSON.parse(content);
+      if (!val || typeof val !== 'object') return;
+      parsed = val as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const st = useStudio.getState();
+    const cur = st.project;
+    if (!cur) return;
+
+    if (lower === 'config/engine.cfg.json') {
+      st.mutate('Aplicar Engine.cfg.json', (p) => {
+        if (parsed.mode === '2d' || parsed.mode === '3d') p.engineMode = parsed.mode;
+        if (parsed.render && typeof parsed.render === 'object') {
+          p.render = { ...p.render, ...(parsed.render as Record<string, unknown>) };
+        }
+        if (parsed.environment && typeof parsed.environment === 'object') {
+          p.environment = { ...p.environment, ...(parsed.environment as Record<string, unknown>) };
+        }
+        if (parsed.physics && typeof parsed.physics === 'object') {
+          p.physics = { ...p.physics, ...(parsed.physics as Record<string, unknown>) };
+        }
+      });
+      return;
+    }
+    if (lower.endsWith('.omat') && typeof parsed.id === 'string') {
+      st.mutate('Aplicar material salvo', (p) => {
+        const idx = p.materials.findIndex((m) => m.id === parsed.id);
+        if (idx >= 0) {
+          p.materials[idx] = { ...p.materials[idx], ...parsed, id: p.materials[idx].id };
+        }
+      });
+      return;
+    }
+    if (lower.endsWith('.obp') && typeof parsed.id === 'string') {
+      st.mutate('Aplicar blueprint salvo', (p) => {
+        if (parsed.scope === 'object' && typeof parsed.objectId === 'string') {
+          const obj = p.objects.find((o) => o.id === parsed.objectId);
+          if (obj && obj.blueprint) {
+            obj.blueprint = { ...obj.blueprint, ...parsed, id: obj.blueprint.id };
+          }
+        } else if (Array.isArray(p.blueprints)) {
+          const idx = p.blueprints.findIndex((b) => b.id === parsed.id);
+          if (idx >= 0) {
+            p.blueprints[idx] = { ...p.blueprints[idx], ...parsed, id: p.blueprints[idx].id };
+          }
+        }
+      });
+    }
+  }, []);
+
+  const editorRef = useRef<EditorState | null>(null);
+  editorRef.current = editor;
+
+  const saveEditorFile = useCallback(async (throwOnError = false) => {
+    const current = editorRef.current;
+    const activeProjectId = projectRef.current?.id;
+    if (!current || current.binary || !activeProjectId) return;
+    setEditor((prev) => (prev ? { ...prev, saving: true, error: null } : null));
+    try {
+      await writeDiskFile(activeProjectId, current.path, current.content);
+      applyDiskEditToActiveProject(current.path, current.content);
+      setEditor((prev) => (prev && prev.path === current.path
+        ? { ...prev, saving: false, original: current.content, size: current.content.length }
+        : prev));
+      notify?.(`Salvo no disco: ${current.name}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao salvar arquivo.';
+      setEditor((prev) => (prev ? { ...prev, saving: false, error: msg } : null));
+      if (throwOnError) throw new Error(msg);
+    }
+  }, [applyDiskEditToActiveProject]);
+
+  useEffect(() => {
+    return registerSaveParticipant('project-files-editor', {
+      label: editor?.name || 'Arquivo aberto',
+      hasDirty: () => {
+        const cur = editorRef.current;
+        return Boolean(cur && !cur.binary && cur.content !== cur.original);
+      },
+      save: () => saveEditorFile(true),
+    });
+  }, [editor?.name, saveEditorFile]);
+
   const allFolders = useMemo(() => collectFolders(entries), [entries]);
   const totalCount = useMemo(() => countFsEntries(entries), [entries]);
   const visibleEntries = useMemo(() => filterTree(entries, search.trim()), [entries, search]);
@@ -518,21 +609,6 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     }
   };
 
-  const saveEditorFile = async () => {
-    if (!editor || editor.binary) return;
-    setEditor((prev) => (prev ? { ...prev, saving: true, error: null } : null));
-    try {
-      await writeDiskFile(project.id, editor.path, editor.content);
-      setEditor((prev) => (prev ? { ...prev, saving: false, original: prev.content, size: prev.content.length } : null));
-      notify?.(`Salvo: ${editor.name}`);
-    } catch (err) {
-      setEditor((prev) => (prev ? {
-        ...prev,
-        saving: false,
-        error: err instanceof Error ? err.message : 'Erro ao salvar arquivo.',
-      } : null));
-    }
-  };
 
   const handleExternalImagesDrop = async (files: FileList | File[], targetFolder?: string) => {
     const imgs = Array.from(files).filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
@@ -1052,6 +1128,13 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   spellCheck={false}
                   value={editor.content}
                   onChange={(e) => setEditor((prev) => (prev ? { ...prev, content: e.target.value } : null))}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && !e.shiftKey) {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void saveEditorFile(false);
+                    }
+                  }}
                 />
               )}
             </div>
@@ -1062,7 +1145,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   type="button"
                   className="btn small primary"
                   disabled={editor.saving || editor.content === editor.original}
-                  onClick={() => void saveEditorFile()}
+                  onClick={() => void saveEditorFile(false)}
                 >
                   <Save size={12} /> {editor.saving ? 'Salvando…' : 'Salvar no disco'}
                 </button>

@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import type { ExportPlatform, ExportPreset, Project } from '../../types';
 import { downloadBlob, safeFileName, uid } from '../../lib/utils';
+import { isMobileOnlyUiKind } from '../../lib/uiMode';
 
 export const ANDROID_PERMISSIONS = [
   { id: 'android.permission.INTERNET', label: 'Internet (rede e multiplayer)' },
@@ -375,7 +376,7 @@ function buildRuntimeSceneSummary(project: Project) {
 
   const colVis = new Map(project.collections.map((c) => [c.id, c.visible]));
   const uiNodes = project.objects
-    .filter((o) => Boolean(o.ui2d) && (colVis.get(o.collectionId) ?? true))
+    .filter((o) => Boolean(o.ui2d) && !isMobileOnlyUiKind(o.ui2d?.kind) && (colVis.get(o.collectionId) ?? true))
     .map((o) => ({
       id: o.id,
       name: o.name,
@@ -458,23 +459,6 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     .touch-hint { position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%); padding: 5px 10px; border-radius: 6px; background: rgba(9,12,18,0.6); font-size: 11px; color: #cbd5e1; pointer-events: none; z-index: 12; }
     #ui2d-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 10; }
     #ui2d-stage { position: absolute; pointer-events: none; overflow: hidden; transform-origin: top left; }
-    .ui2d-joystick { position: relative; width: 100%; height: 100%; border-radius: 9999px; display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 20px rgba(0,0,0,0.45); touch-action: none; user-select: none; }
-    .ui2d-joystick-inner-ring { position: absolute; inset: 4px; border-radius: 9999px; border: 2px solid rgba(255,255,255,0.9); pointer-events: none; }
-    .ui2d-joystick-arrow { position: absolute; width: 0; height: 0; pointer-events: none; opacity: 0.88; }
-    .ui2d-joystick-arrow.is-up { top: 10%; left: 50%; transform: translateX(-50%); border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 10px solid #fff; }
-    .ui2d-joystick-arrow.is-down { bottom: 10%; left: 50%; transform: translateX(-50%); border-left: 7px solid transparent; border-right: 7px solid transparent; border-top: 10px solid #fff; }
-    .ui2d-joystick-arrow.is-left { left: 10%; top: 50%; transform: translateY(-50%); border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-right: 10px solid #fff; }
-    .ui2d-joystick-arrow.is-right { right: 10%; top: 50%; transform: translateY(-50%); border-top: 7px solid transparent; border-bottom: 7px solid transparent; border-left: 10px solid #fff; }
-    .ui2d-joystick-arrow.is-active { opacity: 1; filter: drop-shadow(0 0 6px rgba(255,255,255,0.85)); }
-    .ui2d-joystick-knob { position: relative; border-radius: 9999px; border: 2px solid rgba(226,232,240,0.65); box-shadow: 0 4px 12px rgba(0,0,0,0.55); pointer-events: none; }
-    .ui2d-vertical-pad { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 8px; touch-action: none; user-select: none; }
-    .ui2d-vertical-btn { position: relative; width: 100%; flex: 1 1 0; min-height: 24px; border-radius: 9999px; border: none; padding: 0; display: flex; align-items: center; justify-content: center; background: rgba(24,26,32,0.9); box-shadow: 0 4px 14px rgba(0,0,0,0.45); touch-action: none; }
-    .ui2d-vertical-btn::after { content: ''; position: absolute; inset: 3px; border-radius: 9999px; border: 2px solid rgba(255,255,255,0.92); pointer-events: none; }
-    .ui2d-vertical-btn.is-active { transform: scale(0.93); filter: brightness(1.25); }
-    .ui2d-vertical-tri-up { width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent; border-bottom: 16px solid #fff; margin-bottom: 2px; }
-    .ui2d-vertical-tri-down { width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent; border-top: 16px solid #fff; margin-top: 2px; }
-    .ui2d-axis-pad { position: relative; width: 100%; height: 100%; border-radius: 9999px; touch-action: none; user-select: none; }
-    .ui2d-axis-svg { width: 100%; height: 100%; display: block; overflow: visible; }
   </style>
 </head>
 <body>
@@ -580,8 +564,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       if (!uiDirty || !uiStage) return;
       uiDirty = false;
       uiStage.innerHTML = '';
-      const onMobile = isMobileDevice();
-      const visibleNodes = (SCENE.uiNodes || []).filter((n) => n.visible !== false && (!isMobileOnlyUiKind(n.ui2d?.kind) || onMobile));
+      const visibleNodes = (SCENE.uiNodes || []).filter((n) => n.visible !== false && !isMobileOnlyUiKind(n.ui2d?.kind));
       if (!visibleNodes.length) return;
       const idSet = new Set(visibleNodes.map((n) => n.id));
       const byParent = new Map();
@@ -600,7 +583,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         const d = n.ui2d;
         const isFlexChild = inCont && parentKind !== 'panel';
         const wrap = document.createElement('div');
-        const interactive = d.kind === 'button' || d.kind === 'line_edit' || d.kind === 'check_box' || d.kind === 'slider' || isMobileOnlyUiKind(d.kind);
+        const interactive = d.kind === 'button' || d.kind === 'line_edit' || d.kind === 'check_box' || d.kind === 'slider';
         wrap.style.boxSizing = 'border-box';
         wrap.style.userSelect = 'none';
         wrap.style.pointerEvents = interactive ? 'auto' : 'none';
@@ -695,99 +678,6 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           rng.style.cssText = 'width:100%;margin:auto;accent-color:' + (d.fillColor || '#6366f1') + ';';
           rng.addEventListener('input', () => { d.value = Number(rng.value); });
           wrap.appendChild(rng);
-        } else if (d.kind === 'mobile_joystick') {
-          const joy = document.createElement('div'); joy.className = 'ui2d-joystick'; joy.style.backgroundColor = d.bgColor || 'rgba(22,24,30,0.88)';
-          const ring = document.createElement('div'); ring.className = 'ui2d-joystick-inner-ring'; ring.style.borderColor = d.borderColor || 'rgba(255,255,255,0.9)'; joy.appendChild(ring);
-          const showArr = d.showDirectionArrows !== false;
-          const aUp = document.createElement('div'); aUp.className = 'ui2d-joystick-arrow is-up';
-          const aDn = document.createElement('div'); aDn.className = 'ui2d-joystick-arrow is-down';
-          const aLt = document.createElement('div'); aLt.className = 'ui2d-joystick-arrow is-left';
-          const aRt = document.createElement('div'); aRt.className = 'ui2d-joystick-arrow is-right';
-          if (showArr) joy.append(aUp, aDn, aLt, aRt);
-          const ks = Math.max(0.24, Math.min(0.68, d.knobScale ?? 0.44));
-          const knob = document.createElement('div'); knob.className = 'ui2d-joystick-knob';
-          knob.style.width = Math.round(ks * 100) + '%'; knob.style.height = Math.round(ks * 100) + '%'; knob.style.backgroundColor = d.knobColor || '#4a4e57';
-          joy.appendChild(knob);
-          let pid = null;
-          const upd = (cx, cy) => {
-            const rc = joy.getBoundingClientRect();
-            const maxR = Math.max(12, Math.min(rc.width, rc.height) * 0.5 * (1 - ks * 0.68));
-            const dx = cx - (rc.left + rc.width * 0.5), dy = cy - (rc.top + rc.height * 0.5);
-            const dist = Math.hypot(dx, dy), cl = Math.min(maxR, dist), ang = Math.atan2(dy, dx);
-            const kx = dist > 1e-4 ? Math.cos(ang) * cl : 0, ky = dist > 1e-4 ? Math.sin(ang) * cl : 0;
-            const f = applyGodotDeadzone(kx / maxR, -ky / maxR, d.deadzone ?? 0.12);
-            knob.style.transform = 'translate(' + (((kx / Math.max(1, rc.width)) * 100) * 2.2) + '%, ' + (((ky / Math.max(1, rc.height)) * 100) * 2.2) + '%)';
-            if (showArr) { aUp.classList.toggle('is-active', f.y > 0.25); aDn.classList.toggle('is-active', f.y < -0.25); aLt.classList.toggle('is-active', f.x < -0.25); aRt.classList.toggle('is-active', f.x > 0.25); }
-            mobileSamples.set(n.id, { joyX: f.x, joyY: f.y, axisX: 0, axisY: 0, axisZ: 0, vertical: 0, rotateToMovement: d.rotateToMovement !== false, speedScale: d.sensitivity ?? 1, smoothing: d.smoothing ?? 0.18, targetObjectId: d.targetObjectId || null, active: true });
-          };
-          const rst = () => { pid = null; knob.style.transform = ''; if (showArr) [aUp, aDn, aLt, aRt].forEach((a) => a.classList.remove('is-active')); mobileSamples.delete(n.id); };
-          joy.addEventListener('pointerdown', (e) => { e.stopPropagation(); pid = e.pointerId; try { joy.setPointerCapture(e.pointerId); } catch {} upd(e.clientX, e.clientY); });
-          joy.addEventListener('pointermove', (e) => { if (pid === e.pointerId) { e.stopPropagation(); upd(e.clientX, e.clientY); } });
-          joy.addEventListener('pointerup', (e) => { if (pid === e.pointerId) { e.stopPropagation(); rst(); } });
-          joy.addEventListener('pointercancel', rst);
-          wrap.appendChild(joy);
-        } else if (d.kind === 'mobile_vertical') {
-          const pad = document.createElement('div'); pad.className = 'ui2d-vertical-pad';
-          const mkBtn = (dir, cls, lbl) => {
-            const b = document.createElement('button'); b.type = 'button'; b.className = 'ui2d-vertical-btn'; b.setAttribute('aria-label', lbl);
-            b.style.backgroundColor = d.bgColor || 'rgba(24,26,32,0.9)';
-            const tr = document.createElement('span'); tr.className = cls; b.appendChild(tr);
-            let pid = null;
-            b.addEventListener('pointerdown', (e) => {
-              e.stopPropagation(); pid = e.pointerId; b.classList.add('is-active'); try { b.setPointerCapture(e.pointerId); } catch {}
-              if (d.verticalMode === 'jump' && dir > 0) mobileJumpPulse = true;
-              mobileSamples.set(n.id, { joyX: 0, joyY: 0, axisX: 0, axisY: 0, axisZ: 0, vertical: dir, verticalMode: d.verticalMode || 'move', speedScale: d.sensitivity ?? 1, smoothing: d.smoothing ?? 0.16, targetObjectId: d.targetObjectId || null, active: true });
-            });
-            const stop = (e) => { if (!e || pid === e.pointerId) { pid = null; b.classList.remove('is-active'); mobileSamples.delete(n.id); } };
-            b.addEventListener('pointerup', stop); b.addEventListener('pointercancel', () => stop());
-            return b;
-          };
-          pad.append(mkBtn(1, 'ui2d-vertical-tri-up', 'Subir'), mkBtn(-1, 'ui2d-vertical-tri-down', 'Descer'));
-          wrap.appendChild(pad);
-        } else if (d.kind === 'mobile_axis_pad') {
-          const pad = document.createElement('div'); pad.className = 'ui2d-axis-pad';
-          const ns = 'http://www.w3.org/2000/svg';
-          const svg = document.createElementNS(ns, 'svg'); svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('class', 'ui2d-axis-svg');
-          const poles = [
-            { k: '+y', x: 50, y: 17, c: '#84cc16', s: '#a3e635', l: 'Y', v: [0, 1, 0] },
-            { k: '-y', x: 50, y: 83, c: 'rgba(101,163,13,0.56)', s: '#84cc16', v: [0, -1, 0] },
-            { k: '+x', x: 80, y: 63, c: '#ef4444', s: '#f87171', l: 'X', v: [1, 0, 0] },
-            { k: '-x', x: 20, y: 37, c: 'rgba(185,28,28,0.56)', s: '#ef4444', v: [-1, 0, 0] },
-            { k: '+z', x: 20, y: 63, c: '#3b82f6', s: '#60a5fa', l: 'Z', v: [0, 0, 1] },
-            { k: '-z', x: 80, y: 37, c: 'rgba(37,99,235,0.56)', s: '#3b82f6', v: [0, 0, -1] },
-          ];
-          for (const p of poles.filter((x) => !x.l)) {
-            const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', String(p.x)); c.setAttribute('cy', String(p.y)); c.setAttribute('r', '9.5'); c.setAttribute('fill', p.c); c.setAttribute('stroke', p.s); c.setAttribute('stroke-width', '1.6'); svg.appendChild(c);
-          }
-          for (const st of [[50, 17, '#84cc16'], [80, 63, '#ef4444'], [20, 63, '#3b82f6']]) {
-            const ln = document.createElementNS(ns, 'line'); ln.setAttribute('x1', '50'); ln.setAttribute('y1', '50'); ln.setAttribute('x2', String(st[0])); ln.setAttribute('y2', String(st[1])); ln.setAttribute('stroke', String(st[2])); ln.setAttribute('stroke-width', '3.2'); ln.setAttribute('stroke-linecap', 'round'); svg.appendChild(ln);
-          }
-          for (const p of poles.filter((x) => x.l)) {
-            const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', String(p.x)); c.setAttribute('cy', String(p.y)); c.setAttribute('r', '10.5'); c.setAttribute('fill', p.c); c.setAttribute('stroke', p.s);
-            const tx = document.createElementNS(ns, 'text'); tx.setAttribute('x', String(p.x)); tx.setAttribute('y', String(p.y + 0.8)); tx.setAttribute('text-anchor', 'middle'); tx.setAttribute('dominant-baseline', 'central'); tx.setAttribute('fill', '#0b0f17'); tx.setAttribute('font-size', '11.5'); tx.setAttribute('font-weight', '700'); tx.textContent = p.l;
-            svg.append(c, tx);
-          }
-          pad.appendChild(svg);
-          let pid = null, lock = 'free';
-          const hnd = (cx, cy, down) => {
-            const rc = pad.getBoundingClientRect();
-            const nx = ((cx - rc.left) / Math.max(1, rc.width)) * 100, ny = ((cy - rc.top) / Math.max(1, rc.height)) * 100;
-            if (down) { lock = 'free'; let bd = 17; for (const p of poles) { const dd = Math.hypot(nx - p.x, ny - p.y); if (dd < bd) { bd = dd; lock = p.k; } } }
-            let ax = 0, ay = 0, az = 0;
-            if (lock !== 'free') { const p = poles.find((x) => x.k === lock); ax = p.v[0]; ay = p.v[1]; az = p.v[2]; }
-            else {
-              const dz = applyGodotDeadzone(Math.max(-1, Math.min(1, (nx - 50) / 36)), Math.max(-1, Math.min(1, -(ny - 50) / 36)), d.deadzone ?? 0.1);
-              ax = dz.x; if (Math.abs(dz.y) > Math.abs(dz.x) * 0.45) ay = dz.y; else az = -dz.x * 0.35 - dz.y * 0.65;
-              const mm = Math.max(1, Math.hypot(ax, ay, az)); ax /= mm; ay /= mm; az /= mm;
-            }
-            mobileSamples.set(n.id, { joyX: 0, joyY: 0, axisX: ax, axisY: d.invertY ? -ay : ay, axisZ: d.invertZ ? -az : az, vertical: 0, axisSpace: d.axisSpace || 'world', rotateToMovement: Boolean(d.rotateToMovement), speedScale: d.sensitivity ?? 1, smoothing: d.smoothing ?? 0.18, targetObjectId: d.targetObjectId || null, active: true });
-          };
-          const rst = () => { pid = null; lock = 'free'; mobileSamples.delete(n.id); };
-          pad.addEventListener('pointerdown', (e) => { e.stopPropagation(); pid = e.pointerId; try { pad.setPointerCapture(e.pointerId); } catch {} hnd(e.clientX, e.clientY, true); });
-          pad.addEventListener('pointermove', (e) => { if (pid === e.pointerId) { e.stopPropagation(); hnd(e.clientX, e.clientY, false); } });
-          pad.addEventListener('pointerup', (e) => { if (pid === e.pointerId) { e.stopPropagation(); rst(); } });
-          pad.addEventListener('pointercancel', rst);
-          wrap.appendChild(pad);
         }
         if (containers.has(d.kind)) {
           for (const ch of (byParent.get(n.id) || [])) wrap.appendChild(buildNode(ch, true, d.kind));

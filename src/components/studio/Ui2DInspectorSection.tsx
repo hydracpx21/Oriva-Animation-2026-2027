@@ -1,5 +1,4 @@
 import { useStudio } from '../../store/studioStore';
-import { isMobileOnlyUiKind, useIsMobileDevice } from '../../lib/uiMode';
 import type { SceneObject, Ui2DAnchorPreset } from '../../types';
 import { UI2D_ANCHOR_LABELS, UI2D_CONTAINER_KINDS, UI2D_KIND_LABELS } from './Ui2DOverlay';
 import {
@@ -9,16 +8,12 @@ import {
 export function Ui2DInspectorSection({ obj }: { obj: SceneObject }) {
   const project = useStudio((s) => s.project);
   const updateUi2D = useStudio((s) => s.updateUi2D);
-  const addUi2D = useStudio((s) => s.addUi2D);
-  const isMobileDev = useIsMobileDevice();
   const d = obj.ui2d;
   if (!project || !d) return null;
 
   const isContainer = UI2D_CONTAINER_KINDS.has(d.kind);
   const hasText = d.kind === 'label' || d.kind === 'button' || d.kind === 'line_edit' || d.kind === 'check_box';
   const hasRange = d.kind === 'progress_bar' || d.kind === 'slider';
-  const isMobileControl = isMobileOnlyUiKind(d.kind);
-  const targetCandidates = project.objects.filter((o) => !o.ui2d && o.kind !== 'camera' && o.kind !== 'light');
 
   return (
     <>
@@ -104,136 +99,6 @@ export function Ui2DInspectorSection({ obj }: { obj: SceneObject }) {
                 ]}
               />
             </Field>
-          </>
-        )}
-        {isMobileControl && (
-          <>
-            <Field label="Alvo (Player)">
-              <SelectField
-                value={d.targetObjectId ?? ''}
-                onChange={(v) => updateUi2D(obj.id, { targetObjectId: v || null }, false)}
-                options={[
-                  { value: '', label: 'Player Ativo (Padrão)' },
-                  ...targetCandidates.map((o) => ({ value: o.id, label: o.name })),
-                ]}
-              />
-            </Field>
-            {(d.kind === 'mobile_joystick' || d.kind === 'mobile_axis_pad') && (
-              <Field label="Deadzone (Godot 4)">
-                <SliderField
-                  value={d.deadzone ?? 0.12}
-                  min={0}
-                  max={0.45}
-                  step={0.01}
-                  onChange={(v) => updateUi2D(obj.id, { deadzone: v }, true)}
-                />
-              </Field>
-            )}
-            <Field label="Sensibilidade">
-              <SliderField
-                value={d.sensitivity ?? 1}
-                min={0.2}
-                max={3}
-                step={0.05}
-                onChange={(v) => updateUi2D(obj.id, { sensitivity: v }, true)}
-              />
-            </Field>
-            <Field label="Suavização">
-              <SliderField
-                value={d.smoothing ?? 0.18}
-                min={0}
-                max={0.9}
-                step={0.02}
-                onChange={(v) => updateUi2D(obj.id, { smoothing: v }, true)}
-              />
-            </Field>
-            {d.kind === 'mobile_joystick' && (
-              <>
-                <Field label="Tamanho Knob">
-                  <SliderField
-                    value={d.knobScale ?? 0.44}
-                    min={0.24}
-                    max={0.68}
-                    step={0.02}
-                    onChange={(v) => updateUi2D(obj.id, { knobScale: v }, true)}
-                  />
-                </Field>
-                <Field label="Cor do Knob">
-                  <ColorField
-                    value={d.knobColor ?? '#4a4e57'}
-                    onChange={(v) => updateUi2D(obj.id, { knobColor: v }, true)}
-                  />
-                </Field>
-                <Field label="Setas direcionais">
-                  <Toggle
-                    on={d.showDirectionArrows !== false}
-                    onChange={(v) => updateUi2D(obj.id, { showDirectionArrows: v }, false)}
-                  />
-                </Field>
-                <Field label="Rotacionar Player">
-                  <Toggle
-                    on={d.rotateToMovement !== false}
-                    onChange={(v) => updateUi2D(obj.id, { rotateToMovement: v }, false)}
-                  />
-                </Field>
-                {isMobileDev && (
-                  <div style={{ marginTop: 6 }}>
-                    <button
-                      type="button"
-                      className="btn-ghost"
-                      style={{ width: '100%', fontSize: 11 }}
-                      onClick={() => addUi2D('mobile_vertical')}
-                    >
-                      + Adicionar Botões Subir / Descer
-                    </button>
-                  </div>
-                )}
-              </>
-            )}
-            {d.kind === 'mobile_vertical' && (
-              <Field label="Modo Vertical">
-                <SelectField
-                  value={d.verticalMode ?? 'move'}
-                  onChange={(v) => updateUi2D(obj.id, { verticalMode: v as 'move' | 'jump' }, false)}
-                  options={[
-                    { value: 'move', label: 'Subir / Descer Contínuo (Y)' },
-                    { value: 'jump', label: 'Pular ao Subir / Descer (Y)' },
-                  ]}
-                />
-              </Field>
-            )}
-            {d.kind === 'mobile_axis_pad' && (
-              <>
-                <Field label="Espaço dos Eixos">
-                  <SelectField
-                    value={d.axisSpace ?? 'world'}
-                    onChange={(v) => updateUi2D(obj.id, { axisSpace: v as 'world' | 'camera' }, false)}
-                    options={[
-                      { value: 'world', label: 'Eixos do Mundo (XYZ)' },
-                      { value: 'camera', label: 'Relativo à Câmera' },
-                    ]}
-                  />
-                </Field>
-                <Field label="Rotacionar Player">
-                  <Toggle
-                    on={Boolean(d.rotateToMovement)}
-                    onChange={(v) => updateUi2D(obj.id, { rotateToMovement: v }, false)}
-                  />
-                </Field>
-                <Field label="Inverter Eixo Y">
-                  <Toggle
-                    on={Boolean(d.invertY)}
-                    onChange={(v) => updateUi2D(obj.id, { invertY: v }, false)}
-                  />
-                </Field>
-                <Field label="Inverter Eixo Z">
-                  <Toggle
-                    on={Boolean(d.invertZ)}
-                    onChange={(v) => updateUi2D(obj.id, { invertZ: v }, false)}
-                  />
-                </Field>
-              </>
-            )}
           </>
         )}
       </Section>

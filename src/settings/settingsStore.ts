@@ -220,6 +220,63 @@ interface SettingsState extends StoredSettings {
 const initial = readSettings();
 applySettings(initial);
 
+export function getStoredSettingsSnapshot(): StoredSettings {
+  const s = useSettings.getState();
+  return {
+    engineVersion: s.engineVersion,
+    theme: s.theme,
+    accent: s.accent,
+    customColor: s.customColor,
+    density: s.density,
+    language: s.language,
+    reduceMotion: s.reduceMotion,
+  };
+}
+
+let settingsSyncTimer: number | null = null;
+
+async function pushSettingsToDiskNow(stored: StoredSettings): Promise<void> {
+  const { saveDiskSettings } = await import('../storage/orviaFsClient');
+  await saveDiskSettings(stored as unknown as Record<string, unknown>);
+}
+
+function scheduleSettingsDiskSync(stored: StoredSettings): void {
+  if (typeof window === 'undefined') return;
+  if (settingsSyncTimer !== null) window.clearTimeout(settingsSyncTimer);
+  settingsSyncTimer = window.setTimeout(() => {
+    settingsSyncTimer = null;
+    void pushSettingsToDiskNow(stored).catch(() => { /* keep localStorage copy */ });
+  }, 220);
+}
+
+export async function flushSettingsToDisk(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (settingsSyncTimer !== null) {
+    window.clearTimeout(settingsSyncTimer);
+    settingsSyncTimer = null;
+  }
+  const stored = getStoredSettingsSnapshot();
+  try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(stored)); } catch { /* ignore */ }
+  await pushSettingsToDiskNow(stored);
+}
+
+function sanitizeLoadedSettings(raw: Partial<StoredSettings>, base: StoredSettings): StoredSettings {
+  const validAccent = raw.accent === 'custom' || ACCENTS.some((a) => a.id === raw.accent);
+  return {
+    engineVersion: ENGINE_VERSIONS.some((v) => v.id === raw.engineVersion)
+      ? raw.engineVersion!
+      : base.engineVersion,
+    theme: raw.theme && ['dark', 'midnight', 'graphite', 'light', 'system'].includes(raw.theme)
+      ? raw.theme
+      : base.theme,
+    accent: validAccent ? raw.accent! : base.accent,
+    customColor: isValidHex(raw.customColor) ? raw.customColor : base.customColor,
+    density: raw.density === 'compact' ? 'compact' : raw.density === 'comfortable' ? 'comfortable' : base.density,
+    language: isSupportedLanguage(raw.language) ? raw.language : base.language,
+    reduceMotion: typeof raw.reduceMotion === 'boolean' ? raw.reduceMotion : base.reduceMotion,
+  };
+}
+
 export const useSettings = create<SettingsState>((set, get) => {
   const update = (patch: Partial<StoredSettings>) => {
     const next = { ...get(), ...patch };
@@ -234,6 +291,7 @@ export const useSettings = create<SettingsState>((set, get) => {
     };
     applySettings(stored);
     try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(stored)); } catch { /* ignore */ }
+    scheduleSettingsDiskSync(stored);
     set(patch);
   };
   return {
@@ -259,4 +317,16 @@ if (typeof window !== 'undefined') {
     const state = useSettings.getState();
     if (state.theme === 'system') applySettings(state);
   });
+
+  // Hydrate persisted engine settings from disk once on startup (if available)
+  void import('../storage/orviaFsClient')
+    .then(({ fetchDiskSettings }) => fetchDiskSettings<Partial<StoredSettings>>())
+    .then((remote) => {
+      if (!remote || Object.keys(remote).length === 0) return;
+      const merged = sanitizeLoadedSettings(remote, getStoredSettingsSnapshot());
+      applySettings(merged);
+      try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(merged)); } catch { /* ignore */ }
+      useSettings.setState(merged);
+    })
+    .catch(() => { /* fallback cleanly to localStorage */ });
 }

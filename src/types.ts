@@ -315,10 +315,7 @@ export type Ui2DKind =
   | 'margin'
   | 'line_edit'
   | 'check_box'
-  | 'slider'
-  | 'mobile_joystick'
-  | 'mobile_axis_pad'
-  | 'mobile_vertical';
+  | 'slider';
 
 export type Ui2DAnchorPreset =
   | 'top_left'
