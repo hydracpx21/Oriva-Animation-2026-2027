@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronRight, Circle, Copy, Crosshair, Cylinder,
-  Eye, EyeOff, Focus, Globe, Grid2x2, Image as ImageIcon, Layers, Lock, Move3d, Plus, Rotate3d,
+  Eye, EyeOff, Focus, Grid2x2, Image as ImageIcon, Layers, Lock, Move3d, Plus, Rotate3d,
   Scaling, Scan, Scissors, Shirt, Sun, Trash2, Unlock, Upload, Wind, Flame,
   SquareDashedMousePointer, Workflow,
 } from 'lucide-react';
@@ -81,7 +81,6 @@ export function ViewportContextMenu({
   const addParticles = useStudio((s) => s.addParticles);
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
-  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const setSelection = useStudio((s) => s.setSelection);
   const setMode = useStudio((s) => s.setMode);
   const setSelectMode = useStudio((s) => s.setSelectMode);
@@ -314,9 +313,6 @@ export function ViewportContextMenu({
             <>
               <div className="vp-ctx-sep" />
               <div className="vp-ctx-group">
-                <button type="button" className="vp-ctx-item" onClick={() => run(() => setModelBrowserOpen(true))}>
-                  <Globe size={13} /> <span>Orvia Model…</span>
-                </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(onImportModelFile)}>
                   <Upload size={13} /> <span>Importar arquivo 3D…</span>
                 </button>

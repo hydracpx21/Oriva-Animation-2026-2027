@@ -299,7 +299,19 @@ export interface SceneObject {
   luauScripts?: LuauScriptAsset[];
   isSprite2d?: boolean;
   ui2d?: Ui2DData;
+  godotNode?: GodotNodeMeta;
   tags?: string[];
+}
+
+export interface GodotNodeMeta {
+  id: string;
+  className: string;
+  mode: '2d' | '3d';
+  category: string;
+  inheritance: string[];
+  description: string;
+  iconKey: string;
+  properties?: Record<string, string | number | boolean>;
 }
 
 export type Ui2DKind =
@@ -951,6 +963,7 @@ export interface DialogueLine {
 export type McpTransport = 'http' | 'websocket';
 
 export type McpPermission =
+  | 'projects:read'
   | 'scene:read'
   | 'scene:write'
   | 'timeline:control'

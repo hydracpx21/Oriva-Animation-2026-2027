@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bone, BookmarkPlus, Box, Check, FolderInput, Globe, Layers, Package, Plus, Replace,
+  Bone, BookmarkPlus, Box, Check, FolderInput, Package, Plus, Replace,
   Search, Trash2, Upload, UserRound, X,
 } from 'lucide-react';
 import type { AssetCategory, AssetLibraryItem, ID, SceneObject } from '../../types';
@@ -25,7 +25,6 @@ import {
 } from '../../engine/io/modelIO';
 import { boneLabel } from '../../engine/rig/humanoid';
 import { Modal, SelectField, useToast, Toast } from '../ui/controls';
-import { ObjaverseCatalogPanel } from './ObjaverseCatalogPanel';
 
 type BrowserFilter = 'all' | AssetCategory | 'custom';
 
@@ -51,7 +50,6 @@ export function ModelBrowserModal({
   const activeCollectionId = useStudio((s) => s.activeCollectionId);
   const importIntoTarget = useStudio((s) => s.importIntoTarget);
 
-  const [catalogMode, setCatalogMode] = useState<'local' | 'objaverse'>('objaverse');
   const [category, setCategory] = useState<BrowserFilter>('all');
   const [search, setSearch] = useState('');
   const [customAssets, setCustomAssets] = useState<AssetLibraryItem[]>([]);
@@ -65,7 +63,7 @@ export function ModelBrowserModal({
   const [inspectInfo, setInspectInfo] = useState<ModelInspectInfo | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [inspectError, setInspectError] = useState<string | null>(null);
-  const [unitScale, setUnitScale] = useState<string>('auto');
+  const [unitScale, setUnitScale] = useState<string>('1');
   const [centerOrigin, setCenterOrigin] = useState(false);
   const [placeOnFloor, setPlaceOnFloor] = useState(true);
   const [targetMode, setTargetMode] = useState<'root' | 'child' | 'bone' | 'replace'>('root');
@@ -176,7 +174,7 @@ export function ModelBrowserModal({
     try {
       const info = await inspectModelFiles(arr);
       setInspectInfo(info);
-      setUnitScale(info.recommendedScale !== 1 ? 'auto' : '1');
+      setUnitScale('1');
     } catch (e: any) {
       setInspectError(e?.message ?? 'Não foi possível inspecionar este arquivo 3D.');
     } finally {
@@ -185,11 +183,10 @@ export function ModelBrowserModal({
   };
 
   const resolveImportOptions = (): ModelImportOptions => {
-    const isAuto = unitScale === 'auto';
-    const numeric = isAuto ? 1 : Math.max(0.0001, Number(unitScale) || 1);
+    const numeric = Math.max(0.0001, Number(unitScale) || 1);
     return {
       unitScale: numeric,
-      autoNormalizeScale: isAuto,
+      autoNormalizeScale: false,
       centerOrigin,
       placeOnFloor,
     };
@@ -324,37 +321,7 @@ export function ModelBrowserModal({
   if (!open || !project) return null;
 
   return (
-    <Modal onClose={onClose} title="Navegador de Modelos & Biblioteca 3D" wide maxWidth="min(1160px, 96vw)" className="mb-modal">
-      <div className="mb-mode-bar">
-        <button
-          type="button"
-          className={`mb-mode-tab${catalogMode === 'local' ? ' active' : ''}`}
-          onClick={() => setCatalogMode('local')}
-        >
-          <Layers size={13} />
-          <span>Biblioteca Local &amp; Importação</span>
-        </button>
-        <button
-          type="button"
-          className={`mb-mode-tab${catalogMode === 'objaverse' ? ' active' : ''}`}
-          onClick={() => setCatalogMode('objaverse')}
-        >
-          <Globe size={13} />
-          <span>Orvia Model Online</span>
-          <span className="mb-mode-count">10M+</span>
-        </button>
-      </div>
-
-      {catalogMode === 'objaverse' ? (
-        <ObjaverseCatalogPanel
-          onImported={onClose}
-          onLibraryUpdated={async () => {
-            const refreshed = await listCustomAssets();
-            setCustomAssets(refreshed);
-          }}
-          onNotify={show}
-        />
-      ) : (
+    <Modal onClose={onClose} title="Biblioteca de Recursos 3D" wide maxWidth="min(1160px, 96vw)" className="mb-modal">
       <div className="mb-shell">
         <div className="mb-sidebar">
           <div className="mb-side-label">Categorias</div>
@@ -502,8 +469,7 @@ export function ModelBrowserModal({
                           value={unitScale}
                           onChange={setUnitScale}
                           options={[
-                            { value: 'auto', label: `Auto (${inspectInfo.recommendedScale}x)` },
-                            { value: '1', label: '1.0x (Metros)' },
+                            { value: '1', label: '1.0x (Original — escala real)' },
                             { value: '0.01', label: '0.01x (cm → m)' },
                             { value: '0.1', label: '0.1x' },
                             { value: '10', label: '10x' },
@@ -686,7 +652,6 @@ export function ModelBrowserModal({
           )}
         </div>
       </div>
-      )}
       <Toast message={message} />
     </Modal>
   );

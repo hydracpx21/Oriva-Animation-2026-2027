@@ -17,13 +17,13 @@ import { audioEngine } from '../audio/audioEngine';
 import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
 import { computeAdaptiveUiFrame, resolveUi2DRect, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
 import { renderUi2DToCanvas } from './ui2dTexture';
-import { PostPipeline } from './PostPipeline';
+import { PostPipeline, detectSoftwareGl } from './PostPipeline';
 import { engineProfiler } from '../core/Profiler';
 import { EngineCore } from '../core/EngineCore';
 import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { clearAllMobileControls, peekMobileControls, stepMobileControls } from '../input/mobileControlsState';
-import { isMobileControlsAllowed, isMobileOnlyUiKind } from '../../lib/uiMode';
+import { isMobileControlsAllowed, isMobileDevice, isMobileOnlyUiKind } from '../../lib/uiMode';
 
 RectAreaLightUniformsLib.init();
 
@@ -122,6 +122,18 @@ export class EditorRenderer {
   private outputMode = false;
   private outputSize = { width: 1, height: 1 };
   private postPipeline: PostPipeline;
+  private roomEnvTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly maxDpr: number;
+  private readonly _dragDelta = new THREE.Matrix4();
+  private readonly _dragNextWorld = new THREE.Matrix4();
+  private readonly _dragNextLocal = new THREE.Matrix4();
+  private readonly _dragPos = new THREE.Vector3();
+  private readonly _dragQuat = new THREE.Quaternion();
+  private readonly _dragScale = new THREE.Vector3();
+  private readonly _focusBox = new THREE.Box3();
+  private readonly _focusVecA = new THREE.Vector3();
+  private readonly _focusVecB = new THREE.Vector3();
+  private readonly _zeroNdc = new THREE.Vector2(0, 0);
   private engineCore = new EngineCore();
   private aiSystem = new AISystem();
   private downPos = { x: 0, y: 0 };
@@ -180,9 +192,16 @@ export class EditorRenderer {
   constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
-    this.renderer.shadowMap.enabled = true;
+    const isSw = detectSoftwareGl();
+    this.maxDpr = isSw ? 1 : isMobileDevice() ? 1.5 : 2;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !isSw,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(this.maxDpr, window.devicePixelRatio || 1));
+    this.renderer.shadowMap.enabled = !isSw;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.1;
@@ -191,17 +210,20 @@ export class EditorRenderer {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#4a4e54');
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    this.roomEnvTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.roomEnvTarget.texture;
     this.scene.environmentIntensity = 0.5;
+    roomEnv.dispose();
     pmrem.dispose();
 
-    this.perspCamera = new THREE.PerspectiveCamera(45, 1, 0.08, 2000);
+    this.perspCamera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
     this.perspCamera.position.set(4.5, 3.2, 5.6);
-    this.orthoCamera = new THREE.OrthographicCamera(-4, 4, 4, -4, -2000, 2000);
+    this.orthoCamera = new THREE.OrthographicCamera(-3.2, 3.2, 3.2, -3.2, -2000, 2000);
     this.orthoCamera.position.copy(this.perspCamera.position);
     this.runtime = new SceneRuntime(this.scene);
     this.runtime.setRenderer(this.renderer, this.scene.environment);
-    this.postPipeline = new PostPipeline(this.renderer, this.scene);
+    this.postPipeline = new PostPipeline(this.renderer, this.scene, isSw);
     this.scene.add(this.editOverlay);
     this.editOverlay.name = 'editOverlay';
     this.editPivot.name = 'editPivot';
@@ -229,19 +251,16 @@ export class EditorRenderer {
     this.gizmo.addEventListener('objectChange', () => {
       if (this.multiDrag && this.dragging) {
         this.multiPivot.updateMatrixWorld(true);
-        const deltaWorld = this.multiPivot.matrixWorld.clone().multiply(this.multiDrag.startPivotInv);
-        const p = new THREE.Vector3();
-        const q = new THREE.Quaternion();
-        const s = new THREE.Vector3();
+        this._dragDelta.multiplyMatrices(this.multiPivot.matrixWorld, this.multiDrag.startPivotInv);
         for (const item of this.multiDrag.items) {
           const rt = this.runtime.runtimes.get(item.id);
           if (!rt) continue;
-          const nextWorld = deltaWorld.clone().multiply(item.startWorld);
-          const nextLocal = item.parentInvWorld.clone().multiply(nextWorld);
-          nextLocal.decompose(p, q, s);
-          rt.group.position.copy(p);
-          rt.group.quaternion.copy(q);
-          rt.group.scale.copy(s);
+          this._dragNextWorld.multiplyMatrices(this._dragDelta, item.startWorld);
+          this._dragNextLocal.multiplyMatrices(item.parentInvWorld, this._dragNextWorld);
+          this._dragNextLocal.decompose(this._dragPos, this._dragQuat, this._dragScale);
+          rt.group.position.copy(this._dragPos);
+          rt.group.quaternion.copy(this._dragQuat);
+          rt.group.scale.copy(this._dragScale);
           rt.group.updateMatrixWorld(true);
         }
         return;
@@ -1635,11 +1654,11 @@ export class EditorRenderer {
     if (data.focusMode === 'auto') {
       const target = data.focusObjectId ? this.runtime.runtimes.get(data.focusObjectId) : null;
       if (target) {
-        const center = new THREE.Box3().setFromObject(target.group).getCenter(new THREE.Vector3());
-        const camPos = camera.getWorldPosition(new THREE.Vector3());
+        const center = this._focusBox.setFromObject(target.group).getCenter(this._focusVecA);
+        const camPos = camera.getWorldPosition(this._focusVecB);
         return Math.max(0.05, camPos.distanceTo(center));
       }
-      this.raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+      this.raycaster.setFromCamera(this._zeroNdc, camera);
       const hits = this.raycaster.intersectObjects(this.runtime.getPickables(), false);
       if (hits.length) return Math.max(0.05, hits[0].distance);
     }
@@ -2296,6 +2315,7 @@ export class EditorRenderer {
     this.runtime.restoreOutput();
     this.runtime.setHelpersVisible(this.showOverlays);
     this.attachGizmo();
+    this.renderer.setPixelRatio(Math.min(this.maxDpr, window.devicePixelRatio || 1));
     this.resize();
   }
 
@@ -2593,6 +2613,8 @@ export class EditorRenderer {
     this.luauRuntime.dispose();
     this.engineCore.stopSession(this.project?.id ?? 'editor');
     this.runtime.dispose();
+    this.roomEnvTarget?.dispose();
+    this.roomEnvTarget = null;
     this.renderer.dispose();
   }
 }

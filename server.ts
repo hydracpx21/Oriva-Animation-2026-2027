@@ -2,11 +2,11 @@ import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { createObjaverseRouter } from './server/objaverseXL';
 import { createAuthRouter } from './server/auth';
 import { createProjectsFsRouter, createSettingsRouter } from './server/projectsFs';
 import { createAiRouter } from './server/aiRouter';
 import { createUpdaterRouter } from './server/updaterRouter';
+import { createMcpRouter } from './server/mcpRouter';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -28,9 +28,9 @@ app.get('/api/health', (_req: Request, res: Response) => {
 app.use('/api/auth', createAuthRouter());
 app.use('/api/projects', createProjectsFsRouter());
 app.use('/api/settings', createSettingsRouter());
-app.use('/api/objaverse', createObjaverseRouter());
 app.use('/api/ai', createAiRouter());
 app.use('/api/app', createUpdaterRouter());
+app.use('/api/mcp', createMcpRouter());
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'Not found' });

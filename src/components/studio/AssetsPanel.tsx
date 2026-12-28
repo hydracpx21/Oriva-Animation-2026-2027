@@ -1,15 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  AlertTriangle, Bone, Box, DownloadCloud, FolderOpen, Globe, Loader2, Play, Plus, RefreshCw, Search, Trash2, Upload,
+  Bone, Box, FolderOpen, Play, Plus, Trash2, Upload,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
-import { importImageAsSkybox, importParsedModel, importSkyboxFile } from '../../engine/io/modelIO';
-import {
-  SOURCE_LABELS,
-  fetchAndParseObjaverseModel,
-  searchObjaverse,
-  type ObjaverseCatalogItem,
-} from '../../engine/io/objaverseClient';
+import { importImageAsSkybox, importSkyboxFile } from '../../engine/io/modelIO';
 import { engineEvents } from '../../engine/core/EventBus';
 import { getBuiltinAssetLibrary, instantiateAssetItem } from '../../engine/assets/assetLibrary';
 import { listCustomAssets, renderAssetThumbnail } from '../../storage/assetLibraryStorage';
@@ -34,20 +28,11 @@ export function AssetsPanel({ onImportModel }: {
   const updateMaterial = useStudio((s) => s.updateMaterial);
   const fileRef = useRef<HTMLInputElement>(null);
   const { message, show } = useToast();
-  const [subTab, setSubTab] = useState<'models' | 'objaverse' | 'textures'>('models');
+  const [subTab, setSubTab] = useState<'models' | 'textures'>('models');
   const [customAssets, setCustomAssets] = useState<AssetLibraryItem[]>([]);
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
-
-  // Live Objaverse-XL state right inside Models panel
-  const [obxItems, setObxItems] = useState<ObjaverseCatalogItem[]>([]);
-  const [obxTotal, setObxTotal] = useState<number>(0);
-  const [obxQuery, setObxQuery] = useState('');
-  const [obxLoading, setObxLoading] = useState(false);
-  const [obxError, setObxError] = useState<string | null>(null);
-  const [obxImportingId, setObxImportingId] = useState<string | null>(null);
   const [brokenThumbs, setBrokenThumbs] = useState<Set<string>>(() => new Set());
   const [texDragOver, setTexDragOver] = useState(false);
-  const obxAbortRef = useRef<AbortController | null>(null);
 
   const markThumbBroken = useCallback((url: string) => {
     setBrokenThumbs((prev) => {
@@ -67,46 +52,6 @@ export function AssetsPanel({ onImportModel }: {
     });
     return () => { cancelled = true; };
   }, [project?.updatedAt]);
-
-  const loadObxPreview = useCallback(async (query = '') => {
-    obxAbortRef.current?.abort();
-    const controller = new AbortController();
-    obxAbortRef.current = controller;
-    setObxLoading(true);
-    setObxError(null);
-    try {
-      const trimmed = query.trim();
-      const res = await searchObjaverse(
-        { q: trimmed, source: trimmed ? 'all' : 'sketchfab', offset: 0, length: 12 },
-        controller.signal,
-      );
-      if (controller.signal.aborted) return;
-      const seen = new Set<string>();
-      const unique = res.items.filter((item) => {
-        const key = `${item.id}|${item.title.trim().toLowerCase()}`;
-        if (seen.has(item.id) || seen.has(item.title.trim().toLowerCase()) || seen.has(key)) return false;
-        seen.add(item.id);
-        seen.add(item.title.trim().toLowerCase());
-        seen.add(key);
-        return true;
-      });
-      setObxItems(unique);
-      setObxTotal(res.total);
-    } catch (e: unknown) {
-      if (controller.signal.aborted) return;
-      setObxError(e instanceof Error ? e.message : 'Falha ao carregar o catálogo Orvia Model.');
-    } finally {
-      if (!controller.signal.aborted) setObxLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if ((subTab === 'models' || subTab === 'objaverse') && obxItems.length === 0 && !obxLoading && !obxError) {
-      void loadObxPreview('');
-    }
-  }, [subTab, obxItems.length, obxLoading, obxError, loadObxPreview]);
-
-  useEffect(() => () => obxAbortRef.current?.abort(), []);
 
   useEffect(() => {
     if (subTab !== 'models') return;
@@ -156,36 +101,6 @@ export function AssetsPanel({ onImportModel }: {
     }
     importIntoTarget(payload, { mode: 'root', collectionId: colId });
     show(`“${item.name}” adicionado à cena.`, { variant: 'success' });
-  };
-
-  const insertObxQuick = async (item: ObjaverseCatalogItem) => {
-    if (!item.downloadable || item.license.requiresReview) {
-      setModelBrowserOpen(true);
-      show('Verifique os detalhes e a licença deste modelo no Navegador Completo.', { title: 'Orvia Model', variant: 'info' });
-      return;
-    }
-    setObxImportingId(item.id);
-    try {
-      const colId = activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
-      const payload = await fetchAndParseObjaverseModel(item);
-      const imported = await importParsedModel(
-        payload.scene,
-        payload.primaryName,
-        colId,
-        payload.animations,
-        {
-          autoNormalizeScale: true,
-          centerOrigin: true,
-          placeOnFloor: true,
-        },
-      );
-      importIntoTarget(imported, { mode: 'root', collectionId: colId });
-      show(`“${item.title}” adicionado à cena apoiado no chão.`, { title: 'Orvia Model', variant: 'success' });
-    } catch (e: unknown) {
-      show(e instanceof Error ? e.message : 'Falha ao importar modelo.', { title: 'Erro na importação', variant: 'error' });
-    } finally {
-      setObxImportingId(null);
-    }
   };
 
   const importTextureFiles = async (files: FileList | File[]) => {
@@ -249,64 +164,6 @@ export function AssetsPanel({ onImportModel }: {
 
   const modelItems = [...customAssets, ...builtins];
 
-  const renderObxCard = (item: ObjaverseCatalogItem) => {
-    const busy = obxImportingId === item.id;
-    const needsReview = item.license.requiresReview || !item.downloadable;
-    return (
-      <div key={item.id} className="mod-card assets-card">
-        <div className="assets-card-thumb">
-          {item.thumbnail && !brokenThumbs.has(item.thumbnail) ? (
-            <img
-              src={item.thumbnail}
-              alt={item.title}
-              loading="eager"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onError={() => {
-                if (item.thumbnail) markThumbBroken(item.thumbnail);
-              }}
-            />
-          ) : (
-            <Box size={22} style={{ opacity: 0.4 }} />
-          )}
-          <span
-            style={{
-              position: 'absolute',
-              left: 4,
-              top: 4,
-              fontSize: 8.5,
-              fontWeight: 700,
-              padding: '1px 4px',
-              borderRadius: 3,
-              background: 'rgba(7,9,13,0.85)',
-              color: needsReview ? 'var(--warn)' : 'var(--ok)',
-            }}
-          >
-            {item.license.code === 'UNKNOWN' ? 'Verificar' : item.license.code}
-          </span>
-        </div>
-        <div style={{ fontSize: 10.5, fontWeight: 600, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>
-          {item.title}
-        </div>
-        <div className="dim mono" style={{ fontSize: 8.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {SOURCE_LABELS[item.source]}{item.author ? ` · ${item.author}` : ''}
-        </div>
-        <div className="row" style={{ marginTop: 5, gap: 4 }}>
-          <button
-            type="button"
-            className="btn tiny"
-            style={{ flex: 1 }}
-            disabled={busy}
-            onClick={() => void insertObxQuick(item)}
-          >
-            {busy ? <Loader2 size={10} className="net-spin" /> : needsReview ? <FolderOpen size={10} /> : <DownloadCloud size={10} />}
-            {busy ? 'Baixando…' : needsReview ? 'Detalhes' : 'Inserir'}
-          </button>
-        </div>
-      </div>
-    );
-  };
-
   return (
     <div className="assets-panel">
       <div className="assets-main">
@@ -318,13 +175,6 @@ export function AssetsPanel({ onImportModel }: {
               onClick={() => setSubTab('models')}
             >
               <Box size={12} /> Biblioteca 3D ({modelItems.length})
-            </button>
-            <button
-              type="button"
-              className={`btn small${subTab === 'objaverse' ? ' primary' : ''}`}
-              onClick={() => setSubTab('objaverse')}
-            >
-              <Globe size={12} /> Orvia Model {obxTotal > 0 ? `(${obxTotal.toLocaleString('pt-BR')})` : '(10M+)'}
             </button>
             <button
               type="button"
@@ -350,126 +200,48 @@ export function AssetsPanel({ onImportModel }: {
         </div>
 
         {subTab === 'models' ? (
-          <>
-            <div className="assets-grid">
-              {modelItems.map((item) => {
-                const url = item.thumbnail ?? thumbs[item.id];
-                return (
-                  <div key={item.id} className="mod-card assets-card">
-                    <div className="assets-card-thumb">
-                      {url && !brokenThumbs.has(url) ? (
-                        <img
-                          src={url}
-                          alt={item.name}
-                          loading="eager"
-                          decoding="async"
-                          onError={() => markThumbBroken(url)}
-                        />
-                      ) : (
-                        <Box size={22} style={{ opacity: 0.4 }} />
-                      )}
-                    </div>
-                    <div style={{ fontSize: 10.5, fontWeight: 600, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.name}>
-                      {item.name}
-                    </div>
-                    <div className="dim mono" style={{ fontSize: 8.5 }}>
-                      {item.stats.verts}v · {item.stats.bones > 0 ? `${item.stats.bones} ossos` : `${item.stats.faces}f`}
-                    </div>
-                    <div className="row" style={{ marginTop: 5, gap: 4 }}>
-                      <button className="btn tiny" style={{ flex: 1 }} onClick={() => insertQuick(item, false)}>
-                        Inserir
-                      </button>
-                      {targetArm && item.suggestedBone && (
-                        <button
-                          className="btn tiny"
-                          title={`Acoplar ao osso de ${targetArm.name}`}
-                          onClick={() => insertQuick(item, true)}
-                        >
-                          <Bone size={10} />
-                        </button>
-                      )}
-                    </div>
+          <div className="assets-grid">
+            {modelItems.map((item) => {
+              const url = item.thumbnail ?? thumbs[item.id];
+              return (
+                <div key={item.id} className="mod-card assets-card">
+                  <div className="assets-card-thumb">
+                    {url && !brokenThumbs.has(url) ? (
+                      <img
+                        src={url}
+                        alt={item.name}
+                        loading="eager"
+                        decoding="async"
+                        onError={() => markThumbBroken(url)}
+                      />
+                    ) : (
+                      <Box size={22} style={{ opacity: 0.4 }} />
+                    )}
                   </div>
-                );
-              })}
-            </div>
-
-            <div className="row between" style={{ margin: '14px 0 7px', gap: 8 }}>
-              <div className="row" style={{ gap: 6 }}>
-                <Globe size={12} color="var(--accent-2)" />
-                <span className="muted" style={{ fontSize: 10, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-                  Orvia Model
-                </span>
-              </div>
-              <button type="button" className="btn tiny" onClick={() => setSubTab('objaverse')}>
-                Ver catálogo online
-              </button>
-            </div>
-            {obxLoading && obxItems.length === 0 ? (
-              <div className="row" style={{ gap: 6, padding: 12, fontSize: 11, color: 'var(--muted)' }}>
-                <Loader2 size={13} className="net-spin" /> Carregando modelos do Orvia Model…
-              </div>
-            ) : obxError && obxItems.length === 0 ? (
-              <div className="row" style={{ gap: 8, padding: 10, fontSize: 11, color: 'var(--warn)' }}>
-                <AlertTriangle size={13} />
-                <span>{obxError}</span>
-                <button type="button" className="btn tiny" onClick={() => void loadObxPreview('')}>
-                  <RefreshCw size={10} /> Tentar novamente
-                </button>
-              </div>
-            ) : (
-              <div className="assets-grid">
-                {obxItems.slice(0, 6).map(renderObxCard)}
-              </div>
-            )}
-          </>
-        ) : subTab === 'objaverse' ? (
-          <>
-            <form
-              className="row"
-              style={{ gap: 6, marginBottom: 10 }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                void loadObxPreview(obxQuery);
-              }}
-            >
-              <input
-                className="input"
-                style={{ flex: 1, height: 28, fontSize: 11.5 }}
-                placeholder="Buscar no Orvia Model (ex: chair, robot, sword, car)…"
-                value={obxQuery}
-                onChange={(e) => setObxQuery(e.target.value)}
-              />
-              <button type="submit" className="btn small primary" disabled={obxLoading}>
-                {obxLoading ? <Loader2 size={12} className="net-spin" /> : <Search size={12} />} Buscar
-              </button>
-              <button type="button" className="btn small" onClick={() => setModelBrowserOpen(true)}>
-                <FolderOpen size={12} /> Filtros &amp; Prévia 3D
-              </button>
-            </form>
-
-            {obxLoading ? (
-              <div className="row" style={{ gap: 8, padding: 20, fontSize: 12, color: 'var(--muted)' }}>
-                <Loader2 size={15} className="net-spin" /> Consultando modelos do Orvia Model…
-              </div>
-            ) : obxError ? (
-              <div className="row" style={{ gap: 8, padding: 16, fontSize: 12, color: 'var(--warn)' }}>
-                <AlertTriangle size={15} />
-                <span>{obxError}</span>
-                <button type="button" className="btn small" onClick={() => void loadObxPreview(obxQuery)}>
-                  <RefreshCw size={12} /> Tentar novamente
-                </button>
-              </div>
-            ) : obxItems.length === 0 ? (
-              <div className="empty-note" style={{ padding: 24 }}>
-                Nenhum modelo encontrado para esta busca.
-              </div>
-            ) : (
-              <div className="assets-grid">
-                {obxItems.map(renderObxCard)}
-              </div>
-            )}
-          </>
+                  <div style={{ fontSize: 10.5, fontWeight: 600, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.name}>
+                    {item.name}
+                  </div>
+                  <div className="dim mono" style={{ fontSize: 8.5 }}>
+                    {item.stats.verts}v · {item.stats.bones > 0 ? `${item.stats.bones} ossos` : `${item.stats.faces}f`}
+                  </div>
+                  <div className="row" style={{ marginTop: 5, gap: 4 }}>
+                    <button className="btn tiny" style={{ flex: 1 }} onClick={() => insertQuick(item, false)}>
+                      Inserir
+                    </button>
+                    {targetArm && item.suggestedBone && (
+                      <button
+                        className="btn tiny"
+                        title={`Acoplar ao osso de ${targetArm.name}`}
+                        onClick={() => insertQuick(item, true)}
+                      >
+                        <Bone size={10} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <div
             onDragOver={(e) => {
@@ -542,7 +314,7 @@ export function AssetsPanel({ onImportModel }: {
         </div>
         <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 7 }}>Modelos 3D</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <button className="btn primary" onClick={() => setModelBrowserOpen(true)}><Globe size={13} /> Catálogo Orvia Model</button>
+          <button className="btn primary" onClick={() => setModelBrowserOpen(true)}><FolderOpen size={13} /> Abrir Biblioteca 3D</button>
           <button className="btn" onClick={onImportModel}><Upload size={13} /> Importação rápida</button>
         </div>
         <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, margin: '14px 0 7px' }}>Estatísticas</div>

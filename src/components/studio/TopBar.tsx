@@ -299,7 +299,7 @@ export function TopBar({
             <div className="menu-sep" />
             {!is2d && (
               <>
-                <Row label="Model & Asset Browser" icon={Package} onClick={() => run(() => setModelBrowserOpen(true))} />
+                <Row label="Biblioteca de Recursos 3D" icon={Package} onClick={() => run(() => setModelBrowserOpen(true))} />
                 <Row label="Import model" icon={Upload} onClick={() => run(onImportModel)} />
                 <Row label="Import skybox" icon={Sun} onClick={() => run(onImportSkybox)} />
               </>
@@ -599,7 +599,7 @@ export function TopBar({
             <button
               type="button"
               className="topbar-lib-btn"
-              title="Model & Asset Browser"
+              title="Biblioteca de Recursos 3D"
               onClick={() => setModelBrowserOpen(true)}
             >
               <Package size={12} />

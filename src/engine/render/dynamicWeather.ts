@@ -784,7 +784,7 @@ export class DynamicWeatherSystem {
 
     const cloudLit = new THREE.Color()
       .copy(cKeyMoon).multiplyScalar(0.28 * (1 - dayFactor))
-      .addScaledVector(new THREE.Color('#fff4db'), dayFactor)
+      .add(new THREE.Color('#fff4db').multiplyScalar(dayFactor))
       .lerp(cKeySunset, twilightFactor * 0.7);
 
     // 7. Position Sky Dome cleanly centered on active camera inside far clip plane

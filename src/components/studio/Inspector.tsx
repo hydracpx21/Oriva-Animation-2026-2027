@@ -44,6 +44,7 @@ import {
 import { CameraInspector } from './CameraInspector';
 import { StyleInspector } from './StyleInspector';
 import { Ui2DInspectorSection } from './Ui2DInspectorSection';
+import { GodotNodeInspectorSection } from './GodotNodeInspectorSection';
 import { useT } from '../../i18n/useT';
 import {
   ColorField, Field, NumberField, Section, SelectField, SliderField, Tabs, TextField,
@@ -432,6 +433,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             </div>
 
             {obj.ui2d && <Ui2DInspectorSection obj={obj} />}
+            {obj.godotNode && <GodotNodeInspectorSection obj={obj} />}
 
             <Section title="Relação & Hierarquia">
               <Field label="Coleção">

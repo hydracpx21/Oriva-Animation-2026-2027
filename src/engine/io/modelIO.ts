@@ -1638,28 +1638,40 @@ async function buildImportedModel(
 
 export function computeObjectsWorldBounds(objects: SceneObject[]): { min: Vec3; max: Vec3; center: Vec3; size: Vec3; hasGeometry: boolean } {
   const objById = new Map(objects.map((o) => [o.id, o]));
+  const worldCache = new Map<string, THREE.Matrix4>();
   const box = new THREE.Box3();
   const p = new THREE.Vector3();
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpEuler = new THREE.Euler();
+  const tmpScale = new THREE.Vector3();
+  const tmpLocal = new THREE.Matrix4();
   let hasAny = false;
 
   const worldOf = (obj: SceneObject): THREE.Matrix4 => {
+    const cached = worldCache.get(obj.id);
+    if (cached) return cached;
     const chain: SceneObject[] = [];
     let cur: SceneObject | undefined = obj;
     const seen = new Set<string>();
     while (cur && !seen.has(cur.id)) {
+      if (worldCache.has(cur.id)) break;
       seen.add(cur.id);
       chain.unshift(cur);
       cur = cur.parentId ? objById.get(cur.parentId) : undefined;
     }
-    const m = new THREE.Matrix4();
+    const base = cur ? worldCache.get(cur.id) : undefined;
+    const m = base ? base.clone() : new THREE.Matrix4();
     for (const o of chain) {
-      m.multiply(new THREE.Matrix4().compose(
-        new THREE.Vector3(...o.transform.position),
-        new THREE.Quaternion().setFromEuler(new THREE.Euler(...o.transform.rotation, 'XYZ')),
-        new THREE.Vector3(...o.transform.scale),
-      ));
+      tmpPos.set(o.transform.position[0], o.transform.position[1], o.transform.position[2]);
+      tmpEuler.set(o.transform.rotation[0], o.transform.rotation[1], o.transform.rotation[2], 'XYZ');
+      tmpQuat.setFromEuler(tmpEuler);
+      tmpScale.set(o.transform.scale[0], o.transform.scale[1], o.transform.scale[2]);
+      tmpLocal.compose(tmpPos, tmpQuat, tmpScale);
+      m.multiply(tmpLocal);
+      worldCache.set(o.id, m.clone());
     }
-    return m;
+    return worldCache.get(obj.id) ?? m;
   };
 
   for (const obj of objects) {
@@ -1667,8 +1679,9 @@ export function computeObjectsWorldBounds(objects: SceneObject[]): { min: Vec3; 
     // Skip bone-attached accessories whose world position depends on a posed bone
     if (obj.boneAttachment && objById.has(obj.boneAttachment.armatureId)) continue;
     const wm = worldOf(obj);
-    for (let i = 0; i < obj.mesh.positions.length; i += 3) {
-      p.set(obj.mesh.positions[i], obj.mesh.positions[i + 1], obj.mesh.positions[i + 2]).applyMatrix4(wm);
+    const positions = obj.mesh.positions;
+    for (let i = 0; i < positions.length; i += 3) {
+      p.set(positions[i], positions[i + 1], positions[i + 2]).applyMatrix4(wm);
       box.expandByPoint(p);
       hasAny = true;
     }
@@ -1676,13 +1689,13 @@ export function computeObjectsWorldBounds(objects: SceneObject[]): { min: Vec3; 
   if (!hasAny) {
     return { min: [0, 0, 0], max: [0, 0, 0], center: [0, 0, 0], size: [0, 0, 0], hasGeometry: false };
   }
-  const c = box.getCenter(new THREE.Vector3());
-  const s = box.getSize(new THREE.Vector3());
+  box.getCenter(tmpPos);
+  box.getSize(tmpScale);
   return {
     min: [box.min.x, box.min.y, box.min.z],
     max: [box.max.x, box.max.y, box.max.z],
-    center: [c.x, c.y, c.z],
-    size: [s.x, s.y, s.z],
+    center: [tmpPos.x, tmpPos.y, tmpPos.z],
+    size: [tmpScale.x, tmpScale.y, tmpScale.z],
     hasGeometry: true,
   };
 }
@@ -1738,14 +1751,21 @@ export function groundObjectsToFloor(objects: SceneObject[], groundY = 0): void 
 
 function applyImportOptions(objects: SceneObject[], options?: ModelImportOptions) {
   const effective: ModelImportOptions = {
+    unitScale: 1,
+    autoNormalizeScale: false,
     placeOnFloor: true,
     ...options,
   };
-  const bounds = computeImportedBounds(objects);
-  const maxDim = Math.max(bounds.size[0], bounds.size[1], bounds.size[2]);
-  let scaleFactor = effective.unitScale ?? 1;
-  if (effective.autoNormalizeScale && maxDim > 0 && (maxDim > 18 || maxDim < 0.08)) {
-    scaleFactor *= 2.0 / maxDim;
+  const requestedScale = typeof effective.unitScale === 'number' && Number.isFinite(effective.unitScale) && effective.unitScale > 0
+    ? effective.unitScale
+    : 1;
+  let scaleFactor = requestedScale;
+  if (effective.autoNormalizeScale === true) {
+    const bounds = computeImportedBounds(objects);
+    const maxDim = Math.max(bounds.size[0], bounds.size[1], bounds.size[2]);
+    if (maxDim > 0 && (maxDim > 18 || maxDim < 0.08)) {
+      scaleFactor *= 2.0 / maxDim;
+    }
   }
   const ids = new Set(objects.map((o) => o.id));
   const roots = objects.filter((o) => !o.parentId || !ids.has(o.parentId));
@@ -1809,10 +1829,6 @@ export async function inspectModelFiles(files: File[]): Promise<ModelInspectInfo
     }
   });
   const size = box.isEmpty() ? new THREE.Vector3(1, 1, 1) : box.getSize(new THREE.Vector3());
-  const maxDim = Math.max(size.x, size.y, size.z);
-  const recommendedScale = maxDim > 18 || (maxDim > 0 && maxDim < 0.08)
-    ? Number((2.0 / maxDim).toFixed(4))
-    : 1;
   return {
     primaryFileName: parsed.primaryFile.name,
     format: (parsed.primaryFile.name.split('.').pop() ?? '').toUpperCase(),
@@ -1825,7 +1841,7 @@ export async function inspectModelFiles(files: File[]): Promise<ModelInspectInfo
     clipNames: parsed.animations.map((c, i) => c.name || `Clipe ${i + 1}`),
     materialCount: mats.size,
     boundsSize: [size.x, size.y, size.z],
-    recommendedScale,
+    recommendedScale: 1,
   };
 }
 

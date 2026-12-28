@@ -169,6 +169,7 @@ export function useStudioServices(options: {
 
   useEffect(() => {
     mcpManager.bindLocalHost();
+    mcpManager.startServerBridge();
     renderFarm.setLocalRenderer(async (w, h, f) => {
       const r = getViewportRenderer();
       if (!r) throw new Error('Viewport indisponível para renderizar frame.');
@@ -176,6 +177,7 @@ export function useStudioServices(options: {
     });
     renderFarm.bindWorker();
     return () => {
+      mcpManager.stopServerBridge();
       renderFarm.unbindWorker();
       renderFarm.setLocalRenderer(null);
       usePlayMode.getState().stop();

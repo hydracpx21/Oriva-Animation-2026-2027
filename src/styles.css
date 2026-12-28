@@ -2900,549 +2900,6 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* ------------------------------------------------------------------ */
-/* Objaverse-XL Online Catalog & Mode Switcher                        */
-/* ------------------------------------------------------------------ */
-
-.mb-mode-bar {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 14px;
-  background: #080b10;
-  border-bottom: 1px solid var(--line);
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.mb-mode-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 12px;
-  border-radius: 7px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-}
-
-.mb-mode-tab:hover {
-  color: var(--text);
-  background: #121824;
-}
-
-.mb-mode-tab.active {
-  color: #ffffff;
-  background: rgba(139, 124, 255, 0.16);
-  border-color: rgba(139, 124, 255, 0.45);
-  font-weight: 600;
-}
-
-.mb-mode-count {
-  font-size: 9.5px;
-  font-weight: 700;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: rgba(53, 214, 200, 0.14);
-  color: var(--accent-2);
-  border: 1px solid rgba(53, 214, 200, 0.3);
-}
-
-.obx-shell {
-  grid-template-columns: 205px minmax(0, 1fr);
-  flex: 1 1 auto;
-  min-height: 0;
-  height: 100%;
-  overflow: hidden;
-}
-
-.obx-repo-card {
-  padding: 9px 10px;
-  border-radius: 8px;
-  background: #0e131d;
-  border: 1px solid #1d2638;
-  font-size: 11px;
-  color: var(--text);
-}
-
-.obx-repo-sub {
-  font-size: 10.5px;
-  color: var(--muted);
-  line-height: 1.35;
-}
-
-.obx-repo-sources {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid #1a2232;
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 2px;
-  font-size: 10px;
-  color: var(--text-2);
-}
-
-.obx-on-demand-note {
-  margin-top: auto;
-  padding: 8px 9px;
-  border-radius: 7px;
-  background: rgba(53, 214, 200, 0.06);
-  border: 1px solid rgba(53, 214, 200, 0.18);
-  font-size: 10px;
-  color: var(--muted);
-  line-height: 1.35;
-}
-
-.obx-filters-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 8px 14px;
-  background: #090d14;
-  border-bottom: 1px solid var(--line);
-}
-
-.obx-filter-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.obx-results-meta {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.obx-split {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
-  overflow: hidden;
-}
-
-.obx-grid-pane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  border-right: 1px solid var(--line);
-  padding: 12px 14px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-}
-
-.obx-grid {
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 9px;
-  flex: 0 0 auto;
-  align-content: start;
-}
-
-.obx-card {
-  text-align: left;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-}
-
-.obx-thumb-placeholder {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  color: #64748b;
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.obx-thumb-placeholder.lg {
-  font-size: 11px;
-  gap: 8px;
-}
-
-.obx-lic-pill {
-  position: absolute;
-  left: 6px;
-  top: 6px;
-  font-size: 9px;
-  font-weight: 700;
-  padding: 2px 5px;
-  border-radius: 4px;
-  border: 1px solid transparent;
-  background: rgba(7, 9, 13, 0.86);
-  color: #e2e8f0;
-}
-
-.obx-lic-pill.ok {
-  color: #86efac;
-  border-color: rgba(74, 222, 128, 0.35);
-}
-
-.obx-lic-pill.warn {
-  color: #fcd34d;
-  border-color: rgba(251, 191, 36, 0.4);
-}
-
-.obx-lic-pill.review {
-  color: #cbd5e1;
-  border-color: rgba(148, 163, 184, 0.35);
-}
-
-.obx-card-author {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 105px;
-}
-
-.obx-ready-dot {
-  color: var(--accent-2);
-  display: inline-flex;
-  align-items: center;
-}
-
-.obx-pagination {
-  margin-top: auto;
-  padding-top: 12px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-}
-
-.obx-page-label {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.obx-state-box {
-  flex: 1;
-  min-height: 200px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  padding: 20px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.obx-detail-pane {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  background: #0a0e16;
-  min-width: 0;
-  min-height: 0;
-}
-
-.obx-preview-box {
-  position: relative;
-  height: 220px;
-  flex-shrink: 0;
-  border-radius: 9px;
-  overflow: hidden;
-  border: 1px solid #1d2638;
-  background: radial-gradient(circle at 50% 35%, #182132 0%, #090c12 100%);
-}
-
-.obx-preview-canvas {
-  width: 100%;
-  height: 100%;
-}
-
-.obx-preview-controls {
-  position: absolute;
-  left: 8px;
-  bottom: 8px;
-  display: flex;
-  gap: 5px;
-}
-
-.obx-embed-frame {
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: #090c12;
-}
-
-.obx-preview-poster {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-
-.obx-preview-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-
-.obx-download-overlay {
-  position: absolute;
-  inset: 0;
-  background: rgba(6, 9, 14, 0.78);
-  backdrop-filter: blur(3px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: 11.5px;
-  color: #f1f5f9;
-}
-
-.obx-detail-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.obx-detail-title {
-  margin: 0;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: #f8fafc;
-  line-height: 1.25;
-}
-
-.obx-detail-sub {
-  margin-top: 2px;
-  font-size: 10.5px;
-  color: var(--muted);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-
-.obx-specs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  padding: 6px 9px;
-  border-radius: 7px;
-  background: #0e131e;
-  border: 1px solid #1b2435;
-  font-size: 10.5px;
-  color: var(--text-2);
-}
-
-.obx-license-card {
-  border-radius: 8px;
-  padding: 9px 10px;
-  border: 1px solid #263147;
-  background: #0e131d;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  font-size: 11px;
-}
-
-.obx-license-card.ok {
-  border-color: rgba(74, 222, 128, 0.32);
-  background: rgba(16, 42, 26, 0.3);
-}
-
-.obx-license-card.warn {
-  border-color: rgba(251, 191, 36, 0.38);
-  background: rgba(54, 38, 12, 0.3);
-}
-
-.obx-license-card.review {
-  border-color: rgba(148, 163, 184, 0.32);
-  background: rgba(22, 29, 43, 0.55);
-}
-
-.obx-license-summary {
-  margin: 0;
-  font-size: 10.5px;
-  color: var(--text-2);
-  line-height: 1.38;
-}
-
-.obx-license-flags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
-.obx-lic-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 10.5px;
-  color: var(--accent-2);
-  text-decoration: none;
-  flex-shrink: 0;
-}
-
-.obx-lic-link:hover {
-  text-decoration: underline;
-}
-
-.obx-lic-confirm {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  font-size: 10.5px;
-  color: #f8fafc;
-  padding-top: 4px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  cursor: pointer;
-}
-
-.obx-import-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 9px 10px;
-  border-radius: 8px;
-  background: #0e131e;
-  border: 1px solid #1d2638;
-}
-
-.obx-import-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.obx-actions-row {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.obx-actions-row .btn {
-  flex: 1;
-  min-width: 120px;
-  justify-content: center;
-}
-
-.obx-error-box {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 7px 9px;
-  border-radius: 7px;
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #fca5a5;
-  font-size: 11px;
-}
-
-.obx-external-note {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 9px 10px;
-  border-radius: 8px;
-  background: #0e131e;
-  border: 1px solid #243046;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-@media (max-width: 960px) {
-  .obx-split {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 0;
-    overflow-y: auto;
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior: contain;
-  }
-  .obx-grid-pane {
-    flex: 0 0 auto;
-    overflow-y: visible;
-    max-height: none;
-    border-right: none;
-    border-bottom: 1px solid var(--line);
-  }
-  .obx-detail-pane {
-    flex: 0 0 auto;
-    overflow-y: visible;
-  }
-}
-
-@media (max-width: 720px) {
-  .obx-shell {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    max-height: none;
-    overflow: hidden;
-  }
-  .obx-sidebar {
-    flex: 0 0 auto;
-    flex-direction: row;
-    align-items: center;
-    overflow-x: auto;
-    overflow-y: hidden;
-    max-height: none;
-    gap: 6px;
-    padding: 8px 10px;
-    border-right: none;
-    border-bottom: 1px solid var(--line);
-    white-space: nowrap;
-  }
-  .obx-repo-card {
-    flex: 0 0 auto;
-    padding: 5px 9px;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-  }
-  .obx-repo-sub,
-  .obx-repo-sources,
-  .obx-on-demand-note {
-    display: none;
-  }
-  .obx-toolbar {
-    padding: 8px 10px;
-    flex: 0 0 auto;
-  }
-  .obx-filters-bar {
-    padding: 6px 10px;
-    gap: 6px 8px;
-    flex: 0 0 auto;
-  }
-  .obx-results-meta {
-    width: 100%;
-    margin-left: 0;
-  }
-  .obx-grid {
-    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-    gap: 8px;
-  }
-}
-
-/* ------------------------------------------------------------------ */
 /* Blender-style Viewport Context Menu, Marquee & Drop Zone           */
 /* ------------------------------------------------------------------ */
 
@@ -7652,6 +7109,177 @@ input[type="range"]::-moz-range-thumb {
   text-align: center;
   font-size: 11px;
   color: var(--dim);
+}
+
+.orvia-node-picker.is-godot-tree {
+  width: min(440px, 100%);
+  max-height: min(560px, calc(100vh - 88px));
+}
+.orvia-picker-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.orvia-picker-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.orvia-picker-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--panel-3);
+  border: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.orvia-godot-cat {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 2px;
+}
+.orvia-godot-cat-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  height: 24px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 650;
+  text-align: left;
+}
+.orvia-godot-cat-head.is-sub {
+  padding-left: 11px;
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 600;
+}
+.orvia-godot-cat-head:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+.orvia-godot-cat-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orvia-godot-cat-root {
+  font-style: normal;
+  font-weight: 500;
+  color: var(--dim);
+}
+.orvia-godot-cat-count {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--dim);
+  padding: 0 4px;
+}
+.orvia-godot-cat-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0 3px 14px;
+  border-left: 1px solid var(--line-soft);
+  margin-left: 11px;
+}
+.orvia-godot-node-row {
+  height: 25px;
+  padding: 0 7px;
+}
+.orvia-godot-node-row.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.orvia-godot-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--muted);
+}
+.orvia-godot-ico.mode-2d { color: #60a5fa; }
+.orvia-godot-ico.mode-3d { color: #fb7185; }
+.orvia-godot-ico.k-node { color: #94a3b8; }
+.orvia-godot-ico.k-control { color: #4ade80; }
+.orvia-godot-ico.k-canvas { color: #86efac; }
+.orvia-godot-ico.k-csg { color: #fbbf24; }
+.orvia-godot-ico.k-light { color: #fde047; }
+.orvia-godot-ico.k-camera { color: #c084fc; }
+.orvia-godot-ico.k-fx { color: #f472b6; }
+.orvia-godot-ico.k-nav { color: #34d399; }
+.orvia-godot-ico.k-rig { color: #a78bfa; }
+.orvia-godot-ico.k-audio { color: #22d3ee; }
+.orvia-godot-ico.k-env { color: #38bdf8; }
+.orvia-godot-ico.k-terrain { color: #4ade80; }
+.orvia-godot-ico.k-xr { color: #f59e0b; }
+.orvia-godot-name {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.orvia-godot-footer {
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+}
+.orvia-godot-inherit {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orvia-godot-desc {
+  font-size: 11px;
+  color: var(--text-2);
+  line-height: 1.35;
+}
+.godot-inspector-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  margin-bottom: 6px;
+  border-radius: 6px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-soft);
+}
+.godot-inspector-cat {
+  font-size: 10.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+.godot-inspector-inherit {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--dim);
+  word-break: break-word;
+}
+.godot-inspector-desc {
+  font-size: 10.5px;
+  color: var(--text-2);
+  line-height: 1.35;
 }
 
 /* ------------------------------------------------------------------ */

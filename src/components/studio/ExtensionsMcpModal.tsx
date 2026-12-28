@@ -22,7 +22,9 @@ import {
   MCP_PERMISSION_INFO,
   mcpManager,
   validateMcpUrl,
+  type OfficialMcpAuditEntry,
 } from '../../engine/mcp/mcpClient';
+import { OfficialMcpEndpointSection } from './OfficialMcpEndpointSection';
 import type {
   ExtensionPermission,
   McpPermission,
@@ -90,6 +92,7 @@ export function ExtensionsMcpModal({
   const [mcpFormError, setMcpFormError] = useState<string | null>(null);
   const [probeMsg, setProbeMsg] = useState<string | null>(null);
   const [probing, setProbing] = useState(false);
+  const [serverLogs, setServerLogs] = useState<OfficialMcpAuditEntry[]>([]);
 
   // Explicit MCP server authorization dialog
   const [authServerId, setAuthServerId] = useState<string | null>(null);
@@ -139,8 +142,18 @@ export function ExtensionsMcpModal({
         detail: l.message,
       });
     }
+    for (const l of serverLogs) {
+      out.push({
+        id: l.id,
+        time: new Date(l.time).toLocaleTimeString('pt-BR', { hour12: false }),
+        source: `MCP · ${l.tokenLabel}`,
+        dir: l.status === 'denied' ? 'auth' : l.status === 'error' ? 'err' : 'in',
+        method: l.tool ? `${l.method}:${l.tool}` : l.method,
+        detail: l.detail,
+      });
+    }
     return out.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 120);
-  }, [mcpLogs, extLogs]);
+  }, [mcpLogs, extLogs, serverLogs]);
 
   const openAuthPrompt = (server: McpServerConfig) => {
     const initial = Array.from(new Set<McpPermission>([
@@ -639,6 +652,12 @@ export function ExtensionsMcpModal({
               </div>
 
               <div className="oxm-scroll">
+                <OfficialMcpEndpointSection onLogsChange={setServerLogs} />
+
+                <div className="oxm-section-divider">
+                  <span>Servidores MCP externos (saída)</span>
+                </div>
+
                 {probeMsg && <div className="oxm-notice">{probeMsg}</div>}
 
                 {addingMcp && (

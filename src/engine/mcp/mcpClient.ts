@@ -4,6 +4,7 @@ import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { generateLipSyncFromText } from '../audio/lipSync';
 import { uid } from '../../lib/utils';
+import { useAuthStore } from '../../store/authStore';
 
 const STORAGE_KEY = 'orvia_mcp_servers_v2';
 
@@ -11,6 +12,11 @@ export const MCP_PERMISSION_INFO: Record<
   McpPermission,
   { label: string; description: string; risk: 'low' | 'medium' | 'high' }
 > = {
+  'projects:read': {
+    label: 'Listar projetos salvos',
+    description: 'Listar nomes, modos e metadados dos projetos .orvia da sua conta.',
+    risk: 'low',
+  },
   'scene:read': {
     label: 'Ler cena e objetos',
     description: 'Consultar resumo do projeto, objetos, transformações e seleções.',
@@ -1022,6 +1028,266 @@ class McpClientManager {
       probe.postMessage({ jsonrpc: '2.0', id, method: 'tools/list' });
     });
   }
+  private bridgeAbort: AbortController | null = null;
+  private bridgeRetryTimer: number | null = null;
+  private bridgeConnected = false;
+
+  isServerBridgeConnected() {
+    return this.bridgeConnected;
+  }
+
+  /**
+   * Connects the open Studio editor to /api/mcp/events via authenticated fetch SSE
+   * so external MCP clients (Claude, Cursor, etc.) can invoke real live scene tools.
+   */
+  startServerBridge() {
+    if (this.bridgeAbort) return;
+    if (typeof fetch === 'undefined' || typeof AbortController === 'undefined') return;
+    const auth = useAuthStore.getState();
+    if (!auth.user) return;
+
+    const controller = new AbortController();
+    this.bridgeAbort = controller;
+
+    const connectLoop = async () => {
+      try {
+        const headers: Record<string, string> = {
+          Accept: 'text/event-stream',
+          'X-Requested-With': 'Orvia',
+        };
+        const currentToken = useAuthStore.getState().token;
+        if (currentToken) headers.Authorization = `Bearer ${currentToken}`;
+
+        const res = await fetch('/api/mcp/events', {
+          method: 'GET',
+          credentials: 'include',
+          headers,
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        this.bridgeConnected = true;
+        this.emit();
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (!controller.signal.aborted) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          buffer = buffer.replace(/\r\n/g, '\n');
+
+          let sepIdx = buffer.indexOf('\n\n');
+          while (sepIdx >= 0) {
+            const block = buffer.slice(0, sepIdx);
+            buffer = buffer.slice(sepIdx + 2);
+            sepIdx = buffer.indexOf('\n\n');
+
+            const lines = block.split('\n');
+            let eventName = 'message';
+            const dataLines: string[] = [];
+            for (const line of lines) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+            }
+            if (eventName === 'tool_call' && dataLines.length > 0) {
+              try {
+                const payload = JSON.parse(dataLines.join('\n')) as {
+                  callId?: string;
+                  tool?: string;
+                  args?: Record<string, any>;
+                };
+                if (payload.callId && payload.tool) {
+                  void this.handleServerBridgeCall(payload.callId, payload.tool, payload.args ?? {});
+                }
+              } catch { /* ignore malformed SSE event */ }
+            }
+          }
+        }
+      } catch {
+        // Reconnect gently unless explicitly stopped
+      } finally {
+        if (this.bridgeConnected) {
+          this.bridgeConnected = false;
+          this.emit();
+        }
+        if (!controller.signal.aborted && this.bridgeAbort === controller) {
+          this.bridgeRetryTimer = window.setTimeout(() => {
+            if (!controller.signal.aborted && this.bridgeAbort === controller) {
+              void connectLoop();
+            }
+          }, 4000);
+        }
+      }
+    };
+
+    void connectLoop();
+  }
+
+  stopServerBridge() {
+    if (this.bridgeRetryTimer !== null) {
+      window.clearTimeout(this.bridgeRetryTimer);
+      this.bridgeRetryTimer = null;
+    }
+    if (this.bridgeAbort) {
+      this.bridgeAbort.abort();
+      this.bridgeAbort = null;
+    }
+    if (this.bridgeConnected) {
+      this.bridgeConnected = false;
+      this.emit();
+    }
+  }
+
+  private async handleServerBridgeCall(callId: string, toolName: string, args: Record<string, any>) {
+    let result: any = null;
+    let error: string | undefined;
+    try {
+      result = await this.callTool('orvia-local', toolName, args);
+    } catch (e: any) {
+      error = e?.message || 'Erro ao executar ferramenta no editor.';
+    }
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'Orvia',
+      };
+      const currentToken = useAuthStore.getState().token;
+      if (currentToken) headers.Authorization = `Bearer ${currentToken}`;
+      await fetch('/api/mcp/bridge-result', {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify(error ? { callId, error } : { callId, result }),
+      });
+    } catch { /* ignore transport errors during teardown */ }
+  }
 }
 
 export const mcpManager = new McpClientManager();
+
+export interface OfficialMcpTokenMeta {
+  id: string;
+  label: string;
+  prefix: string;
+  permissions: McpPermission[];
+  enabled: boolean;
+  createdAt: number;
+  lastUsedAt: number | null;
+  requestCount: number;
+}
+
+export interface OfficialMcpAuditEntry {
+  id: string;
+  time: number;
+  tokenLabel: string;
+  method: string;
+  tool?: string;
+  status: 'ok' | 'denied' | 'error';
+  detail: string;
+}
+
+export interface OfficialMcpConfig {
+  endpointUrl: string;
+  protocolVersion: string;
+  supportedVersions: string[];
+  serverInfo: { name: string; version: string };
+  bridgeConnected: boolean;
+  bridgeConnections: number;
+  activeSessions: number;
+  tokens: OfficialMcpTokenMeta[];
+  logs: OfficialMcpAuditEntry[];
+  tools: Array<{ name: string; description: string; permission: McpPermission; liveOnly: boolean }>;
+}
+
+export interface OfficialMcpTestResult {
+  ok: boolean;
+  endpointUrl?: string;
+  protocolVersion?: string;
+  serverInfo?: { name: string; version: string };
+  toolCount?: number;
+  projectCount?: number;
+  bridgeConnected?: boolean;
+  latencyMs?: number;
+  error?: string;
+}
+
+function mcpAuthHeaders(json = false): HeadersInit {
+  const headers: Record<string, string> = { 'X-Requested-With': 'Orvia' };
+  if (json) headers['Content-Type'] = 'application/json';
+  const token = useAuthStore.getState().token;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function readApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await res.json()) as { error?: string };
+    return body.error || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export async function fetchOfficialMcpConfig(): Promise<OfficialMcpConfig> {
+  const res = await fetch('/api/mcp/config', {
+    method: 'GET',
+    credentials: 'include',
+    headers: mcpAuthHeaders(false),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível carregar o endpoint MCP oficial.'));
+  return (await res.json()) as OfficialMcpConfig;
+}
+
+export async function createOfficialMcpToken(
+  label: string,
+  permissions: McpPermission[],
+): Promise<{ token: string; meta: OfficialMcpTokenMeta; endpointUrl: string }> {
+  const res = await fetch('/api/mcp/tokens', {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify({ label, permissions }),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível gerar o token MCP.'));
+  return (await res.json()) as { token: string; meta: OfficialMcpTokenMeta; endpointUrl: string };
+}
+
+export async function updateOfficialMcpToken(
+  id: string,
+  patch: { label?: string; enabled?: boolean; permissions?: McpPermission[] },
+): Promise<OfficialMcpTokenMeta> {
+  const res = await fetch(`/api/mcp/tokens/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível atualizar o token MCP.'));
+  const data = (await res.json()) as { meta: OfficialMcpTokenMeta };
+  return data.meta;
+}
+
+export async function revokeOfficialMcpToken(id: string): Promise<void> {
+  const res = await fetch(`/api/mcp/tokens/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: mcpAuthHeaders(false),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível revogar o token MCP.'));
+}
+
+export async function testOfficialMcpEndpoint(): Promise<OfficialMcpTestResult> {
+  const res = await fetch('/api/mcp/test', {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Falha ao testar o endpoint MCP oficial.'));
+  return (await res.json()) as OfficialMcpTestResult;
+}
+

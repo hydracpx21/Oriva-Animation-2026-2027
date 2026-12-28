@@ -13,6 +13,7 @@ import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../camera/cinematic';
 import { StandaloneUi2DOverlay } from './ui2dOverlayDom';
 import { clearAllMobileControls, peekMobileControls } from '../input/mobileControlsState';
+import { isMobileDevice } from '../../lib/uiMode';
 
 export interface StandaloneRuntimeOptions {
   canvas: HTMLCanvasElement;
@@ -54,6 +55,9 @@ export class StandaloneRuntime {
   private shakeDuration = 0;
   private shakeTimeLeft = 0;
   private uiOverlay: StandaloneUi2DOverlay;
+  private roomEnvTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly _sizeVec = new THREE.Vector2();
+  private readonly _savedCamPos = new THREE.Vector3();
 
   constructor(opts: StandaloneRuntimeOptions) {
     this.project = opts.project;
@@ -61,6 +65,7 @@ export class StandaloneRuntime {
     this.playerTargetId = opts.playerTargetId ?? this.findDefaultPlayer(opts.project);
 
     const isSw = detectSoftwareGl();
+    const maxDpr = isSw ? 1 : isMobileDevice() ? 1.5 : 2;
     this.renderer = new THREE.WebGLRenderer({
       canvas: opts.canvas,
       antialias: !isSw,
@@ -68,19 +73,22 @@ export class StandaloneRuntime {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.setPixelRatio(isSw ? 1 : Math.min(2, window.devicePixelRatio || 1));
+    this.renderer.setPixelRatio(Math.min(maxDpr, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = !isSw;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    const roomEnv = new RoomEnvironment();
+    this.roomEnvTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.scene.environment = this.roomEnvTarget.texture;
+    roomEnv.dispose();
     pmrem.dispose();
 
-    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.08, 2000);
+    this.camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 5000);
     this.camera.position.set(0, 3.5, 8);
     this.camera.lookAt(0, 0.8, 0);
-    this.orthoCamera = new THREE.OrthographicCamera(-6, 6, 6, -6, -500, 500);
+    this.orthoCamera = new THREE.OrthographicCamera(-3.2, 3.2, 3.2, -3.2, -2000, 2000);
     this.orthoCamera.position.set(0, 0, 10);
 
     this.runtime = new SceneRuntime(this.scene);
@@ -131,7 +139,7 @@ export class StandaloneRuntime {
     const aspect = w / h;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
-    const orthoHalf = 5;
+    const orthoHalf = 3.2;
     this.orthoCamera.left = -orthoHalf * aspect;
     this.orthoCamera.right = orthoHalf * aspect;
     this.orthoCamera.top = orthoHalf;
@@ -392,7 +400,7 @@ export class StandaloneRuntime {
     this.luauRuntime.stepProject(this.project, dt, bpHost);
 
     this.runtime.updateStylizedMaterials(this.elapsedSec);
-    const size = this.renderer.getSize(new THREE.Vector2());
+    const size = this.renderer.getSize(this._sizeVec);
     const finalCam = this.activeRenderCamera();
     this.uiOverlay.setVisible(Boolean(finalCam));
     this.uiOverlay.flush();
@@ -405,12 +413,12 @@ export class StandaloneRuntime {
       engineProfiler.endFrame(dt);
       return;
     }
-    const camFar = (finalCam as THREE.PerspectiveCamera).far || 2000;
+    const camFar = (finalCam as THREE.PerspectiveCamera).far || 5000;
     this.runtime.stepWeather(dt, finalCam.position, camFar);
     this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
     const shouldShake = this.shakeTimeLeft > 0 && this.shakeDuration > 0;
-    const savedCamPos = shouldShake ? finalCam.position.clone() : null;
     if (shouldShake) {
+      this._savedCamPos.copy(finalCam.position);
       const k = (this.shakeTimeLeft / this.shakeDuration) * this.shakeIntensity;
       finalCam.position.x += (Math.sin(this.elapsedSec * 57) + Math.random() - 0.5) * 0.5 * k;
       finalCam.position.y += (Math.cos(this.elapsedSec * 63) + Math.random() - 0.5) * 0.5 * k;
@@ -439,8 +447,8 @@ export class StandaloneRuntime {
       postSettings: effectivePost,
       timeSec: this.elapsedSec,
     });
-    if (savedCamPos) {
-      finalCam.position.copy(savedCamPos);
+    if (shouldShake) {
+      finalCam.position.copy(this._savedCamPos);
       finalCam.updateMatrixWorld();
     }
     engineProfiler.captureRenderer(this.renderer);
@@ -466,6 +474,8 @@ export class StandaloneRuntime {
     this.engineCore.stopSession(this.project.id);
     this.postPipeline.dispose();
     this.runtime.dispose();
+    this.roomEnvTarget?.dispose();
+    this.roomEnvTarget = null;
     this.renderer.dispose();
   }
 }

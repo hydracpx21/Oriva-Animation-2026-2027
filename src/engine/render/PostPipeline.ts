@@ -10,6 +10,7 @@ import type { CameraData, PostProcessingSettings, ProjectStyleSettings } from '.
 import { dofUniforms } from '../camera/cinematic';
 import { hasActivePostStyle, normalizeProjectStyle } from '../style/animationStyle';
 import { StylizedPostShader, syncPostStyleUniforms } from '../style/postStylePass';
+import { isMobileDevice } from '../../lib/uiMode';
 
 export function detectSoftwareGl(): boolean {
   if (typeof document === 'undefined') return false;
@@ -134,7 +135,7 @@ export class PostPipeline {
     if (!this.composer) {
       const hdrTarget = new THREE.WebGLRenderTarget(Math.max(1, width), Math.max(1, height), {
         type: THREE.HalfFloatType,
-        samples: this.renderer.capabilities.isWebGL2 && !this.isSoftwareGl ? 4 : 0,
+        samples: this.renderer.capabilities.isWebGL2 && !this.isSoftwareGl && !isMobileDevice() ? 4 : 0,
       });
       this.composer = new EffectComposer(this.renderer, hdrTarget);
       this.renderPass = new RenderPass(this.scene, camera);

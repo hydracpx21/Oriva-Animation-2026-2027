@@ -32,6 +32,8 @@ import { aimDirectionRotation, normalizeLightData } from '../engine/render/light
 import { groundObjectsToFloor } from '../engine/io/modelIO';
 import { resolveEngineMode } from '../engine/scene/modeIsolation';
 import { getLiveUi2DViewportSize, syncTransformToUi2D, syncUi2DToTransform } from '../engine/scene/ui2dSync';
+import { getGodotNodeDef } from '../engine/scene/godotNodesCatalog';
+import { instantiateGodotNodeInProject } from '../engine/scene/godotNodeFactory';
 import {
   createBlankTerrainData,
   paintTerrainAt,
@@ -138,6 +140,7 @@ interface StudioState {
   setMultiTransforms: (updates: Array<{ id: ID; transform: Transform }>) => void;
   addObject: (obj: SceneObject, label?: string) => void;
   addPrimitive: (kind: string, atPosition?: Vec3) => void;
+  addGodotNode: (nodeId: string, options?: { atPosition?: Vec3; parentId?: ID | null }) => ID | null;
   addTerrain: (atPosition?: Vec3, opts?: Partial<Omit<TerrainData, 'heights'>>) => void;
   updateTerrain: (id: ID, patch: Partial<TerrainData>, coalesce?: boolean) => void;
   flattenTerrain: (id: ID) => void;
@@ -854,6 +857,32 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     get().log(`Objeto criado: ${label}`);
     notify(`${label} adicionado à cena.`, { title: 'Objeto adicionado', variant: 'success' });
+  },
+
+  addGodotNode: (nodeId, options) => {
+    const p = get().project;
+    if (!p) return null;
+    const def = getGodotNodeDef(nodeId);
+    if (!def) return null;
+    const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+      ? get().activeCollectionId!
+      : p.collections[0]?.id ?? '';
+    let createdId = '';
+    get().mutate(`Adicionar ${def.className}`, (proj) => {
+      const obj = instantiateGodotNodeInProject(proj, def, collectionId, options);
+      createdId = obj.id;
+      set({
+        selection: { ...emptySelection(), objectIds: [obj.id] },
+        ...(obj.mesh?.materialId ? { activeMaterialId: obj.mesh.materialId } : {}),
+        ...(obj.kind === 'armature' ? { mode: 'pose', workspace: 'rig' } : {}),
+      });
+    });
+    get().log(`Recurso ${def.mode.toUpperCase()} adicionado: ${def.className} (${def.category})`);
+    notify(`${def.className} adicionado à cena ${def.mode.toUpperCase()}.`, {
+      title: def.category,
+      variant: 'success',
+    });
+    return createdId || null;
   },
 
   addTerrain: (atPosition?: Vec3, opts?: Partial<Omit<TerrainData, 'heights'>>) => {

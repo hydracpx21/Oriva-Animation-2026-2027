@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   Bone, Box, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
   Eye, EyeOff, File, FileAudio, FileCode2, Flame, Focus, FolderPlus, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
   Sun, Trash2, Unlock, Upload, Wind, X,
 } from 'lucide-react';
-import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
+import type { ObjectKind, SceneObject } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
-import { getBuiltinAssetLibrary, instantiateAssetItem } from '../../engine/assets/assetLibrary';
 import { fetchProjectTree, subscribeProjectFs, type OrviaFsEntry } from '../../storage/orviaFsClient';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
+import { GodotNodePickerModal } from './GodotNodePickerModal';
 import { useT } from '../../i18n/useT';
 
 type KindFilter = 'all' | 'mesh' | 'light' | 'camera' | 'rig';
@@ -98,17 +97,13 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const deleteCollection = useStudio((s) => s.deleteCollection);
   const addCollection = useStudio((s) => s.addCollection);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
-  const importObjects = useStudio((s) => s.importObjects);
   const openLuauEditor = useStudio((s) => s.openLuauEditor);
-  const addCamera = useStudio((s) => s.addCamera);
-  const addEmpty = useStudio((s) => s.addEmpty);
   const addImageSprite = useStudio((s) => s.addImageSprite);
-  const addUi2D = useStudio((s) => s.addUi2D);
+  const addGodotNode = useStudio((s) => s.addGodotNode);
   const playTargetId = usePlayMode((s) => s.targetId);
 
   const [leftTab, setLeftTab] = useState<'scene' | 'import'>('scene');
   const [search, setSearch] = useState('');
-  const [addSearch, setAddSearch] = useState('');
   const [importSearch, setImportSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [diskFiles, setDiskFiles] = useState<OrviaFsEntry[]>([]);
@@ -120,7 +115,6 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const [collapsedObjs, setCollapsedObjs] = useState<Set<string>>(() => new Set());
   const [expandedBonesArm, setExpandedBonesArm] = useState<Set<string>>(() => new Set());
   const img2dRef = useRef<HTMLInputElement>(null);
-  const builtinAssets = useMemo(() => getBuiltinAssetLibrary(), []);
 
   useEffect(() => {
     const flatten = (entries: OrviaFsEntry[], out: OrviaFsEntry[] = []): OrviaFsEntry[] => {
@@ -146,21 +140,11 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
 
   useEffect(() => {
     const onOpenAdd = () => {
-      setAddSearch('');
       setShowAdd(true);
     };
     window.addEventListener('orvia:open-add-modal', onOpenAdd);
     return () => window.removeEventListener('orvia:open-add-modal', onOpenAdd);
   }, []);
-
-  useEffect(() => {
-    if (!showAdd) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setShowAdd(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [showAdd]);
 
   const engineMode = resolveEngineMode(project);
   const [filter, setFilter] = useState<KindFilter>('all');
@@ -368,7 +352,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
             {hasChildren && (isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />)}
           </button>
 
-          <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}${obj.ui2d ? ' kind-ui2d' : ''}`} title={obj.ui2d ? `UI 2D · ${obj.ui2d.kind}` : obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
+          <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}${obj.ui2d ? ' kind-ui2d' : ''}`} title={obj.godotNode ? `${obj.godotNode.className} · ${obj.godotNode.category}` : obj.ui2d ? `UI 2D · ${obj.ui2d.kind}` : obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
             <KindIcon kind={obj.kind} isSprite2d={obj.isSprite2d} isUi2d={Boolean(obj.ui2d)} size={13} />
           </span>
 
@@ -609,7 +593,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 className="outliner-plus-btn"
                 data-add-object
                 title="Adicionar objeto à cena"
-                onClick={() => { setAddSearch(''); setShowAdd(true); }}
+                onClick={() => setShowAdd(true)}
               >
                 <Plus size={14} />
               </button>
@@ -852,195 +836,17 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         </div>
       )}
 
-      {showAdd && createPortal(
-        <div
-          className="orvia-picker-layer"
-          onPointerDown={(e) => {
-            if (e.target === e.currentTarget) setShowAdd(false);
+      {showAdd && (
+        <GodotNodePickerModal
+          mode={is2d ? '2d' : '3d'}
+          onPick={(def) => {
+            addGodotNode(def.id, {
+              parentId: def.builder.type === 'ui2d' ? (selection.objectIds[0] ?? null) : null,
+            });
+            setShowAdd(false);
           }}
-        >
-          <div className="orvia-node-picker" role="dialog" aria-label={is2d ? 'Adicionar à cena (Visão 2D)' : 'Adicionar à cena (Visão 3D)'}>
-            <div className="orvia-picker-head">
-              <span>{is2d ? 'Adicionar à cena (2D)' : 'Adicionar à cena (3D)'}</span>
-              <button
-                type="button"
-                className="orvia-picker-close"
-                aria-label="Fechar"
-                onClick={() => setShowAdd(false)}
-              >
-                <X size={13} />
-              </button>
-            </div>
-            <div className="orvia-picker-search">
-              <Search size={12} className="orvia-picker-search-ico" />
-              <input
-                autoFocus
-                className="orvia-picker-input"
-                placeholder="Pesquisar..."
-                value={addSearch}
-                onChange={(e) => setAddSearch(e.target.value)}
-              />
-              {addSearch && (
-                <button
-                  type="button"
-                  className="orvia-picker-clear"
-                  aria-label="Limpar"
-                  onClick={() => setAddSearch('')}
-                >
-                  <X size={11} />
-                </button>
-              )}
-            </div>
-            <div className="orvia-picker-list">
-              {(() => {
-                const q = addSearch.trim().toLowerCase();
-                const colId = activeCollectionId ?? project.collections[0]?.id;
-                const entries: Array<{ id: string; label: string; icon: React.ReactNode; onPick: () => void }> = [];
-
-                if (is2d) {
-                  const uiNodes: Array<[Ui2DKind, string]> = [
-                    ['label', 'Label'],
-                    ['button', 'Button'],
-                    ['progress_bar', 'ProgressBar'],
-                    ['texture_rect', 'TextureRect'],
-                    ['color_rect', 'ColorRect'],
-                    ['line_edit', 'LineEdit'],
-                    ['check_box', 'CheckBox'],
-                    ['slider', 'HSlider'],
-                    ['panel', 'Panel'],
-                    ['vbox', 'VBoxContainer'],
-                    ['hbox', 'HBoxContainer'],
-                    ['grid', 'GridContainer'],
-                    ['center', 'CenterContainer'],
-                    ['margin', 'MarginContainer'],
-                  ];
-                  for (const [k, label] of uiNodes) {
-                    entries.push({
-                      id: `ui:${k}`,
-                      label,
-                      icon: <LayoutGrid size={13} className="imp-ico is-script" />,
-                      onPick: () => { addUi2D(k, selection.objectIds[0] ?? null); setShowAdd(false); },
-                    });
-                  }
-                  entries.push({
-                    id: '2d:cam',
-                    label: 'Camera2D',
-                    icon: <Camera size={13} className="imp-ico" />,
-                    onPick: () => { addCamera(); setShowAdd(false); },
-                  });
-                  entries.push({
-                    id: '2d:node',
-                    label: 'Node2D',
-                    icon: <Circle size={12} className="imp-ico" />,
-                    onPick: () => { addEmpty(); setShowAdd(false); },
-                  });
-                  for (const tx of project.textures) {
-                    entries.push({
-                      id: `tx:${tx.id}`,
-                      label: tx.name,
-                      icon: <ImageIcon size={13} className="imp-ico is-tex" />,
-                      onPick: () => {
-                        addImageSprite(tx.name, tx.dataUrl, tx.width || 512, tx.height || 512);
-                        setShowAdd(false);
-                      },
-                    });
-                  }
-                  for (const f of diskFiles) {
-                    entries.push({
-                      id: `f2d:${f.path}`,
-                      label: f.name,
-                      icon: <File size={13} className="imp-ico" />,
-                      onPick: () => { setShowAdd(false); },
-                    });
-                  }
-                } else {
-                  for (const asset of builtinAssets) {
-                    entries.push({
-                      id: `asset:${asset.id}`,
-                      label: asset.name,
-                      icon: <Box size={13} className="imp-ico is-model" />,
-                      onPick: () => {
-                        if (!colId) return;
-                        const inst = instantiateAssetItem(asset, colId);
-                        importObjects(inst.objects, inst.materials, inst.textures, inst.actions);
-                        setShowAdd(false);
-                      },
-                    });
-                  }
-                  for (const tx of project.textures) {
-                    entries.push({
-                      id: `tx3d:${tx.id}`,
-                      label: tx.name,
-                      icon: <ImageIcon size={13} className="imp-ico is-tex" />,
-                      onPick: () => {
-                        addImageSprite(tx.name, tx.dataUrl, tx.width || 512, tx.height || 512);
-                        setShowAdd(false);
-                      },
-                    });
-                  }
-                  for (const au of project.audioClips ?? []) {
-                    entries.push({
-                      id: `au3d:${au.id}`,
-                      label: au.name,
-                      icon: <FileAudio size={13} className="imp-ico is-audio" />,
-                      onPick: () => {
-                        useStudio.getState().setBottomTab('audio');
-                        window.dispatchEvent(new CustomEvent('orvia:open-dock'));
-                        setShowAdd(false);
-                      },
-                    });
-                  }
-                  for (const sc of project.luauScripts ?? []) {
-                    entries.push({
-                      id: `sc3d:${sc.id}`,
-                      label: sc.name,
-                      icon: <FileCode2 size={13} className="imp-ico is-script" />,
-                      onPick: () => {
-                        openLuauEditor({ kind: 'project', scriptId: sc.id });
-                        setShowAdd(false);
-                      },
-                    });
-                  }
-                  for (const f of diskFiles) {
-                    const ext = f.ext.toLowerCase();
-                    const isModel = /\.(glb|gltf|obj|fbx|dae|stl|ply)$/.test(ext);
-                    const isTex = /\.(png|jpe?g|webp|gif|svg|hdr|exr)$/.test(ext);
-                    const isAud = /\.(mp3|wav|ogg|m4a|flac)$/.test(ext);
-                    entries.push({
-                      id: `f3d:${f.path}`,
-                      label: f.name,
-                      icon: isModel ? <Box size={13} className="imp-ico is-model" />
-                        : isTex ? <ImageIcon size={13} className="imp-ico is-tex" />
-                          : isAud ? <FileAudio size={13} className="imp-ico is-audio" />
-                            : <File size={13} className="imp-ico" />,
-                      onPick: () => {
-                        setShowAdd(false);
-                        if (isModel) setModelBrowserOpen(true);
-                      },
-                    });
-                  }
-                }
-
-                const filteredEntries = entries.filter((item) => !q || item.label.toLowerCase().includes(q));
-                if (!filteredEntries.length) {
-                  return <div className="orvia-picker-empty">Nenhum item</div>;
-                }
-                return filteredEntries.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="orvia-picker-row"
-                    onClick={item.onPick}
-                  >
-                    {item.icon}
-                    <span>{item.label}</span>
-                  </button>
-                ));
-              })()}
-            </div>
-          </div>
-        </div>,
-        document.body,
+          onClose={() => setShowAdd(false)}
+        />
       )}
     </div>
   );

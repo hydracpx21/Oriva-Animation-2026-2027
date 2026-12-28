@@ -129,7 +129,8 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     const targetColId = st.activeCollectionId ?? p.collections[0].id;
     try {
       const res = await importModelFiles(files, targetColId, {
-        autoNormalizeScale: true,
+        unitScale: 1,
+        autoNormalizeScale: false,
         placeOnFloor: true,
       });
       useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);

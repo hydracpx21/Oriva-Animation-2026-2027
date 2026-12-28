@@ -34,7 +34,9 @@ import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation'
 import { buildTerrainGeometry, createDefaultTerrainData, updateTerrainGeometryInPlace } from '../terrain/TerrainSystem';
 import { assetManager } from '../core/AssetManager';
 import { stepMobileControls } from '../input/mobileControlsState';
-import { isMobileControlsAllowed } from '../../lib/uiMode';
+import { isMobileControlsAllowed, isMobileDevice } from '../../lib/uiMode';
+import { detectSoftwareGl } from './PostPipeline';
+import { initKtx2Support } from '../io/gltfHelpers';
 
 function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -340,12 +342,20 @@ export class SceneRuntime {
   private selectedIds = new Set<string>();
   private cubeTarget: THREE.WebGLCubeRenderTarget | null = null;
   private cubeCamera: THREE.CubeCamera | null = null;
+  private realtimeEnvTarget: THREE.WebGLRenderTarget | null = null;
   private realtimeEnvTex: THREE.Texture | null = null;
   private pmremGen: THREE.PMREMGenerator | null = null;
   private reflectionDirty = true;
   private lastReflectionAt = 0;
   private envReflectionIntensity = 0.75;
   private envRealtimeReflections = true;
+  private readonly isMobile = isMobileDevice();
+  private readonly isSoftwareGl = detectSoftwareGl();
+  private readonly _savedStaticScratch = new Map<string, boolean>();
+  private readonly _boundsBox = new THREE.Box3();
+  private readonly _boundsTmpBox = new THREE.Box3();
+  private readonly _boundsVecA = new THREE.Vector3();
+  private readonly _boundsVecB = new THREE.Vector3();
   shadowsEnabled = true;
   globalExposure = 1.05;
   private skyboxGroup = new THREE.Group();
@@ -555,8 +565,9 @@ export class SceneRuntime {
     this.hemi = new THREE.HemisphereLight('#f5f6f8', '#3d414a', 0.65);
     this.keyLight = new THREE.DirectionalLight('#fffdf9', 1.55);
     this.keyLight.position.set(5, 9, 6);
-    this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.castShadow = !this.isSoftwareGl;
+    const keyShadowSize = this.isSoftwareGl ? 512 : this.isMobile ? 1024 : 2048;
+    this.keyLight.shadow.mapSize.set(keyShadowSize, keyShadowSize);
     this.keyLight.shadow.normalBias = 0.035;
     this.keyLight.shadow.bias = -0.0005;
     this.keyLight.shadow.radius = 3.5;
@@ -738,6 +749,7 @@ export class SceneRuntime {
   setRenderer(renderer: THREE.WebGLRenderer, defaultEnv: THREE.Texture | null) {
     this.rendererRef = renderer;
     this.defaultEnvTex = defaultEnv;
+    initKtx2Support(renderer);
   }
 
   waitForAssets(): Promise<void> {
@@ -1138,25 +1150,28 @@ export class SceneRuntime {
   }
 
   private getMaxAnisotropy(): number {
-    if (!this.rendererRef) return 8;
-    return Math.min(16, Math.max(4, this.rendererRef.capabilities.getMaxAnisotropy()));
+    if (!this.rendererRef || this.isSoftwareGl) return 1;
+    const cap = this.rendererRef.capabilities.getMaxAnisotropy();
+    return this.isMobile ? Math.min(4, Math.max(1, cap)) : Math.min(8, Math.max(1, cap));
   }
 
   updateRealtimeReflections(force = false, extraHidden: THREE.Object3D[] = []) {
     if (!this.rendererRef || !this.project) return;
-    if (!this.envRealtimeReflections || this.shading === 'solid' || this.shading === 'wireframe') {
+    if (this.isSoftwareGl || !this.envRealtimeReflections || this.shading === 'solid' || this.shading === 'wireframe') {
       const baseEnv = this.skyboxEnvTex ?? this.defaultEnvTex;
       if (baseEnv && this.scene.environment !== baseEnv) {
         this.scene.environment = baseEnv;
       }
       return;
     }
+    if (!force && !this.reflectionDirty) return;
     const now = performance.now();
-    if (!force && !this.reflectionDirty && now - this.lastReflectionAt < 140) return;
+    const minIntervalMs = this.isMobile ? 500 : 250;
+    if (!force && now - this.lastReflectionAt < minIntervalMs) return;
 
     try {
       if (!this.cubeTarget) {
-        const probeSize = 256;
+        const probeSize = this.isMobile ? 128 : 256;
         this.cubeTarget = new THREE.WebGLCubeRenderTarget(probeSize, {
           type: THREE.HalfFloatType,
           generateMipmaps: true,
@@ -1199,10 +1214,11 @@ export class SceneRuntime {
         this.syncSkyboxCamera(this.cubeCamera!.position, 260);
       }
       this.cubeCamera!.update(this.rendererRef, this.scene);
-      const nextEnv = this.pmremGen.fromCubemap(this.cubeTarget.texture).texture;
-      if (this.realtimeEnvTex) this.realtimeEnvTex.dispose();
-      this.realtimeEnvTex = nextEnv;
-      this.scene.environment = nextEnv;
+      const nextTarget = this.pmremGen.fromCubemap(this.cubeTarget.texture);
+      if (this.realtimeEnvTarget) this.realtimeEnvTarget.dispose();
+      this.realtimeEnvTarget = nextTarget;
+      this.realtimeEnvTex = nextTarget.texture;
+      this.scene.environment = nextTarget.texture;
       this.scene.environmentIntensity = this.envReflectionIntensity;
 
       for (const [o, v] of hidden) o.visible = v;
@@ -1448,8 +1464,7 @@ export class SceneRuntime {
         rt.sigs.particles = sig;
         rt.particles = new ParticleSystem(obj.particles);
         if (rt.particlePoints) {
-          rt.particlePoints.geometry.dispose();
-          rt.particlePoints.geometry = rt.particles.buildGeometry();
+          this.syncParticleGeometry(rt);
         }
       }
     }
@@ -1908,7 +1923,9 @@ export class SceneRuntime {
     rt.baseLightColor = new THREE.Color(colorHex);
     rt.baseLightIntensity = data.intensity;
 
-    const mapSize = data.shadowMapSize ?? (data.type === 'directional' ? 2048 : 1024);
+    const rawMapSize = data.shadowMapSize ?? (data.type === 'directional' ? 2048 : 1024);
+    const maxMapSize = this.isSoftwareGl ? 512 : this.isMobile ? (data.type === 'directional' ? 1024 : 512) : 4096;
+    const mapSize = Math.min(rawMapSize, maxMapSize);
     const applyShadowMapSize = (l: THREE.DirectionalLight | THREE.SpotLight | THREE.PointLight) => {
       if (l.shadow.mapSize.x !== mapSize || l.shadow.mapSize.y !== mapSize) {
         l.shadow.map?.dispose();
@@ -1996,8 +2013,8 @@ export class SceneRuntime {
 
   private measureBodyBounds(rt: Runtime, obj: SceneObject): { radius: number; bottomOffset: number; halfX: number; halfY: number; halfZ: number } {
     rt.group.updateWorldMatrix(true, true);
-    const box = new THREE.Box3();
-    const tmp = new THREE.Box3();
+    const box = this._boundsBox.makeEmpty();
+    const tmp = this._boundsTmpBox;
     const isHelperNode = (node: THREE.Object3D): boolean => {
       let cur: THREE.Object3D | null = node;
       while (cur) {
@@ -2031,20 +2048,20 @@ export class SceneRuntime {
         }
       }
     }
-    const worldPos = new THREE.Vector3();
+    const worldPos = this._boundsVecA;
     rt.group.getWorldPosition(worldPos);
     if (box.isEmpty()) {
       const r = bodyRadius(obj);
-      const halfY = obj.kind === 'armature' ? Math.max(0.75, r * 1.4) : Math.max(0.15, r * 0.7);
-      return { radius: Math.max(0.2, r), bottomOffset: obj.kind === 'armature' ? 0 : halfY, halfX: Math.max(0.2, r * 0.7), halfY, halfZ: Math.max(0.2, r * 0.7) };
+      const halfY = obj.kind === 'armature' ? Math.max(0.001, r * 1.4) : Math.max(0.001, r * 0.7);
+      return { radius: Math.max(0.001, r), bottomOffset: obj.kind === 'armature' ? 0 : halfY, halfX: Math.max(0.001, r * 0.7), halfY, halfZ: Math.max(0.001, r * 0.7) };
     }
-    const size = new THREE.Vector3();
+    const size = this._boundsVecB;
     box.getSize(size);
     const bottomOffset = worldPos.y - box.min.y;
-    const halfX = Math.max(0.05, size.x * 0.5);
-    const halfY = Math.max(0.05, size.y * 0.5);
-    const halfZ = Math.max(0.05, size.z * 0.5);
-    const radius = Math.max(0.05, Math.min(8, Math.hypot(size.x, size.y, size.z) * 0.5));
+    const halfX = Math.max(0.001, size.x * 0.5);
+    const halfY = Math.max(0.001, size.y * 0.5);
+    const halfZ = Math.max(0.001, size.z * 0.5);
+    const radius = Math.max(0.001, Math.hypot(size.x, size.y, size.z) * 0.5);
     return { radius, bottomOffset, halfX, halfY, halfZ };
   }
 
@@ -2640,10 +2657,17 @@ export class SceneRuntime {
       rt.particles.burst(opts.burst);
     }
     if (rt.particlePoints) {
+      this.syncParticleGeometry(rt);
+    }
+    return true;
+  }
+
+  private syncParticleGeometry(rt: Runtime): void {
+    if (!rt.particles || !rt.particlePoints) return;
+    if (!rt.particles.updateGeometry(rt.particlePoints.geometry)) {
       rt.particlePoints.geometry.dispose();
       rt.particlePoints.geometry = rt.particles.buildGeometry();
     }
-    return true;
   }
 
   setLiveCameraFov(id: string, fov: number): boolean {
@@ -2867,9 +2891,7 @@ export class SceneRuntime {
     for (const rt of this.runtimes.values()) {
       if (rt.particles && rt.particlePoints && playing) {
         rt.particles.step(dt);
-        const geo = rt.particles.buildGeometry();
-        rt.particlePoints.geometry.dispose();
-        rt.particlePoints.geometry = geo;
+        this.syncParticleGeometry(rt);
       }
       if (rt.cloth && rt.clothMesh && playing) {
         rt.cloth.step(dt);
@@ -2885,7 +2907,8 @@ export class SceneRuntime {
     }
     if (playing && this.project.physics.enabled && this.physics.bodies.length) {
       // Keyframed bodies act as real moving kinematic colliders so animations are never overwritten.
-      const savedStatic = new Map<string, boolean>();
+      const savedStatic = this._savedStaticScratch;
+      savedStatic.clear();
       for (const body of this.physics.bodies) {
         if (!this.animatedTransformIds.has(body.id)) continue;
         const rt = this.runtimes.get(body.id);
@@ -2928,7 +2951,7 @@ export class SceneRuntime {
 
   resetSims() {
     for (const rt of this.runtimes.values()) {
-      if (rt.particles) { rt.particles.reset(); if (rt.particlePoints) { rt.particlePoints.geometry.dispose(); rt.particlePoints.geometry = rt.particles.buildGeometry(); } }
+      if (rt.particles) { rt.particles.reset(); if (rt.particlePoints) this.syncParticleGeometry(rt); }
       if (rt.cloth) { rt.cloth.reset(); if (rt.clothMesh) rt.cloth.updateGeometry(rt.clothMesh.geometry); }
       if (rt.hair) { rt.hair.reset(); if (rt.hairLines) rt.hair.updateGeometry(rt.hairLines.geometry); }
     }
@@ -3467,13 +3490,23 @@ export class SceneRuntime {
     for (const crt of this.crowdRuntimes.values()) { this.scene.remove(crt.group); crt.dispose(); }
     this.crowdRuntimes.clear();
     for (const m of this.materials.values()) { m.mat.dispose(); m.textures.forEach((t) => t.dispose()); }
+    this.materials.clear();
+    for (const t of this.imageCache.values()) t.dispose();
+    this.imageCache.clear();
     this.clearSkyboxModel();
     this.clearSkyboxTextures();
     this.cubeTarget?.dispose();
-    this.realtimeEnvTex?.dispose();
+    if (this.realtimeEnvTarget) {
+      this.realtimeEnvTarget.dispose();
+      this.realtimeEnvTarget = null;
+      this.realtimeEnvTex = null;
+    } else {
+      this.realtimeEnvTex?.dispose();
+    }
     this.pmremGen?.dispose();
     this.defaultMaterial.dispose();
     this.clayMaterial.dispose();
+    this.wireMaterial.dispose();
     this.backgroundTex?.dispose();
     this.grid.geometry.dispose();
     this.gridMaterial.dispose();

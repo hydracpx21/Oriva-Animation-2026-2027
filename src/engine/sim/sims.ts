@@ -116,23 +116,58 @@ export class ParticleSystem {
     const col = new Float32Array(n * 3);
     const size = new Float32Array(n);
     const alpha = new Float32Array(n);
-    const c0 = hexToRgb(this.data.color);
-    const c1 = hexToRgb(this.data.colorEnd);
-    for (let i = 0; i < n; i++) {
-      const p = this.particles[i];
-      pos[i * 3] = p.p[0]; pos[i * 3 + 1] = p.p[1]; pos[i * 3 + 2] = p.p[2];
-      const t = Math.min(1, p.age / Math.max(0.001, p.life));
-      col[i * 3] = c0[0] + (c1[0] - c0[0]) * t;
-      col[i * 3 + 1] = c0[1] + (c1[1] - c0[1]) * t;
-      col[i * 3 + 2] = c0[2] + (c1[2] - c0[2]) * t;
-      size[i] = this.data.size + (this.data.sizeEnd - this.data.size) * t;
-      alpha[i] = 1 - Math.pow(t, 3);
-    }
+    this.fillArrays(pos, col, size, alpha, n);
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setAttribute('aSize', new THREE.BufferAttribute(size, 1));
     g.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+    g.setDrawRange(0, n);
     return g;
+  }
+
+  private fillArrays(pos: Float32Array, col: Float32Array, size: Float32Array, alpha: Float32Array, n: number): void {
+    const c0 = hexToRgb(this.data.color);
+    const c1 = hexToRgb(this.data.colorEnd);
+    const baseSize = this.data.size;
+    const dSize = this.data.sizeEnd - baseSize;
+    const dR = c1[0] - c0[0];
+    const dG = c1[1] - c0[1];
+    const dB = c1[2] - c0[2];
+    for (let i = 0; i < n; i++) {
+      const p = this.particles[i];
+      const i3 = i * 3;
+      pos[i3] = p.p[0]; pos[i3 + 1] = p.p[1]; pos[i3 + 2] = p.p[2];
+      const t = Math.min(1, p.age / Math.max(0.001, p.life));
+      col[i3] = c0[0] + dR * t;
+      col[i3 + 1] = c0[1] + dG * t;
+      col[i3 + 2] = c0[2] + dB * t;
+      size[i] = baseSize + dSize * t;
+      alpha[i] = 1 - t * t * t;
+    }
+  }
+
+  updateGeometry(geo: THREE.BufferGeometry): boolean {
+    const posAttr = geo.getAttribute('position') as THREE.BufferAttribute | undefined;
+    const colAttr = geo.getAttribute('color') as THREE.BufferAttribute | undefined;
+    const sizeAttr = geo.getAttribute('aSize') as THREE.BufferAttribute | undefined;
+    const alphaAttr = geo.getAttribute('aAlpha') as THREE.BufferAttribute | undefined;
+    const n = this.particles.length;
+    if (!posAttr || !colAttr || !sizeAttr || !alphaAttr || n > sizeAttr.count) {
+      return false;
+    }
+    this.fillArrays(
+      posAttr.array as Float32Array,
+      colAttr.array as Float32Array,
+      sizeAttr.array as Float32Array,
+      alphaAttr.array as Float32Array,
+      n,
+    );
+    posAttr.needsUpdate = true;
+    colAttr.needsUpdate = true;
+    sizeAttr.needsUpdate = true;
+    alphaAttr.needsUpdate = true;
+    geo.setDrawRange(0, n);
+    return true;
   }
 }
 
@@ -584,12 +619,12 @@ export function buildBodyColliderShape(
     ?? (shape === 'polygon' ? 'CollisionPolygon' : 'CollisionShape');
 
   const baseSize = raw?.size;
-  const hx = Math.max(0.04, baseSize ? Math.abs(baseSize[0]) * 0.5 * sx : fallback.halfX);
-  let hy = Math.max(0.02, baseSize ? Math.abs(baseSize[1]) * 0.5 * sy : fallback.halfY);
-  const hz = Math.max(0.04, baseSize ? Math.abs(baseSize[2]) * 0.5 * sz : fallback.halfZ);
+  const hx = Math.max(0.001, baseSize ? Math.abs(baseSize[0]) * 0.5 * sx : fallback.halfX);
+  let hy = Math.max(0.001, baseSize ? Math.abs(baseSize[1]) * 0.5 * sy : fallback.halfY);
+  const hz = Math.max(0.001, baseSize ? Math.abs(baseSize[2]) * 0.5 * sz : fallback.halfZ);
   if (shape === 'plane') hy = Math.max(0.04, hy);
 
-  const radius = Math.max(0.04, (raw?.radius !== undefined ? raw.radius * Math.max(sx, sz) : fallback.radius));
+  const radius = Math.max(0.001, (raw?.radius !== undefined ? raw.radius * Math.max(sx, sz) : fallback.radius));
   const height = Math.max(radius * 2, (raw?.height !== undefined ? raw.height * sy : (fallback.height ?? Math.max(hy * 2, radius * 2))));
 
   const rawCenter = raw?.center ?? fallback.center ?? [0, 0, 0];
@@ -1350,10 +1385,10 @@ export class PhysicsSim {
 
   add(id: string, pos: Vec3, rot: Vec3, opts: number | AddBodyOptions) {
     const o: AddBodyOptions = typeof opts === 'number' ? { radius: opts } : opts;
-    const radius = Math.max(0.05, o.radius);
-    const halfX = Math.max(0.04, o.halfX ?? radius * 0.7);
-    const halfY = Math.max(0.04, o.halfY ?? Math.max(o.bottomOffset ?? radius, radius * 0.7));
-    const halfZ = Math.max(0.04, o.halfZ ?? radius * 0.7);
+    const radius = Math.max(0.001, o.radius);
+    const halfX = Math.max(0.001, o.halfX ?? radius * 0.7);
+    const halfY = Math.max(0.001, o.halfY ?? Math.max(o.bottomOffset ?? radius, radius * 0.7));
+    const halfZ = Math.max(0.001, o.halfZ ?? radius * 0.7);
     const bodyType: PhysicsBodyType = o.bodyType ?? (o.isStatic ? 'static' : 'dynamic');
     const isStatic = bodyType === 'static' || Boolean(o.isStatic);
     const shapes = o.shapes && o.shapes.length > 0
@@ -2024,7 +2059,7 @@ export function bodyRadius(obj: SceneObject): number {
     for (let i = 0; i < m.positions.length; i += 3) {
       maxR = Math.max(maxR, Math.hypot(m.positions[i], m.positions[i + 1], m.positions[i + 2]));
     }
-    return Math.max(0.05, maxR * Math.max(obj.transform.scale[0], obj.transform.scale[1], obj.transform.scale[2]));
+    return Math.max(0.001, maxR * Math.max(obj.transform.scale[0], obj.transform.scale[1], obj.transform.scale[2]));
   }
   return 0.5;
 }

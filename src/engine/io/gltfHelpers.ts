@@ -24,6 +24,18 @@ function getSharedDracoLoader(): DRACOLoader | null {
   return sharedDracoLoader;
 }
 
+export function initKtx2Support(renderer: THREE.WebGLRenderer): void {
+  if (typeof window === 'undefined' || sharedKtx2Loader) return;
+  try {
+    const loader = new KTX2Loader();
+    loader.setTranscoderPath('/three-decoders/basis/');
+    loader.detectSupport(renderer);
+    sharedKtx2Loader = loader;
+  } catch {
+    // KTX2/Basis unavailable on this context
+  }
+}
+
 function getSharedKtx2Loader(): KTX2Loader | null {
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
   if (sharedKtx2Loader) return sharedKtx2Loader;
@@ -35,6 +47,7 @@ function getSharedKtx2Loader(): KTX2Loader | null {
     try {
       loader.detectSupport(probeRenderer);
     } finally {
+      probeRenderer.getContext().getExtension('WEBGL_lose_context')?.loseContext();
       probeRenderer.dispose();
     }
     sharedKtx2Loader = loader;

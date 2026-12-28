@@ -160,7 +160,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     if (!p) return;
     try {
       const res = await importModelFiles([file], p.collections[0].id, {
-        autoNormalizeScale: true,
+        unitScale: 1,
+        autoNormalizeScale: false,
         centerOrigin: true,
         placeOnFloor: true,
       });

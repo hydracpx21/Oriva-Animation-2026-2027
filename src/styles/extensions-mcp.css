@@ -902,3 +902,234 @@
     display: none;
   }
 }
+
+/* ── Official ORVIA ENGINE MCP Endpoint & Token Manager ── */
+.oxm-official-panel {
+  border-color: color-mix(in srgb, var(--accent-2) 32%, var(--line));
+}
+
+.oxm-official-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.oxm-official-title-wrap {
+  flex: 1;
+  min-width: 220px;
+}
+
+.oxm-official-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.oxm-official-title-row h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.oxm-accent-ico {
+  color: var(--accent-2);
+  flex: none;
+}
+
+.oxm-live-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.oxm-live-dot::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.oxm-live-dot.is-online {
+  color: var(--ok);
+}
+
+.oxm-live-dot.is-online::before {
+  background: var(--ok);
+}
+
+.oxm-endpoint-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px 5px 10px;
+  border-radius: var(--r);
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+}
+
+.oxm-endpoint-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  flex: none;
+}
+
+.oxm-endpoint-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.oxm-official-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.oxm-official-meta strong {
+  color: var(--text-2);
+}
+
+.oxm-notice.is-ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+  background: color-mix(in srgb, var(--ok) 10%, var(--bg-2));
+  color: var(--ok);
+}
+
+.oxm-token-reveal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--ok) 42%, transparent);
+  background: color-mix(in srgb, var(--ok) 7%, var(--bg-2));
+}
+
+.oxm-token-reveal-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--ok);
+}
+
+.oxm-token-reveal p {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.oxm-token-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--r);
+  border: 1px solid var(--line-soft);
+  background: var(--bg-2);
+}
+
+.oxm-snippet-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.oxm-snippet-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.oxm-snippet-bar .is-active-btn {
+  color: var(--text);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+
+.oxm-snippet-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oxm-snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.oxm-snippet-box .oxm-pre {
+  margin: 0;
+}
+
+.oxm-tokens-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--line-soft);
+}
+
+.oxm-tok-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.oxm-tok-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.oxm-tok-perms {
+  padding-top: 4px;
+}
+
+.oxm-meta-empty {
+  padding-top: 10px;
+}
+
+.oxm-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 20px 0 12px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.oxm-section-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-soft);
+}
+

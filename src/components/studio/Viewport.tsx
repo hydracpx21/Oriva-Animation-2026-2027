@@ -348,7 +348,8 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     try {
       const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
       const result = await importModelFiles(arr, colId, {
-        autoNormalizeScale: true,
+        unitScale: 1,
+        autoNormalizeScale: false,
         centerOrigin: true,
         placeOnFloor: true,
       });
