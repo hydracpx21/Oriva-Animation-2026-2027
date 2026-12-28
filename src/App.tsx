@@ -149,6 +149,10 @@ export default function App() {
   }, []);
 
   const handleLoginSuccess = useCallback(() => {
+    if (busy.current) {
+      setPhase('ready');
+      return;
+    }
     runTransition('open', () => {
       setPhase('ready');
     });

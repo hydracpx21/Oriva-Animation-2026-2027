@@ -73,8 +73,13 @@ function writeJsonAtomic(filePath: string, prefix: string, data: unknown): void 
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmpFile = path.resolve(DATA_DIR, `${prefix}.${process.pid}.${Date.now()}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   assertInsideDataDir(tmpFile);
-  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpFile, filePath);
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmpFile, filePath);
+  } catch (err) {
+    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch { /* ignore */ }
+    throw err;
+  }
 }
 
 function readUsers(): StoredUser[] {
@@ -384,8 +389,18 @@ export function createAuthRouter(): Router {
 
     const users = readUsers();
     const user = users.find((u) => u.email === email);
-    if (!user || !verifyPassword(password, user.passwordHash)) {
-      res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+    if (!user) {
+      res.status(401).json({
+        error: 'Nenhuma conta encontrada com este e-mail. Verifique o endereço ou crie uma nova conta.',
+        code: 'ACCOUNT_NOT_FOUND',
+      });
+      return;
+    }
+    if (!verifyPassword(password, user.passwordHash)) {
+      res.status(401).json({
+        error: 'Senha incorreta para esta conta.',
+        code: 'INVALID_PASSWORD',
+      });
       return;
     }
 

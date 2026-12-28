@@ -7,6 +7,8 @@ import {
   isLocalAuthSupported,
   loginLocalAccount,
   registerLocalAccount,
+  syncLocalAccountCredentials,
+  verifyLocalAccount,
 } from '../auth/localAuth';
 
 export interface AuthUser {
@@ -108,14 +110,96 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         headers: buildHeaders(null, true),
         body: JSON.stringify({ email, password }),
       });
-      const data = (await res.json().catch(() => ({}))) as { user?: AuthUser; token?: string; error?: string };
-      if (!res.ok || !data.user) {
-        set({ loading: false, error: data.error || 'Não foi possível entrar. Verifique seus dados.' });
-        return false;
+      const data = (await res.json().catch(() => ({}))) as {
+        user?: AuthUser;
+        token?: string;
+        error?: string;
+        code?: string;
+      };
+
+      if (res.ok && data.user) {
+        await syncLocalAccountCredentials(data.user, password);
+        set({ user: data.user, token: data.token ?? null, mode: 'server', checked: true, loading: false, error: null });
+        return true;
       }
-      set({ user: data.user, token: data.token ?? null, checked: true, loading: false, error: null });
-      return true;
+
+      if (data.code === 'ACCOUNT_NOT_FOUND' || res.status === 404) {
+        const localCheck = await verifyLocalAccount(email, password);
+        if (localCheck.exists) {
+          if (!localCheck.matched || !localCheck.account) {
+            set({ loading: false, error: 'Senha incorreta para esta conta.' });
+            return false;
+          }
+          // Restore verified account onto server (e.g. after server restart or prior local registration)
+          try {
+            const regRes = await fetch('/api/auth/register', {
+              method: 'POST',
+              credentials: 'include',
+              headers: buildHeaders(null, true),
+              body: JSON.stringify({
+                name: localCheck.account.name,
+                email: localCheck.account.email,
+                password,
+              }),
+            });
+            const regData = (await regRes.json().catch(() => ({}))) as {
+              user?: AuthUser;
+              token?: string;
+              error?: string;
+            };
+            if (regRes.ok && regData.user) {
+              await syncLocalAccountCredentials(regData.user, password);
+              set({ user: regData.user, token: regData.token ?? null, mode: 'server', checked: true, loading: false, error: null });
+              return true;
+            }
+            if (regRes.status === 409) {
+              set({ loading: false, error: 'Senha incorreta para esta conta.' });
+              return false;
+            }
+          } catch {
+            // Fall through to verified local session below
+          }
+
+          try {
+            const localSession = await loginLocalAccount(email, password);
+            set({
+              user: localSession.user,
+              token: localSession.token,
+              mode: 'local',
+              checked: true,
+              loading: false,
+              error: null,
+            });
+            return true;
+          } catch {
+            // Fall through to server error message
+          }
+        }
+      }
+
+      set({ loading: false, error: data.error || 'Não foi possível entrar. Verifique seus dados.' });
+      return false;
     } catch {
+      const localCheck = await verifyLocalAccount(email, password);
+      if (localCheck.exists) {
+        if (localCheck.matched) {
+          try {
+            const localSession = await loginLocalAccount(email, password);
+            set({
+              user: localSession.user,
+              token: localSession.token,
+              mode: 'local',
+              checked: true,
+              loading: false,
+              error: null,
+            });
+            return true;
+          } catch { /* fall through */ }
+        } else {
+          set({ loading: false, error: 'Senha incorreta para esta conta.' });
+          return false;
+        }
+      }
       set({ loading: false, error: 'Falha de conexão com o servidor de autenticação.' });
       return false;
     }
@@ -150,7 +234,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         set({ loading: false, error: data.error || 'Não foi possível criar sua conta.' });
         return false;
       }
-      set({ user: data.user, token: data.token ?? null, checked: true, loading: false, error: null });
+      await syncLocalAccountCredentials(data.user, password);
+      set({ user: data.user, token: data.token ?? null, mode: 'server', checked: true, loading: false, error: null });
       return true;
     } catch {
       set({ loading: false, error: 'Falha de conexão com o servidor de autenticação.' });
@@ -159,9 +244,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   logout: async () => {
+    clearLocalSession();
     if (get().mode === 'local') {
-      clearLocalSession();
-      set({ user: null, token: null, error: null });
+      set({ user: null, token: null, mode: initialMode, error: null });
       return;
     }
 
@@ -174,6 +259,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {
       // Clear local session regardless of network hiccup
     }
-    set({ user: null, token: null, error: null });
+    set({ user: null, token: null, mode: initialMode, error: null });
   },
 }));
