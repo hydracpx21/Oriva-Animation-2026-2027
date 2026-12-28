@@ -19,7 +19,17 @@ import { computeMeshBounds } from '../../engine/edit/meshOps';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { createBlankTerrainData } from '../../engine/terrain/TerrainSystem';
 import { DEFAULT_CUSTOM_FRAGMENT_SHADER, DEFAULT_CUSTOM_VERTEX_SHADER } from '../../engine/materials/nodegraph';
-import { SUPPORTED_SKYBOX_ACCEPT, importSkyboxFile } from '../../engine/io/modelIO';
+import { SUPPORTED_SKYBOX_ACCEPT, importSkyboxFiles } from '../../engine/io/modelIO';
+import {
+  DEFAULT_DYNAMIC_WEATHER,
+  WEATHER_FREQUENCY_LABELS,
+  WEATHER_LABELS,
+  formatHour,
+  normalizeWeatherData,
+  phaseLabelForHour,
+  type WeatherLiveSnapshot,
+} from '../../engine/render/dynamicWeather';
+import type { DynamicWeatherData, WeatherFrequency, WeatherType } from '../../types';
 import {
   LIGHT_PRESETS,
   TEMPERATURE_PRESETS,
@@ -165,6 +175,17 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const [handSide, setHandSide] = useState<'L' | 'R'>('L');
   const [propFilter, setPropFilter] = useState('');
   const [scaleLocked, setScaleLocked] = useState(true);
+  const [skyboxBusy, setSkyboxBusy] = useState(false);
+  const [weatherLive, setWeatherLive] = useState<WeatherLiveSnapshot | null>(null);
+
+  useEffect(() => {
+    const onLive = (ev: Event) => {
+      const snap = (ev as CustomEvent<WeatherLiveSnapshot>).detail;
+      if (snap) setWeatherLive(snap);
+    };
+    window.addEventListener('orvia:weather-live', onLive);
+    return () => window.removeEventListener('orvia:weather-live', onLive);
+  }, []);
   const bodyRef = useRef<HTMLDivElement>(null);
   const texFileRef = useRef<HTMLInputElement>(null);
   const texSlotRef = useRef<'textureId' | 'normalTextureId' | 'roughnessTextureId' | 'metalnessTextureId' | 'aoTextureId' | 'bumpTextureId' | 'emissiveTextureId'>('textureId');
@@ -501,6 +522,160 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </button>
               </div>
             </Section>
+
+            {!is2d && (() => {
+              const w = normalizeWeatherData(project.environment.weather);
+              const updateWeather = (patch: Partial<DynamicWeatherData>, live = false) =>
+                updateEnvironment({ weather: { ...w, ...patch } }, live);
+              const liveTime = weatherLive && weatherLive.enabled ? weatherLive.formattedTime : formatHour(w.timeOfDay);
+              const livePhase = weatherLive && weatherLive.enabled ? weatherLive.phaseLabel : phaseLabelForHour(w.timeOfDay);
+              const liveCond = weatherLive && weatherLive.enabled ? weatherLive.weatherLabel : WEATHER_LABELS[w.currentWeather];
+              return (
+                <Section title="Clima Dinâmico &amp; Dia/Noite">
+                  <ToggleRow
+                    label="Ativar clima dinâmico"
+                    hint="Funciona em uma única Skybox no Editor e no Runtime"
+                    on={w.enabled}
+                    onChange={(enabled) => updateWeather({ enabled })}
+                  />
+                  {w.enabled && (
+                    <>
+                      <div className="inspector-subtle-note" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div className="row between" style={{ fontSize: 11 }}>
+                          <span style={{ opacity: 0.78 }}>{livePhase} · <b>{liveCond}</b></span>
+                          <span className="badge mono">{liveTime}</span>
+                        </div>
+                        {w.autoWeather && weatherLive?.enabled && (
+                          <div style={{ fontSize: 10, opacity: 0.65 }}>
+                            Próxima mudança aleatória em ~{weatherLive.nextChangeSec}s
+                          </div>
+                        )}
+                      </div>
+
+                      <ToggleRow
+                        label="Ciclo automático dia / noite"
+                        on={w.dayNightEnabled}
+                        onChange={(dayNightEnabled) => updateWeather({ dayNightEnabled })}
+                      />
+                      <SliderField
+                        label="Hora do dia (0–24h)"
+                        value={w.timeOfDay}
+                        min={0}
+                        max={23.95}
+                        step={0.1}
+                        onChange={(timeOfDay) => updateWeather({ timeOfDay }, true)}
+                      />
+                      <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                        {[
+                          { label: 'Amanhecer', h: 6.2 },
+                          { label: 'Dia', h: 12.5 },
+                          { label: 'Entardecer', h: 18.2 },
+                          { label: 'Noite', h: 23.0 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            className="btn tiny"
+                            style={{ flex: '1 1 auto' }}
+                            onClick={() => updateWeather({ timeOfDay: preset.h }, false)}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      {w.dayNightEnabled && (
+                        <SliderField
+                          label="Velocidade do ciclo"
+                          value={w.cycleSpeed}
+                          min={0}
+                          max={6}
+                          step={0.1}
+                          onChange={(cycleSpeed) => updateWeather({ cycleSpeed }, true)}
+                        />
+                      )}
+                      <SliderField
+                        label="Escuridão da noite"
+                        value={w.nightDarkness}
+                        min={0.5}
+                        max={1}
+                        step={0.02}
+                        onChange={(nightDarkness) => updateWeather({ nightDarkness }, true)}
+                      />
+
+                      <ToggleRow
+                        label="Clima aleatório automático"
+                        hint="Alterna eventos com transições naturais"
+                        on={w.autoWeather}
+                        onChange={(autoWeather) => updateWeather({ autoWeather })}
+                      />
+                      <Field label="Frequência dos eventos">
+                        <SelectField
+                          value={w.frequency}
+                          onChange={(v) => updateWeather({ frequency: v as WeatherFrequency })}
+                          options={(Object.keys(WEATHER_FREQUENCY_LABELS) as WeatherFrequency[]).map((key) => ({
+                            value: key,
+                            label: WEATHER_FREQUENCY_LABELS[key],
+                          }))}
+                        />
+                      </Field>
+                      <Field label="Clima inicial / testar">
+                        <SelectField
+                          value={w.currentWeather}
+                          onChange={(v) => {
+                            const next = v as WeatherType;
+                            updateWeather({ currentWeather: next });
+                            window.dispatchEvent(new CustomEvent('orvia:weather-trigger', { detail: { type: next } }));
+                          }}
+                          options={(Object.keys(WEATHER_LABELS) as WeatherType[]).map((key) => ({
+                            value: key,
+                            label: WEATHER_LABELS[key],
+                          }))}
+                        />
+                      </Field>
+                      <SliderField
+                        label="Velocidade de transição"
+                        value={w.transitionSpeed}
+                        min={0.2}
+                        max={3}
+                        step={0.05}
+                        onChange={(transitionSpeed) => updateWeather({ transitionSpeed }, true)}
+                      />
+                      <SliderField
+                        label="Força do vento"
+                        value={w.windStrength}
+                        min={0}
+                        max={2.2}
+                        step={0.05}
+                        onChange={(windStrength) => updateWeather({ windStrength }, true)}
+                      />
+
+                      <ToggleRow label="Nuvens dinâmicas" on={w.cloudsEnabled} onChange={(cloudsEnabled) => updateWeather({ cloudsEnabled })} />
+                      <ToggleRow label="Estrelas e lua à noite" on={w.starsEnabled} onChange={(starsEnabled) => updateWeather({ starsEnabled })} />
+                      <ToggleRow label="Chuva, neve e névoa 3D" on={w.particlesEnabled} onChange={(particlesEnabled) => updateWeather({ particlesEnabled })} />
+                      <ToggleRow label="Raios e relâmpagos" on={w.lightningEnabled} onChange={(lightningEnabled) => updateWeather({ lightningEnabled })} />
+
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn small"
+                          style={{ flex: 1 }}
+                          onClick={() => window.dispatchEvent(new CustomEvent('orvia:weather-lightning'))}
+                        >
+                          Testar raio
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small ghost"
+                          onClick={() => updateEnvironment({ weather: { ...DEFAULT_DYNAMIC_WEATHER, enabled: true } }, false)}
+                        >
+                          Restaurar
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </Section>
+              );
+            })()}
 
             <Section title="Transform" right={<KeyBtn path="position" />}>
               <Field label="Posição"><Vec3Field value={obj.transform.position} step={0.05} onChange={(v) => setT({ position: v })} /></Field>
@@ -2661,23 +2836,41 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 />
               </Field>
               {!is2d && (
-                <label className="btn small" style={{ width: '100%', cursor: 'pointer' }}>
-                  <Upload size={12} /> {project.environment.skybox ? 'Trocar skybox' : 'Importar skybox'}
+                <label
+                  className="btn small"
+                  style={{ width: '100%', cursor: skyboxBusy ? 'wait' : 'pointer', opacity: skyboxBusy ? 0.72 : 1 }}
+                >
+                  <Upload size={12} />{' '}
+                  {skyboxBusy
+                    ? 'Convertendo ambiente 3D para 360°...'
+                    : project.environment.skybox
+                      ? 'Trocar skybox (imagem / HDR / 3D)'
+                      : 'Importar skybox (imagem / HDR / 3D)'}
                   <input
                     type="file"
-                    accept={SUPPORTED_SKYBOX_ACCEPT}
+                    multiple
+                    accept={`${SUPPORTED_SKYBOX_ACCEPT},.mtl,.bin`}
+                    disabled={skyboxBusy}
                     hidden
                     onChange={async (e) => {
                       const input = e.currentTarget;
-                      const file = input.files?.[0];
-                      if (!file) return;
+                      const files = input.files ? Array.from(input.files) : [];
+                      if (!files.length) return;
+                      setSkyboxBusy(true);
                       try {
-                        const skybox = await importSkyboxFile(file);
+                        const skybox = await importSkyboxFiles(files, {
+                          skyTopColor: project.environment.colorA,
+                          skyBottomColor: project.environment.colorB,
+                        });
                         updateEnvironment({ background: 'skybox', skybox }, false);
-                        notify(`“${skybox.name}” definido como skybox oficial.`, { title: 'Skybox oficial', variant: 'success' });
+                        const suffix = skybox.kind === 'model'
+                          ? 'convertido para Skybox 360° oficial.'
+                          : 'definido como skybox oficial.';
+                        notify(`“${skybox.name}” ${suffix}`, { title: 'Skybox oficial', variant: 'success' });
                       } catch (err: any) {
                         notify(err?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
                       } finally {
+                        setSkyboxBusy(false);
                         input.value = '';
                       }
                     }}
@@ -2688,7 +2881,11 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 <div className="inspector-subtle-note" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <div className="row between">
                     <b style={{ fontSize: 11 }}>{project.environment.skybox.name}</b>
-                    <span className="badge mono">{project.environment.skybox.format.toUpperCase()}</span>
+                    <span className="badge mono">
+                      {project.environment.skybox.kind === 'model'
+                        ? `${project.environment.skybox.format.toUpperCase()} · 360°`
+                        : project.environment.skybox.format.toUpperCase()}
+                    </span>
                   </div>
                   <SliderField
                     label="Rotação (°)"
@@ -2706,16 +2903,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     step={0.05}
                     onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, intensity: v } }, true)}
                   />
-                  {project.environment.skybox.kind === 'model' ? (
-                    <SliderField
-                      label="Escala do skybox 3D"
-                      value={project.environment.skybox.scale || 1}
-                      min={0.2}
-                      max={5}
-                      step={0.05}
-                      onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, scale: v } }, true)}
-                    />
-                  ) : (
+                  {(project.environment.skybox.kind !== 'model' || Boolean(project.environment.skybox.bakedDataUrl)) ? (
                     <SliderField
                       label="Desfoque"
                       value={project.environment.skybox.blur || 0}
@@ -2723,6 +2911,15 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       max={1}
                       step={0.02}
                       onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, blur: v } }, true)}
+                    />
+                  ) : (
+                    <SliderField
+                      label="Escala do skybox 3D"
+                      value={project.environment.skybox.scale || 1}
+                      min={0.2}
+                      max={5}
+                      step={0.05}
+                      onChange={(v) => updateEnvironment({ skybox: { ...project.environment.skybox!, scale: v } }, true)}
                     />
                   )}
                   <button

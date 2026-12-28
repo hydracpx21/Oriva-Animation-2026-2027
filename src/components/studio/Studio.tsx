@@ -25,7 +25,7 @@ import {
   SUPPORTED_MODEL_ACCEPT,
   SUPPORTED_SKYBOX_ACCEPT,
   importModelFiles,
-  importSkyboxFile,
+  importSkyboxFiles,
 } from '../../engine/io/modelIO';
 import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 import { Modal, Toast, useToast } from '../ui/controls';
@@ -143,16 +143,25 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     }
   };
 
-  const importSkybox = async (file: File | null) => {
-    if (!file) return;
+  const importSkybox = async (fileList: FileList | File[] | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (!files.length) return;
     try {
-      const skybox = await importSkyboxFile(file);
+      const hasModel = files.some((f) => /\.(glb|gltf|fbx|obj|dae|stl|ply|3mf)$/i.test(f.name));
+      if (hasModel) {
+        show('Convertendo ambiente 3D em Skybox 360°...', { title: 'Skybox 360°', variant: 'info' });
+      }
+      const skybox = await importSkyboxFiles(files, {
+        skyTopColor: project?.environment.colorA,
+        skyBottomColor: project?.environment.colorB,
+      });
       useStudio.getState().mutate('Definir skybox oficial', (p) => {
         p.environment.background = 'skybox';
         p.environment.skybox = skybox;
       });
-      show(`“${skybox.name}” definido como skybox oficial da cena.`, { title: 'Skybox importado', variant: 'success' });
-      useStudio.getState().log(`Skybox oficial: ${file.name} (${skybox.kind})`);
+      const label = skybox.kind === 'model' ? 'convertido para Skybox 360° oficial' : 'definido como skybox oficial';
+      show(`“${skybox.name}” ${label}.`, { title: 'Skybox oficial', variant: 'success' });
+      useStudio.getState().log(`Skybox oficial: ${skybox.name} (${skybox.kind}${skybox.bakedDataUrl ? ' -> 360°' : ''})`);
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar skybox.', { title: 'Erro no skybox', variant: 'error' });
     } finally {
@@ -311,8 +320,8 @@ export function Studio({ onExit }: { onExit?: () => void }) {
 
       <input ref={fileRef} type="file" multiple accept={SUPPORTED_MODEL_ACCEPT} hidden
         onChange={(e) => importModel(e.target.files)} />
-      <input ref={skyboxRef} type="file" accept={SUPPORTED_SKYBOX_ACCEPT} hidden
-        onChange={(e) => importSkybox(e.target.files?.[0] ?? null)} />
+      <input ref={skyboxRef} type="file" multiple accept={`${SUPPORTED_SKYBOX_ACCEPT},.mtl,.bin`} hidden
+        onChange={(e) => importSkybox(e.target.files)} />
       <input ref={image2dRef} type="file" accept="image/*" hidden
         onChange={(e) => addImage2D(e.target.files?.[0] ?? null)} />
 

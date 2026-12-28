@@ -14,6 +14,7 @@ import type {
   SceneObject, SkyboxData, TextureAsset, Track, Transform, Vec3,
 } from '../../types';
 import { baseObject, defaultMaterial, uid } from '../../lib/utils';
+import { bakeModelToEquirectangular360, loadEquirectangularTexture } from '../render/skyboxBaker';
 
 export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf';
 export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gltf,.fbx,.obj,.dae,.stl,.ply,.3mf';
@@ -340,30 +341,70 @@ function toCompatibleHalfFloatTexture(
   return tex;
 }
 
-export async function importSkyboxFile(file: File): Promise<SkyboxData> {
-  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-  let kind: SkyboxData['kind'];
-  if (ext === 'hdr') kind = 'hdr';
-  else if (ext === 'exr') kind = 'exr';
-  else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) kind = 'image';
-  else if (['glb', 'gltf', 'fbx', 'obj', 'dae', 'stl', 'ply', '3mf'].includes(ext)) kind = 'model';
-  else throw new Error(`Formato de skybox não suportado (.${ext}). Use HDR, EXR, PNG, JPG, WebP, GLB, glTF, FBX, OBJ, DAE, STL, PLY ou 3MF.`);
+function resolveSkyboxKind(filename: string): SkyboxData['kind'] {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'hdr') return 'hdr';
+  if (ext === 'exr') return 'exr';
+  if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) return 'image';
+  if (['glb', 'gltf', 'fbx', 'obj', 'dae', 'stl', 'ply', '3mf'].includes(ext)) return 'model';
+  throw new Error(`Formato de skybox não suportado (.${ext}). Use HDR, EXR, PNG, JPG, WebP, GLB, glTF, FBX, OBJ, DAE, STL, PLY ou 3MF.`);
+}
 
-  const dataUrl = await new Promise<string>((resolve, reject) => {
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
     reader.onerror = () => reject(new Error('Falha ao ler arquivo de skybox.'));
     reader.readAsDataURL(file);
   });
+}
 
-  // Validate parse immediately so invalid files fail cleanly before becoming the official skybox.
+export async function importSkyboxFiles(
+  files: File[],
+  options?: {
+    skyTopColor?: string;
+    skyBottomColor?: string;
+    cubeSize?: number;
+    width?: number;
+  },
+): Promise<SkyboxData> {
+  if (!files.length) throw new Error('Nenhum arquivo de skybox selecionado.');
+  const modelExts = new Set(['glb', 'gltf', 'fbx', 'obj', 'dae', 'stl', 'ply', '3mf']);
+  const primary =
+    files.find((f) => modelExts.has(f.name.split('.').pop()?.toLowerCase() ?? '')) ??
+    files.find((f) => /^(hdr|exr|png|jpe?g|webp)$/i.test(f.name.split('.').pop() ?? '')) ??
+    files[0];
+
+  const ext = primary.name.split('.').pop()?.toLowerCase() ?? '';
+  const kind = resolveSkyboxKind(primary.name);
+  const dataUrl = await readFileAsDataUrl(primary);
+
+  let bakedDataUrl: string | undefined;
+  let bakedWidth: number | undefined;
+  let bakedHeight: number | undefined;
+
   if (kind === 'model') {
-    const buf = dataUrlToArrayBuffer(dataUrl);
-    const parsed = await parseThreeObjectFromArrayBuffer(buf, file.name);
-    if (!detectSkyboxModel(parsed.scene, file.name)) {
-      throw new Error(
-        'Este arquivo 3D não é uma Skybox. Use "Importar modelo" para adicionar objetos comuns (água, árvores, terrenos, personagens, construções) à cena.',
-      );
+    const parsed = await parseThreeObjectFromFiles(files);
+    let hasMesh = false;
+    parsed.scene.traverse((n) => {
+      if ((n as THREE.Mesh).isMesh) hasMesh = true;
+    });
+    if (!hasMesh) {
+      throw new Error('O arquivo 3D selecionado não contém geometria utilizável para gerar o Skybox 360°.');
+    }
+    try {
+      const baked = await bakeModelToEquirectangular360(parsed.scene, {
+        cubeSize: options?.cubeSize ?? 512,
+        width: options?.width ?? 1024,
+        quality: 0.88,
+        skyTopColor: options?.skyTopColor,
+        skyBottomColor: options?.skyBottomColor,
+      });
+      bakedDataUrl = baked.dataUrl;
+      bakedWidth = baked.width;
+      bakedHeight = baked.height;
+    } catch {
+      // Fallback: SceneRuntime will bake on-demand using the active WebGLRenderer or render live 3D geometry.
     }
   } else if (kind === 'hdr') {
     const buf = dataUrlToArrayBuffer(dataUrl);
@@ -377,9 +418,12 @@ export async function importSkyboxFile(file: File): Promise<SkyboxData> {
 
   return {
     kind,
-    name: file.name.replace(/\.[^.]+$/, ''),
+    name: primary.name.replace(/\.[^.]+$/, '') || 'Skybox',
     format: ext,
     dataUrl,
+    bakedDataUrl,
+    bakedWidth,
+    bakedHeight,
     rotation: 0,
     intensity: 1,
     blur: 0,
@@ -387,17 +431,33 @@ export async function importSkyboxFile(file: File): Promise<SkyboxData> {
   };
 }
 
+export async function importSkyboxFile(
+  file: File,
+  options?: {
+    skyTopColor?: string;
+    skyBottomColor?: string;
+    cubeSize?: number;
+    width?: number;
+  },
+): Promise<SkyboxData> {
+  return importSkyboxFiles([file], options);
+}
+
 export async function loadSkyboxAsset(skybox: SkyboxData): Promise<{
   texture?: THREE.Texture;
   model?: THREE.Object3D;
 }> {
+  if (skybox.kind === 'model' && skybox.bakedDataUrl) {
+    const tex = await loadEquirectangularTexture(skybox.bakedDataUrl);
+    return { texture: tex };
+  }
   if (skybox.kind === 'image') {
     const tex = await new Promise<THREE.Texture>((resolve, reject) => {
       new THREE.TextureLoader().load(skybox.dataUrl, resolve, undefined, () => reject(new Error('Falha ao carregar imagem de skybox.')));
     });
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.mapping = THREE.EquirectangularReflectionMapping;
-    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
     tex.needsUpdate = true;
     return { texture: tex };

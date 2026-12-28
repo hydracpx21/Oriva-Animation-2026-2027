@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowRight, Eye, EyeOff, Lock, Mail, User } from 'lucide-react';
+import { useRef, useState, type FormEvent } from 'react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck, User } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { Brand } from '../ui/Brand';
 import { cinematicAudio } from '../../audio/cinematicAudio';
@@ -17,6 +17,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
 
   const login = useAuthStore((s) => s.login);
   const register = useAuthStore((s) => s.register);
@@ -27,6 +30,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const activeError = localError ?? serverError;
 
   const switchMode = (next: AuthMode) => {
+    if (loading || next === mode) return;
     setMode(next);
     setLocalError(null);
     clearError();
@@ -34,16 +38,19 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setLocalError(null);
     clearError();
 
     const trimmedEmail = email.trim().toLowerCase();
     if (mode === 'register' && name.trim().length < 2) {
       setLocalError('Informe seu nome (mínimo 2 caracteres).');
+      nameRef.current?.focus({ preventScroll: true });
       return;
     }
     if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(trimmedEmail)) {
       setLocalError('Informe um endereço de e-mail válido.');
+      emailRef.current?.focus({ preventScroll: true });
       return;
     }
     if (password.length < (mode === 'register' ? 6 : 1)) {
@@ -68,31 +75,59 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
     }
   };
 
+  const statusTone = activeError ? 'error' : capsLockOn ? 'warn' : loading ? 'busy' : 'idle';
+  const statusText = activeError
+    ? activeError
+    : capsLockOn
+      ? 'Caps Lock está ativado.'
+      : loading
+        ? (mode === 'login' ? 'Validando credenciais...' : 'Criando perfil local...')
+        : '';
+
   return (
     <main className="ov-login" aria-label="Acesso à ORVIA ENGINE">
       <div className="ov-login-shell">
-        {/* Left editorial identity pane */}
+        {/* Left fixed architectural identity pane */}
         <section className="ov-login-visual" aria-hidden="true">
           <div className="ov-login-grid" />
           <div className="ov-login-glow" />
+
           <div className="ov-login-visual-top">
             <Brand />
+            <span className="ov-login-version">2026</span>
           </div>
+
           <div className="ov-login-visual-mid">
             <div className="ov-login-logo-wrap">
               <img src="/assets/orvia-crest.png" alt="" draggable={false} />
             </div>
-            <h1>Ambiente criativo em tempo real.</h1>
+            <h1>Criação em tempo real com controle total.</h1>
             <p>
-              Modelagem, animação, física, iluminação e Visual Scripting integrados em uma única engine de alto desempenho.
+              Modelagem, animação, física, iluminação PBR, Skybox 360°, Visual Scripting e Luau integrados em uma única estação de trabalho.
             </p>
+            <div className="ov-login-specs">
+              <div className="ov-login-spec">
+                <span>Core</span>
+                <strong>Godot 4.8</strong>
+              </div>
+              <div className="ov-login-spec">
+                <span>Scripts</span>
+                <strong>Visual + Luau</strong>
+              </div>
+              <div className="ov-login-spec">
+                <span>Render</span>
+                <strong>WebGL PBR</strong>
+              </div>
+            </div>
           </div>
+
           <div className="ov-login-visual-foot">
+            <span>DMC Studio LTD.</span>
             <span>ORVIA ENGINE</span>
           </div>
         </section>
 
-        {/* Right email & password form pane */}
+        {/* Right strictly fixed-geometry authentication pane */}
         <section className="ov-login-pane">
           <div className="ov-login-card">
             <div className="ov-login-mobile-brand">
@@ -103,8 +138,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               <h2>{mode === 'login' ? 'Entrar na sua conta' : 'Criar nova conta'}</h2>
               <p>
                 {mode === 'login'
-                  ? 'Use seu e-mail e senha para acessar seus projetos.'
-                  : 'Cadastre-se com seu e-mail e defina uma senha de acesso.'}
+                  ? 'Acesse seus projetos e cenas locais com e-mail e senha.'
+                  : 'Configure um perfil local para salvar e gerenciar projetos.'}
               </p>
             </div>
 
@@ -130,29 +165,13 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             </div>
 
             <form className="ov-login-form" onSubmit={handleSubmit} noValidate>
-              {mode === 'register' && (
-                <label className="ov-login-field">
-                  <span>Nome</span>
-                  <div className="ov-login-input-wrap">
-                    <User size={15} className="ov-login-icon" />
-                    <input
-                      type="text"
-                      name="name"
-                      autoComplete="name"
-                      placeholder="Seu nome"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      disabled={loading}
-                    />
-                  </div>
-                </label>
-              )}
-
+              {/* Slot 1: E-mail (fixed position across both modes) */}
               <label className="ov-login-field">
                 <span>E-mail</span>
                 <div className="ov-login-input-wrap">
                   <Mail size={15} className="ov-login-icon" />
                   <input
+                    ref={emailRef}
                     type="email"
                     name="email"
                     autoComplete="email"
@@ -160,11 +179,11 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     disabled={loading}
-                    autoFocus={mode === 'login'}
                   />
                 </div>
               </label>
 
+              {/* Slot 2: Senha (fixed position across both modes) */}
               <label className="ov-login-field">
                 <span>Senha</span>
                 <div className="ov-login-input-wrap">
@@ -176,6 +195,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     placeholder={mode === 'register' ? 'Mínimo de 6 caracteres' : 'Sua senha'}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    onKeyUp={(e) => setCapsLockOn(e.getModifierState('CapsLock'))}
+                    onBlur={() => setCapsLockOn(false)}
                     disabled={loading}
                   />
                   <button
@@ -190,25 +211,69 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 </div>
               </label>
 
-              {activeError && (
-                <div className="ov-login-error" role="alert">
-                  {activeError}
-                </div>
-              )}
+              {/* Slot 3: Fixed-height slot — Name input in register mode, session security note in login mode */}
+              <div className="ov-login-slot-fixed">
+                {mode === 'register' ? (
+                  <label className="ov-login-field">
+                    <span>Nome</span>
+                    <div className="ov-login-input-wrap">
+                      <User size={15} className="ov-login-icon" />
+                      <input
+                        ref={nameRef}
+                        type="text"
+                        name="name"
+                        autoComplete="name"
+                        placeholder="Seu nome"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        disabled={loading}
+                      />
+                    </div>
+                  </label>
+                ) : (
+                  <div className="ov-login-session-note" aria-hidden="true">
+                    <ShieldCheck size={15} className="ov-login-note-icon" />
+                    <span>Autenticação local protegida por hash PBKDF2-SHA256 neste dispositivo.</span>
+                  </div>
+                )}
+              </div>
 
+              {/* Permanently reserved feedback slot: zero vertical push on errors or status changes */}
+              <div
+                className={`ov-login-feedback is-${statusTone}`}
+                role={activeError ? 'alert' : 'status'}
+                aria-live="polite"
+              >
+                {statusText && (
+                  <>
+                    <AlertCircle size={14} className="ov-login-feedback-icon" />
+                    <span className="ov-login-feedback-text">{statusText}</span>
+                  </>
+                )}
+              </div>
+
+              {/* Fixed-size submit button with fixed 16x16 icon container */}
               <button
                 type="submit"
                 className="ov-login-submit"
                 disabled={loading}
               >
-                <span>
+                <span className="ov-login-submit-label">
                   {loading
                     ? (mode === 'login' ? 'Entrando...' : 'Criando conta...')
                     : (mode === 'login' ? 'Entrar' : 'Criar conta')}
                 </span>
-                {!loading && <ArrowRight size={15} />}
+                <span className="ov-login-submit-icon" aria-hidden="true">
+                  {loading ? <Loader2 size={15} className="ov-login-spin" /> : <ArrowRight size={15} />}
+                </span>
               </button>
             </form>
+
+            <footer className="ov-login-footer">
+              <span>DMC Studio LTD.</span>
+              <span aria-hidden="true">·</span>
+              <span>ORVIA ENGINE</span>
+            </footer>
           </div>
         </section>
       </div>

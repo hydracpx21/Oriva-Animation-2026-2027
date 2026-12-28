@@ -670,10 +670,50 @@ export interface SkyboxData {
   name: string;
   format: string;
   dataUrl: string;
+  /** Pre-rendered 360° equirectangular panorama converted from a 3D environment model. */
+  bakedDataUrl?: string;
+  bakedWidth?: number;
+  bakedHeight?: number;
   rotation: number;
   intensity: number;
   blur: number;
   scale: number;
+}
+
+export type WeatherType =
+  | 'clear'
+  | 'cloudy'
+  | 'drizzle'
+  | 'rain'
+  | 'storm'
+  | 'snow'
+  | 'fog'
+  | 'windy';
+
+export type WeatherFrequency = 'low' | 'normal' | 'high' | 'extreme';
+
+export interface DynamicWeatherData {
+  enabled: boolean;
+  dayNightEnabled: boolean;
+  /** Hour of day (0..24). 6 = sunrise, 12 = noon, 18.5 = sunset, 0/23 = night. */
+  timeOfDay: number;
+  /** Day/night cycle speed multiplier (1 = 1 game hour every ~12s). */
+  cycleSpeed: number;
+  /** Randomly switch weather events at the configured frequency. */
+  autoWeather: boolean;
+  /** Initial / manually selected weather state. */
+  currentWeather: WeatherType;
+  /** Frequency of automatic random weather events. */
+  frequency: WeatherFrequency;
+  /** Smooth transition speed multiplier (0.2..3). */
+  transitionSpeed: number;
+  cloudsEnabled: boolean;
+  starsEnabled: boolean;
+  particlesEnabled: boolean;
+  lightningEnabled: boolean;
+  windStrength: number;
+  /** Darkness factor during night (0.5..1). High values ensure truly dark nights. */
+  nightDarkness: number;
 }
 
 export interface EnvironmentData {
@@ -690,6 +730,7 @@ export interface EnvironmentData {
   groundColor: string;
   gridVisible: boolean;
   skybox?: SkyboxData | null;
+  weather?: DynamicWeatherData | null;
   studioLightMode?: 'auto' | 'on' | 'off';
   giEnabled?: boolean;
   giIntensity?: number;

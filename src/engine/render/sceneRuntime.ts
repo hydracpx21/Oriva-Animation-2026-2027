@@ -17,6 +17,8 @@ import { evaluateTrack } from '../anim/anim';
 import { sampleLipSyncAtFrame } from '../audio/lipSync';
 import { aspectValue, resolveCamera } from '../camera/cinematic';
 import { loadSkyboxAsset } from '../io/modelIO';
+import { bakeModelToEquirectangular360, loadEquirectangularTexture } from './skyboxBaker';
+import { DynamicWeatherSystem } from './dynamicWeather';
 import { effectiveLightColorHex, kelvinToHex, normalizeLightData } from './lightingUtils';
 import {
   normalizeMaterialStyle,
@@ -352,6 +354,20 @@ export class SceneRuntime {
   private skyboxEnvTex: THREE.Texture | null = null;
   private skyboxSeq = 0;
   private skyboxPromise: Promise<void> | null = null;
+  readonly weather: DynamicWeatherSystem;
+  private weatherBaseExposure = 1.05;
+  private weatherBaseEnvMult = 0.75;
+  private weatherBaseBgMult = 1;
+  private weatherActive = false;
+  private weatherFog: THREE.Fog | null = null;
+  private weatherUnsub: (() => void) | null = null;
+  private onWeatherTrigger = (ev: Event) => {
+    const type = (ev as CustomEvent<{ type?: import('../../types').WeatherType }>).detail?.type;
+    if (type) this.weather.triggerWeather(type);
+  };
+  private onWeatherLightning = () => {
+    this.weather.triggerLightning();
+  };
   physics = new PhysicsSim();
   private physicsIds = new Set<string>();
   private animatedTransformIds = new Set<string>();
@@ -394,6 +410,14 @@ export class SceneRuntime {
     scene.add(this.skyboxGroup);
     this.helperGroup.name = 'helpers';
     scene.add(this.helperGroup);
+    this.weather = new DynamicWeatherSystem(scene);
+    if (typeof window !== 'undefined') {
+      this.weatherUnsub = this.weather.onSnapshot((snap) => {
+        window.dispatchEvent(new CustomEvent('orvia:weather-live', { detail: snap }));
+      });
+      window.addEventListener('orvia:weather-trigger', this.onWeatherTrigger);
+      window.addEventListener('orvia:weather-lightning', this.onWeatherLightning);
+    }
 
     this.gridMaterial = new THREE.ShaderMaterial({
       uniforms: {
@@ -838,10 +862,11 @@ export class SceneRuntime {
   private applyEnvironment(project: Project) {
     const env = project.environment;
     const is2d = resolveEngineMode(project) === '2d';
-    const isSkybox = !is2d && env.background === 'skybox' && Boolean(env.skybox?.dataUrl);
+    const isSkybox = !is2d && env.background === 'skybox' && Boolean(env.skybox?.dataUrl || env.skybox?.bakedDataUrl);
     if (isSkybox && env.skybox) {
       const sb = env.skybox;
-      const assetSig = `${sb.kind}:${sb.format}:${sb.name}:${sb.dataUrl.length}:${sb.dataUrl.slice(-48)}`;
+      const bakedSig = sb.bakedDataUrl ? `${sb.bakedDataUrl.length}:${sb.bakedDataUrl.slice(-24)}` : 'nobake';
+      const assetSig = `${sb.kind}:${sb.format}:${sb.name}:${sb.dataUrl.length}:${sb.dataUrl.slice(-32)}:${bakedSig}`;
       const rotRad = THREE.MathUtils.degToRad(sb.rotation || 0);
       if (assetSig !== this.skyboxSig) {
         this.skyboxSig = assetSig;
@@ -849,25 +874,54 @@ export class SceneRuntime {
         const seq = ++this.skyboxSeq;
         this.clearSkyboxModel();
         this.clearSkyboxTextures();
-        this.skyboxPromise = loadSkyboxAsset(sb).then(({ texture, model }) => {
+        const applyEquirectangular = (texture: THREE.Texture) => {
+          this.skyboxTex = texture;
+          this.scene.background = texture;
+          this.scene.backgroundIntensity = sb.intensity ?? 1;
+          this.scene.backgroundBlurriness = sb.blur ?? 0;
+          this.scene.backgroundRotation.set(0, THREE.MathUtils.degToRad(sb.rotation || 0), 0);
+          if (this.rendererRef) {
+            const pmrem = new THREE.PMREMGenerator(this.rendererRef);
+            pmrem.compileEquirectangularShader();
+            this.skyboxEnvTex = pmrem.fromEquirectangular(texture).texture;
+            this.scene.environment = this.skyboxEnvTex;
+            this.scene.environmentIntensity = Math.min(2.5, (sb.intensity ?? 1) * 0.85);
+            pmrem.dispose();
+          }
+        };
+        this.skyboxPromise = loadSkyboxAsset(sb).then(async ({ texture, model }) => {
           if (seq !== this.skyboxSeq) {
             texture?.dispose();
             return;
           }
           if (texture) {
-            this.skyboxTex = texture;
-            this.scene.background = texture;
-            this.scene.backgroundIntensity = sb.intensity ?? 1;
-            this.scene.backgroundBlurriness = sb.blur ?? 0;
-            this.scene.backgroundRotation.set(0, THREE.MathUtils.degToRad(sb.rotation || 0), 0);
-            if (this.rendererRef) {
-              const pmrem = new THREE.PMREMGenerator(this.rendererRef);
-              this.skyboxEnvTex = pmrem.fromEquirectangular(texture).texture;
-              this.scene.environment = this.skyboxEnvTex;
-              this.scene.environmentIntensity = Math.min(2, (sb.intensity ?? 1) * 0.75);
-              pmrem.dispose();
-            }
+            applyEquirectangular(texture);
           } else if (model) {
+            // Try on-demand 3D -> 360° equirectangular bake with real PBR lighting & textures
+            if (this.rendererRef) {
+              try {
+                const baked = await bakeModelToEquirectangular360(model, {
+                  renderer: this.rendererRef,
+                  cubeSize: 512,
+                  width: 1024,
+                  quality: 0.88,
+                  skyTopColor: env.colorA,
+                  skyBottomColor: env.colorB,
+                  intensity: 1,
+                });
+                if (seq !== this.skyboxSeq) return;
+                const bakedTex = await loadEquirectangularTexture(baked.dataUrl);
+                if (seq !== this.skyboxSeq) {
+                  bakedTex.dispose();
+                  return;
+                }
+                applyEquirectangular(bakedTex);
+                return;
+              } catch {
+                // Fall back to live 3D skybox holder below
+              }
+            }
+            if (seq !== this.skyboxSeq) return;
             model.updateMatrixWorld(true);
             const box = new THREE.Box3().setFromObject(model);
             const center = new THREE.Vector3();
@@ -888,7 +942,7 @@ export class SceneRuntime {
             this.skyboxGroup.add(holder);
             this.skyboxGroup.rotation.set(0, THREE.MathUtils.degToRad(sb.rotation || 0), 0);
             this.skyboxGroup.visible = true;
-            this.scene.background = new THREE.Color('#20242c');
+            this.scene.background = new THREE.Color(env.colorB || '#20242c');
             this.buildEnvFromSkyboxModel(holder, sb.intensity ?? 1);
           }
         }).catch(() => {
@@ -900,7 +954,7 @@ export class SceneRuntime {
         this.scene.backgroundBlurriness = sb.blur ?? 0;
         this.scene.backgroundRotation.set(0, rotRad, 0);
         if (this.skyboxEnvTex) {
-          this.scene.environmentIntensity = Math.min(2, (sb.intensity ?? 1) * 0.75);
+          this.scene.environmentIntensity = Math.min(2.5, (sb.intensity ?? 1) * 0.85);
         }
         if (this.skyboxGroup.visible) {
           this.skyboxGroup.rotation.set(0, rotRad, 0);
@@ -976,6 +1030,18 @@ export class SceneRuntime {
     this.hemi.intensity = giOn ? (env.giIntensity ?? 0.65) : 0;
 
     const envMult = isSkybox && env.skybox ? (env.skybox.intensity ?? 1) : 1;
+    this.weatherBaseExposure = this.globalExposure;
+    this.weatherBaseEnvMult = this.envReflectionIntensity * envMult;
+    this.weatherBaseBgMult = envMult;
+    this.weatherActive = !is2d && Boolean(env.weather?.enabled);
+    this.weather.syncConfig(is2d ? null : env.weather);
+
+    if (!this.weatherActive) {
+      this.keyLight.position.set(5, 9, 6);
+      this.keyLight.color.set('#fffdf9');
+      this.fillLight.color.set('#dfe4ec');
+    }
+
     if (!this.envRealtimeReflections && this.scene.environment === this.realtimeEnvTex) {
       this.scene.environment = this.skyboxEnvTex ?? this.defaultEnvTex;
     }
@@ -995,6 +1061,80 @@ export class SceneRuntime {
 
   markReflectionsDirty() {
     this.reflectionDirty = true;
+  }
+
+  /**
+   * Advances dynamic day/night cycles, automatic random weather events, clouds,
+   * lightning flashes, and 3D rain/snow/mist particles, applying TRUE dark-night
+   * and storm lighting to the scene in both Editor and Runtime.
+   */
+  stepWeather(dt: number, cameraPos: THREE.Vector3, cameraFar = 500) {
+    if (!this.project) return;
+    const is2d = resolveEngineMode(this.project) === '2d';
+    if (is2d || !this.weatherActive) {
+      if (this.weather.group.visible) {
+        this.weather.syncConfig(null);
+      }
+      return;
+    }
+    const env = this.project.environment;
+    const hasImportedSkybox =
+      env.background === 'skybox' &&
+      Boolean(env.skybox?.dataUrl || env.skybox?.bakedDataUrl);
+
+    const lf = this.weather.step(dt, cameraPos, cameraFar, hasImportedSkybox);
+    if (!lf.active) return;
+
+    // Apply TRUE Day/Night + Weather lighting (night is genuinely dark!)
+    this.keyLight.position.copy(lf.keyPosition);
+    this.keyLight.color.copy(lf.keyColor);
+    this.keyLight.intensity = lf.keyIntensity;
+    this.keyLight.castShadow = this.shadowsEnabled && lf.keyIntensity > 0.08;
+
+    this.fillLight.color.copy(lf.fillColor);
+    this.fillLight.intensity = lf.fillIntensity;
+
+    this.ambient.color.copy(lf.ambientColor);
+    this.ambient.intensity = lf.ambientIntensity;
+
+    this.hemi.color.copy(lf.hemiSkyColor);
+    this.hemi.groundColor.copy(lf.hemiGroundColor);
+    this.hemi.intensity = lf.hemiIntensity;
+
+    // Crush IBL environment & imported skybox glow at night so no daytime brightness lingers
+    this.scene.environmentIntensity = Math.min(3, Math.max(0.03, this.weatherBaseEnvMult * lf.envIntensityMult));
+    this.scene.backgroundIntensity = Math.max(0.04, this.weatherBaseBgMult * lf.bgIntensityMult);
+    this.globalExposure = Math.max(0.25, Math.min(4, this.weatherBaseExposure * lf.exposureMult));
+
+    // Dim live unbaked 3D skybox holder meshes too so night truly darkens everything
+    if (this.skyboxGroup.visible) {
+      const s = Math.max(0.04, this.weatherBaseBgMult * lf.bgIntensityMult);
+      this.skyboxGroup.traverse((n) => {
+        const m = n as THREE.Mesh;
+        if (!m.isMesh) return;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        for (const mat of mats) {
+          if (mat instanceof THREE.MeshBasicMaterial) {
+            const base = (mat.userData.baseColor as THREE.Color | undefined) ?? new THREE.Color('#ffffff');
+            mat.color.copy(base).multiplyScalar(s);
+          }
+        }
+      });
+    }
+
+    // Dynamic atmospheric fog driven by weather & twilight/night
+    if (lf.fogActive) {
+      if (!this.weatherFog) {
+        this.weatherFog = new THREE.Fog(lf.fogColor.getHex(), lf.fogNear, lf.fogFar);
+      } else {
+        this.weatherFog.color.copy(lf.fogColor);
+        this.weatherFog.near = lf.fogNear;
+        this.weatherFog.far = lf.fogFar;
+      }
+      this.scene.fog = this.weatherFog;
+    } else if (!env.fogEnabled) {
+      this.scene.fog = null;
+    }
   }
 
   private getMaxAnisotropy(): number {
@@ -3337,6 +3477,13 @@ export class SceneRuntime {
     this.backgroundTex?.dispose();
     this.grid.geometry.dispose();
     this.gridMaterial.dispose();
+    this.weatherUnsub?.();
+    this.weatherUnsub = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('orvia:weather-trigger', this.onWeatherTrigger);
+      window.removeEventListener('orvia:weather-lightning', this.onWeatherLightning);
+    }
+    this.weather.dispose();
     this.ground.geometry.dispose();
     (this.ground.material as THREE.Material).dispose();
   }

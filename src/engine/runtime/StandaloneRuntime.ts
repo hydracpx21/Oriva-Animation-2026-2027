@@ -392,7 +392,6 @@ export class StandaloneRuntime {
     this.luauRuntime.stepProject(this.project, dt, bpHost);
 
     this.runtime.updateStylizedMaterials(this.elapsedSec);
-    this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
     const size = this.renderer.getSize(new THREE.Vector2());
     const finalCam = this.activeRenderCamera();
     this.uiOverlay.setVisible(Boolean(finalCam));
@@ -406,6 +405,9 @@ export class StandaloneRuntime {
       engineProfiler.endFrame(dt);
       return;
     }
+    const camFar = (finalCam as THREE.PerspectiveCamera).far || 2000;
+    this.runtime.stepWeather(dt, finalCam.position, camFar);
+    this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
     const shouldShake = this.shakeTimeLeft > 0 && this.shakeDuration > 0;
     const savedCamPos = shouldShake ? finalCam.position.clone() : null;
     if (shouldShake) {
@@ -426,6 +428,7 @@ export class StandaloneRuntime {
           exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
         }
       : basePost;
+    this.runtime.syncSkyboxCamera(finalCam.position, camFar);
     this.postPipeline.render({
       camera: finalCam,
       width: Math.max(1, size.x),

@@ -10,31 +10,30 @@
   place-items: center;
   background: var(--bg);
   color: var(--text);
-  overflow: auto;
-  padding: clamp(16px, 3vw, 40px);
+  overflow: hidden;
+  padding: clamp(12px, 2.5vw, 32px);
 }
 
 .ov-login-shell {
   display: grid;
-  grid-template-columns: minmax(280px, 46%) minmax(320px, 54%);
+  grid-template-columns: minmax(300px, 46%) minmax(340px, 54%);
   width: min(1040px, 100%);
-  min-height: min(600px, calc(100vh - 48px));
+  height: min(620px, calc(100dvh - 32px));
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: 14px;
   overflow: hidden;
   background: var(--panel);
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.58);
 }
 
 .ov-login-visual {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: clamp(28px, 4vw, 44px);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: clamp(28px, 3.8vw, 44px);
   background:
-    radial-gradient(480px 360px at 18% 22%, rgba(255, 255, 255, 0.06), transparent 72%),
-    linear-gradient(160deg, #090c12 0%, #05070b 100%);
+    radial-gradient(460px 340px at 16% 20%, rgba(124, 148, 255, 0.08), transparent 72%),
+    linear-gradient(165deg, #090c13 0%, #05070b 100%);
   border-right: 1px solid var(--line-soft);
   overflow: hidden;
 }
@@ -43,11 +42,11 @@
   position: absolute;
   inset: 0;
   pointer-events: none;
-  opacity: 0.24;
+  opacity: 0.22;
   background:
-    linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px) 0 0 / 52px 52px,
-    linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px) 0 0 / 52px 52px;
-  mask-image: radial-gradient(circle at 38% 58%, #000 0%, transparent 78%);
+    linear-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px) 0 0 / 48px 48px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.06) 1px, transparent 1px) 0 0 / 48px 48px;
+  mask-image: radial-gradient(circle at 38% 54%, #000 0%, transparent 78%);
 }
 
 .ov-login-glow {
@@ -57,7 +56,7 @@
   width: 140%;
   height: 55%;
   pointer-events: none;
-  background: radial-gradient(ellipse at center, rgba(160, 180, 220, 0.11), transparent 70%);
+  background: radial-gradient(ellipse at center, rgba(110, 142, 220, 0.12), transparent 70%);
 }
 
 .ov-login-visual-top,
@@ -67,15 +66,42 @@
   z-index: 2;
 }
 
+.ov-login-visual-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 32px;
+}
+
+.ov-login-version {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: #8b98b2;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: 5px;
+  padding: 3px 7px;
+}
+
+.ov-login-visual-mid {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+}
+
 .ov-login-logo-wrap {
-  width: 54px;
-  height: 54px;
+  width: 52px;
+  height: 52px;
   display: grid;
   place-items: center;
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04);
-  margin-bottom: 24px;
+  margin-bottom: 22px;
+  flex: 0 0 auto;
 }
 
 .ov-login-logo-wrap img {
@@ -88,19 +114,59 @@
 .ov-login-visual-mid h1 {
   margin: 0 0 14px;
   font-family: 'Outfit', var(--font);
-  font-size: clamp(26px, 3.1vw, 38px);
+  font-size: clamp(24px, 2.8vw, 35px);
   font-weight: 600;
   letter-spacing: -0.03em;
-  line-height: 1.08;
+  line-height: 1.1;
   color: #f4f6fa;
 }
 
 .ov-login-visual-mid p {
-  margin: 0;
-  max-width: 34ch;
-  font-size: 13.5px;
+  margin: 0 0 24px;
+  max-width: 36ch;
+  font-size: 13px;
   line-height: 1.62;
   color: #9ba7be;
+}
+
+.ov-login-specs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  max-width: 360px;
+}
+
+.ov-login-spec {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.ov-login-spec span {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #6e7b93;
+}
+
+.ov-login-spec strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #e4eaf5;
+  white-space: nowrap;
+}
+
+.ov-login-visual-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .ov-login-visual-foot span {
@@ -111,60 +177,73 @@
 }
 
 .ov-login-pane {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: clamp(28px, 4.5vw, 56px);
+  display: grid;
+  place-items: center;
+  padding: clamp(24px, 4vw, 48px);
   background: var(--bg-2);
+  overflow: hidden;
 }
 
 .ov-login-card {
   width: 100%;
   max-width: 380px;
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
+  height: 492px;
+  display: grid;
+  grid-template-rows: auto 74px 40px 1fr auto;
+  align-content: stretch;
+  gap: 14px;
 }
 
 .ov-login-mobile-brand {
   display: none;
+  height: 28px;
+  align-items: center;
+}
+
+.ov-login-head {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 74px;
+  overflow: hidden;
 }
 
 .ov-login-head h2 {
   margin: 0 0 6px;
   font-family: 'Outfit', var(--font);
-  font-size: 24px;
+  font-size: 23px;
   font-weight: 600;
   letter-spacing: -0.02em;
+  line-height: 1.2;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .ov-login-head p {
   margin: 0;
   font-size: 12.5px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--muted);
-}
-
-.ov-login-head .ov-login-local-note {
-  margin-top: 8px;
-  font-size: 11.5px;
-  color: var(--accent-2, #8b7cff);
-  letter-spacing: 0.01em;
+  height: 36px;
+  overflow: hidden;
 }
 
 .ov-login-tabs {
+  grid-row: 3;
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px;
+  height: 40px;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 9px;
   background: var(--panel);
+  box-sizing: border-box;
 }
 
 .ov-login-tabs button {
-  height: 32px;
+  height: 30px;
   border: none;
   border-radius: 6px;
   background: transparent;
@@ -172,7 +251,11 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.ov-login-tabs button:hover:not(.active) {
+  color: var(--text-2);
 }
 
 .ov-login-tabs button.active {
@@ -182,20 +265,26 @@
 }
 
 .ov-login-form {
+  grid-row: 4;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 12px;
+  min-height: 0;
 }
 
 .ov-login-field {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  height: 64px;
+  flex: 0 0 64px;
 }
 
 .ov-login-field > span {
   font-size: 11.5px;
   font-weight: 600;
+  line-height: 16px;
+  height: 16px;
   color: var(--text-2);
 }
 
@@ -203,6 +292,8 @@
   position: relative;
   display: flex;
   align-items: center;
+  height: 42px;
+  flex: 0 0 42px;
 }
 
 .ov-login-icon {
@@ -222,11 +313,12 @@
   color: var(--text);
   font-size: 13px;
   outline: none;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  box-sizing: border-box;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
 }
 
 .ov-login-input-wrap input:focus {
-  border-color: var(--line-strong);
+  border-color: var(--accent-2, var(--line-strong));
   background: var(--panel-2);
 }
 
@@ -234,9 +326,14 @@
   color: var(--dim);
 }
 
+.ov-login-input-wrap input:disabled {
+  opacity: 0.72;
+  cursor: not-allowed;
+}
+
 .ov-login-eye {
   position: absolute;
-  right: 8px;
+  right: 7px;
   width: 28px;
   height: 28px;
   border: none;
@@ -252,24 +349,104 @@
   color: var(--text);
 }
 
-.ov-login-error {
-  padding: 10px 12px;
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  border-radius: 8px;
-  background: rgba(239, 68, 68, 0.1);
-  color: #fca5a5;
-  font-size: 12px;
-  line-height: 1.45;
+/* Fixed 64px slot: holds Name input in register mode or session note in login mode */
+.ov-login-slot-fixed {
+  height: 64px;
+  flex: 0 0 64px;
+  display: flex;
+  align-items: flex-end;
 }
 
-[data-theme="light"] .ov-login-error {
+.ov-login-slot-fixed > .ov-login-field {
+  width: 100%;
+}
+
+.ov-login-session-note {
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  box-sizing: border-box;
+}
+
+[data-theme="light"] .ov-login-session-note {
+  background: rgba(15, 23, 42, 0.03);
+}
+
+.ov-login-note-icon {
+  flex: 0 0 15px;
+  color: var(--accent-2, #8b9dff);
+}
+
+/* Fixed 40px feedback slot: never grows, shrinks, or shifts adjacent elements */
+.ov-login-feedback {
+  height: 40px;
+  flex: 0 0 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  font-size: 11.5px;
+  line-height: 1.3;
+  box-sizing: border-box;
+  overflow: hidden;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.ov-login-feedback.is-error {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: rgba(239, 68, 68, 0.1);
+  color: #fca5a5;
+}
+
+[data-theme="light"] .ov-login-feedback.is-error {
   color: #b91c1c;
   background: rgba(239, 68, 68, 0.08);
 }
 
+.ov-login-feedback.is-warn {
+  border-color: rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.1);
+  color: #fcd34d;
+}
+
+[data-theme="light"] .ov-login-feedback.is-warn {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.ov-login-feedback.is-busy {
+  border-color: var(--line);
+  background: var(--panel);
+  color: var(--text-2);
+}
+
+.ov-login-feedback-icon {
+  flex: 0 0 14px;
+}
+
+.ov-login-feedback-text {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 .ov-login-submit {
-  margin-top: 4px;
+  width: 100%;
   height: 44px;
+  flex: 0 0 44px;
   border-radius: 9px;
   border: 1px solid var(--btn-primary-border);
   background: var(--btn-primary-bg);
@@ -277,12 +454,27 @@
   box-shadow: var(--btn-primary-shadow);
   font-size: 13px;
   font-weight: 600;
-  display: inline-flex;
+  display: grid;
+  grid-template-columns: 16px 1fr 16px;
   align-items: center;
-  justify-content: center;
-  gap: 8px;
+  padding: 0 16px;
   cursor: pointer;
-  transition: background 0.15s ease, opacity 0.15s ease, transform 0.15s ease;
+  box-sizing: border-box;
+  transition: background-color 0.14s ease, opacity 0.14s ease;
+}
+
+.ov-login-submit-label {
+  grid-column: 2;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.ov-login-submit-icon {
+  grid-column: 3;
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
 }
 
 .ov-login-submit:hover:not(:disabled) {
@@ -290,8 +482,30 @@
 }
 
 .ov-login-submit:disabled {
-  opacity: 0.65;
+  opacity: 0.72;
   cursor: not-allowed;
+}
+
+@keyframes ov-login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ov-login-spin {
+  animation: ov-login-spin 0.8s linear infinite;
+}
+
+.ov-login-footer {
+  grid-row: 5;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--dim);
+  letter-spacing: 0.03em;
 }
 
 /* ---------- Integrated Orvia File Browser ---------- */
@@ -1024,16 +1238,27 @@
 @media (max-width: 720px) {
   .ov-login-shell {
     grid-template-columns: 1fr;
-    min-height: 0;
+    height: min(600px, calc(100dvh - 24px));
   }
 
   .ov-login-visual {
     display: none;
   }
 
+  .ov-login-pane {
+    padding: 20px 22px;
+  }
+
+  .ov-login-card {
+    height: 100%;
+    max-height: 520px;
+    grid-template-rows: 28px 70px 40px 1fr 20px;
+    gap: 12px;
+  }
+
   .ov-login-mobile-brand {
+    grid-row: 1;
     display: flex;
-    margin-bottom: 4px;
   }
 
   .ov-fb-body {
@@ -1045,21 +1270,38 @@
   }
 }
 
-@media (max-width: 540px) and (orientation: landscape) {
+@media (max-width: 720px) and (orientation: landscape) {
   .ov-login-shell {
-    grid-template-columns: 40% 60%;
+    grid-template-columns: 38% 62%;
+    height: min(460px, calc(100dvh - 20px));
   }
 
   .ov-login-visual {
-    display: flex;
-    padding: 20px;
+    display: grid;
+    padding: 18px;
   }
 
-  .ov-login-visual-mid p {
+  .ov-login-visual-mid p,
+  .ov-login-specs {
     display: none;
+  }
+
+  .ov-login-card {
+    grid-template-rows: 0px 58px 36px 1fr 18px;
+    gap: 10px;
   }
 
   .ov-login-mobile-brand {
     display: none;
+  }
+
+  .ov-login-head {
+    height: 58px;
+  }
+
+  .ov-login-head p {
+    height: 20px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
   }
 }

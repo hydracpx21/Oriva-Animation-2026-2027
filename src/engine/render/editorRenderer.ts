@@ -2231,6 +2231,8 @@ export class EditorRenderer {
     ]);
     const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && !view.missingPlayCamera);
     this.runtime.updateGrid(view.camera, activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target);
+    const viewCamFar = (view.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far || 500;
+    this.runtime.stepWeather(dt, view.camera.position, viewCamFar);
     const baseExposure = view.data
       ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
       : this.runtime.globalExposure;

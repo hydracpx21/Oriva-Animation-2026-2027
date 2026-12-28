@@ -418,10 +418,40 @@ function buildRuntimeSceneSummary(project: Project) {
     playerTargetId: playerObj?.id ?? null,
     physics: project.physics,
     environment: {
+      background: project.environment?.background ?? 'gradient',
       colorA: project.environment?.colorA ?? '#131722',
       colorB: project.environment?.colorB ?? '#090b10',
       gridVisible: project.environment?.gridVisible ?? true,
       groundVisible: project.environment?.groundVisible ?? true,
+      skybox: project.environment?.skybox && (project.environment.skybox.bakedDataUrl || (project.environment.skybox.kind !== 'model' && project.environment.skybox.dataUrl))
+        ? {
+            kind: project.environment.skybox.kind,
+            name: project.environment.skybox.name,
+            format: project.environment.skybox.format,
+            rotation: project.environment.skybox.rotation ?? 0,
+            intensity: project.environment.skybox.intensity ?? 1,
+            blur: project.environment.skybox.blur ?? 0,
+            dataUrl: project.environment.skybox.bakedDataUrl || project.environment.skybox.dataUrl,
+          }
+        : null,
+      weather: project.environment?.weather?.enabled
+        ? {
+            enabled: true,
+            dayNightEnabled: project.environment.weather.dayNightEnabled ?? true,
+            timeOfDay: project.environment.weather.timeOfDay ?? 13.5,
+            cycleSpeed: project.environment.weather.cycleSpeed ?? 0.75,
+            autoWeather: project.environment.weather.autoWeather ?? true,
+            currentWeather: project.environment.weather.currentWeather ?? 'clear',
+            frequency: project.environment.weather.frequency ?? 'normal',
+            transitionSpeed: project.environment.weather.transitionSpeed ?? 1,
+            cloudsEnabled: project.environment.weather.cloudsEnabled ?? true,
+            starsEnabled: project.environment.weather.starsEnabled ?? true,
+            particlesEnabled: project.environment.weather.particlesEnabled ?? true,
+            lightningEnabled: project.environment.weather.lightningEnabled ?? true,
+            windStrength: project.environment.weather.windStrength ?? 0.85,
+            nightDarkness: project.environment.weather.nightDarkness ?? 0.92,
+          }
+        : null,
     },
     blueprints,
     luauScripts,
@@ -724,6 +754,43 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     let panX = 0, panY = 0;
     let drag = null;
     const keys = new Set();
+    let skyboxImg = null;
+    if (SCENE.environment && SCENE.environment.background === 'skybox' && SCENE.environment.skybox && SCENE.environment.skybox.dataUrl) {
+      const img = new Image();
+      img.onload = () => { skyboxImg = img; };
+      img.src = SCENE.environment.skybox.dataUrl;
+    }
+
+    // Dynamic weather runtime state for exported game
+    const WCFG = SCENE.environment && SCENE.environment.weather && SCENE.environment.weather.enabled ? SCENE.environment.weather : null;
+    const WPRESETS = {
+      clear:   { rain: 0, snow: 0, fog: 0, cloud: 0.18, dark: 0.05, wind: 0.3, light: 1.0, bolt: 0 },
+      cloudy:  { rain: 0, snow: 0, fog: 0.18, cloud: 0.72, dark: 0.42, wind: 0.55, light: 0.58, bolt: 0 },
+      drizzle: { rain: 0.32, snow: 0, fog: 0.34, cloud: 0.78, dark: 0.52, wind: 0.65, light: 0.5, bolt: 0 },
+      rain:    { rain: 0.76, snow: 0, fog: 0.52, cloud: 0.9, dark: 0.72, wind: 1.05, light: 0.36, bolt: 0.06 },
+      storm:   { rain: 1.0, snow: 0, fog: 0.68, cloud: 0.98, dark: 0.95, wind: 1.85, light: 0.2, bolt: 1.0 },
+      snow:    { rain: 0, snow: 1.0, fog: 0.48, cloud: 0.8, dark: 0.3, wind: 0.6, light: 0.62, bolt: 0 },
+      fog:     { rain: 0, snow: 0, fog: 0.96, cloud: 0.84, dark: 0.45, wind: 0.22, light: 0.44, bolt: 0 },
+      windy:   { rain: 0, snow: 0, fog: 0.22, cloud: 0.56, dark: 0.3, wind: 1.95, light: 0.78, bolt: 0 },
+    };
+    const WKEYS = Object.keys(WPRESETS);
+    const WFREQ = { low: [70, 110], normal: [35, 55], high: [16, 28], extreme: [8, 14] };
+    let wHour = WCFG ? (WCFG.timeOfDay || 13.5) : 12;
+    let wType = WCFG ? (WCFG.currentWeather || 'clear') : 'clear';
+    let wCur = Object.assign({}, WPRESETS[wType] || WPRESETS.clear);
+    let wTimer = 35;
+    let wFlash = 0;
+    let wBoltTimer = 5;
+    let wStars = [];
+    let wDrops = [];
+    let wFlakes = [];
+    if (WCFG) {
+      const fr = WFREQ[WCFG.frequency] || WFREQ.normal;
+      wTimer = fr[0] + Math.random() * (fr[1] - fr[0]);
+      for (let i = 0; i < 110; i++) wStars.push({ u: Math.random(), v: Math.random() * 0.55, r: 0.7 + Math.random() * 1.4, p: Math.random() * 6.28 });
+      for (let i = 0; i < 180; i++) wDrops.push({ x: Math.random(), y: Math.random(), s: 0.7 + Math.random() * 0.6 });
+      for (let i = 0; i < 130; i++) wFlakes.push({ x: Math.random(), y: Math.random(), r: 1.2 + Math.random() * 2.2, p: Math.random() * 6.28 });
+    }
 
     canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
     canvas.addEventListener('pointermove', (e) => {
@@ -1334,11 +1401,93 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       const sy = shakeK ? (Math.cos(now * 0.063) + Math.random() - 0.5) * shakeK : 0;
       ctx.save();
       if (shakeK) ctx.translate(sx, sy);
+      let wDay = 1;
+      let wLight = 1;
+      if (WCFG && SCENE.engineMode !== '2d') {
+        if (WCFG.dayNightEnabled && WCFG.cycleSpeed > 0) wHour = (wHour + (dt * WCFG.cycleSpeed) / 12) % 24;
+        if (WCFG.autoWeather) {
+          wTimer -= dt;
+          if (wTimer <= 0) {
+            const choices = WKEYS.filter((k) => k !== wType);
+            wType = choices[Math.floor(Math.random() * choices.length)];
+            const fr = WFREQ[WCFG.frequency] || WFREQ.normal;
+            wTimer = fr[0] + Math.random() * (fr[1] - fr[0]);
+          }
+        }
+        const wt = WPRESETS[wType] || WPRESETS.clear;
+        const wk = 1 - Math.exp(-dt * 0.45 * (WCFG.transitionSpeed || 1));
+        for (const key of ['rain', 'snow', 'fog', 'cloud', 'dark', 'wind', 'light', 'bolt']) wCur[key] += (wt[key] - wCur[key]) * wk;
+        if (WCFG.lightningEnabled && wCur.bolt > 0.25) {
+          wBoltTimer -= dt;
+          if (wBoltTimer <= 0) { wFlash = 1; wBoltTimer = 3 + Math.random() * 6; }
+        }
+        if (wFlash > 0) wFlash = Math.max(0, wFlash - dt * 4.2);
+        const sunElev = Math.sin(((wHour - 6) / 24) * Math.PI * 2);
+        wDay = Math.max(0, Math.min(1, (sunElev + 0.14) / 0.38));
+        wLight = (0.06 + (1 - (WCFG.nightDarkness || 0.92)) * 0.2 + wDay * 0.94 * wCur.light) + wFlash * 0.7;
+      }
+
       const grad = ctx.createLinearGradient(0, 0, 0, h);
-      grad.addColorStop(0, SCENE.environment.colorA || '#1a2232');
-      grad.addColorStop(1, SCENE.environment.colorB || '#0b0f17');
+      if (WCFG && SCENE.engineMode !== '2d') {
+        const tr = Math.round(2 + wDay * 37);
+        const tg = Math.round(4 + wDay * 94);
+        const tb = Math.round(10 + wDay * 166);
+        const br = Math.round(5 + wDay * 154);
+        const bg = Math.round(9 + wDay * 187);
+        const bb = Math.round(20 + wDay * 215);
+        grad.addColorStop(0, 'rgb(' + tr + ',' + tg + ',' + tb + ')');
+        grad.addColorStop(1, 'rgb(' + br + ',' + bg + ',' + bb + ')');
+      } else {
+        grad.addColorStop(0, SCENE.environment.colorA || '#1a2232');
+        grad.addColorStop(1, SCENE.environment.colorB || '#0b0f17');
+      }
       ctx.fillStyle = grad;
       ctx.fillRect(-30, -30, w + 60, h + 60);
+
+      if (skyboxImg && skyboxImg.width > 0 && SCENE.environment.skybox) {
+        const sb = SCENE.environment.skybox;
+        const rotRad = ((sb.rotation || 0) * Math.PI) / 180;
+        const uOffset = (((yaw + rotRad) / (Math.PI * 2)) % 1 + 1) % 1;
+        const drawW = Math.max(w * 2, (skyboxImg.width / Math.max(1, skyboxImg.height)) * h * 1.15);
+        const drawH = Math.max(h * 1.5, h + Math.abs(pitch) * h * 0.45);
+        const shiftX = -uOffset * drawW;
+        const pitchNorm = Math.max(-1, Math.min(1, pitch / 1.45));
+        const shiftY = -((drawH - h) * 0.5) + pitchNorm * ((drawH - h) * 0.42);
+        const prevAlpha = ctx.globalAlpha;
+        ctx.globalAlpha = 1;
+        const prevFilter = ctx.filter;
+        const bright = Math.max(0.06, Math.min(2.5, (sb.intensity == null ? 1 : sb.intensity) * wLight));
+        const blurPx = Math.max(0, (sb.blur || 0) * 10);
+        if (typeof ctx.filter === 'string') {
+          ctx.filter = blurPx > 0.1
+            ? 'brightness(' + bright.toFixed(2) + ') blur(' + blurPx.toFixed(1) + 'px)'
+            : 'brightness(' + bright.toFixed(2) + ')';
+        }
+        ctx.drawImage(skyboxImg, shiftX, shiftY, drawW, drawH);
+        ctx.drawImage(skyboxImg, shiftX + drawW, shiftY, drawW, drawH);
+        if (shiftX > 0) ctx.drawImage(skyboxImg, shiftX - drawW, shiftY, drawW, drawH);
+        if (typeof ctx.filter === 'string') ctx.filter = prevFilter || 'none';
+        ctx.globalAlpha = prevAlpha;
+      }
+
+      if (WCFG && SCENE.engineMode !== '2d') {
+        if (WCFG.starsEnabled && wDay < 0.65) {
+          const sa = (1 - wDay / 0.65) * Math.max(0.05, 1 - wCur.cloud * 0.85);
+          for (const st of wStars) {
+            const tw = 0.65 + 0.35 * Math.sin(now * 0.002 + st.p);
+            ctx.fillStyle = 'rgba(225,236,255,' + (sa * tw).toFixed(2) + ')';
+            ctx.fillRect(st.u * w, st.v * h, st.r, st.r);
+          }
+        }
+        if (wDay < 0.95) {
+          ctx.fillStyle = 'rgba(3,6,14,' + ((1 - wDay) * (WCFG.nightDarkness || 0.92) * 0.62).toFixed(2) + ')';
+          ctx.fillRect(-30, -30, w + 60, h + 60);
+        }
+        if (wFlash > 0.05) {
+          ctx.fillStyle = 'rgba(210,230,255,' + (wFlash * 0.42).toFixed(2) + ')';
+          ctx.fillRect(-30, -30, w + 60, h + 60);
+        }
+      }
 
       if (SCENE.environment.gridVisible) {
         ctx.strokeStyle = 'rgba(255,255,255,0.09)';
@@ -1374,7 +1523,8 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           const vx = pts[2][0] - pts[0][0], vy = pts[2][1] - pts[0][1], vz = pts[2][2] - pts[0][2];
           const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
           const nl = Math.hypot(nx, ny, nz) || 1;
-          const light = Math.max(0.28, Math.min(1.15, (nx / nl) * 0.35 + (ny / nl) * 0.65 + (nz / nl) * 0.45 + 0.4));
+          const baseLight = Math.max(0.28, Math.min(1.15, (nx / nl) * 0.35 + (ny / nl) * 0.65 + (nz / nl) * 0.45 + 0.4));
+          const light = WCFG && SCENE.engineMode !== '2d' ? baseLight * Math.max(0.08, Math.min(1.5, wLight)) : baseLight;
           tris.push({ proj, z, fill: hexShade(o.color, light) });
         }
       }
@@ -1389,6 +1539,45 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         ctx.strokeStyle = 'rgba(0,0,0,0.22)';
         ctx.lineWidth = 0.7;
         ctx.stroke();
+      }
+
+      if (WCFG && SCENE.engineMode !== '2d') {
+        if (wCur.fog > 0.12) {
+          const fr = Math.round(12 + wDay * 140);
+          const fg = Math.round(18 + wDay * 150);
+          const fb = Math.round(30 + wDay * 165);
+          ctx.fillStyle = 'rgba(' + fr + ',' + fg + ',' + fb + ',' + Math.min(0.45, wCur.fog * 0.36).toFixed(2) + ')';
+          ctx.fillRect(-30, -30, w + 60, h + 60);
+        }
+        if (WCFG.particlesEnabled && wCur.rain > 0.04) {
+          const count = Math.floor(wDrops.length * Math.min(1, wCur.rain));
+          const slant = (WCFG.windStrength || 0.85) * wCur.wind * 7;
+          ctx.strokeStyle = 'rgba(195,218,245,' + Math.min(0.65, (0.2 + wCur.rain * 0.4) * (0.45 + wDay * 0.55)).toFixed(2) + ')';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          for (let i = 0; i < count; i++) {
+            const d = wDrops[i];
+            d.y = (d.y + dt * (1.1 + wCur.rain * 0.9) * d.s) % 1;
+            d.x = (d.x + dt * (slant * 0.025) * d.s + 1) % 1;
+            const x = d.x * w, y = d.y * h;
+            ctx.moveTo(x, y);
+            ctx.lineTo(x - slant, y + 14 + wCur.rain * 10);
+          }
+          ctx.stroke();
+        }
+        if (WCFG.particlesEnabled && wCur.snow > 0.04) {
+          const count = Math.floor(wFlakes.length * Math.min(1, wCur.snow));
+          const bright = Math.round(60 + wDay * 190);
+          ctx.fillStyle = 'rgba(' + bright + ',' + (bright + 4) + ',' + Math.min(255, bright + 10) + ',' + Math.min(0.85, wCur.snow * 0.8).toFixed(2) + ')';
+          for (let i = 0; i < count; i++) {
+            const f = wFlakes[i];
+            f.y = (f.y + dt * (0.09 + (f.r * 0.025))) % 1;
+            f.x = (f.x + dt * (0.02 * (WCFG.windStrength || 0.85) + Math.sin(now * 0.001 + f.p) * 0.015) + 1) % 1;
+            ctx.beginPath();
+            ctx.arc(f.x * w, f.y * h, f.r, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
       }
 
       if (!SCENE.objects.length) {
