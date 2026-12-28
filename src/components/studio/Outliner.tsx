@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Bone, Box, Boxes, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
-  Eye, EyeOff, Flame, Focus, FolderOpen, FolderPlus, Gamepad2, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
+  Eye, EyeOff, Flame, Focus, FolderPlus, Gamepad2, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
   Sun, Trash2, Unlock, Wind, X,
 } from 'lucide-react';
 import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
@@ -503,7 +503,7 @@ export function Outliner() {
                             setCollectionColor(col.id, next);
                           }}
                         />
-                        <FolderOpen size={12} className="col-folder-icon" />
+                        <span className="col-folder-icon" aria-hidden="true" style={{ fontSize: 12, lineHeight: 1 }}>📁</span>
                         {editingCol === col.id ? (
                           <input
                             className="outliner-rename"

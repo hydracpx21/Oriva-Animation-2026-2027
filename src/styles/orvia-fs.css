@@ -283,6 +283,13 @@
   justify-content: center;
 }
 
+.ofs-folder-emoji {
+  font-size: 13px;
+  line-height: 1;
+  width: 15px;
+  text-align: center;
+}
+
 .ofs-ico.folder { color: #e2b86b; }
 .ofs-ico.folder-open { color: #f0ca7d; }
 .ofs-ico.manifest { color: var(--accent-2); }

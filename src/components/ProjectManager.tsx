@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Copy, Cpu, Download, Folder, FolderOpen, GitBranch, Globe, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Smartphone, Trash2, Upload, X,
+  Copy, Cpu, Download, GitBranch, Globe, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Smartphone, Trash2, Upload, X,
   AlertTriangle, Box, Check, Heart, Layers,
 } from 'lucide-react';
 import type { Project, ProjectMeta, RenderSettings } from '../types';
@@ -225,7 +225,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         <Brand />
         <span className="spacer" style={{ flex: 1 }} />
         <div className="pm-storage">
-          <HardDrive size={13} />
+          <span aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span>
           {folder || localFallbackLabel ? <span>{t('storage')}: <b>{folder || localFallbackLabel}</b></span> : <span>{t('storage')}: <b>{t('local')}</b></span>}
           <button className="btn tiny" onClick={() => openBrowser('folder')} title="Abrir navegador de arquivos Orvia">
             {folder || localFallbackLabel ? t('change') : 'Arquivos Locais'}
@@ -440,7 +440,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             title={resolvedPath}
                             onClick={chooseFolder}
                           />
-                          <Folder size={14} className="np-path-icon" />
+                          <span className="np-path-icon" aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span>
                         </div>
                         <button
                           type="button"
@@ -449,7 +449,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                           onClick={chooseFolder}
                           title="Abrir navegador de pastas"
                         >
-                          <FolderOpen size={14} />
+                          <span aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span>
                           <span>Escolher</span>
                         </button>
                       </div>

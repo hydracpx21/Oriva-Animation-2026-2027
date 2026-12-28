@@ -805,6 +805,75 @@
   margin-top: 6px;
 }
 
+.ov-fb-folder-emoji {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  line-height: 1;
+  flex: none;
+}
+
+.ov-fb-folder-emoji.lg {
+  font-size: 28px;
+}
+
+.ov-fb-folder-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.ov-fb-folder-bar-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ov-fb-folder-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ov-fb-inline-create {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 360px;
+  margin-top: 6px;
+}
+
+.ov-fb-inline-create input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--bg-2);
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+
+.ov-fb-inline-create input:focus {
+  border-color: var(--accent-line);
+}
+
 .ov-fb-drag-overlay {
   position: absolute;
   inset: 12px;

@@ -1,5 +1,6 @@
 import type { Project } from '../types';
 import { useAuthStore } from '../store/authStore';
+import { isStandaloneApp } from '../lib/appRuntime';
 
 export interface OrviaFsEntry {
   name: string;
@@ -65,6 +66,10 @@ function headers(includeJson = false): HeadersInit {
 }
 
 async function parseJson<T>(res: Response): Promise<T> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json') && !contentType.includes('+json')) {
+    throw new Error(`Resposta inesperada do servidor (${res.status}).`);
+  }
   const data = await res.json().catch(() => ({})) as T & { error?: string };
   if (!res.ok) {
     throw new Error(data.error || `Falha no sistema de arquivos (${res.status}).`);
@@ -95,20 +100,477 @@ export function collectFolders(entries: OrviaFsEntry[]): string[] {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Local IndexedDB .orvia Virtual Filesystem (used in APK/offline or server fallback)
+// ---------------------------------------------------------------------------
+
+const FS_DB_NAME = 'orvia-project-fs';
+const FS_DB_VERSION = 1;
+const FS_STORE = 'trees';
+
+interface LocalFsFileRecord {
+  content: string;
+  binary: boolean;
+  size: number;
+  mtimeMs: number;
+}
+
+interface LocalFsProjectRecord {
+  projectId: string;
+  manifest: OrviaProjectManifest;
+  folders: string[];
+  files: Record<string, LocalFsFileRecord>;
+}
+
+const DEFAULT_FOLDERS_3D = [
+  'Scenes',
+  'Models',
+  'Materials',
+  'Blueprints',
+  'Textures',
+  'Audio',
+  'Prefabs',
+  'Config',
+];
+
+const DEFAULT_FOLDERS_2D = [
+  'Scenes',
+  'Sprites',
+  'Materials',
+  'Blueprints',
+  'Textures',
+  'Audio',
+  'Prefabs',
+  'Config',
+];
+
+const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.glb', '.fbx', '.mp3', '.wav', '.ogg']);
+
+function openFsDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(FS_DB_NAME, FS_DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(FS_STORE)) {
+        db.createObjectStore(FS_STORE, { keyPath: 'projectId' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function getLocalFsRecord(projectId: string): Promise<LocalFsProjectRecord | null> {
+  try {
+    const db = await openFsDb();
+    return await new Promise<LocalFsProjectRecord | null>((resolve, reject) => {
+      const t = db.transaction(FS_STORE, 'readonly');
+      const req = t.objectStore(FS_STORE).get(projectId);
+      req.onsuccess = () => resolve((req.result as LocalFsProjectRecord | undefined) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function putLocalFsRecord(record: LocalFsProjectRecord): Promise<void> {
+  const db = await openFsDb();
+  await new Promise<void>((resolve, reject) => {
+    const t = db.transaction(FS_STORE, 'readwrite');
+    const req = t.objectStore(FS_STORE).put(record);
+    req.onsuccess = () => resolve();
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function deleteLocalFsRecord(projectId: string): Promise<void> {
+  try {
+    const db = await openFsDb();
+    await new Promise<void>((resolve, reject) => {
+      const t = db.transaction(FS_STORE, 'readwrite');
+      const req = t.objectStore(FS_STORE).delete(projectId);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  } catch { /* ignore */ }
+}
+
+function sanitizeSlug(raw: string, fallback = 'item'): string {
+  const s = String(raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 80);
+  return s || fallback;
+}
+
+function normalizeRelPath(raw: string): string {
+  const clean = raw
+    .replace(/\\/g, '/')
+    .replace(/^res:\/\//i, '')
+    .replace(/^\/+|\/+$/g, '')
+    .split('/')
+    .filter((s) => s && s !== '.' && s !== '..')
+    .join('/');
+  return clean;
+}
+
+function extOf(name: string): string {
+  const idx = name.lastIndexOf('.');
+  return idx > 0 ? name.slice(idx).toLowerCase() : '';
+}
+
+function ensureParentFolders(foldersSet: Set<string>, relPath: string) {
+  const parts = relPath.split('/').filter(Boolean);
+  for (let i = 1; i < parts.length; i++) {
+    foldersSet.add(parts.slice(0, i).join('/'));
+  }
+}
+
+function buildLocalTree(record: LocalFsProjectRecord): OrviaFsEntry[] {
+  interface MutableFolder {
+    entry: OrviaFsEntry;
+    folderChildren: Map<string, MutableFolder>;
+    fileChildren: Map<string, OrviaFsEntry>;
+  }
+
+  const root: MutableFolder = {
+    entry: { name: '', path: '', kind: 'folder', size: 0, mtimeMs: 0, ext: '', protected: false, children: [] },
+    folderChildren: new Map(),
+    fileChildren: new Map(),
+  };
+
+  const ensureFolderNode = (relFolder: string): MutableFolder => {
+    const clean = normalizeRelPath(relFolder);
+    if (!clean) return root;
+    const parts = clean.split('/');
+    let cur = root;
+    let acc = '';
+    for (const seg of parts) {
+      acc = acc ? `${acc}/${seg}` : seg;
+      const key = seg.toLowerCase();
+      let next = cur.folderChildren.get(key);
+      if (!next) {
+        next = {
+          entry: {
+            name: seg,
+            path: acc,
+            kind: 'folder',
+            size: 0,
+            mtimeMs: record.manifest.updatedAt || Date.now(),
+            ext: '',
+            protected: false,
+            children: [],
+          },
+          folderChildren: new Map(),
+          fileChildren: new Map(),
+        };
+        cur.folderChildren.set(key, next);
+      }
+      cur = next;
+    }
+    return cur;
+  };
+
+  for (const folder of record.folders) {
+    ensureFolderNode(folder);
+  }
+
+  for (const [rawPath, file] of Object.entries(record.files)) {
+    const clean = normalizeRelPath(rawPath);
+    if (!clean) continue;
+    const slash = clean.lastIndexOf('/');
+    const dir = slash === -1 ? '' : clean.slice(0, slash);
+    const name = slash === -1 ? clean : clean.slice(slash + 1);
+    const parent = ensureFolderNode(dir);
+    parent.fileChildren.set(name.toLowerCase(), {
+      name,
+      path: clean,
+      kind: 'file',
+      size: file.size,
+      mtimeMs: file.mtimeMs,
+      ext: extOf(name),
+      protected: clean === 'Projeto.orvia',
+    });
+  }
+
+  const finalize = (node: MutableFolder): OrviaFsEntry[] => {
+    const folders = Array.from(node.folderChildren.values()).map((child) => ({
+      ...child.entry,
+      children: finalize(child),
+    }));
+    const files = Array.from(node.fileChildren.values());
+    const combined = [...folders, ...files];
+    combined.sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+      if (a.name === 'Projeto.orvia') return -1;
+      if (b.name === 'Projeto.orvia') return 1;
+      return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+    });
+    return combined;
+  };
+
+  return finalize(root);
+}
+
+function materializeLocalProject(
+  project: Project,
+  existing: LocalFsProjectRecord | null,
+): LocalFsProjectRecord {
+  const engineMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
+  const defaultFolders = engineMode === '2d' ? DEFAULT_FOLDERS_2D : DEFAULT_FOLDERS_3D;
+  const now = project.updatedAt || Date.now();
+  const foldersSet = new Set<string>([...(existing?.folders ?? []), ...defaultFolders]);
+  for (const f of project.projectFolders ?? []) {
+    const clean = normalizeRelPath(f);
+    if (clean) foldersSet.add(clean);
+  }
+
+  const files: Record<string, LocalFsFileRecord> = { ...(existing?.files ?? {}) };
+  const putText = (rel: string, content: string) => {
+    const clean = normalizeRelPath(rel);
+    ensureParentFolders(foldersSet, clean);
+    files[clean] = { content, binary: false, size: content.length, mtimeMs: now };
+  };
+
+  const collections = Array.isArray(project.collections) ? project.collections : [];
+  const objects = Array.isArray(project.objects) ? project.objects : [];
+  const materials = Array.isArray(project.materials) ? project.materials : [];
+  const blueprints = Array.isArray(project.blueprints) ? project.blueprints : [];
+  const textures = Array.isArray(project.textures) ? project.textures : [];
+  const audioClips = Array.isArray(project.audioClips) ? project.audioClips : [];
+
+  const writtenScenes: string[] = [];
+  for (const col of collections) {
+    const colName = sanitizeSlug(col.name || 'Principal', 'Principal');
+    const rel = `Scenes/${colName}.oscene`;
+    const sceneObjects = objects.filter((o) => o.collectionId === col.id);
+    putText(rel, JSON.stringify({
+      format: '.oscene',
+      version: 1,
+      id: col.id,
+      name: col.name ?? colName,
+      visible: col.visible !== false,
+      objectCount: sceneObjects.length,
+      objects: sceneObjects.map((o) => ({
+        id: o.id,
+        name: o.name,
+        kind: o.kind,
+        materialId: o.mesh?.materialId ?? null,
+        hasBlueprint: Boolean(o.blueprint),
+      })),
+    }, null, 2));
+    writtenScenes.push(`res://${rel}`);
+  }
+  if (!writtenScenes.length) {
+    const rel = 'Scenes/Principal.oscene';
+    putText(rel, JSON.stringify({ format: '.oscene', version: 1, name: 'Principal', objects: [] }, null, 2));
+    writtenScenes.push(`res://${rel}`);
+  }
+
+  for (const obj of objects) {
+    const objName = sanitizeSlug(obj.name || obj.id || 'Objeto', 'Objeto');
+    if (obj.isSprite2d) {
+      putText(`Sprites/${objName}.osprite`, JSON.stringify({
+        format: '.osprite',
+        version: 1,
+        id: obj.id,
+        name: obj.name,
+        transform: obj.transform,
+        materialId: obj.mesh?.materialId ?? null,
+        ui2d: obj.ui2d ?? null,
+        visible: obj.visible !== false,
+      }, null, 2));
+    } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
+      putText(`Models/${objName}.omodel`, JSON.stringify({
+        format: '.omodel',
+        version: 1,
+        id: obj.id,
+        name: obj.name,
+        kind: obj.kind,
+        primitive: obj.mesh?.primitive ?? null,
+        transform: obj.transform,
+        materialId: obj.mesh?.materialId ?? null,
+        vertexCount: obj.mesh?.positions ? Math.floor(obj.mesh.positions.length / 3) : 0,
+      }, null, 2));
+    }
+    if (obj.blueprint) {
+      const bpName = sanitizeSlug(obj.blueprint.name || `BP_${objName}`, 'Blueprint');
+      putText(`Blueprints/${bpName}.obp`, JSON.stringify({
+        format: '.obp',
+        version: 1,
+        scope: 'object',
+        objectId: obj.id,
+        ...obj.blueprint,
+      }, null, 2));
+    }
+  }
+
+  for (const mat of materials) {
+    const matName = sanitizeSlug(mat.name || mat.id || 'Material', 'Material');
+    putText(`Materials/${matName}.omat`, JSON.stringify({ format: '.omat', version: 1, ...mat }, null, 2));
+  }
+
+  for (const bp of blueprints) {
+    const bpName = sanitizeSlug(bp.name || bp.id || 'Blueprint', 'Blueprint');
+    putText(`Blueprints/${bpName}.obp`, JSON.stringify({ format: '.obp', version: 1, scope: 'project', ...bp }, null, 2));
+  }
+
+  for (const tex of textures) {
+    const texName = sanitizeSlug(tex.name || tex.id || 'Textura', 'Textura');
+    const dataUrl = typeof tex.dataUrl === 'string' ? tex.dataUrl : '';
+    const extMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.exec(dataUrl);
+    if (extMatch) {
+      const ext = extMatch[1] === 'jpeg' ? 'jpg' : extMatch[1];
+      const base = texName.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
+      const rel = `Textures/${base}.${ext}`;
+      ensureParentFolders(foldersSet, rel);
+      files[rel] = { content: dataUrl, binary: true, size: Math.floor(dataUrl.length * 0.75), mtimeMs: now };
+    } else {
+      putText(`Textures/${texName}.otex`, JSON.stringify({
+        format: '.otex',
+        version: 1,
+        id: tex.id,
+        name: tex.name,
+        width: tex.width,
+        height: tex.height,
+      }, null, 2));
+    }
+  }
+
+  for (const clip of audioClips) {
+    const clipName = sanitizeSlug(clip.name || clip.id || 'Audio', 'Audio');
+    putText(`Audio/${clipName}.oaudio`, JSON.stringify({
+      format: '.oaudio',
+      version: 1,
+      id: clip.id,
+      name: clip.name,
+      duration: clip.duration ?? 0,
+      volume: clip.volume ?? 1,
+    }, null, 2));
+  }
+
+  putText('Config/Engine.cfg.json', JSON.stringify({
+    engine: 'ORVIA ENGINE',
+    format: '.orvia',
+    mode: engineMode,
+    render: project.render ?? {},
+    physics: project.physics ?? {},
+    vcs: project.vcs ?? 'git',
+    updatedAt: now,
+  }, null, 2));
+
+  if (!files['Config/Input.cfg.json']) {
+    putText('Config/Input.cfg.json', JSON.stringify({
+      actions: {
+        move_forward: ['KeyW', 'ArrowUp'],
+        move_back: ['KeyS', 'ArrowDown'],
+        move_left: ['KeyA', 'ArrowLeft'],
+        move_right: ['KeyD', 'ArrowRight'],
+        jump: ['Space'],
+        interact: ['KeyE'],
+        sprint: ['ShiftLeft'],
+      },
+    }, null, 2));
+  }
+
+  const manifest: OrviaProjectManifest = {
+    format: '.orvia',
+    version: 1,
+    engine: 'ORVIA ENGINE',
+    id: project.id,
+    name: project.name || 'Novo Projeto',
+    engineMode,
+    mainScene: writtenScenes[0],
+    createdAt: project.createdAt || now,
+    updatedAt: now,
+    ownerId: existing?.manifest?.ownerId ?? null,
+    folders: defaultFolders,
+  };
+  putText('Projeto.orvia', JSON.stringify(manifest, null, 2));
+
+  return {
+    projectId: project.id,
+    manifest,
+    folders: Array.from(foldersSet),
+    files,
+  };
+}
+
+async function ensureLocalRecord(projectId: string): Promise<LocalFsProjectRecord> {
+  const existing = await getLocalFsRecord(projectId);
+  if (existing) return existing;
+  const now = Date.now();
+  const manifest: OrviaProjectManifest = {
+    format: '.orvia',
+    version: 1,
+    engine: 'ORVIA ENGINE',
+    id: projectId,
+    name: 'Projeto',
+    engineMode: '3d',
+    mainScene: 'res://Scenes/Principal.oscene',
+    createdAt: now,
+    updatedAt: now,
+    ownerId: null,
+    folders: DEFAULT_FOLDERS_3D,
+  };
+  const record: LocalFsProjectRecord = {
+    projectId,
+    manifest,
+    folders: [...DEFAULT_FOLDERS_3D],
+    files: {
+      'Projeto.orvia': { content: JSON.stringify(manifest, null, 2), binary: false, size: 120, mtimeMs: now },
+      'Scenes/Principal.oscene': {
+        content: JSON.stringify({ format: '.oscene', version: 1, name: 'Principal', objects: [] }, null, 2),
+        binary: false,
+        size: 64,
+        mtimeMs: now,
+      },
+    },
+  };
+  await putLocalFsRecord(record);
+  return record;
+}
+
+// ---------------------------------------------------------------------------
+// Public API (Server + Seamless Local IndexedDB Fallback)
+// ---------------------------------------------------------------------------
+
 export async function syncProjectToDisk(
   project: Project,
   thumbnail?: string,
   icon?: string,
 ): Promise<{ manifest: OrviaProjectManifest; entries: OrviaFsEntry[] }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(project.id)}/sync`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: headers(true),
-    body: JSON.stringify({ project, thumbnail, icon }),
-  });
-  const data = await parseJson<{ manifest: OrviaProjectManifest; entries: OrviaFsEntry[] }>(res);
-  emitTree(project.id, data.entries);
-  return data;
+  const localSync = async () => {
+    const existing = await getLocalFsRecord(project.id);
+    const next = materializeLocalProject(project, existing);
+    await putLocalFsRecord(next);
+    const entries = buildLocalTree(next);
+    emitTree(project.id, entries);
+    return { manifest: next.manifest, entries };
+  };
+
+  if (isStandaloneApp()) {
+    return localSync();
+  }
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(project.id)}/sync`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ project, thumbnail, icon }),
+    });
+    const data = await parseJson<{ manifest: OrviaProjectManifest; entries: OrviaFsEntry[] }>(res);
+    // Keep local IndexedDB mirror updated too
+    void localSync().catch(() => {});
+    emitTree(project.id, data.entries);
+    return data;
+  } catch {
+    return localSync();
+  }
 }
 
 export interface OrviaProjectListItem extends OrviaProjectManifest {
@@ -125,6 +587,7 @@ export interface OrviaDiskProjectResponse {
 }
 
 export async function fetchDiskProjects(): Promise<OrviaProjectListItem[]> {
+  if (isStandaloneApp()) return [];
   const res = await fetch('/api/projects', {
     method: 'GET',
     credentials: 'include',
@@ -135,6 +598,7 @@ export async function fetchDiskProjects(): Promise<OrviaProjectListItem[]> {
 }
 
 export async function loadDiskProject(projectId: string): Promise<OrviaDiskProjectResponse | null> {
+  if (isStandaloneApp()) return null;
   const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
     method: 'GET',
     credentials: 'include',
@@ -145,6 +609,7 @@ export async function loadDiskProject(projectId: string): Promise<OrviaDiskProje
 }
 
 export async function fetchDiskSettings<T = Record<string, unknown>>(): Promise<T | null> {
+  if (isStandaloneApp()) return null;
   const res = await fetch('/api/settings', {
     method: 'GET',
     credentials: 'include',
@@ -155,6 +620,7 @@ export async function fetchDiskSettings<T = Record<string, unknown>>(): Promise<
 }
 
 export async function saveDiskSettings<T extends Record<string, unknown>>(settings: T): Promise<T> {
+  if (isStandaloneApp()) return settings;
   const res = await fetch('/api/settings', {
     method: 'PUT',
     credentials: 'include',
@@ -166,60 +632,192 @@ export async function saveDiskSettings<T extends Record<string, unknown>>(settin
 }
 
 export async function fetchProjectTree(projectId: string): Promise<OrviaTreeResponse> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/tree`, {
-    method: 'GET',
-    credentials: 'include',
-    headers: headers(false),
-  });
-  return parseJson<OrviaTreeResponse>(res);
-}
+  const localTree = async (): Promise<OrviaTreeResponse> => {
+    const rec = await getLocalFsRecord(projectId);
+    if (!rec) return { exists: false, projectId, entries: [] };
+    return { exists: true, projectId, manifest: rec.manifest, entries: buildLocalTree(rec) };
+  };
 
-export async function createDiskFolder(projectId: string, folderPath: string): Promise<OrviaFsEntry[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/mkdir`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: headers(true),
-    body: JSON.stringify({ path: folderPath }),
-  });
-  const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
-  emitTree(projectId, data.entries);
-  return data.entries;
-}
+  if (isStandaloneApp()) {
+    return localTree();
+  }
 
-export async function createDiskFile(projectId: string, filePath: string, content = ''): Promise<OrviaFsEntry[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/file`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: headers(true),
-    body: JSON.stringify({ path: filePath, content }),
-  });
-  const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
-  emitTree(projectId, data.entries);
-  return data.entries;
-}
-
-export async function readDiskFile(projectId: string, filePath: string): Promise<OrviaFileReadResponse> {
-  const res = await fetch(
-    `/api/projects/${encodeURIComponent(projectId)}/file?path=${encodeURIComponent(filePath)}`,
-    {
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/tree`, {
       method: 'GET',
       credentials: 'include',
       headers: headers(false),
-    },
-  );
-  return parseJson<OrviaFileReadResponse>(res);
+    });
+    return await parseJson<OrviaTreeResponse>(res);
+  } catch {
+    return localTree();
+  }
+}
+
+export async function createDiskFolder(projectId: string, folderPath: string): Promise<OrviaFsEntry[]> {
+  const localCreate = async () => {
+    const clean = normalizeRelPath(folderPath);
+    if (!clean) throw new Error('Nome de pasta inválido.');
+    const rec = await ensureLocalRecord(projectId);
+    const set = new Set(rec.folders);
+    const parts = clean.split('/');
+    let acc = '';
+    for (const p of parts) {
+      acc = acc ? `${acc}/${p}` : p;
+      set.add(acc);
+    }
+    rec.folders = Array.from(set);
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return entries;
+  };
+
+  if (isStandaloneApp()) return localCreate();
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/mkdir`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ path: folderPath }),
+    });
+    const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+    emitTree(projectId, data.entries);
+    return data.entries;
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localCreate();
+    }
+    throw err;
+  }
+}
+
+export async function createDiskFile(projectId: string, filePath: string, content = ''): Promise<OrviaFsEntry[]> {
+  const localCreateFile = async () => {
+    const clean = normalizeRelPath(filePath);
+    if (!clean) throw new Error('Nome de arquivo inválido.');
+    const rec = await ensureLocalRecord(projectId);
+    if (rec.files[clean]) throw new Error('Já existe um arquivo com esse nome.');
+    const set = new Set(rec.folders);
+    ensureParentFolders(set, clean);
+    rec.folders = Array.from(set);
+    rec.files[clean] = {
+      content,
+      binary: BINARY_EXTS.has(extOf(clean)),
+      size: content.length,
+      mtimeMs: Date.now(),
+    };
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return entries;
+  };
+
+  if (isStandaloneApp()) return localCreateFile();
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/file`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ path: filePath, content }),
+    });
+    const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+    emitTree(projectId, data.entries);
+    return data.entries;
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localCreateFile();
+    }
+    throw err;
+  }
+}
+
+export async function readDiskFile(projectId: string, filePath: string): Promise<OrviaFileReadResponse> {
+  const localRead = async (): Promise<OrviaFileReadResponse> => {
+    const clean = normalizeRelPath(filePath);
+    if (clean === 'Projeto.orvia') {
+      throw new Error('Projeto.orvia está bloqueado pelo sistema e não pode ser aberto ou editado manualmente.');
+    }
+    const rec = await ensureLocalRecord(projectId);
+    const file = rec.files[clean];
+    if (!file) throw new Error('Arquivo não encontrado.');
+    const name = clean.split('/').pop() ?? clean;
+    const ext = extOf(name);
+    return {
+      path: clean,
+      name,
+      ext,
+      size: file.size,
+      binary: file.binary,
+      content: file.binary ? '' : file.content,
+    };
+  };
+
+  if (isStandaloneApp()) return localRead();
+
+  try {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/file?path=${encodeURIComponent(filePath)}`,
+      {
+        method: 'GET',
+        credentials: 'include',
+        headers: headers(false),
+      },
+    );
+    return await parseJson<OrviaFileReadResponse>(res);
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localRead();
+    }
+    throw err;
+  }
 }
 
 export async function writeDiskFile(projectId: string, filePath: string, content: string): Promise<OrviaFsEntry[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/file`, {
-    method: 'PUT',
-    credentials: 'include',
-    headers: headers(true),
-    body: JSON.stringify({ path: filePath, content }),
-  });
-  const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
-  emitTree(projectId, data.entries);
-  return data.entries;
+  const localWrite = async () => {
+    const clean = normalizeRelPath(filePath);
+    if (!clean || clean === 'Projeto.orvia') {
+      throw new Error('Este arquivo não pode ser editado manualmente.');
+    }
+    const rec = await ensureLocalRecord(projectId);
+    const set = new Set(rec.folders);
+    ensureParentFolders(set, clean);
+    rec.folders = Array.from(set);
+    rec.files[clean] = {
+      content,
+      binary: false,
+      size: content.length,
+      mtimeMs: Date.now(),
+    };
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return entries;
+  };
+
+  if (isStandaloneApp()) return localWrite();
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/file`, {
+      method: 'PUT',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ path: filePath, content }),
+    });
+    const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+    emitTree(projectId, data.entries);
+    return data.entries;
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localWrite();
+    }
+    throw err;
+  }
 }
 
 export async function uploadDiskImage(
@@ -228,27 +826,96 @@ export async function uploadDiskImage(
   dataUrl: string,
   folder = 'Textures',
 ): Promise<{ path: string; entries: OrviaFsEntry[] }> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/upload-image`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: headers(true),
-    body: JSON.stringify({ name, dataUrl, folder }),
-  });
-  const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
-  emitTree(projectId, data.entries);
-  return data;
+  const localUpload = async () => {
+    const cleanFolder = normalizeRelPath(folder) || 'Textures';
+    const cleanName = sanitizeSlug(name, 'imagem.png');
+    const rel = `${cleanFolder}/${cleanName}`;
+    const rec = await ensureLocalRecord(projectId);
+    const set = new Set(rec.folders);
+    ensureParentFolders(set, rel);
+    set.add(cleanFolder);
+    rec.folders = Array.from(set);
+    rec.files[rel] = {
+      content: dataUrl,
+      binary: true,
+      size: Math.floor(dataUrl.length * 0.75),
+      mtimeMs: Date.now(),
+    };
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return { path: rel, entries };
+  };
+
+  if (isStandaloneApp()) return localUpload();
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/upload-image`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ name, dataUrl, folder }),
+    });
+    const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+    emitTree(projectId, data.entries);
+    return data;
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localUpload();
+    }
+    throw err;
+  }
 }
 
 export async function renameDiskEntry(projectId: string, entryPath: string, newName: string): Promise<OrviaFsEntry[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rename`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: headers(true),
-    body: JSON.stringify({ path: entryPath, newName }),
-  });
-  const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
-  emitTree(projectId, data.entries);
-  return data.entries;
+  const localRename = async () => {
+    const from = normalizeRelPath(entryPath);
+    if (!from || from === 'Projeto.orvia') throw new Error('Este item não pode ser renomeado.');
+    const safeNew = newName.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim();
+    if (!safeNew || safeNew === '.' || safeNew === '..') throw new Error('Nome inválido.');
+    const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
+    const to = parent ? `${parent}/${safeNew}` : safeNew;
+    const rec = await ensureLocalRecord(projectId);
+
+    const nextFolders = rec.folders.map((f) => {
+      if (f === from) return to;
+      if (f.startsWith(`${from}/`)) return `${to}${f.slice(from.length)}`;
+      return f;
+    });
+    const nextFiles: Record<string, LocalFsFileRecord> = {};
+    for (const [k, v] of Object.entries(rec.files)) {
+      if (k === from) nextFiles[to] = v;
+      else if (k.startsWith(`${from}/`)) nextFiles[`${to}${k.slice(from.length)}`] = v;
+      else nextFiles[k] = v;
+    }
+    rec.folders = nextFolders;
+    rec.files = nextFiles;
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return entries;
+  };
+
+  if (isStandaloneApp()) return localRename();
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rename`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ path: entryPath, newName }),
+    });
+    const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+    emitTree(projectId, data.entries);
+    return data.entries;
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localRename();
+    }
+    throw err;
+  }
 }
 
 export async function moveDiskEntry(
@@ -256,32 +923,102 @@ export async function moveDiskEntry(
   fromPath: string,
   targetFolder: string,
 ): Promise<OrviaFsEntry[]> {
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/move`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: headers(true),
-    body: JSON.stringify({ fromPath, targetFolder }),
-  });
-  const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
-  emitTree(projectId, data.entries);
-  return data.entries;
+  const localMove = async () => {
+    const from = normalizeRelPath(fromPath);
+    const dest = normalizeRelPath(targetFolder);
+    if (!from || from === 'Projeto.orvia') throw new Error('Este item não pode ser movido.');
+    const base = from.split('/').pop() ?? from;
+    const to = dest ? `${dest}/${base}` : base;
+    const rec = await ensureLocalRecord(projectId);
+    const foldersSet = new Set(
+      rec.folders.map((f) => {
+        if (f === from) return to;
+        if (f.startsWith(`${from}/`)) return `${to}${f.slice(from.length)}`;
+        return f;
+      }),
+    );
+    if (dest) foldersSet.add(dest);
+
+    const nextFiles: Record<string, LocalFsFileRecord> = {};
+    for (const [k, v] of Object.entries(rec.files)) {
+      if (k === from) nextFiles[to] = v;
+      else if (k.startsWith(`${from}/`)) nextFiles[`${to}${k.slice(from.length)}`] = v;
+      else nextFiles[k] = v;
+    }
+    rec.folders = Array.from(foldersSet);
+    rec.files = nextFiles;
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return entries;
+  };
+
+  if (isStandaloneApp()) return localMove();
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/move`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ fromPath, targetFolder }),
+    });
+    const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+    emitTree(projectId, data.entries);
+    return data.entries;
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localMove();
+    }
+    throw err;
+  }
 }
 
 export async function deleteDiskEntry(projectId: string, entryPath: string): Promise<OrviaFsEntry[]> {
-  const res = await fetch(
-    `/api/projects/${encodeURIComponent(projectId)}/entry?path=${encodeURIComponent(entryPath)}`,
-    {
-      method: 'DELETE',
-      credentials: 'include',
-      headers: headers(false),
-    },
-  );
-  const data = await parseJson<{ ok: boolean; entries: OrviaFsEntry[] }>(res);
-  emitTree(projectId, data.entries);
-  return data.entries;
+  const localDelete = async () => {
+    const target = normalizeRelPath(entryPath);
+    if (!target || target === 'Projeto.orvia') throw new Error('Projeto.orvia não pode ser excluído.');
+    const rec = await ensureLocalRecord(projectId);
+    rec.folders = rec.folders.filter((f) => f !== target && !f.startsWith(`${target}/`));
+    const nextFiles: Record<string, LocalFsFileRecord> = {};
+    for (const [k, v] of Object.entries(rec.files)) {
+      if (k !== target && !k.startsWith(`${target}/`)) {
+        nextFiles[k] = v;
+      }
+    }
+    rec.files = nextFiles;
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return entries;
+  };
+
+  if (isStandaloneApp()) return localDelete();
+
+  try {
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/entry?path=${encodeURIComponent(entryPath)}`,
+      {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: headers(false),
+      },
+    );
+    const data = await parseJson<{ ok: boolean; entries: OrviaFsEntry[] }>(res);
+    emitTree(projectId, data.entries);
+    return data.entries;
+  } catch (err) {
+    if (err instanceof TypeError || /Resposta inesperada/i.test(String(err))) {
+      return localDelete();
+    }
+    throw err;
+  }
 }
 
 export async function deleteDiskProject(projectId: string): Promise<void> {
+  await deleteLocalFsRecord(projectId);
+  if (isStandaloneApp()) return;
   await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
     method: 'DELETE',
     credentials: 'include',

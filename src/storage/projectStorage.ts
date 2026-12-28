@@ -52,8 +52,62 @@ function getAll<T>(store: string): Promise<T[]> {
 const settingsGet = <T>(key: string) => tx<any>('settings', 'readonly', (s) => s.get(key)).then((r) => r?.value as T | undefined);
 const settingsSet = (key: string, value: unknown) => tx('settings', 'readwrite', (s) => s.put({ key, value }));
 
+export interface FallbackFolderFile {
+  path: string;
+  name: string;
+  size: number;
+  lastModified: number;
+  text?: string;
+}
+
+export interface FallbackFolderData {
+  name: string;
+  connectedAt: number;
+  files: FallbackFolderFile[];
+}
+
+export function isInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function supportsFolderPicker(): boolean {
-  return typeof (window as any).showDirectoryPicker === 'function';
+  return typeof (window as any).showDirectoryPicker === 'function' && !isInIframe();
+}
+
+export async function getFallbackStorageFolder(): Promise<FallbackFolderData | null> {
+  try {
+    const data = await settingsGet<FallbackFolderData>('fallbackFolder');
+    if (data && typeof data.name === 'string' && data.name.trim()) {
+      return {
+        name: data.name,
+        connectedAt: data.connectedAt || Date.now(),
+        files: Array.isArray(data.files) ? data.files : [],
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveFallbackStorageFolder(name: string, files: FallbackFolderFile[]): Promise<FallbackFolderData> {
+  const payload: FallbackFolderData = {
+    name: name.trim() || 'Pasta Local',
+    connectedAt: Date.now(),
+    files,
+  };
+  await settingsSet('fallbackFolder', payload);
+  return payload;
+}
+
+export async function clearFallbackStorageFolder(): Promise<void> {
+  try {
+    await tx('settings', 'readwrite', (s) => s.delete('fallbackFolder'));
+  } catch { /* ignore */ }
 }
 
 export async function getStorageFolder(): Promise<FileSystemDirectoryHandle | null> {
@@ -70,16 +124,21 @@ export async function getStorageFolder(): Promise<FileSystemDirectoryHandle | nu
 
 export async function getStorageFolderName(): Promise<string | null> {
   const handle = await getStorageFolder();
-  return handle?.name ?? null;
+  if (handle?.name) return handle.name;
+  const fb = await getFallbackStorageFolder();
+  return fb?.name ?? null;
 }
 
 export async function chooseStorageFolder(): Promise<string | null> {
   const picker = (window as any).showDirectoryPicker;
-  if (!picker) throw new Error('Este navegador não oferece acesso a pastas. Use Chrome ou Edge.');
+  if (!picker || isInIframe()) {
+    throw new Error('Este navegador não oferece acesso direto a pastas neste contexto.');
+  }
   const handle: FileSystemDirectoryHandle = await picker({ mode: 'readwrite', id: 'over-studio' });
   const perm = await (handle as any).requestPermission?.({ mode: 'readwrite' });
   if (perm && perm !== 'granted') throw new Error('Permissão de escrita negada.');
   await settingsSet('dir', handle);
+  await clearFallbackStorageFolder();
   await syncFolderProjects();
   return handle.name;
 }

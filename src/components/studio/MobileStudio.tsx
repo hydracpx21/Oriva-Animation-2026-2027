@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Clapperboard, Download, Folder, Layers, Save, SlidersHorizontal, X } from 'lucide-react';
+import { AlertTriangle, Clapperboard, Download, Layers, Save, SlidersHorizontal, X } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
@@ -227,7 +227,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
               </button>
               <button className={compactFiles ? 'active' : ''} title={t('filesTitle')}
                 onClick={() => { setCompactFiles((v) => !v); setCompactLeft(false); setCompactRight(false); }}>
-                <Folder size={13} /><span>{t('filesTitle')}</span>
+                <span aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span><span>{t('filesTitle')}</span>
               </button>
               <button className={compactRight ? 'active' : ''} title={t('inspectorTitle')}
                 onClick={() => { setCompactRight((v) => !v); setCompactLeft(false); setCompactFiles(false); }}>

@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   ArrowLeft, ArrowUp, Box, ChevronRight, Copy, Download, FileCode, FileImage,
-  FileJson, FileText, Folder, FolderOpen, FolderPlus, Grid2x2, HardDrive, Layers,
+  FileJson, FileText, FolderPlus, Grid2x2, Layers,
   List, Package, Search, Trash2, Upload, X,
 } from 'lucide-react';
 import type { AssetLibraryItem, Project, ProjectMeta } from '../../types';
 import { formatTime } from '../../lib/utils';
 import {
-  chooseStorageFolder, deleteProject, duplicateProject, exportProjectFile,
-  getStorageFolder, importProjectFile, listProjects, loadProject,
-  placeholderThumbnail, supportsFolderPicker, syncFolderProjects,
+  chooseStorageFolder, clearFallbackStorageFolder, deleteProject, duplicateProject, exportProjectFile,
+  getFallbackStorageFolder, getStorageFolder, importProjectFile, listProjects, loadProject,
+  placeholderThumbnail, saveFallbackStorageFolder, supportsFolderPicker, syncFolderProjects,
+  type FallbackFolderData, type FallbackFolderFile,
 } from '../../storage/projectStorage';
 import { deleteCustomAsset, listCustomAssets } from '../../storage/assetLibraryStorage';
 
@@ -20,7 +21,9 @@ interface FolderEntry {
   kind: 'directory' | 'file';
   size?: number;
   lastModified?: number;
-  handle: FileSystemDirectoryHandle | FileSystemFileHandle;
+  handle?: FileSystemDirectoryHandle | FileSystemFileHandle;
+  fallbackPath?: string;
+  fallbackText?: string;
 }
 
 interface OrviaFileBrowserProps {
@@ -50,6 +53,53 @@ function fileIcon(name: string) {
   return FileText;
 }
 
+const FOLDER_META_MARKER = '.orvia-folder';
+
+function readFallbackDirectoryEntries(fb: FallbackFolderData, pathParts: string[]): FolderEntry[] {
+  const prefix = pathParts.length ? `${pathParts.join('/')}/` : '';
+  const dirNames = new Set<string>();
+  const fileEntries: FolderEntry[] = [];
+
+  for (const f of fb.files) {
+    const clean = f.path.replace(/^\/+|\/+$/g, '');
+    if (!clean) continue;
+    if (prefix && !clean.startsWith(prefix)) continue;
+    const rest = prefix ? clean.slice(prefix.length) : clean;
+    if (!rest) continue;
+    const slash = rest.indexOf('/');
+    if (slash >= 0) {
+      const folderName = rest.slice(0, slash);
+      if (folderName) dirNames.add(folderName);
+    } else if (rest !== FOLDER_META_MARKER) {
+      fileEntries.push({
+        name: rest,
+        kind: 'file',
+        size: f.size,
+        lastModified: f.lastModified,
+        fallbackPath: clean,
+        fallbackText: f.text,
+      });
+    }
+  }
+
+  const dirs: FolderEntry[] = Array.from(dirNames).map((name) => ({
+    name,
+    kind: 'directory',
+    fallbackPath: prefix ? `${prefix}${name}` : name,
+  }));
+
+  const combined = [...dirs, ...fileEntries];
+  combined.sort((a, b) => {
+    if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1;
+    return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
+  });
+  return combined;
+}
+
+function isReadableTextFile(name: string): boolean {
+  return /\.(json|over\.json|txt|md|oscene|omodel|osprite|omat|obp|otex|cfg|glsl|wgsl)$/i.test(name);
+}
+
 export function OrviaFileBrowser({
   open,
   initialSection = 'projects',
@@ -67,6 +117,10 @@ export function OrviaFileBrowser({
   const [assets, setAssets] = useState<AssetLibraryItem[]>([]);
   const [rootDir, setRootDir] = useState<FileSystemDirectoryHandle | null>(null);
   const [dirStack, setDirStack] = useState<Array<{ name: string; handle: FileSystemDirectoryHandle }>>([]);
+  const [fallbackRoot, setFallbackRoot] = useState<FallbackFolderData | null>(null);
+  const [fallbackPath, setFallbackPath] = useState<string[]>([]);
+  const [newLocalFolderName, setNewLocalFolderName] = useState('');
+  const [showCreateLocal, setShowCreateLocal] = useState(false);
   const [entries, setEntries] = useState<FolderEntry[]>([]);
   const [dirError, setDirError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -75,8 +129,13 @@ export function OrviaFileBrowser({
 
   const osFileRef = useRef<HTMLInputElement>(null);
   const osFolderRef = useRef<HTMLInputElement>(null);
+  const osAnyFilesRef = useRef<HTMLInputElement>(null);
+  const sessionFilesRef = useRef<Map<string, File>>(new Map());
 
   const activeDir = dirStack.length ? dirStack[dirStack.length - 1] : null;
+  const hasConnectedFolder = Boolean(rootDir || fallbackRoot);
+  const connectedRootName = rootDir?.name ?? fallbackRoot?.name ?? null;
+  const activeFolderName = activeDir?.name ?? (fallbackRoot ? (fallbackPath[fallbackPath.length - 1] ?? fallbackRoot.name) : null);
 
   const loadProjectsData = useCallback(async () => {
     const list = await listProjects();
@@ -134,20 +193,32 @@ export function OrviaFileBrowser({
     setSection(initialSection);
     setSearch('');
     setSelectedId(null);
+    setShowCreateLocal(false);
+    setDirError(null);
     void (async () => {
       setLoading(true);
       try {
         await Promise.all([loadProjectsData(), loadLibraryData()]);
         const handle = await getStorageFolder();
-        setRootDir(handle);
         if (handle) {
+          setRootDir(handle);
+          setFallbackRoot(null);
+          setFallbackPath([]);
           setDirStack([{ name: handle.name, handle }]);
           if (initialSection === 'folder') {
             await readDirectory(handle);
           }
         } else {
+          setRootDir(null);
           setDirStack([]);
-          setEntries([]);
+          const fb = await getFallbackStorageFolder();
+          setFallbackRoot(fb);
+          setFallbackPath([]);
+          if (fb) {
+            setEntries(readFallbackDirectoryEntries(fb, []));
+          } else {
+            setEntries([]);
+          }
         }
       } finally {
         setLoading(false);
@@ -168,8 +239,12 @@ export function OrviaFileBrowser({
     setSection(next);
     setSelectedId(null);
     setSearch('');
-    if (next === 'folder' && activeDir) {
-      void readDirectory(activeDir.handle);
+    if (next === 'folder') {
+      if (activeDir) {
+        void readDirectory(activeDir.handle);
+      } else if (fallbackRoot) {
+        setEntries(readFallbackDirectoryEntries(fallbackRoot, fallbackPath));
+      }
     }
   };
 
@@ -183,6 +258,8 @@ export function OrviaFileBrowser({
       if (!folderName) return;
       const handle = await getStorageFolder();
       setRootDir(handle);
+      setFallbackRoot(null);
+      setFallbackPath([]);
       if (handle) {
         setDirStack([{ name: handle.name, handle }]);
         setSection('folder');
@@ -201,34 +278,60 @@ export function OrviaFileBrowser({
 
   const enterDirectory = (entry: FolderEntry) => {
     if (entry.kind !== 'directory') return;
-    const dirHandle = entry.handle as FileSystemDirectoryHandle;
-    setDirStack((prev) => {
-      const top = prev[prev.length - 1];
-      if (top && top.name === entry.name && top.handle === dirHandle) return prev;
-      return [...prev, { name: entry.name, handle: dirHandle }];
-    });
-    setSelectedId(null);
-    void readDirectory(dirHandle);
+    if (entry.handle) {
+      const dirHandle = entry.handle as FileSystemDirectoryHandle;
+      setDirStack((prev) => {
+        const top = prev[prev.length - 1];
+        if (top && top.name === entry.name && top.handle === dirHandle) return prev;
+        return [...prev, { name: entry.name, handle: dirHandle }];
+      });
+      setSelectedId(null);
+      void readDirectory(dirHandle);
+      return;
+    }
+    if (fallbackRoot) {
+      const nextPath = [...fallbackPath, entry.name];
+      setFallbackPath(nextPath);
+      setSelectedId(null);
+      setEntries(readFallbackDirectoryEntries(fallbackRoot, nextPath));
+    }
   };
 
   const goUpDirectory = () => {
-    if (dirStack.length <= 1) return;
-    const next = dirStack.slice(0, -1);
-    setDirStack(next);
-    setSelectedId(null);
-    void readDirectory(next[next.length - 1].handle);
+    if (dirStack.length > 1) {
+      const next = dirStack.slice(0, -1);
+      setDirStack(next);
+      setSelectedId(null);
+      void readDirectory(next[next.length - 1].handle);
+      return;
+    }
+    if (fallbackRoot && fallbackPath.length > 0) {
+      const next = fallbackPath.slice(0, -1);
+      setFallbackPath(next);
+      setSelectedId(null);
+      setEntries(readFallbackDirectoryEntries(fallbackRoot, next));
+    }
   };
 
   const jumpBreadcrumb = (index: number) => {
-    const next = dirStack.slice(0, index + 1);
-    setDirStack(next);
-    setSelectedId(null);
-    void readDirectory(next[next.length - 1].handle);
+    if (dirStack.length > 0) {
+      const next = dirStack.slice(0, index + 1);
+      setDirStack(next);
+      setSelectedId(null);
+      void readDirectory(next[next.length - 1].handle);
+      return;
+    }
+    if (fallbackRoot) {
+      const next = fallbackPath.slice(0, index);
+      setFallbackPath(next);
+      setSelectedId(null);
+      setEntries(readFallbackDirectoryEntries(fallbackRoot, next));
+    }
   };
 
-  const importFilesList = async (files: FileList | File[]) => {
+  const importFilesList = async (files: FileList | File[], keepInFolder = false) => {
     const list = Array.from(files);
-    if (!list.length) return;
+    if (!list.length) return 0;
     let imported = 0;
     let lastOpened: Project | null = null;
     for (const file of list) {
@@ -246,15 +349,18 @@ export function OrviaFileBrowser({
       await loadProjectsData();
       onProjectsChanged();
       onNotify?.(`${imported} projeto(s) importado(s).`);
-      if (list.length === 1 && lastOpened && mode === 'browse') {
-        onOpenProject(lastOpened);
-        onClose();
-      } else {
-        setSection('projects');
+      if (!keepInFolder) {
+        if (list.length === 1 && lastOpened && mode === 'browse') {
+          onOpenProject(lastOpened);
+          onClose();
+        } else {
+          setSection('projects');
+        }
       }
-    } else {
+    } else if (!keepInFolder) {
       onNotify?.('Nenhum arquivo de projeto (.over.json ou .json) válido encontrado.');
     }
+    return imported;
   };
 
   const onDrop = (e: DragEvent) => {
@@ -271,11 +377,23 @@ export function OrviaFileBrowser({
       return;
     }
     if (!entry.name.toLowerCase().endsWith('.json')) {
-      onNotify?.(`Formato visualizado: ${entry.name}`);
+      onNotify?.(`Arquivo selecionado: ${entry.name} (${formatBytes(entry.size)})`);
       return;
     }
     try {
-      const file = await (entry.handle as FileSystemFileHandle).getFile();
+      let file: File | null = null;
+      if (entry.handle) {
+        file = await (entry.handle as FileSystemFileHandle).getFile();
+      } else if (entry.fallbackPath) {
+        file = sessionFilesRef.current.get(entry.fallbackPath) ?? null;
+        if (!file && entry.fallbackText !== undefined) {
+          file = new File([entry.fallbackText], entry.name, { type: 'application/json' });
+        }
+      }
+      if (!file) {
+        onNotify?.('Selecione a pasta novamente para ler arquivos maiores que 5 MB.');
+        return;
+      }
       const meta = await importProjectFile(file);
       await loadProjectsData();
       onProjectsChanged();
@@ -290,8 +408,8 @@ export function OrviaFileBrowser({
   };
 
   const handleOpenSelected = async () => {
-    if (mode === 'pickFolder' && section === 'folder' && activeDir) {
-      onFolderSelected?.(activeDir.name);
+    if (mode === 'pickFolder' && section === 'folder' && activeFolderName) {
+      onFolderSelected?.(activeFolderName);
       onClose();
       return;
     }
@@ -309,16 +427,116 @@ export function OrviaFileBrowser({
     }
   };
 
+  const storeFilesIntoFallbackFolder = async (folderName: string, list: File[], appendToCurrent = false) => {
+    const nextMap = appendToCurrent ? new Map(sessionFilesRef.current) : new Map<string, File>();
+    const existingFiles = appendToCurrent && fallbackRoot ? [...fallbackRoot.files] : [];
+    const byPath = new Map<string, FallbackFolderFile>(existingFiles.map((f) => [f.path, f]));
+
+    for (const file of list) {
+      const rawRel = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || '').replace(/\\/g, '/');
+      let relPath = file.name;
+      if (rawRel.includes('/')) {
+        relPath = rawRel.split('/').slice(1).join('/') || file.name;
+      } else if (fallbackPath.length && appendToCurrent) {
+        relPath = `${fallbackPath.join('/')}/${file.name}`;
+      }
+      nextMap.set(relPath, file);
+      let text: string | undefined;
+      if (isReadableTextFile(file.name) && file.size <= 5 * 1024 * 1024) {
+        try {
+          text = await file.text();
+        } catch { /* ignore */ }
+      }
+      byPath.set(relPath, {
+        path: relPath,
+        name: file.name,
+        size: file.size,
+        lastModified: file.lastModified || Date.now(),
+        text,
+      });
+    }
+
+    sessionFilesRef.current = nextMap;
+    const saved = await saveFallbackStorageFolder(folderName, Array.from(byPath.values()));
+    setRootDir(null);
+    setDirStack([]);
+    setFallbackRoot(saved);
+    const nextSubPath = appendToCurrent ? fallbackPath : [];
+    if (!appendToCurrent) setFallbackPath([]);
+    setEntries(readFallbackDirectoryEntries(saved, nextSubPath));
+    setSection('folder');
+    onFolderSelected?.(saved.name);
+    return saved;
+  };
+
   const handleOsFolderFiles = async (files: FileList | null) => {
     if (!files || !files.length) return;
-    const first = files[0] as File & { webkitRelativePath?: string };
-    const rel = first.webkitRelativePath || '';
-    const pickedFolder = rel.includes('/') ? rel.split('/')[0] : '';
-    if (pickedFolder) {
-      onFolderSelected?.(pickedFolder);
+    const list = Array.from(files);
+    const first = list[0] as File & { webkitRelativePath?: string };
+    const rel = (first.webkitRelativePath || '').replace(/\\/g, '/');
+    const pickedFolder = rel.includes('/') ? rel.split('/')[0] : 'Pasta Local';
+
+    const saved = await storeFilesIntoFallbackFolder(pickedFolder, list, false);
+    const imported = await importFilesList(list, true);
+    if (imported === 0) {
+      onNotify?.(`Pasta conectada: ${saved.name} (${list.length} arquivo(s)).`);
     }
-    await importFilesList(files);
     if (osFolderRef.current) osFolderRef.current.value = '';
+  };
+
+  const handleAnyFilesPicked = async (files: FileList | null) => {
+    if (!files || !files.length) return;
+    const list = Array.from(files);
+    const targetName = fallbackRoot?.name || 'Pasta Local';
+    const saved = await storeFilesIntoFallbackFolder(targetName, list, Boolean(fallbackRoot));
+    const imported = await importFilesList(list, true);
+    if (imported === 0) {
+      onNotify?.(`${list.length} arquivo(s) adicionado(s) em ${saved.name}.`);
+    }
+    if (osAnyFilesRef.current) osAnyFilesRef.current.value = '';
+  };
+
+  const createVirtualLocalFolder = async () => {
+    const clean = newLocalFolderName.trim() || 'ProjetosOrvia';
+    if (fallbackRoot && section === 'folder') {
+      const subPrefix = fallbackPath.length ? `${fallbackPath.join('/')}/` : '';
+      const markerPath = `${subPrefix}${clean}/${FOLDER_META_MARKER}`;
+      const nextFiles = [
+        ...fallbackRoot.files.filter((f) => f.path !== markerPath),
+        { path: markerPath, name: FOLDER_META_MARKER, size: 0, lastModified: Date.now() },
+      ];
+      const saved = await saveFallbackStorageFolder(fallbackRoot.name, nextFiles);
+      setFallbackRoot(saved);
+      setEntries(readFallbackDirectoryEntries(saved, fallbackPath));
+      setNewLocalFolderName('');
+      setShowCreateLocal(false);
+      onNotify?.(`Subpasta criada: ${clean}`);
+      return;
+    }
+
+    const saved = await saveFallbackStorageFolder(clean, []);
+    sessionFilesRef.current.clear();
+    setRootDir(null);
+    setDirStack([]);
+    setFallbackRoot(saved);
+    setFallbackPath([]);
+    setEntries([]);
+    setNewLocalFolderName('');
+    setShowCreateLocal(false);
+    setSection('folder');
+    onFolderSelected?.(saved.name);
+    onNotify?.(`Pasta local conectada: ${saved.name}`);
+  };
+
+  const disconnectFolder = async () => {
+    await clearFallbackStorageFolder();
+    sessionFilesRef.current.clear();
+    setFallbackRoot(null);
+    setFallbackPath([]);
+    setRootDir(null);
+    setDirStack([]);
+    setEntries([]);
+    onNotify?.('Pasta local desconectada.');
   };
 
   const q = search.trim().toLowerCase();
@@ -338,11 +556,19 @@ export function OrviaFileBrowser({
     [assets, q],
   );
 
+  const folderCrumbs = useMemo(() => {
+    if (dirStack.length > 0) return dirStack.map((d) => d.name);
+    if (fallbackRoot) return [fallbackRoot.name, ...fallbackPath];
+    return [];
+  }, [dirStack, fallbackRoot, fallbackPath]);
+
+  const canGoUp = dirStack.length > 1 || (Boolean(fallbackRoot) && fallbackPath.length > 0);
+
   const selectedLabel = useMemo(() => {
     if (!selectedId) {
-      if (mode === 'pickFolder' && activeDir) return `Pasta atual: ${activeDir.name}`;
+      if (mode === 'pickFolder' && activeFolderName) return `Pasta atual: ${activeFolderName}`;
       if (section === 'projects') return `${visibleProjects.length} projeto(s)`;
-      if (section === 'folder') return activeDir ? `${visibleEntries.length} item(ns) em ${activeDir.name}` : 'Nenhuma pasta conectada';
+      if (section === 'folder') return activeFolderName ? `${visibleEntries.length} item(ns) em ${activeFolderName}` : 'Nenhuma pasta conectada';
       if (section === 'library') return `${visibleAssets.length} modelo(s) salvo(s)`;
       return 'Arraste um arquivo .over.json para importar';
     }
@@ -350,12 +576,12 @@ export function OrviaFileBrowser({
     if (section === 'folder') return selectedId;
     if (section === 'library') return assets.find((a) => a.id === selectedId)?.name ?? '';
     return '';
-  }, [selectedId, mode, activeDir, section, visibleProjects.length, visibleEntries.length, visibleAssets.length, projects, assets]);
+  }, [selectedId, mode, activeFolderName, section, visibleProjects.length, visibleEntries.length, visibleAssets.length, projects, assets]);
 
   if (!open) return null;
 
   const canConfirm =
-    (mode === 'pickFolder' && section === 'folder' && Boolean(activeDir))
+    (mode === 'pickFolder' && section === 'folder' && Boolean(activeFolderName))
     || (section === 'projects' && Boolean(selectedId))
     || (section === 'folder' && Boolean(selectedId));
 
@@ -400,11 +626,19 @@ export function OrviaFileBrowser({
           {...({ webkitdirectory: '', directory: '' } as any)}
           onChange={(e) => void handleOsFolderFiles(e.target.files)}
         />
+        <input
+          ref={osAnyFilesRef}
+          type="file"
+          multiple
+          accept=".json,.over.json,.glb,.gltf,.obj,.fbx,.stl,.png,.jpg,.jpeg,.webp,.svg"
+          hidden
+          onChange={(e) => void handleAnyFilesPicked(e.target.files)}
+        />
 
         {/* Top Chrome */}
         <header className="ov-fb-head">
           <div className="ov-fb-title">
-            <FolderOpen size={16} />
+            <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
             <span>Navegador Orvia</span>
           </div>
 
@@ -412,7 +646,7 @@ export function OrviaFileBrowser({
             <button
               type="button"
               className="ov-fb-icon-btn"
-              disabled={section !== 'folder' || dirStack.length <= 1}
+              disabled={section !== 'folder' || !canGoUp}
               onClick={goUpDirectory}
               title="Subir pasta"
               aria-label="Subir pasta"
@@ -422,7 +656,7 @@ export function OrviaFileBrowser({
             <button
               type="button"
               className="ov-fb-icon-btn"
-              disabled={section !== 'folder' || dirStack.length <= 1}
+              disabled={section !== 'folder' || !canGoUp}
               onClick={goUpDirectory}
               title="Voltar"
               aria-label="Voltar"
@@ -438,17 +672,17 @@ export function OrviaFileBrowser({
             {section === 'library' && <span className="ov-fb-crumb active">Biblioteca 3D</span>}
             {section === 'import' && <span className="ov-fb-crumb active">Importar</span>}
             {section === 'folder' && (
-              dirStack.length > 0 ? (
-                dirStack.map((item, idx) => (
-                  <span key={`${item.name}-${idx}`} className="ov-fb-crumb-pair">
+              folderCrumbs.length > 0 ? (
+                folderCrumbs.map((crumbName, idx) => (
+                  <span key={`${crumbName}-${idx}`} className="ov-fb-crumb-pair">
                     <button
                       type="button"
-                      className={`ov-fb-crumb${idx === dirStack.length - 1 ? ' active' : ''}`}
+                      className={`ov-fb-crumb${idx === folderCrumbs.length - 1 ? ' active' : ''}`}
                       onClick={() => jumpBreadcrumb(idx)}
                     >
-                      {item.name}
+                      {crumbName}
                     </button>
-                    {idx < dirStack.length - 1 && <ChevronRight size={12} />}
+                    {idx < folderCrumbs.length - 1 && <ChevronRight size={12} />}
                   </span>
                 ))
               ) : (
@@ -512,8 +746,8 @@ export function OrviaFileBrowser({
                 className={section === 'folder' ? 'active' : ''}
                 onClick={() => switchSection('folder')}
               >
-                <HardDrive size={14} />
-                <span>{rootDir ? rootDir.name : 'Pasta Local'}</span>
+                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
+                <span>{connectedRootName || 'Pasta Local'}</span>
               </button>
               <button
                 type="button"
@@ -536,9 +770,19 @@ export function OrviaFileBrowser({
 
             <div className="ov-fb-side-foot">
               <button type="button" className="btn small" onClick={() => void connectFolder()}>
-                <FolderPlus size={13} />
-                <span>{rootDir ? 'Trocar pasta' : 'Conectar pasta'}</span>
+                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
+                <span>{hasConnectedFolder ? 'Trocar pasta' : 'Conectar pasta'}</span>
               </button>
+              {fallbackRoot && (
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  style={{ marginTop: 6 }}
+                  onClick={() => void disconnectFolder()}
+                >
+                  <span>Desconectar</span>
+                </button>
+              )}
             </div>
           </aside>
 
@@ -550,7 +794,7 @@ export function OrviaFileBrowser({
             ) : section === 'projects' ? (
               visibleProjects.length === 0 ? (
                 <div className="ov-fb-empty">
-                  <Folder size={28} strokeWidth={1.4} />
+                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                   <b>Nenhum projeto encontrado</b>
                   <span>Crie um novo projeto ou importe um arquivo .over.json.</span>
                 </div>
@@ -668,82 +912,165 @@ export function OrviaFileBrowser({
                 </div>
               )
             ) : section === 'folder' ? (
-              !rootDir ? (
+              !hasConnectedFolder ? (
                 <div className="ov-fb-empty">
-                  <HardDrive size={30} strokeWidth={1.4} />
+                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                   <b>Nenhuma pasta local conectada</b>
-                  <span>Conecte uma pasta do seu computador para navegar, sincronizar e abrir projetos diretamente no Orvia.</span>
+                  <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local Orvia para organizar e abrir seus projetos.</span>
                   <div className="ov-fb-empty-actions">
                     <button type="button" className="btn primary small" onClick={() => void connectFolder()}>
-                      <FolderPlus size={13} /> Conectar pasta
+                      <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Conectar pasta
                     </button>
-                    <button type="button" className="btn small" onClick={() => osFileRef.current?.click()}>
-                      <Upload size={13} /> Selecionar arquivo
+                    <button type="button" className="btn small" onClick={() => setShowCreateLocal((v) => !v)}>
+                      <FolderPlus size={13} /> Criar pasta local
+                    </button>
+                    <button type="button" className="btn small" onClick={() => osAnyFilesRef.current?.click()}>
+                      <Upload size={13} /> Selecionar arquivos
                     </button>
                   </div>
+                  {showCreateLocal && (
+                    <form
+                      className="ov-fb-inline-create"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void createVirtualLocalFolder();
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        type="text"
+                        placeholder="Nome da pasta (ex: ProjetosOrvia)"
+                        value={newLocalFolderName}
+                        onChange={(e) => setNewLocalFolderName(e.target.value)}
+                      />
+                      <button type="submit" className="btn primary small">Conectar</button>
+                    </form>
+                  )}
                 </div>
               ) : dirError ? (
                 <div className="ov-fb-empty">
-                  <HardDrive size={28} strokeWidth={1.4} />
+                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                   <b>Acesso pendente</b>
                   <span>{dirError}</span>
-                  <button type="button" className="btn primary small" onClick={() => activeDir && void readDirectory(activeDir.handle)}>
-                    Autorizar leitura
-                  </button>
-                </div>
-              ) : visibleEntries.length === 0 ? (
-                <div className="ov-fb-empty">
-                  <Folder size={28} strokeWidth={1.4} />
-                  <b>Pasta vazia</b>
-                  <span>Salve um projeto aqui ou arraste arquivos .over.json para esta janela.</span>
-                </div>
-              ) : viewMode === 'grid' ? (
-                <div className="ov-fb-grid">
-                  {visibleEntries.map((entry) => {
-                    const Icon = entry.kind === 'directory' ? Folder : fileIcon(entry.name);
-                    return (
-                      <div
-                        key={entry.name}
-                        className={`ov-fb-card is-entry${selectedId === entry.name ? ' selected' : ''}`}
-                        onClick={() => setSelectedId(entry.name)}
-                        onDoubleClick={() => void openFileEntry(entry)}
-                      >
-                        <div className="ov-fb-entry-icon">
-                          <Icon size={28} strokeWidth={1.5} />
-                        </div>
-                        <div className="ov-fb-card-meta">
-                          <b>{entry.name}</b>
-                          <span>{entry.kind === 'directory' ? 'Pasta' : formatBytes(entry.size)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  <div className="ov-fb-empty-actions">
+                    <button type="button" className="btn primary small" onClick={() => activeDir && void readDirectory(activeDir.handle)}>
+                      Autorizar leitura
+                    </button>
+                    <button type="button" className="btn small" onClick={() => osFolderRef.current?.click()}>
+                      Escolher via dispositivo
+                    </button>
+                  </div>
                 </div>
               ) : (
-                <div className="ov-fb-list">
-                  <div className="ov-fb-list-head is-folder">
-                    <span>Nome</span>
-                    <span>Tipo</span>
-                    <span>Tamanho</span>
-                    <span>Modificado</span>
-                  </div>
-                  {visibleEntries.map((entry) => {
-                    const Icon = entry.kind === 'directory' ? Folder : fileIcon(entry.name);
-                    return (
-                      <div
-                        key={entry.name}
-                        className={`ov-fb-row is-folder${selectedId === entry.name ? ' selected' : ''}`}
-                        onClick={() => setSelectedId(entry.name)}
-                        onDoubleClick={() => void openFileEntry(entry)}
-                      >
-                        <span className="ov-fb-row-name"><Icon size={14} /> {entry.name}</span>
-                        <span className="ov-fb-mono">{entry.kind === 'directory' ? 'Pasta' : 'Arquivo'}</span>
-                        <span className="ov-fb-mono">{entry.kind === 'directory' ? '—' : formatBytes(entry.size)}</span>
-                        <span className="ov-fb-mono">{entry.lastModified ? formatTime(entry.lastModified) : '—'}</span>
+                <>
+                  {fallbackRoot && (
+                    <div className="ov-fb-folder-bar">
+                      <span className="ov-fb-folder-bar-label">
+                        <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> {activeFolderName}
+                      </span>
+                      <div className="ov-fb-folder-bar-actions">
+                        <button type="button" className="btn tiny" onClick={() => setShowCreateLocal((v) => !v)}>
+                          <FolderPlus size={12} /> Nova subpasta
+                        </button>
+                        <button type="button" className="btn tiny" onClick={() => osAnyFilesRef.current?.click()}>
+                          <Upload size={12} /> Adicionar arquivos
+                        </button>
                       </div>
-                    );
-                  })}
-                </div>
+                    </div>
+                  )}
+                  {showCreateLocal && fallbackRoot && (
+                    <form
+                      className="ov-fb-inline-create"
+                      style={{ marginBottom: 12 }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void createVirtualLocalFolder();
+                      }}
+                    >
+                      <input
+                        autoFocus
+                        type="text"
+                        placeholder="Nome da subpasta"
+                        value={newLocalFolderName}
+                        onChange={(e) => setNewLocalFolderName(e.target.value)}
+                      />
+                      <button type="submit" className="btn primary small">Criar</button>
+                      <button type="button" className="btn ghost small" onClick={() => setShowCreateLocal(false)}>Cancelar</button>
+                    </form>
+                  )}
+                  {visibleEntries.length === 0 ? (
+                    <div className="ov-fb-empty">
+                      <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
+                      <b>Pasta vazia</b>
+                      <span>Adicione arquivos .over.json, modelos 3D ou imagens nesta pasta local.</span>
+                      {fallbackRoot && (
+                        <div className="ov-fb-empty-actions">
+                          <button type="button" className="btn primary small" onClick={() => osAnyFilesRef.current?.click()}>
+                            <Upload size={13} /> Adicionar arquivos
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : viewMode === 'grid' ? (
+                    <div className="ov-fb-grid">
+                      {visibleEntries.map((entry) => {
+                        const Icon = fileIcon(entry.name);
+                        return (
+                          <div
+                            key={entry.name}
+                            className={`ov-fb-card is-entry${selectedId === entry.name ? ' selected' : ''}`}
+                            onClick={() => setSelectedId(entry.name)}
+                            onDoubleClick={() => void openFileEntry(entry)}
+                          >
+                            <div className="ov-fb-entry-icon">
+                              {entry.kind === 'directory' ? (
+                                <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
+                              ) : (
+                                <Icon size={28} strokeWidth={1.5} />
+                              )}
+                            </div>
+                            <div className="ov-fb-card-meta">
+                              <b>{entry.name}</b>
+                              <span>{entry.kind === 'directory' ? 'Pasta' : formatBytes(entry.size)}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div className="ov-fb-list">
+                      <div className="ov-fb-list-head is-folder">
+                        <span>Nome</span>
+                        <span>Tipo</span>
+                        <span>Tamanho</span>
+                        <span>Modificado</span>
+                      </div>
+                      {visibleEntries.map((entry) => {
+                        const Icon = fileIcon(entry.name);
+                        return (
+                          <div
+                            key={entry.name}
+                            className={`ov-fb-row is-folder${selectedId === entry.name ? ' selected' : ''}`}
+                            onClick={() => setSelectedId(entry.name)}
+                            onDoubleClick={() => void openFileEntry(entry)}
+                          >
+                            <span className="ov-fb-row-name">
+                              {entry.kind === 'directory' ? (
+                                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
+                              ) : (
+                                <Icon size={14} />
+                              )}
+                              {entry.name}
+                            </span>
+                            <span className="ov-fb-mono">{entry.kind === 'directory' ? 'Pasta' : 'Arquivo'}</span>
+                            <span className="ov-fb-mono">{entry.kind === 'directory' ? '—' : formatBytes(entry.size)}</span>
+                            <span className="ov-fb-mono">{entry.lastModified ? formatTime(entry.lastModified) : '—'}</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )
             ) : section === 'library' ? (
               visibleAssets.length === 0 ? (
@@ -799,7 +1126,7 @@ export function OrviaFileBrowser({
                     <Upload size={13} /> Selecionar arquivo do dispositivo
                   </button>
                   <button type="button" className="btn small" onClick={() => osFolderRef.current?.click()}>
-                    <FolderOpen size={13} /> Ler pasta do dispositivo
+                    <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Ler pasta do dispositivo
                   </button>
                 </div>
               </div>

@@ -9,9 +9,7 @@ import {
   FileCode2,
   FileJson,
   FilePlus2,
-  Folder,
   FolderInput,
-  FolderOpen,
   FolderPlus,
   Image as ImageIcon,
   Layers,
@@ -68,6 +66,7 @@ interface EditorState {
   ext: string;
   size: number;
   binary: boolean;
+  previewUrl?: string;
   content: string;
   original: string;
   saving: boolean;
@@ -93,8 +92,8 @@ const FILE_TEMPLATES = [
 function entryIcon(entry: OrviaFsEntry, isOpen: boolean) {
   if (entry.kind === 'folder') {
     return (
-      <span className={`ofs-ico ${isOpen ? 'folder-open' : 'folder'}`}>
-        {isOpen ? <FolderOpen size={13} /> : <Folder size={13} />}
+      <span className={`ofs-ico ofs-folder-emoji ${isOpen ? 'folder-open' : 'folder'}`} aria-hidden="true">
+        📁
       </span>
     );
   }
@@ -254,7 +253,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     try {
       const res = await fetchProjectTree(projectId);
       if (seq !== reqSeqRef.current) return;
-      if (!res.exists && allowAutoScaffold && projectRef.current && projectRef.current.id === projectId) {
+      if ((!res.exists || res.entries.length === 0) && allowAutoScaffold && projectRef.current && projectRef.current.id === projectId) {
         const synced = await syncProjectToDisk(projectRef.current);
         if (seq !== reqSeqRef.current) return;
         setEntries(dedupeEntries(synced.entries));
@@ -263,26 +262,65 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       }
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
+      if (allowAutoScaffold && projectRef.current && projectRef.current.id === projectId) {
+        try {
+          const synced = await syncProjectToDisk(projectRef.current);
+          if (seq !== reqSeqRef.current) return;
+          setEntries(dedupeEntries(synced.entries));
+          return;
+        } catch { /* fall through to error */ }
+      }
       setError(err instanceof Error ? err.message : 'Erro ao ler arquivos do projeto.');
     } finally {
       if (seq === reqSeqRef.current) setLoading(false);
     }
   }, []);
 
+  const syncSignature = useMemo(() => {
+    if (!project) return '';
+    const cols = project.collections.map((c) => `${c.id}:${c.name}`).join(',');
+    const objs = project.objects.map((o) => `${o.id}:${o.name}:${o.kind}:${o.isSprite2d ? 1 : 0}:${o.blueprint?.id ?? ''}`).join(',');
+    const mats = project.materials.map((m) => `${m.id}:${m.name}`).join(',');
+    const texs = project.textures.map((t) => `${t.id}:${t.name}`).join(',');
+    const bps = (project.blueprints ?? []).map((b) => `${b.id}:${b.name}`).join(',');
+    const clips = (project.audioClips ?? []).map((a) => `${a.id}:${a.name}`).join(',');
+    return `${project.id}|${project.engineMode ?? '3d'}|${project.name}|${cols}|${objs}|${mats}|${texs}|${bps}|${clips}`;
+  }, [project]);
+
+  const lastSyncedSigRef = useRef<string>('');
+
   useEffect(() => {
     if (!project?.id) {
       setEntries([]);
+      lastSyncedSigRef.current = '';
       return;
     }
     setSelectedPath('');
     setCtxMenu(null);
     setRenamingPath(null);
     setCreateMode(null);
+    lastSyncedSigRef.current = syncSignature;
     void loadTree(project.id, true);
     return subscribeProjectFs((id, nextEntries) => {
       if (id === project.id) setEntries(dedupeEntries(nextEntries));
     });
   }, [project?.id, loadTree]);
+
+  useEffect(() => {
+    if (!project?.id || !syncSignature) return;
+    if (syncSignature === lastSyncedSigRef.current) return;
+    const timer = window.setTimeout(() => {
+      const current = projectRef.current;
+      if (!current || current.id !== project.id) return;
+      lastSyncedSigRef.current = syncSignature;
+      void syncProjectToDisk(current)
+        .then((synced) => {
+          setEntries(dedupeEntries(synced.entries));
+        })
+        .catch(() => { /* ignore background sync error */ });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [project?.id, syncSignature]);
 
   useEffect(() => {
     if (!ctxMenu) return;
@@ -443,12 +481,17 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setError(null);
     try {
       const file = await readDiskFile(project.id, entry.path);
+      const isImg = /\.(png|jpe?g|webp|gif|svg)$/i.test(file.ext);
+      const texMatch = isImg
+        ? project.textures.find((t) => slugMatches(file.name, t.name))
+        : undefined;
       setEditor({
         path: file.path,
         name: file.name,
         ext: file.ext,
         size: file.size,
         binary: file.binary,
+        previewUrl: texMatch?.dataUrl,
         content: file.content,
         original: file.content,
         saving: false,
@@ -1118,10 +1161,21 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                 <div className="ofs-error" style={{ borderRadius: 6 }}>{editor.error}</div>
               )}
               {editor.binary ? (
-                <div className="ofs-binary-note">
-                  Arquivo binário armazenado no disco ({formatFsSize(editor.size)}).<br />
-                  res://{editor.path}
-                </div>
+                editor.previewUrl ? (
+                  <div className="ofs-binary-note">
+                    <img
+                      src={editor.previewUrl}
+                      alt={editor.name}
+                      style={{ maxWidth: '100%', maxHeight: 320, borderRadius: 6, marginBottom: 10 }}
+                    />
+                    <div>res://{editor.path} · {formatFsSize(editor.size)}</div>
+                  </div>
+                ) : (
+                  <div className="ofs-binary-note">
+                    Arquivo binário armazenado no disco ({formatFsSize(editor.size)}).<br />
+                    res://{editor.path}
+                  </div>
+                )
               ) : (
                 <textarea
                   className="ofs-editor-area"
@@ -1176,7 +1230,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   className={`ofs-folder-opt${moveDest === '' ? ' active' : ''}`}
                   onClick={() => setMoveDest('')}
                 >
-                  <Folder size={13} /> res:// (raiz)
+                  <span className="ofs-ico ofs-folder-emoji" aria-hidden="true">📁</span> res:// (raiz)
                 </button>
                 {allFolders
                   .filter((f) => f !== moveEntry.path && !f.startsWith(`${moveEntry.path}/`))
@@ -1187,7 +1241,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                       className={`ofs-folder-opt${moveDest === folder ? ' active' : ''}`}
                       onClick={() => setMoveDest(folder)}
                     >
-                      <Folder size={13} /> res://{folder}/
+                      <span className="ofs-ico ofs-folder-emoji" aria-hidden="true">📁</span> res://{folder}/
                     </button>
                   ))}
               </div>

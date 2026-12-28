@@ -1,0 +1,6 @@
+{
+  "name": "ORVIA ENGINE",
+  "description": "ORVIA ENGINE — Criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
