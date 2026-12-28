@@ -70,7 +70,7 @@ const DEFAULT_DOCS: OrviaInstitutionalDocs = {
   identity: {
     appName: 'ORVIA ENGINE',
     engineVersion: '2026.1.0-lts',
-    packageVersion: '1.1.2',
+    packageVersion: '1.1.3',
     primaryTech: 'React + Three.js + Luau',
     developer: 'ORVIA',
     owner: 'ORVIA ENGINE',
