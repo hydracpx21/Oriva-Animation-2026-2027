@@ -30,19 +30,37 @@ import {
 import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 import { Modal, Toast, useToast } from '../ui/controls';
 import { tryLockLandscapeOrientation, useFullscreenEditor } from '../../hooks/useFullscreenEditor';
+import { isMobileDevice, useIsMobileDevice } from '../../lib/uiMode';
 
-function computeMobileDockSizes(viewportWidth: number) {
+function computeMobileDockSizes(viewportWidth: number, mobileDev = isMobileDevice()) {
   const safeW = Math.max(360, viewportWidth);
-  const maxSideBudget = Math.max(240, safeW - 196);
-  const desiredLeft = Math.round(Math.max(128, Math.min(230, safeW * 0.205)));
-  const desiredRight = Math.round(Math.max(142, Math.min(260, safeW * 0.225)));
+  if (!mobileDev) {
+    const maxSideBudget = Math.max(240, safeW - 196);
+    const desiredLeft = Math.round(Math.max(128, Math.min(230, safeW * 0.205)));
+    const desiredRight = Math.round(Math.max(142, Math.min(260, safeW * 0.225)));
+    if (desiredLeft + desiredRight <= maxSideBudget) {
+      return { left: desiredLeft, right: desiredRight };
+    }
+    const scale = maxSideBudget / Math.max(1, desiredLeft + desiredRight);
+    return {
+      left: Math.max(112, Math.floor(desiredLeft * scale)),
+      right: Math.max(122, Math.floor(desiredRight * scale)),
+    };
+  }
+
+  // ItsMagic-inspired balanced proportions on mobile landscape:
+  // ~24.5% Hierarchy/Files | ~47% 3D View | ~28.5% Inspector
+  const minCenter = Math.max(220, Math.round(safeW * 0.42));
+  const maxSideBudget = Math.max(280, safeW - minCenter);
+  const desiredLeft = Math.round(Math.max(166, Math.min(268, safeW * 0.245)));
+  const desiredRight = Math.round(Math.max(188, Math.min(304, safeW * 0.285)));
   if (desiredLeft + desiredRight <= maxSideBudget) {
     return { left: desiredLeft, right: desiredRight };
   }
   const scale = maxSideBudget / Math.max(1, desiredLeft + desiredRight);
   return {
-    left: Math.max(112, Math.floor(desiredLeft * scale)),
-    right: Math.max(122, Math.floor(desiredRight * scale)),
+    left: Math.max(148, Math.floor(desiredLeft * scale)),
+    right: Math.max(168, Math.floor(desiredRight * scale)),
   };
 }
 
@@ -55,9 +73,10 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const playStatus = usePlayMode((s) => s.status);
   const isPlayingUi = playStatus !== 'stopped';
+  const mobileDev = useIsMobileDevice();
   const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('minimized');
   const { isFullscreen: editorFullscreen, enterFullscreen, toggleFullscreen } = useFullscreenEditor(true);
-  const [dockSizes, setDockSizes] = useState(() => computeMobileDockSizes(window.innerWidth));
+  const [dockSizes, setDockSizes] = useState(() => computeMobileDockSizes(window.innerWidth, isMobileDevice()));
   const [leftSplitPct, setLeftSplitPct] = useState(50);
   const leftColRef = useRef<HTMLDivElement>(null);
   const dragSplitRef = useRef<{
@@ -89,7 +108,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     tryLockLandscapeOrientation();
     const check = () => {
       setIsPortrait(window.innerHeight > window.innerWidth);
-      const next = computeMobileDockSizes(window.innerWidth);
+      const next = computeMobileDockSizes(window.innerWidth, isMobileDevice());
       setDockSizes(next);
     };
     window.addEventListener('resize', check);
@@ -234,7 +253,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   };
 
   return (
-    <div className={`studio studio-mobile${isPlayingUi ? ' is-playing' : ''}${editorFullscreen ? ' is-editor-fullscreen' : ''}${screenMode ? ' is-screen-mode' : ''}`}>
+    <div className={`studio studio-mobile${mobileDev ? ' is-mobile-device' : ''}${isPlayingUi ? ' is-playing' : ''}${editorFullscreen ? ' is-editor-fullscreen' : ''}${screenMode ? ' is-screen-mode' : ''}`}>
       {!isPlayingUi && (
         <TopBar
           onSave={() => void save(false, false)}
@@ -298,8 +317,11 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
               onPointerMove={(e) => {
                 const d = dragSplitRef.current;
                 if (!d || d.type !== 'left') return;
-                const maxLeft = Math.max(118, Math.min(280, window.innerWidth - dockSizes.right - 190));
-                const nextLeft = Math.max(112, Math.min(maxLeft, d.startVal + (e.clientX - d.startPos)));
+                const minL = mobileDev ? 148 : 112;
+                const maxBound = mobileDev ? 340 : 280;
+                const minCenter = mobileDev ? 200 : 190;
+                const maxLeft = Math.max(minL + 10, Math.min(maxBound, window.innerWidth - dockSizes.right - minCenter));
+                const nextLeft = Math.max(minL, Math.min(maxLeft, d.startVal + (e.clientX - d.startPos)));
                 setDockSizes((prev) => ({ ...prev, left: Math.round(nextLeft) }));
               }}
               onPointerUp={() => { dragSplitRef.current = null; }}
@@ -343,8 +365,11 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
               onPointerMove={(e) => {
                 const d = dragSplitRef.current;
                 if (!d || d.type !== 'right') return;
-                const maxRight = Math.max(128, Math.min(310, window.innerWidth - dockSizes.left - 190));
-                const nextRight = Math.max(122, Math.min(maxRight, d.startVal - (e.clientX - d.startPos)));
+                const minR = mobileDev ? 168 : 122;
+                const maxBound = mobileDev ? 380 : 310;
+                const minCenter = mobileDev ? 200 : 190;
+                const maxRight = Math.max(minR + 10, Math.min(maxBound, window.innerWidth - dockSizes.left - minCenter));
+                const nextRight = Math.max(minR, Math.min(maxRight, d.startVal - (e.clientX - d.startPos)));
                 setDockSizes((prev) => ({ ...prev, right: Math.round(nextRight) }));
               }}
               onPointerUp={() => { dragSplitRef.current = null; }}

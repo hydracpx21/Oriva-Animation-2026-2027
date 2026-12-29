@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Box,
@@ -25,11 +25,16 @@ import {
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { getViewportRenderer } from '../../engine/render/bridge';
-import { compileLuauScript, type LuauDebugSnapshot } from '../../engine/luau/LuauRuntime';
+import {
+  compileLuauScript,
+  normalizeLuauSource,
+  parseLuauErrorLine,
+  type LuauDebugSnapshot,
+} from '../../engine/luau/LuauRuntime';
 import {
   LUAU_COMPLETIONS,
   LUAU_TEMPLATES,
-  tokenizeLuauLine,
+  tokenizeLuauSource,
   type LuauCompletionItem,
   type LuauToken,
 } from '../../engine/luau/luauLanguage';
@@ -49,8 +54,12 @@ interface TextMatch {
   end: number;
 }
 
-const LINE_HEIGHT = 20;
-const CHAR_WIDTH = 7.5;
+interface UndoEntry {
+  value: string;
+  start: number;
+  end: number;
+  ts: number;
+}
 
 const CONTEXT_META: Record<LuauScriptRunContext, { label: string; short: string; cls: string }> = {
   client: { label: 'Cliente (Isolado)', short: 'CLIENT', cls: 'is-client' },
@@ -71,10 +80,8 @@ const EMPTY_SNAPSHOT: LuauDebugSnapshot = {
 
 function parseErrorLine(msg?: string | null): number | null {
   if (!msg) return null;
-  const m = msg.match(/:(\d+):/);
-  if (!m) return null;
-  const n = Number(m[1]);
-  return Number.isFinite(n) && n > 0 ? n : null;
+  const parsed = parseLuauErrorLine(msg);
+  return parsed ?? null;
 }
 
 function getWordPrefixAtCursor(text: string, caret: number): { prefix: string; start: number } {
@@ -86,7 +93,8 @@ function getWordPrefixAtCursor(text: string, caret: number): { prefix: string; s
 }
 
 function computeLineAndCol(text: string, caret: number): { line: number; col: number } {
-  const before = text.slice(0, caret);
+  const clamped = Math.max(0, Math.min(text.length, caret));
+  const before = text.slice(0, clamped);
   const parts = before.split('\n');
   return { line: parts.length, col: parts[parts.length - 1].length + 1 };
 }
@@ -106,6 +114,15 @@ function findMatchesInSource(source: string, query: string, caseSensitive: boole
   return out;
 }
 
+function shouldIncreaseIndentAfterLine(lineBeforeCaret: string): boolean {
+  const stripped = lineBeforeCaret.replace(/--.*$/, '').trim();
+  if (!stripped) return false;
+  if (/\b(then|do|else|repeat)\s*$/.test(stripped)) return true;
+  if (/[\{\(]\s*$/.test(stripped)) return true;
+  if (/\bfunction\b[^)]*\)\s*$/.test(stripped) && !/\bend\b\s*$/.test(stripped)) return true;
+  return false;
+}
+
 function renderTokenWithMatches(
   tokens: LuauToken[],
   lineStartOffset: number,
@@ -113,7 +130,7 @@ function renderTokenWithMatches(
   matches: TextMatch[],
   activeMatchIndex: number,
 ) {
-  if (tokens.length === 0) return ' ';
+  if (tokens.length === 0) return '\u00a0';
   const lineEndOffset = lineStartOffset + lineLength;
   const lineMatches: Array<{ start: number; end: number; isCurrent: boolean }> = [];
   for (let i = 0; i < matches.length; i++) {
@@ -190,15 +207,25 @@ export function LuauScriptEditor() {
   const play = usePlayMode((s) => s.play);
   const stop = usePlayMode((s) => s.stop);
 
-  // Studio layout controls
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // Studio layout controls (collapse Explorer by default on compact mobile screens)
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 820 : true,
+  );
   const [projectGroupOpen, setProjectGroupOpen] = useState(true);
   const [objectsGroupOpen, setObjectsGroupOpen] = useState(true);
   const [explorerQuery, setExplorerQuery] = useState('');
   const [openTabIds, setOpenTabIds] = useState<ID[]>([]);
   const [outputTab, setOutputTab] = useState<OutputTab>('output');
-  const [outputOpen, setOutputOpen] = useState(true);
+  const [outputOpen, setOutputOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 820 : true,
+  );
   const [outputFilter, setOutputFilter] = useState('');
+
+  // Mobile soft-keyboard / visualViewport tracking
+  const [viewportBox, setViewportBox] = useState<{ height: number | null; keyboardOpen: boolean }>({
+    height: null,
+    keyboardOpen: false,
+  });
 
   // Compile & runtime state
   const [snapshot, setSnapshot] = useState<LuauDebugSnapshot>(EMPTY_SNAPSHOT);
@@ -224,11 +251,31 @@ export function LuauScriptEditor() {
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const highlightRef = useRef<HTMLPreElement>(null);
-  const gutterRef = useRef<HTMLDivElement>(null);
+  const gutterInnerRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const newMenuRef = useRef<HTMLDivElement>(null);
   const tplMenuRef = useRef<HTMLDivElement>(null);
   const outputBodyRef = useRef<HTMLDivElement>(null);
+
+  // Local draft buffer + IME + Undo/Redo refs (keeps textarea fast & immune to store structuredClone lag)
+  const [draftSource, setDraftSource] = useState('');
+  const draftRef = useRef('');
+  const activeEntryRef = useRef<ListedScript | null>(null);
+  const lastCommittedRef = useRef<{ scriptId: string | null; source: string }>({
+    scriptId: null,
+    source: '',
+  });
+  const flushTimerRef = useRef<number | null>(null);
+  const compileTimerRef = useRef<number | null>(null);
+  const compileSeqRef = useRef(0);
+  const isComposingRef = useRef(false);
+  const metricsRef = useRef<{ lineHeight: number; charWidth: number }>({
+    lineHeight: 20,
+    charWidth: 7.5,
+  });
+
+  // Per-script undo/redo stacks (stores snapshots for both native & programmatic edits)
+  const undoMapRef = useRef<Map<string, { stack: UndoEntry[]; index: number }>>(new Map());
 
   // Collect all scripts from project & scene objects
   const listed = useMemo<ListedScript[]>(() => {
@@ -288,6 +335,253 @@ export function LuauScriptEditor() {
   }, [editorTarget, listed, listedMap]);
 
   const activeScript = activeEntry?.script ?? null;
+  activeEntryRef.current = activeEntry;
+
+  const measureEditorMetrics = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const cs = window.getComputedStyle(ta);
+    const lh = parseFloat(cs.lineHeight) || 20;
+    let cw = 7.5;
+    try {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.font = `${cs.fontSize} ${cs.fontFamily}`;
+        const w = ctx.measureText('MMMMMMMMMM').width;
+        if (w > 0) cw = w / 10;
+      }
+    } catch {
+      // Fallback to 7.5
+    }
+    metricsRef.current = { lineHeight: lh, charWidth: cw };
+  }, []);
+
+  const syncScroll = useCallback(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    const sl = ta.scrollLeft;
+    const st = ta.scrollTop;
+    if (highlightRef.current) {
+      highlightRef.current.style.transform = `translate3d(${-sl}px, ${-st}px, 0)`;
+    }
+    if (gutterInnerRef.current) {
+      gutterInnerRef.current.style.transform = `translate3d(0px, ${-st}px, 0)`;
+    }
+  }, []);
+
+  const flushDraftToStore = useCallback(
+    (entry: ListedScript | null = activeEntryRef.current) => {
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      if (!entry) return;
+      const curText = draftRef.current;
+      if (
+        lastCommittedRef.current.scriptId === entry.script.id &&
+        lastCommittedRef.current.source === curText
+      ) {
+        return;
+      }
+      lastCommittedRef.current = { scriptId: entry.script.id, source: curText };
+      updateLuauScript(entry.target, entry.script.id, { source: curText }, true);
+    },
+    [updateLuauScript],
+  );
+
+  const runLiveCompile = useCallback(
+    async (
+      sourceText: string,
+      target: ScriptTarget,
+      scriptId: ID,
+      scriptName: string,
+      showUserNotice: boolean,
+    ) => {
+      const seq = ++compileSeqRef.current;
+      if (showUserNotice) {
+        setCompiling(true);
+        setCompileNotice(null);
+      }
+      const res = await compileLuauScript(sourceText, scriptName);
+      if (seq !== compileSeqRef.current && !showUserNotice) return res;
+
+      updateLuauScript(
+        target,
+        scriptId,
+        {
+          lastCompiledAt: Date.now(),
+          compileValid: res.valid,
+          compileError: res.valid ? null : (res.error ?? 'Erro de compilação Luau.'),
+        },
+        false,
+      );
+
+      if (showUserNotice) {
+        setCompiling(false);
+        if (res.valid) {
+          setCompileNotice('Compilado sem erros (Luau WASM oficial).');
+        } else {
+          setCompileNotice(res.error ?? 'Erro de compilação Luau.');
+          setOutputOpen(true);
+          setOutputTab('errors');
+        }
+      }
+      return res;
+    },
+    [updateLuauScript],
+  );
+
+  const scheduleSourceSyncAndCompile = useCallback(
+    (nextText: string, entry: ListedScript) => {
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+      }
+      flushTimerRef.current = window.setTimeout(() => {
+        flushTimerRef.current = null;
+        if (activeEntryRef.current?.script.id === entry.script.id) {
+          lastCommittedRef.current = { scriptId: entry.script.id, source: nextText };
+          updateLuauScript(entry.target, entry.script.id, { source: nextText }, true);
+        }
+      }, 220);
+
+      if (compileTimerRef.current !== null) {
+        window.clearTimeout(compileTimerRef.current);
+      }
+      compileTimerRef.current = window.setTimeout(() => {
+        compileTimerRef.current = null;
+        void runLiveCompile(nextText, entry.target, entry.script.id, entry.script.name, false);
+      }, 320);
+    },
+    [runLiveCompile, updateLuauScript],
+  );
+
+  const ensureUndoHistory = useCallback((scriptId: string, initialText: string) => {
+    let rec = undoMapRef.current.get(scriptId);
+    if (!rec) {
+      rec = {
+        stack: [{ value: initialText, start: 0, end: 0, ts: 0 }],
+        index: 0,
+      };
+      undoMapRef.current.set(scriptId, rec);
+    }
+    return rec;
+  }, []);
+
+  const recordUndoSnapshot = useCallback(
+    (scriptId: string, value: string, start: number, end: number, force = false) => {
+      const rec = ensureUndoHistory(scriptId, value);
+      const current = rec.stack[rec.index];
+      if (current && current.value === value) {
+        current.start = start;
+        current.end = end;
+        return;
+      }
+      const now = Date.now();
+      const canCoalesce =
+        !force &&
+        rec.index === rec.stack.length - 1 &&
+        rec.index > 0 &&
+        now - current.ts < 450 &&
+        Math.abs(value.length - current.value.length) <= 2 &&
+        !value.includes('\n');
+
+      if (canCoalesce) {
+        rec.stack[rec.index] = { value, start, end, ts: now };
+        return;
+      }
+      const trimmed = rec.stack.slice(0, rec.index + 1);
+      trimmed.push({ value, start, end, ts: now });
+      if (trimmed.length > 120) trimmed.shift();
+      rec.stack = trimmed;
+      rec.index = trimmed.length - 1;
+    },
+    [ensureUndoHistory],
+  );
+
+  // Sync draft when switching scripts or external template updates
+  useEffect(() => {
+    if (!activeScript || !activeEntry) {
+      draftRef.current = '';
+      setDraftSource('');
+      return;
+    }
+    const normalized = normalizeLuauSource(activeScript.source);
+    const isScriptChanged = lastCommittedRef.current.scriptId !== activeScript.id;
+    const isExternalChange =
+      !isScriptChanged &&
+      normalized !== lastCommittedRef.current.source &&
+      normalized !== draftRef.current;
+
+    if (isScriptChanged || isExternalChange) {
+      if (flushTimerRef.current !== null) {
+        window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      if (compileTimerRef.current !== null) {
+        window.clearTimeout(compileTimerRef.current);
+        compileTimerRef.current = null;
+      }
+      draftRef.current = normalized;
+      setDraftSource(normalized);
+      lastCommittedRef.current = { scriptId: activeScript.id, source: normalized };
+      ensureUndoHistory(activeScript.id, normalized);
+      setCompileNotice(null);
+      setAcOpen(false);
+      setFindMatchIdx(0);
+      setCursorPos({ line: 1, col: 1 });
+      requestAnimationFrame(() => {
+        measureEditorMetrics();
+        if (textareaRef.current) {
+          textareaRef.current.scrollTop = 0;
+          textareaRef.current.scrollLeft = 0;
+          syncScroll();
+        }
+      });
+      // Always validate on open with real Luau compiler so valid scripts never stay falsely marked
+      void runLiveCompile(
+        normalized,
+        activeEntry.target,
+        activeScript.id,
+        activeScript.name,
+        false,
+      );
+    }
+  }, [
+    activeScript?.id,
+    activeScript?.source,
+    activeEntry,
+    ensureUndoHistory,
+    measureEditorMetrics,
+    runLiveCompile,
+    syncScroll,
+  ]);
+
+  // Flush pending draft on unmount or when editor closes
+  useEffect(() => {
+    if (!open) {
+      flushDraftToStore();
+    }
+  }, [open, flushDraftToStore]);
+
+  // Track mobile visualViewport height so soft keyboard never crushes code surface
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const vv = window.visualViewport;
+    const updateVv = () => {
+      measureEditorMetrics();
+      if (!vv) return;
+      const kbOpen = window.innerHeight - vv.height > 120;
+      setViewportBox({ height: Math.round(vv.height), keyboardOpen: kbOpen });
+    };
+    updateVv();
+    vv?.addEventListener('resize', updateVv);
+    window.addEventListener('resize', updateVv);
+    return () => {
+      vv?.removeEventListener('resize', updateVv);
+      window.removeEventListener('resize', updateVv);
+    };
+  }, [open, measureEditorMetrics]);
 
   // Keep open tabs synced with existing scripts and newly selected script
   useEffect(() => {
@@ -300,7 +594,7 @@ export function LuauScriptEditor() {
     });
   }, [activeScript?.id, listedMap]);
 
-  const activeLines = useMemo(() => (activeScript?.source ?? '').split('\n'), [activeScript?.source]);
+  const activeLines = useMemo(() => draftSource.split('\n'), [draftSource]);
   const lineOffsets = useMemo(() => {
     const offsets: number[] = [];
     let pos = 0;
@@ -311,10 +605,7 @@ export function LuauScriptEditor() {
     return offsets;
   }, [activeLines]);
 
-  const tokenizedLines = useMemo(
-    () => activeLines.map((line) => tokenizeLuauLine(line)),
-    [activeLines],
-  );
+  const tokenizedLines = useMemo(() => tokenizeLuauSource(activeLines), [activeLines]);
 
   const activeBreakpoints = useMemo(
     () => (activeScript ? breakpoints[activeScript.id] ?? [] : []),
@@ -333,8 +624,8 @@ export function LuauScriptEditor() {
   // Search matches inside active script
   const findMatches = useMemo(() => {
     if (!findOpen || !activeScript || !findQuery) return [];
-    return findMatchesInSource(activeScript.source, findQuery, findCaseSensitive);
-  }, [findOpen, activeScript?.source, findQuery, findCaseSensitive]);
+    return findMatchesInSource(draftSource, findQuery, findCaseSensitive);
+  }, [findOpen, activeScript?.id, draftSource, findQuery, findCaseSensitive]);
 
   const clampedMatchIdx = findMatches.length > 0 ? findMatchIdx % findMatches.length : -1;
 
@@ -372,14 +663,6 @@ export function LuauScriptEditor() {
     return () => window.removeEventListener('pointerdown', onDown);
   }, [showNewMenu, showTemplateMenu]);
 
-  // Clear notice and autocomplete on script switch
-  useEffect(() => {
-    setCompileNotice(null);
-    setAcOpen(false);
-    setFindMatchIdx(0);
-    setCursorPos({ line: 1, col: 1 });
-  }, [activeScript?.id]);
-
   // Global keyboard shortcuts while editor is open (Ctrl+F, Escape)
   useEffect(() => {
     if (!open) return;
@@ -400,13 +683,14 @@ export function LuauScriptEditor() {
           setShowNewMenu(false);
           setShowTemplateMenu(false);
         } else {
+          flushDraftToStore();
           closeLuauEditor();
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, acOpen, findOpen, showNewMenu, showTemplateMenu, closeLuauEditor]);
+  }, [open, acOpen, findOpen, showNewMenu, showTemplateMenu, closeLuauEditor, flushDraftToStore]);
 
   // Aggregate compile & runtime errors
   const allErrors = useMemo(() => {
@@ -418,7 +702,13 @@ export function LuauScriptEditor() {
       line: number | null;
     }> = [];
     for (const item of listed) {
-      if (item.script.compileValid === false && item.script.compileError) {
+      const sourceForCheck =
+        activeScript?.id === item.script.id ? draftSource : item.script.source;
+      if (
+        item.script.compileValid === false &&
+        item.script.compileError &&
+        sourceForCheck !== undefined
+      ) {
         list.push({
           scriptId: item.script.id,
           scriptName: item.script.name,
@@ -439,7 +729,7 @@ export function LuauScriptEditor() {
       }
     }
     return list;
-  }, [listed, snapshot.scriptErrors]);
+  }, [listed, snapshot.scriptErrors, activeScript?.id, draftSource]);
 
   const filteredLogs = useMemo(() => {
     const q = outputFilter.trim().toLowerCase();
@@ -453,19 +743,8 @@ export function LuauScriptEditor() {
 
   if (!open || !project) return null;
 
-  const syncScroll = () => {
-    const ta = textareaRef.current;
-    if (!ta) return;
-    if (highlightRef.current) {
-      highlightRef.current.scrollTop = ta.scrollTop;
-      highlightRef.current.scrollLeft = ta.scrollLeft;
-    }
-    if (gutterRef.current) {
-      gutterRef.current.scrollTop = ta.scrollTop;
-    }
-  };
-
   const selectScriptEntry = (entry: ListedScript) => {
+    flushDraftToStore();
     openLuauEditor(
       entry.target.kind === 'object'
         ? { kind: 'object', objectId: entry.target.objectId, scriptId: entry.script.id }
@@ -475,6 +754,9 @@ export function LuauScriptEditor() {
 
   const closeTab = (scriptId: ID, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (activeScript?.id === scriptId) {
+      flushDraftToStore();
+    }
     setOpenTabIds((prev) => {
       const next = prev.filter((id) => id !== scriptId);
       if (activeScript?.id === scriptId) {
@@ -489,25 +771,41 @@ export function LuauScriptEditor() {
   };
 
   const updateCursorFromTa = (ta: HTMLTextAreaElement) => {
-    setCursorPos(computeLineAndCol(ta.value, ta.selectionStart ?? 0));
+    const start = ta.selectionStart ?? 0;
+    const end = ta.selectionEnd ?? start;
+    setCursorPos(computeLineAndCol(ta.value, start));
+    // Close autocomplete whenever user creates a non-empty selection or moves caret outside prefix range
+    if (acOpen && (start !== end || start < acReplaceStart)) {
+      setAcOpen(false);
+    }
   };
 
   const computeAcPosition = (ta: HTMLTextAreaElement, caret: number) => {
+    const { lineHeight, charWidth } = metricsRef.current;
     const before = ta.value.slice(0, caret);
     const lines = before.split('\n');
     const row = lines.length - 1;
     const col = lines[lines.length - 1].length;
-    const rawTop = row * LINE_HEIGHT + 30 - ta.scrollTop;
-    const rawLeft = col * CHAR_WIDTH + 16 - ta.scrollLeft;
+    const rawTop = row * lineHeight + lineHeight + 12 - ta.scrollTop;
+    const rawLeft = col * charWidth + 14 - ta.scrollLeft;
     return {
-      top: Math.max(24, Math.min(ta.clientHeight - 40, rawTop)),
-      left: Math.max(12, Math.min(ta.clientWidth - 260, rawLeft)),
+      top: Math.max(16, Math.min(Math.max(40, ta.clientHeight - 48), rawTop)),
+      left: Math.max(8, Math.min(Math.max(16, ta.clientWidth - 260), rawLeft)),
     };
   };
 
   const triggerAutocomplete = (ta: HTMLTextAreaElement, forceOpen = false) => {
-    const caret = ta.selectionStart ?? 0;
-    const { prefix, start } = getWordPrefixAtCursor(ta.value, caret);
+    if (isComposingRef.current) {
+      setAcOpen(false);
+      return;
+    }
+    const startSel = ta.selectionStart ?? 0;
+    const endSel = ta.selectionEnd ?? startSel;
+    if (!forceOpen && startSel !== endSel) {
+      setAcOpen(false);
+      return;
+    }
+    const { prefix, start } = getWordPrefixAtCursor(ta.value, startSel);
     const trimmed = prefix.trim();
     if (!forceOpen && trimmed.length < 2 && !trimmed.includes(':') && !trimmed.includes('.')) {
       setAcOpen(false);
@@ -528,38 +826,75 @@ export function LuauScriptEditor() {
     }
     setAcItems(matches);
     setAcIndex(0);
-    setAcReplaceStart(q.startsWith(':') ? caret - trimmed.length : start);
-    setAcPos(computeAcPosition(ta, caret));
+    setAcReplaceStart(q.startsWith(':') ? startSel - trimmed.length : start);
+    setAcPos(computeAcPosition(ta, startSel));
     setAcOpen(true);
+  };
+
+  const commitTextMutation = (
+    nextText: string,
+    nextSelStart: number,
+    nextSelEnd: number,
+    recordUndo = true,
+  ) => {
+    if (!activeEntry || !activeScript) return;
+    const ta = textareaRef.current;
+    if (recordUndo && ta) {
+      recordUndoSnapshot(
+        activeScript.id,
+        ta.value,
+        ta.selectionStart ?? 0,
+        ta.selectionEnd ?? 0,
+        true,
+      );
+    }
+    draftRef.current = nextText;
+    setDraftSource(nextText);
+    if (recordUndo) {
+      recordUndoSnapshot(activeScript.id, nextText, nextSelStart, nextSelEnd, true);
+    }
+    scheduleSourceSyncAndCompile(nextText, activeEntry);
+
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      if (document.activeElement !== el) el.focus();
+      el.setSelectionRange(nextSelStart, nextSelEnd);
+      setCursorPos(computeLineAndCol(nextText, nextSelStart));
+      syncScroll();
+    });
   };
 
   const applyCompletion = (item: LuauCompletionItem) => {
     if (!activeEntry || !activeScript) return;
     const ta = textareaRef.current;
     if (!ta) return;
-    const caret = ta.selectionStart ?? activeScript.source.length;
-    const before = activeScript.source.slice(0, acReplaceStart);
-    const after = activeScript.source.slice(caret);
+    const src = ta.value;
+    const caret = ta.selectionStart ?? src.length;
+    const endCaret = ta.selectionEnd ?? caret;
+    const replaceFrom = Math.max(0, Math.min(acReplaceStart, caret));
+    const before = src.slice(0, replaceFrom);
+    const after = src.slice(Math.max(caret, endCaret));
     const next = before + item.insertText + after;
-    const nextCaret = before.length + item.insertText.length;
-    updateLuauScript(activeEntry.target, activeScript.id, { source: next }, false);
+    const insideBlockIdx = item.insertText.indexOf('\n\t\nend');
+    const nextCaret =
+      insideBlockIdx !== -1
+        ? before.length + insideBlockIdx + 2
+        : before.length + item.insertText.length;
+
     setAcOpen(false);
-    requestAnimationFrame(() => {
-      ta.focus();
-      ta.setSelectionRange(nextCaret, nextCaret);
-      updateCursorFromTa(ta);
-      syncScroll();
-    });
+    commitTextMutation(next, nextCaret, nextCaret, true);
   };
 
   const scrollToRange = (start: number, end: number) => {
     const ta = textareaRef.current;
     if (!ta) return;
+    const lh = metricsRef.current.lineHeight || 20;
     ta.focus();
     ta.setSelectionRange(start, end);
-    const { line } = computeLineAndCol(ta.value, start);
-    ta.scrollTop = Math.max(0, (line - 4) * LINE_HEIGHT);
-    setCursorPos({ line, col: computeLineAndCol(ta.value, start).col });
+    const { line, col } = computeLineAndCol(ta.value, start);
+    ta.scrollTop = Math.max(0, (line - 4) * lh);
+    setCursorPos({ line, col });
     syncScroll();
   };
 
@@ -576,27 +911,30 @@ export function LuauScriptEditor() {
     const entryTarget = target ?? activeEntry?.target;
     const entryScript = script ?? activeScript;
     if (!entryTarget || !entryScript) return;
-    setCompiling(true);
-    setCompileNotice(null);
-    const res = await compileLuauScript(entryScript.source, entryScript.name);
-    updateLuauScript(
-      entryTarget,
-      entryScript.id,
-      {
-        lastCompiledAt: Date.now(),
-        compileValid: res.valid,
-        compileError: res.valid ? null : (res.error ?? 'Erro de compilação Luau.'),
-      },
-      false,
-    );
-    setCompiling(false);
-    if (res.valid) {
-      setCompileNotice('Compilado sem erros (Luau WASM oficial).');
-    } else {
-      setCompileNotice(res.error ?? 'Erro de compilação Luau.');
-      setOutputOpen(true);
-      setOutputTab('errors');
+    const srcToCompile =
+      entryScript.id === activeScript?.id ? draftRef.current : normalizeLuauSource(entryScript.source);
+    if (entryScript.id === activeScript?.id) {
+      flushDraftToStore();
     }
+    await runLiveCompile(srcToCompile, entryTarget, entryScript.id, entryScript.name, true);
+  };
+
+  const handleTogglePlay = async () => {
+    if (playStatus !== 'stopped') {
+      stop();
+      return;
+    }
+    flushDraftToStore();
+    if (activeEntry && activeScript) {
+      await runLiveCompile(
+        draftRef.current,
+        activeEntry.target,
+        activeScript.id,
+        activeScript.name,
+        false,
+      );
+    }
+    play();
   };
 
   const jumpToLine = (lineNum: number, scriptId?: ID) => {
@@ -607,13 +945,14 @@ export function LuauScriptEditor() {
     requestAnimationFrame(() => {
       const ta = textareaRef.current;
       if (!ta) return;
+      const lh = metricsRef.current.lineHeight || 20;
       const lines = ta.value.split('\n');
       const clamped = Math.max(1, Math.min(lines.length, lineNum));
       let offset = 0;
       for (let i = 0; i < clamped - 1; i++) offset += lines[i].length + 1;
       ta.focus();
       ta.setSelectionRange(offset, offset + (lines[clamped - 1]?.length ?? 0));
-      ta.scrollTop = Math.max(0, (clamped - 4) * LINE_HEIGHT);
+      ta.scrollTop = Math.max(0, (clamped - 4) * lh);
       setCursorPos({ line: clamped, col: 1 });
       syncScroll();
     });
@@ -630,8 +969,41 @@ export function LuauScriptEditor() {
     });
   };
 
+  const handleUndoRedo = (direction: 'undo' | 'redo') => {
+    if (!activeScript || !activeEntry) return;
+    const rec = undoMapRef.current.get(activeScript.id);
+    if (!rec) return;
+    const nextIdx = direction === 'undo' ? rec.index - 1 : rec.index + 1;
+    if (nextIdx < 0 || nextIdx >= rec.stack.length) return;
+    rec.index = nextIdx;
+    const entry = rec.stack[nextIdx];
+    setAcOpen(false);
+    commitTextMutation(entry.value, entry.start, entry.end, false);
+  };
+
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    e.stopPropagation();
     const ta = e.currentTarget;
+
+    if (isComposingRef.current || e.nativeEvent.isComposing) {
+      return;
+    }
+
+    // Undo / Redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      const k = e.key.toLowerCase();
+      if (k === 'z') {
+        e.preventDefault();
+        handleUndoRedo(e.shiftKey ? 'redo' : 'undo');
+        return;
+      }
+      if (k === 'y') {
+        e.preventDefault();
+        handleUndoRedo('redo');
+        return;
+      }
+    }
+
     if (acOpen && acItems.length > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -661,27 +1033,83 @@ export function LuauScriptEditor() {
       return;
     }
 
-    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S' || e.key === 'Enter')) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
       e.preventDefault();
       void runCompileCheck();
       return;
     }
 
+    // Tab / Shift+Tab indentation (preserves multi-line selection properly)
     if (e.key === 'Tab' && activeEntry && activeScript) {
       e.preventDefault();
+      const src = ta.value;
       const start = ta.selectionStart ?? 0;
       const end = ta.selectionEnd ?? start;
-      const next = activeScript.source.slice(0, start) + '\t' + activeScript.source.slice(end);
-      updateLuauScript(activeEntry.target, activeScript.id, { source: next }, true);
-      requestAnimationFrame(() => {
-        ta.selectionStart = ta.selectionEnd = start + 1;
-        updateCursorFromTa(ta);
-        syncScroll();
+      const isMultiLine = src.slice(start, end).includes('\n');
+
+      if (!e.shiftKey && !isMultiLine) {
+        const next = src.slice(0, start) + '\t' + src.slice(end);
+        commitTextMutation(next, start + 1, start + 1, true);
+        return;
+      }
+
+      const lineStart = src.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const rawLineEnd = src.indexOf('\n', end);
+      const effectiveEnd =
+        end > start && src[end - 1] === '\n'
+          ? end - 1
+          : rawLineEnd === -1
+            ? src.length
+            : rawLineEnd;
+
+      const selectedBlock = src.slice(lineStart, effectiveEnd);
+      const lines = selectedBlock.split('\n');
+      let firstDelta = 0;
+      let totalDelta = 0;
+
+      const updatedLines = lines.map((line, idx) => {
+        if (e.shiftKey) {
+          let removed = 0;
+          if (line.startsWith('\t')) removed = 1;
+          else {
+            while (removed < 4 && line[removed] === ' ') removed++;
+          }
+          if (idx === 0) firstDelta = -removed;
+          totalDelta -= removed;
+          return line.slice(removed);
+        }
+        if (idx === 0) firstDelta = 1;
+        totalDelta += 1;
+        return '\t' + line;
       });
+
+      const next = src.slice(0, lineStart) + updatedLines.join('\n') + src.slice(effectiveEnd);
+      const nextStart = Math.max(lineStart, start + firstDelta);
+      const nextEnd = Math.max(nextStart, end + totalDelta);
+      commitTextMutation(next, nextStart, nextEnd, true);
+      return;
+    }
+
+    // Smart auto-indentation on Enter
+    if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && activeEntry && activeScript) {
+      e.preventDefault();
+      const src = ta.value;
+      const start = ta.selectionStart ?? 0;
+      const end = ta.selectionEnd ?? start;
+      const lineStart = src.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+      const currentLineBefore = src.slice(lineStart, start);
+      const baseIndentMatch = currentLineBefore.match(/^[ \t]*/);
+      const baseIndent = baseIndentMatch ? baseIndentMatch[0] : '';
+      const extraIndent = shouldIncreaseIndentAfterLine(currentLineBefore) ? '\t' : '';
+      const inserted = '\n' + baseIndent + extraIndent;
+      const next = src.slice(0, start) + inserted + src.slice(end);
+      const nextCaret = start + inserted.length;
+      commitTextMutation(next, nextCaret, nextCaret, true);
     }
   };
 
   const handleCreateScript = (templateId: string, forceProject = false) => {
+    flushDraftToStore();
     setShowNewMenu(false);
     const preferredObjectId =
       !forceProject && editorTarget?.kind === 'object'
@@ -700,13 +1128,19 @@ export function LuauScriptEditor() {
     if (!activeEntry || !activeScript) return;
     const tpl = LUAU_TEMPLATES.find((t) => t.id === templateId);
     if (!tpl) return;
+    const normalized = normalizeLuauSource(tpl.source);
+    draftRef.current = normalized;
+    setDraftSource(normalized);
+    lastCommittedRef.current = { scriptId: activeScript.id, source: normalized };
+    recordUndoSnapshot(activeScript.id, normalized, 0, 0, true);
     updateLuauScript(
       activeEntry.target,
       activeScript.id,
-      { source: tpl.source, runContext: tpl.runContext, compileValid: undefined, compileError: null },
+      { source: normalized, runContext: tpl.runContext, compileValid: undefined, compileError: null },
       false,
     );
     setCompileNotice(`Template “${tpl.name}” aplicado.`);
+    void runLiveCompile(normalized, activeEntry.target, activeScript.id, activeScript.name, false);
   };
 
   const selectedObjName = (() => {
@@ -717,9 +1151,19 @@ export function LuauScriptEditor() {
 
   const openTabs = openTabIds.map((id) => listedMap.get(id)).filter((e): e is ListedScript => Boolean(e));
 
+  const windowStyle =
+    viewportBox.height !== null
+      ? { maxHeight: `${Math.max(240, viewportBox.height - 8)}px` }
+      : undefined;
+
   return (
-    <div className="luau-backdrop" role="dialog" aria-modal="true" aria-label="Editor de Scripts Luau">
-      <div className="luau-window luau-rbs-shell">
+    <div
+      className={`luau-backdrop${viewportBox.keyboardOpen ? ' is-kb-open' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Editor de Scripts Luau"
+    >
+      <div className="luau-window luau-rbs-shell" style={windowStyle}>
         {/* ── 1. Roblox Studio-style Top Command Ribbon ── */}
         <header className="luau-ribbon">
           <div className="luau-ribbon-group">
@@ -743,7 +1187,7 @@ export function LuauScriptEditor() {
             <button
               type="button"
               className={`luau-rbs-btn${playStatus !== 'stopped' ? ' is-danger' : ' is-play'}`}
-              onClick={() => (playStatus === 'stopped' ? play() : stop())}
+              onClick={() => void handleTogglePlay()}
               title={playStatus === 'stopped' ? 'Executar jogo com scripts Luau' : 'Parar execução'}
             >
               {playStatus === 'stopped' ? <Play size={12} /> : <Square size={11} />}
@@ -867,7 +1311,10 @@ export function LuauScriptEditor() {
             <button
               type="button"
               className="luau-rbs-iconbtn"
-              onClick={closeLuauEditor}
+              onClick={() => {
+                flushDraftToStore();
+                closeLuauEditor();
+              }}
               title="Fechar editor Luau (Esc)"
               aria-label="Fechar editor Luau"
             >
@@ -1117,7 +1564,7 @@ export function LuauScriptEditor() {
 
             {activeScript && activeEntry ? (
               <>
-                {/* Optional inline compile result banner */}
+                {/* Compile status strip */}
                 {(compileNotice || activeScript.compileValid !== undefined) && (
                   <div
                     className={`luau-status-strip${
@@ -1162,6 +1609,7 @@ export function LuauScriptEditor() {
                           setFindMatchIdx(0);
                         }}
                         onKeyDown={(e) => {
+                          e.stopPropagation();
                           if (e.key === 'Enter') {
                             e.preventDefault();
                             stepFindMatch(e.shiftKey ? -1 : 1);
@@ -1218,79 +1666,126 @@ export function LuauScriptEditor() {
                     </div>
                   )}
 
-                  {/* Line-number + Breakpoint Gutter */}
-                  <div className="luau-gutter" ref={gutterRef} aria-hidden="true">
-                    {activeLines.map((_, idx) => {
-                      const ln = idx + 1;
-                      const hasBp = activeBreakpoints.includes(ln);
-                      const isErr = errorLine === ln;
-                      const isCur = cursorPos.line === ln;
-                      return (
-                        <button
-                          key={ln}
-                          type="button"
-                          className={`luau-gutter-line${hasBp ? ' has-bp' : ''}${isErr ? ' is-err' : ''}${isCur ? ' is-active' : ''}`}
-                          onClick={() => toggleBreakpoint(ln)}
-                          title={`Linha ${ln} — clique para ${hasBp ? 'remover' : 'adicionar'} breakpoint`}
-                        >
-                          <span className="luau-bp-dot" />
-                          <span className="luau-ln">{ln}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  {/* Syntax Highlight Layer + Transparent Textarea */}
-                  <div className="luau-editor-layer">
-                    <pre className="luau-highlight" ref={highlightRef} aria-hidden="true">
-                      {tokenizedLines.map((tokens, idx) => {
+                  {/* Line-number + Breakpoint Gutter (GPU scroll-synced via translate3d) */}
+                  <div className="luau-gutter" aria-hidden="true">
+                    <div className="luau-gutter-inner" ref={gutterInnerRef}>
+                      {activeLines.map((_, idx) => {
                         const ln = idx + 1;
-                        const isErr = errorLine === ln;
                         const hasBp = activeBreakpoints.includes(ln);
+                        const isErr = errorLine === ln;
                         const isCur = cursorPos.line === ln;
                         return (
-                          <div
+                          <button
                             key={ln}
-                            className={`luau-code-line${isErr ? ' is-err' : ''}${hasBp ? ' has-bp' : ''}${isCur ? ' is-active' : ''}`}
+                            type="button"
+                            className={`luau-gutter-line${hasBp ? ' has-bp' : ''}${isErr ? ' is-err' : ''}${isCur ? ' is-active' : ''}`}
+                            onClick={() => toggleBreakpoint(ln)}
+                            title={`Linha ${ln} — clique para ${hasBp ? 'remover' : 'adicionar'} breakpoint`}
                           >
-                            {renderTokenWithMatches(
-                              tokens,
-                              lineOffsets[idx],
-                              activeLines[idx].length,
-                              findMatches,
-                              clampedMatchIdx,
-                            )}
-                          </div>
+                            <span className="luau-bp-dot" />
+                            <span className="luau-ln">{ln}</span>
+                          </button>
                         );
                       })}
-                    </pre>
+                    </div>
+                  </div>
+
+                  {/* Syntax Highlight Layer + Native Textarea */}
+                  <div className="luau-editor-layer">
+                    <div className="luau-highlight-viewport" aria-hidden="true">
+                      <pre className="luau-highlight" ref={highlightRef}>
+                        {tokenizedLines.map((tokens, idx) => {
+                          const ln = idx + 1;
+                          const isErr = errorLine === ln;
+                          const hasBp = activeBreakpoints.includes(ln);
+                          const isCur = cursorPos.line === ln;
+                          return (
+                            <div
+                              key={ln}
+                              className={`luau-code-line${isErr ? ' is-err' : ''}${hasBp ? ' has-bp' : ''}${isCur ? ' is-active' : ''}`}
+                            >
+                              {renderTokenWithMatches(
+                                tokens,
+                                lineOffsets[idx],
+                                activeLines[idx].length,
+                                findMatches,
+                                clampedMatchIdx,
+                              )}
+                            </div>
+                          );
+                        })}
+                      </pre>
+                    </div>
 
                     <textarea
                       ref={textareaRef}
                       className="luau-textarea"
-                      value={activeScript.source}
+                      value={draftSource}
                       spellCheck={false}
-                      autoCapitalize="off"
+                      autoCapitalize="none"
                       autoComplete="off"
                       autoCorrect="off"
+                      data-gramm="false"
+                      data-enable-grammarly="false"
                       wrap="off"
                       aria-label="Código-fonte Luau"
                       onScroll={syncScroll}
                       onKeyDown={handleEditorKeyDown}
-                      onClick={(e) => updateCursorFromTa(e.currentTarget)}
-                      onKeyUp={(e) => updateCursorFromTa(e.currentTarget)}
-                      onBlur={() => window.setTimeout(() => setAcOpen(false), 140)}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      onCompositionStart={() => {
+                        isComposingRef.current = true;
+                        setAcOpen(false);
+                      }}
+                      onCompositionEnd={(e) => {
+                        isComposingRef.current = false;
                         const ta = e.currentTarget;
-                        updateLuauScript(
-                          activeEntry.target,
+                        const val = ta.value;
+                        draftRef.current = val;
+                        setDraftSource(val);
+                        recordUndoSnapshot(
                           activeScript.id,
-                          { source: val },
+                          val,
+                          ta.selectionStart ?? val.length,
+                          ta.selectionEnd ?? val.length,
                           true,
                         );
+                        scheduleSourceSyncAndCompile(val, activeEntry);
                         updateCursorFromTa(ta);
-                        requestAnimationFrame(() => triggerAutocomplete(ta, false));
+                        triggerAutocomplete(ta, false);
+                        syncScroll();
+                      }}
+                      onSelect={(e) => updateCursorFromTa(e.currentTarget)}
+                      onPointerDown={() => {
+                        if (acOpen) setAcOpen(false);
+                      }}
+                      onClick={(e) => updateCursorFromTa(e.currentTarget)}
+                      onKeyUp={(e) => {
+                        if (!isComposingRef.current) updateCursorFromTa(e.currentTarget);
+                      }}
+                      onFocus={() => measureEditorMetrics()}
+                      onBlur={() => {
+                        flushDraftToStore();
+                        window.setTimeout(() => setAcOpen(false), 180);
+                      }}
+                      onChange={(e) => {
+                        const ta = e.currentTarget;
+                        const val = ta.value;
+                        draftRef.current = val;
+                        setDraftSource(val);
+                        setCompileNotice(null);
+
+                        if (!isComposingRef.current) {
+                          recordUndoSnapshot(
+                            activeScript.id,
+                            val,
+                            ta.selectionStart ?? val.length,
+                            ta.selectionEnd ?? val.length,
+                            false,
+                          );
+                          updateCursorFromTa(ta);
+                          triggerAutocomplete(ta, false);
+                        }
+                        scheduleSourceSyncAndCompile(val, activeEntry);
+                        syncScroll();
                       }}
                     />
 
@@ -1306,7 +1801,7 @@ export function LuauScriptEditor() {
                             key={`${item.label}-${idx}`}
                             type="button"
                             className={`luau-ac-item${idx === acIndex ? ' active' : ''}`}
-                            onMouseDown={(e) => {
+                            onPointerDown={(e) => {
                               e.preventDefault();
                               applyCompletion(item);
                             }}
@@ -1355,7 +1850,7 @@ export function LuauScriptEditor() {
               </div>
             )}
 
-            {/* ── 3. Bottom Output / Saída Panel (Roblox Studio style) ── */}
+            {/* ── 3. Bottom Output / Saída Panel ── */}
             <section className={`luau-debugger${outputOpen ? '' : ' is-collapsed'}`}>
               <div className="luau-debug-tabs">
                 <button

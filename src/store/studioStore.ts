@@ -44,6 +44,7 @@ import {
   applyAutoPhysicsToObjects,
   buildAutoPhysicsForObject,
   buildFittedColliderForObject,
+  repairMisalignedColliders,
 } from '../engine/physics/autoPhysics';
 import { clock } from './clock';
 import { notify } from './toastStore';
@@ -401,6 +402,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       scenes: initialScenes,
       activeSceneId: initialActiveSceneId,
     };
+    repairMisalignedColliders(normalizedProject.objects);
+    for (const sc of normalizedProject.scenes ?? []) {
+      repairMisalignedColliders(sc.objects);
+    }
     clock.setRange(action.frameStart, action.frameEnd);
     clock.setFps(project.render.fps);
     clock.setFrame(action.frameStart);
@@ -1534,26 +1539,19 @@ export const useStudio = create<StudioState>((set, get) => ({
       plane: p.engineMode === '2d' ? 'WorldBoundaryShape2D' : 'WorldBoundaryShape3D',
       terrain: 'HeightMapShape3D',
     };
-    const created: ColliderData = {
+    const fitted = buildFittedColliderForObject(obj, resolvedShape, p.objects, {
       id: uid('colsh_'),
       name: `${labelMap[resolvedShape] ?? componentKind} ${idx}`,
       componentKind,
       enabled: true,
-      shape: resolvedShape,
       isTrigger: false,
       oneWay: false,
-      center: isArmature ? [0, 0.9, 0] : [0, 0, 0],
-      rotation: [0, 0, 0],
-      size: resolvedShape === 'plane' ? [8, 0.1, 8] : [1, 1, 1],
-      radius: isArmature ? 0.35 : 0.5,
-      height: isArmature ? 1.8 : 1.5,
-      segmentEnd: resolvedShape === 'segment' ? [0, -1, 0] : undefined,
-      points: resolvedShape === 'polygon'
-        ? [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]
-        : undefined,
-      extrudeDepth: resolvedShape === 'polygon' ? 1 : undefined,
       collisionLayer: 1,
       collisionMask: 1,
+    });
+    const created: ColliderData = {
+      ...fitted,
+      componentKind,
     };
     const nextList = [...existingList, created];
     obj.physics = {
@@ -1576,7 +1574,18 @@ export const useStudio = create<StudioState>((set, get) => ({
       ? colliderId
       : existingList.findIndex((c, i) => (c.id ?? String(i)) === colliderId);
     if (targetIdx < 0 || targetIdx >= existingList.length) return;
-    const nextItem: ColliderData = { ...existingList[targetIdx], ...patch };
+    const prevItem = existingList[targetIdx];
+    let nextItem: ColliderData = { ...prevItem, ...patch };
+    if (patch.shape && patch.shape !== prevItem.shape && patch.center === undefined && patch.size === undefined) {
+      const refit = buildFittedColliderForObject(obj, patch.shape, p.objects, nextItem);
+      nextItem = {
+        ...refit,
+        componentKind: nextItem.componentKind ?? refit.componentKind,
+        name: nextItem.name,
+      };
+    } else if (nextItem.shape === 'trimesh' && patch.shape === 'trimesh' && patch.center === undefined) {
+      nextItem.center = [0, 0, 0];
+    }
     if (nextItem.shape === 'polygon') {
       nextItem.componentKind = 'CollisionPolygon';
       if (!nextItem.points || nextItem.points.length < 3) {
@@ -1730,6 +1739,24 @@ export const useStudio = create<StudioState>((set, get) => ({
         obj.transform.position[1] + offsetParent.y,
         obj.transform.position[2] + offsetParent.z,
       ];
+      if (obj.physics) {
+        const cols = obj.physics.colliders?.length
+          ? obj.physics.colliders.map((c) => ({ ...c }))
+          : obj.physics.collider
+            ? [{ ...obj.physics.collider }]
+            : [];
+        for (const c of cols) {
+          if (c.shape === 'trimesh') {
+            c.center = [0, 0, 0];
+          } else {
+            const curC = c.center ?? [0, 0, 0];
+            c.center = [curC[0] - localDelta[0], curC[1] - localDelta[1], curC[2] - localDelta[2]];
+          }
+        }
+        if (cols.length) {
+          obj.physics = { ...obj.physics, collider: cols[0], colliders: cols };
+        }
+      }
     });
     notify('Origem / pivô redefinido mantendo posição visual.', { title: 'Origem atualizada', variant: 'info' });
   },
@@ -1748,6 +1775,17 @@ export const useStudio = create<StudioState>((set, get) => ({
       obj.meshRev = (obj.meshRev ?? 0) + 1;
       if (opts.rotation) obj.transform.rotation = [0, 0, 0];
       if (opts.scale) obj.transform.scale = [1, 1, 1];
+      if (obj.physics) {
+        const cols = obj.physics.colliders?.length
+          ? obj.physics.colliders
+          : obj.physics.collider
+            ? [obj.physics.collider]
+            : [];
+        if (cols.length) {
+          const refitted = cols.map((c) => buildFittedColliderForObject(obj, c.shape, p.objects, c));
+          obj.physics = { ...obj.physics, collider: refitted[0], colliders: refitted };
+        }
+      }
     });
     notify('Rotação/Escala aplicadas permanentemente à geometria.', { title: 'Transformação aplicada', variant: 'success' });
   },

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Activity, AudioLines, ChevronUp, Clapperboard, Diamond,
-  Minus, Terminal, TrendingUp, X,
+  ChevronUp, Clapperboard, Minus, X,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { AnimationEditorPanel } from './AnimationEditorPanel';
@@ -13,13 +12,8 @@ import { ProfilerPanel } from './ProfilerPanel';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 
-const TABS: ReadonlyArray<{ id: 'anim' | 'dope' | 'graph' | 'audio' | 'profiler' | 'console'; labelKey: TKey; icon: typeof Clapperboard }> = [
+const TABS: ReadonlyArray<{ id: 'anim'; labelKey: TKey; icon: typeof Clapperboard }> = [
   { id: 'anim', labelKey: 'dockAnim', icon: Clapperboard },
-  { id: 'dope', labelKey: 'dockDope', icon: Diamond },
-  { id: 'graph', labelKey: 'dockGraph', icon: TrendingUp },
-  { id: 'audio', labelKey: 'dockAudio', icon: AudioLines },
-  { id: 'profiler', labelKey: 'dockProfiler', icon: Activity },
-  { id: 'console', labelKey: 'dockConsole', icon: Terminal },
 ];
 
 export function BottomDock({

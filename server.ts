@@ -32,6 +32,12 @@ app.use('/api/ai', createAiRouter());
 app.use('/api/app', createUpdaterRouter());
 app.use('/api/mcp', createMcpRouter());
 
+// Prevent SPA HTML fallback on OAuth/OIDC discovery probes from ChatGPT/external MCP clients
+app.get(/^\/\.well-known\/(?:oauth-protected-resource|oauth-authorization-server|openid-configuration)(?:\/.*)?$/, (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(404).json({ error: 'not_found' });
+});
+
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'Not found' });
 });

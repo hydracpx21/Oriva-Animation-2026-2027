@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type {
   ColliderComponentKind,
   ColliderData,
@@ -56,7 +57,62 @@ export function getMeshTriangleCount(obj: SceneObject): number {
   return tris;
 }
 
-function getApproxWorldScale(obj: SceneObject, byId: Map<string, SceneObject>): Vec3 {
+function buildWorldMatrices(objects: SceneObject[]): Map<string, THREE.Matrix4> {
+  const byId = new Map<string, SceneObject>(objects.map((o) => [o.id, o]));
+  const cache = new Map<string, THREE.Matrix4>();
+  const p = new THREE.Vector3();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const s = new THREE.Vector3();
+  const local = new THREE.Matrix4();
+
+  const worldOf = (obj: SceneObject): THREE.Matrix4 => {
+    const hit = cache.get(obj.id);
+    if (hit) return hit;
+    const chain: SceneObject[] = [];
+    let cur: SceneObject | undefined = obj;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      if (cache.has(cur.id)) break;
+      seen.add(cur.id);
+      chain.unshift(cur);
+      cur = cur.parentId ? byId.get(cur.parentId) : undefined;
+    }
+    const base = cur ? cache.get(cur.id) : undefined;
+    const mat = base ? base.clone() : new THREE.Matrix4();
+    for (const item of chain) {
+      p.set(item.transform.position[0], item.transform.position[1], item.transform.position[2]);
+      e.set(item.transform.rotation[0], item.transform.rotation[1], item.transform.rotation[2], 'XYZ');
+      q.setFromEuler(e);
+      s.set(item.transform.scale[0], item.transform.scale[1], item.transform.scale[2]);
+      local.compose(p, q, s);
+      mat.multiply(local);
+      cache.set(item.id, mat.clone());
+    }
+    return cache.get(obj.id) ?? mat;
+  };
+
+  for (const o of objects) worldOf(o);
+  return cache;
+}
+
+function getApproxWorldScale(
+  obj: SceneObject,
+  byId: Map<string, SceneObject>,
+  worldMats?: Map<string, THREE.Matrix4>,
+): Vec3 {
+  const wm = worldMats?.get(obj.id);
+  if (wm) {
+    const p = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3();
+    wm.decompose(p, q, s);
+    return [
+      Math.max(1e-4, Math.abs(s.x || 1)),
+      Math.max(1e-4, Math.abs(s.y || 1)),
+      Math.max(1e-4, Math.abs(s.z || 1)),
+    ];
+  }
   let sx = Math.abs(obj.transform.scale[0] || 1);
   let sy = Math.abs(obj.transform.scale[1] || 1);
   let sz = Math.abs(obj.transform.scale[2] || 1);
@@ -78,9 +134,24 @@ function getApproxWorldScale(obj: SceneObject, byId: Map<string, SceneObject>): 
   ];
 }
 
+function expandMeshIntoLocalBox(
+  meshPositions: number[],
+  relMat: THREE.Matrix4,
+  box: THREE.Box3,
+  tmpV: THREE.Vector3,
+) {
+  const vCount = Math.floor(meshPositions.length / 3);
+  const step = vCount > 2500 ? Math.ceil(vCount / 1500) : 1;
+  for (let i = 0; i < vCount; i += step) {
+    tmpV.set(meshPositions[i * 3], meshPositions[i * 3 + 1], meshPositions[i * 3 + 2]).applyMatrix4(relMat);
+    box.expandByPoint(tmpV);
+  }
+}
+
 export function computeLocalBoundsForObject(
   obj: SceneObject,
   allObjects?: SceneObject[],
+  worldMats?: Map<string, THREE.Matrix4>,
 ): { center: Vec3; size: Vec3 } {
   if (obj.kind === 'terrain' && obj.terrain) {
     return {
@@ -97,14 +168,14 @@ export function computeLocalBoundsForObject(
     const b = computeMeshBounds(obj.mesh);
     return {
       center: [
-        round3(b.center[0]),
-        round3(b.center[1]),
-        round3(b.center[2]),
+        round5(b.center[0]),
+        round5(b.center[1]),
+        round5(b.center[2]),
       ],
       size: [
-        Math.max(0.05, round3(b.size[0])),
-        Math.max(0.02, round3(b.size[1])),
-        Math.max(0.05, round3(b.size[2])),
+        Math.max(1e-4, round5(b.size[0])),
+        Math.max(1e-4, round5(b.size[1])),
+        Math.max(1e-4, round5(b.size[2])),
       ],
     };
   }
@@ -112,48 +183,108 @@ export function computeLocalBoundsForObject(
   if (obj.kind === 'armature') {
     const hDefault = WORLD_SCALE_REF.humanHeight;
     if (allObjects?.length) {
-      let minX = Infinity, minY = Infinity, minZ = Infinity;
-      let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
-      let found = false;
+      const mats = worldMats ?? buildWorldMatrices(allObjects);
+      const objWm = mats.get(obj.id);
+      const invObjWm = objWm && Math.abs(objWm.determinant()) > 1e-12
+        ? objWm.clone().invert()
+        : new THREE.Matrix4();
+      const subtreeIds = new Set<string>([obj.id]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const o of allObjects) {
+          if (!subtreeIds.has(o.id) && o.parentId && subtreeIds.has(o.parentId)) {
+            subtreeIds.add(o.id);
+            added = true;
+          }
+        }
+      }
+
+      const box = new THREE.Box3();
+      const tmpV = new THREE.Vector3();
+      const relMat = new THREE.Matrix4();
       for (const other of allObjects) {
         if (other.kind !== 'mesh' || !other.mesh || other.mesh.positions.length < 3) continue;
-        if (other.skin?.armatureId !== obj.id) continue;
-        const b = computeMeshBounds(other.mesh);
-        const relX = other.parentId === obj.id ? other.transform.position[0] : 0;
-        const relY = other.parentId === obj.id ? other.transform.position[1] : 0;
-        const relZ = other.parentId === obj.id ? other.transform.position[2] : 0;
-        const scX = other.parentId === obj.id ? Math.abs(other.transform.scale[0] || 1) : 1;
-        const scY = other.parentId === obj.id ? Math.abs(other.transform.scale[1] || 1) : 1;
-        const scZ = other.parentId === obj.id ? Math.abs(other.transform.scale[2] || 1) : 1;
-        minX = Math.min(minX, b.min[0] * scX + relX);
-        minY = Math.min(minY, b.min[1] * scY + relY);
-        minZ = Math.min(minZ, b.min[2] * scZ + relZ);
-        maxX = Math.max(maxX, b.max[0] * scX + relX);
-        maxY = Math.max(maxY, b.max[1] * scY + relY);
-        maxZ = Math.max(maxZ, b.max[2] * scZ + relZ);
-        found = true;
+        if (other.boneAttachment) continue;
+        const belongsToArm = other.skin?.armatureId === obj.id || subtreeIds.has(other.id);
+        if (!belongsToArm) continue;
+        const otherWm = mats.get(other.id);
+        if (otherWm) relMat.multiplyMatrices(invObjWm, otherWm);
+        else relMat.identity();
+        expandMeshIntoLocalBox(other.mesh.positions, relMat, box, tmpV);
       }
-      if (found && Number.isFinite(minY) && maxY - minY > 0.1) {
-        const sx = Math.max(0.25, maxX - minX);
-        const sy = Math.max(0.4, maxY - minY);
-        const sz = Math.max(0.25, maxZ - minZ);
-        return {
-          center: [round3((minX + maxX) * 0.5), round3((minY + maxY) * 0.5), round3((minZ + maxZ) * 0.5)],
-          size: [round3(sx), round3(sy), round3(sz)],
-        };
+      if (!box.isEmpty()) {
+        const center = new THREE.Vector3();
+        const size = new THREE.Vector3();
+        box.getCenter(center);
+        box.getSize(size);
+        if (size.y > 1e-3) {
+          return {
+            center: [round5(center.x), round5(center.y), round5(center.z)],
+            size: [
+              Math.max(1e-4, round5(size.x)),
+              Math.max(1e-4, round5(size.y)),
+              Math.max(1e-4, round5(size.z)),
+            ],
+          };
+        }
       }
     }
     return {
-      center: [0, round3(hDefault * 0.5), 0],
+      center: [0, round5(hDefault * 0.5), 0],
       size: [0.6, hDefault, 0.4],
     };
+  }
+
+  if ((obj.kind === 'empty' || obj.kind === 'group') && allObjects?.length) {
+    const mats = worldMats ?? buildWorldMatrices(allObjects);
+    const objWm = mats.get(obj.id);
+    const invObjWm = objWm && Math.abs(objWm.determinant()) > 1e-12
+      ? objWm.clone().invert()
+      : new THREE.Matrix4();
+    const subtreeIds = new Set<string>([obj.id]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const o of allObjects) {
+        if (!subtreeIds.has(o.id) && o.parentId && subtreeIds.has(o.parentId)) {
+          subtreeIds.add(o.id);
+          added = true;
+        }
+      }
+    }
+    const box = new THREE.Box3();
+    const tmpV = new THREE.Vector3();
+    const relMat = new THREE.Matrix4();
+    for (const other of allObjects) {
+      if (other.id === obj.id || other.kind !== 'mesh' || !other.mesh || other.mesh.positions.length < 3) continue;
+      if (!subtreeIds.has(other.id)) continue;
+      const otherWm = mats.get(other.id);
+      if (otherWm) relMat.multiplyMatrices(invObjWm, otherWm);
+      else relMat.identity();
+      expandMeshIntoLocalBox(other.mesh.positions, relMat, box, tmpV);
+    }
+    if (!box.isEmpty()) {
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(size);
+      return {
+        center: [round5(center.x), round5(center.y), round5(center.z)],
+        size: [
+          Math.max(1e-4, round5(size.x)),
+          Math.max(1e-4, round5(size.y)),
+          Math.max(1e-4, round5(size.z)),
+        ],
+      };
+    }
   }
 
   return { center: [0, 0, 0], size: [1, 1, 1] };
 }
 
-function round3(n: number): number {
-  return Number.isFinite(n) ? Math.round(n * 1000) / 1000 : 0;
+function round5(n: number): number {
+  return Number.isFinite(n) ? Math.round(n * 1e5) / 1e5 : 0;
 }
 
 export function classifyObjectBodyType(
@@ -215,17 +346,18 @@ export function buildFittedColliderForObject(
   if (allObjects?.length) {
     for (const o of allObjects) byId.set(o.id, o);
   }
-  const worldScale = byId.size ? getApproxWorldScale(obj, byId) : ([
+  const worldMats = allObjects?.length ? buildWorldMatrices(allObjects) : undefined;
+  const ws = byId.size ? getApproxWorldScale(obj, byId, worldMats) : ([
     Math.max(1e-4, Math.abs(obj.transform.scale[0] || 1)),
     Math.max(1e-4, Math.abs(obj.transform.scale[1] || 1)),
     Math.max(1e-4, Math.abs(obj.transform.scale[2] || 1)),
   ] as Vec3);
 
-  const localBounds = computeLocalBoundsForObject(obj, allObjects);
+  const localBounds = computeLocalBoundsForObject(obj, allObjects, worldMats);
   const worldSize: Vec3 = [
-    localBounds.size[0] * worldScale[0],
-    localBounds.size[1] * worldScale[1],
-    localBounds.size[2] * worldScale[2],
+    localBounds.size[0] * ws[0],
+    localBounds.size[1] * ws[1],
+    localBounds.size[2] * ws[2],
   ];
   const bodyType = classifyObjectBodyType(obj, worldSize);
   const shape: ColliderShape = shapeOverride ?? chooseDefaultColliderShape(obj, bodyType);
@@ -234,18 +366,40 @@ export function buildFittedColliderForObject(
     : 'CollisionShape3D';
 
   const [sx, sy, sz] = localBounds.size;
-  const maxR = Math.max(0.05, Math.max(sx, sy, sz) * 0.5);
-  const horizR = obj.kind === 'armature'
-    ? Math.max(0.22, Math.min(0.42, Math.min(sx, sz) * 0.5))
-    : Math.max(0.05, Math.max(sx, sz) * 0.5);
-
+  const minWorldDim = 0.01;
+  const minPlaneY = 0.04;
   const fittedSize: Vec3 = shape === 'plane'
-    ? [Math.max(0.1, sx), Math.max(0.05, sy), Math.max(0.1, sz)]
-    : [Math.max(0.05, sx), Math.max(0.05, sy), Math.max(0.05, sz)];
+    ? [
+        round5(Math.max(minWorldDim / ws[0], sx)),
+        round5(Math.max(minPlaneY / ws[1], sy)),
+        round5(Math.max(minWorldDim / ws[2], sz)),
+      ]
+    : [
+        round5(Math.max(minWorldDim / ws[0], sx)),
+        round5(Math.max(minWorldDim / ws[1], sy)),
+        round5(Math.max(minWorldDim / ws[2], sz)),
+      ];
 
-  const center: Vec3 = shape === 'plane'
-    ? [localBounds.center[0], localBounds.center[1], localBounds.center[2]]
-    : [localBounds.center[0], localBounds.center[1], localBounds.center[2]];
+  const maxWorldR = Math.max(0.01, Math.max(worldSize[0], worldSize[1], worldSize[2]) * 0.5);
+  const horizWorldR = obj.kind === 'armature'
+    ? Math.max(0.18, Math.min(0.42, Math.min(worldSize[0], worldSize[2]) * 0.5))
+    : Math.max(0.01, Math.max(worldSize[0], worldSize[2]) * 0.5);
+  const localRadius = shape === 'sphere'
+    ? round5(maxWorldR / Math.max(ws[0], ws[1], ws[2]))
+    : round5(horizWorldR / Math.max(ws[0], ws[2]));
+  const localHeight = round5(Math.max((obj.kind === 'armature' ? 0.2 : 0.02) / ws[1], sy));
+
+  // Trimesh vertices already live at mesh-local coordinates; non-zero center shifts it off the model.
+  // Plane gizmo/OBB draws top face at +hy above center, so shift plane center down by half-thickness.
+  const center: Vec3 = shape === 'trimesh'
+    ? [0, 0, 0]
+    : shape === 'plane'
+      ? [
+          round5(localBounds.center[0]),
+          round5(localBounds.center[1] - fittedSize[1] * 0.5),
+          round5(localBounds.center[2]),
+        ]
+      : [round5(localBounds.center[0]), round5(localBounds.center[1]), round5(localBounds.center[2])];
 
   const baseLabel = COLLIDER_SHAPE_LABELS[shape] ?? componentKind;
 
@@ -260,21 +414,59 @@ export function buildFittedColliderForObject(
     center,
     rotation: existing?.rotation ? [...existing.rotation] : [0, 0, 0],
     size: fittedSize,
-    radius: shape === 'sphere' ? round3(maxR) : round3(horizR),
-    height: round3(Math.max(0.1, sy)),
-    segmentEnd: shape === 'segment' ? [0, round3(-Math.max(0.5, sy)), 0] : undefined,
+    radius: localRadius,
+    height: localHeight,
+    segmentEnd: shape === 'segment' ? [0, round5(-Math.max(0.1 / ws[1], sy)), 0] : undefined,
     points: shape === 'polygon'
       ? (existing?.points?.length ? existing.points : [
-          [round3(-sx * 0.5), round3(-sy * 0.5)],
-          [round3(sx * 0.5), round3(-sy * 0.5)],
-          [round3(sx * 0.5), round3(sy * 0.5)],
-          [round3(-sx * 0.5), round3(sy * 0.5)],
+          [round5(-sx * 0.5), round5(-sy * 0.5)],
+          [round5(sx * 0.5), round5(-sy * 0.5)],
+          [round5(sx * 0.5), round5(sy * 0.5)],
+          [round5(-sx * 0.5), round5(sy * 0.5)],
         ])
       : undefined,
-    extrudeDepth: shape === 'polygon' ? round3(Math.max(0.05, sz)) : undefined,
+    extrudeDepth: shape === 'polygon' ? round5(Math.max(minWorldDim / ws[2], sz)) : undefined,
     collisionLayer: existing?.collisionLayer ?? 1,
     collisionMask: existing?.collisionMask ?? 1,
   };
+}
+
+/**
+ * Repairs legacy trimesh colliders that stored mesh-bounds center (which double-shifts triangles off-model).
+ */
+export function repairMisalignedColliders(objects: SceneObject[]): number {
+  let fixed = 0;
+  for (const obj of objects) {
+    if (obj.kind !== 'mesh' || !obj.mesh || !obj.physics) continue;
+    const cols = obj.physics.colliders?.length
+      ? obj.physics.colliders
+      : (obj.physics.collider ? [obj.physics.collider] : []);
+    if (!cols.length) continue;
+    const mb = computeMeshBounds(obj.mesh);
+    const centerDist = Math.hypot(mb.center[0], mb.center[1], mb.center[2]);
+    if (centerDist < 0.01) continue;
+    let objChanged = false;
+    for (const c of cols) {
+      if (c.shape !== 'trimesh' || !c.center) continue;
+      if (
+        Math.abs(c.center[0] - mb.center[0]) < 0.005 &&
+        Math.abs(c.center[1] - mb.center[1]) < 0.005 &&
+        Math.abs(c.center[2] - mb.center[2]) < 0.005
+      ) {
+        c.center = [0, 0, 0];
+        objChanged = true;
+        fixed++;
+      }
+    }
+    if (objChanged) {
+      obj.physics = {
+        ...obj.physics,
+        collider: cols[0],
+        colliders: cols,
+      };
+    }
+  }
+  return fixed;
 }
 
 export function isPartOfRiggedCharacter(obj: SceneObject, allObjects?: SceneObject[]): boolean {

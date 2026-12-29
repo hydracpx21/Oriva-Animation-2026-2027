@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
-  Camera,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -12,7 +11,6 @@ import {
   FilePlus2,
   FolderInput,
   FolderPlus,
-  Glasses,
   Image as ImageIcon,
   Layers,
   Lock,
@@ -210,7 +208,6 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addImageTexture = useStudio((s) => s.addImageTexture);
-  const addCamera = useStudio((s) => s.addCamera);
 
   const [entries, setEntries] = useState<OrviaFsEntry[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
@@ -895,27 +892,6 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           </button>
         )}
       </div>
-
-      {!is2d && (
-        <div className="ofs-quick-row" role="group" aria-label="Criar câmera rápida">
-          <button
-            type="button"
-            className="ofs-tpl-btn"
-            title="Adicionar Camera3D à cena"
-            onClick={() => addCamera('camera3d')}
-          >
-            <Camera size={11} /> Camera3D
-          </button>
-          <button
-            type="button"
-            className="ofs-tpl-btn"
-            title="Adicionar XRCamera3D estéreo à cena"
-            onClick={() => addCamera('xrcamera3d')}
-          >
-            <Glasses size={11} /> XRCamera3D
-          </button>
-        </div>
-      )}
 
       {createMode && (
         <div>

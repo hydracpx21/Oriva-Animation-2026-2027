@@ -1069,8 +1069,27 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               overflowY: 'auto',
                             }}
                           >
-                            <div style={{ fontSize: 10, fontWeight: 600, color: '#14d8b4', marginBottom: 2 }}>
-                              Colisores das partes ({childColliders.length})
+                            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginBottom: 2 }}>
+                              <span style={{ fontSize: 10, fontWeight: 600, color: '#14d8b4' }}>
+                                Colisores das partes ({childColliders.length})
+                              </span>
+                              <button
+                                type="button"
+                                className="btn tiny"
+                                title="Reajustar todos os colisores filhos à geometria atual"
+                                onClick={() => {
+                                  for (const sub of childColliders) {
+                                    const subCols = sub.physics?.colliders?.length
+                                      ? sub.physics.colliders
+                                      : (sub.physics?.collider ? [sub.physics.collider] : []);
+                                    for (let ci = 0; ci < subCols.length; ci++) {
+                                      autoFitObjectCollider(sub.id, subCols[ci].id ?? ci);
+                                    }
+                                  }
+                                }}
+                              >
+                                <Sparkles size={10} /> Auto-Ajustar partes
+                              </button>
                             </div>
                             {childColliders.map((sub) => {
                               const subCol = sub.physics?.colliders?.[0] ?? sub.physics?.collider;
@@ -1258,7 +1277,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                   value={colSize}
                                   step={0.05}
                                   onChange={(v) => updateObjectCollider(obj.id, colKey, {
-                                    size: [Math.max(0.05, v[0]), Math.max(0.05, v[1]), Math.max(0.05, v[2])],
+                                    size: [Math.max(0.001, v[0]), Math.max(0.001, v[1]), Math.max(0.001, v[2])],
                                   }, true)}
                                 />
                               </Field>
@@ -1284,9 +1303,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               <Field label="Raio">
                                 <NumberField
                                   value={col.radius ?? 0.5}
-                                  min={0.05}
+                                  min={0.001}
                                   step={0.05}
-                                  onChange={(v) => updateObjectCollider(obj.id, colKey, { radius: Math.max(0.05, v) }, true)}
+                                  onChange={(v) => updateObjectCollider(obj.id, colKey, { radius: Math.max(0.001, v) }, true)}
                                 />
                               </Field>
                             )}
@@ -1296,17 +1315,17 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                 <Field label="Raio">
                                   <NumberField
                                     value={col.radius ?? 0.35}
-                                    min={0.05}
+                                    min={0.001}
                                     step={0.05}
-                                    onChange={(v) => updateObjectCollider(obj.id, colKey, { radius: Math.max(0.05, v) }, true)}
+                                    onChange={(v) => updateObjectCollider(obj.id, colKey, { radius: Math.max(0.001, v) }, true)}
                                   />
                                 </Field>
                                 <Field label="Altura">
                                   <NumberField
                                     value={col.height ?? 1.7}
-                                    min={0.1}
+                                    min={0.002}
                                     step={0.05}
-                                    onChange={(v) => updateObjectCollider(obj.id, colKey, { height: Math.max(0.1, v) }, true)}
+                                    onChange={(v) => updateObjectCollider(obj.id, colKey, { height: Math.max(0.002, v) }, true)}
                                   />
                                 </Field>
                               </>
@@ -1330,9 +1349,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                   <Field label="Profundidade Z">
                                     <NumberField
                                       value={col.extrudeDepth ?? 1}
-                                      min={0.05}
+                                      min={0.001}
                                       step={0.05}
-                                      onChange={(v) => updateObjectCollider(obj.id, colKey, { extrudeDepth: Math.max(0.05, v) }, true)}
+                                      onChange={(v) => updateObjectCollider(obj.id, colKey, { extrudeDepth: Math.max(0.001, v) }, true)}
                                     />
                                   </Field>
                                 )}

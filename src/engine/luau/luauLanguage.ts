@@ -310,46 +310,140 @@ const KW_SET = new Set<string>(LUAU_KEYWORDS);
 const TYPE_SET = new Set<string>(LUAU_TYPES);
 const GLOBAL_SET = new Set<string>([...LUAU_ENGINE_GLOBALS, ...LUAU_STDLIB]);
 
-export function tokenizeLuauLine(line: string): LuauToken[] {
+interface LongBracketState {
+  kind: 'comment' | 'string';
+  equalsCount: number;
+}
+
+function matchLongBracketOpen(line: string, idx: number): number | null {
+  if (line[idx] !== '[') return null;
+  let eq = 0;
+  let j = idx + 1;
+  while (j < line.length && line[j] === '=') {
+    eq++;
+    j++;
+  }
+  if (line[j] === '[') return eq;
+  return null;
+}
+
+function findLongBracketClose(line: string, fromIdx: number, equalsCount: number): number {
+  const closeSeq = ']' + '='.repeat(equalsCount) + ']';
+  const pos = line.indexOf(closeSeq, fromIdx);
+  return pos === -1 ? -1 : pos + closeSeq.length;
+}
+
+function tokenizeLineWithState(
+  line: string,
+  state: LongBracketState | null,
+): { tokens: LuauToken[]; nextState: LongBracketState | null } {
   const out: LuauToken[] = [];
   let i = 0;
   const n = line.length;
+
+  if (state) {
+    const closeAt = findLongBracketClose(line, 0, state.equalsCount);
+    if (closeAt === -1) {
+      if (line.length > 0) out.push({ type: state.kind, text: line });
+      return { tokens: out, nextState: state };
+    }
+    out.push({ type: state.kind, text: line.slice(0, closeAt) });
+    i = closeAt;
+    state = null;
+  }
+
   while (i < n) {
     const ch = line[i];
-    // Comment
+
+    // Comment (-- or --[[ ... ]])
     if (ch === '-' && line[i + 1] === '-') {
+      const eq = matchLongBracketOpen(line, i + 2);
+      if (eq !== null) {
+        const openEnd = i + 2 + 2 + eq;
+        const closeAt = findLongBracketClose(line, openEnd, eq);
+        if (closeAt === -1) {
+          out.push({ type: 'comment', text: line.slice(i) });
+          return { tokens: out, nextState: { kind: 'comment', equalsCount: eq } };
+        }
+        out.push({ type: 'comment', text: line.slice(i, closeAt) });
+        i = closeAt;
+        continue;
+      }
       out.push({ type: 'comment', text: line.slice(i) });
       break;
     }
+
+    // Long bracket string ([[...]] or [=[...]=])
+    if (ch === '[') {
+      const eq = matchLongBracketOpen(line, i);
+      if (eq !== null) {
+        const openEnd = i + 2 + eq;
+        const closeAt = findLongBracketClose(line, openEnd, eq);
+        if (closeAt === -1) {
+          out.push({ type: 'string', text: line.slice(i) });
+          return { tokens: out, nextState: { kind: 'string', equalsCount: eq } };
+        }
+        out.push({ type: 'string', text: line.slice(i, closeAt) });
+        i = closeAt;
+        continue;
+      }
+    }
+
     // String ("...", '...', `...`)
     if (ch === '"' || ch === "'" || ch === '`') {
       const q = ch;
       let j = i + 1;
       while (j < n) {
-        if (line[j] === '\\') { j += 2; continue; }
-        if (line[j] === q) { j++; break; }
+        if (line[j] === '\\') {
+          j += 2;
+          continue;
+        }
+        if (line[j] === q) {
+          j++;
+          break;
+        }
         j++;
       }
       out.push({ type: 'string', text: line.slice(i, j) });
       i = j;
       continue;
     }
-    // Number
-    if (ch >= '0' && ch <= '9') {
+
+    // Number (hex, binary, decimal with underscores, avoiding `1..2`)
+    if (
+      (ch >= '0' && ch <= '9') ||
+      (ch === '.' && line[i + 1] >= '0' && line[i + 1] <= '9')
+    ) {
       let j = i;
-      if (ch === '0' && (line[j + 1] === 'x' || line[j + 1] === 'X' || line[j + 1] === 'b' || line[j + 1] === 'B')) {
+      if (ch === '0' && (line[j + 1] === 'x' || line[j + 1] === 'X')) {
         j += 2;
         while (j < n && /[0-9a-fA-F_]/.test(line[j])) j++;
+      } else if (ch === '0' && (line[j + 1] === 'b' || line[j + 1] === 'B')) {
+        j += 2;
+        while (j < n && /[01_]/.test(line[j])) j++;
       } else {
-        while (j < n && /[0-9._eE+-]/.test(line[j])) {
-          if ((line[j] === '+' || line[j] === '-') && line[j - 1] !== 'e' && line[j - 1] !== 'E') break;
-          j++;
+        let sawDot = false;
+        while (j < n) {
+          const c = line[j];
+          if (c === '.') {
+            if (sawDot || line[j + 1] === '.') break;
+            sawDot = true;
+            j++;
+          } else if (/[0-9_]/.test(c)) {
+            j++;
+          } else if ((c === 'e' || c === 'E') && j > i) {
+            j++;
+            if (line[j] === '+' || line[j] === '-') j++;
+          } else {
+            break;
+          }
         }
       }
       out.push({ type: 'number', text: line.slice(i, j) });
       i = j;
       continue;
     }
+
     // Identifier
     if (/[a-zA-Z_]/.test(ch)) {
       let j = i + 1;
@@ -369,17 +463,41 @@ export function tokenizeLuauLine(line: string): LuauToken[] {
       i = j;
       continue;
     }
-    // Operators / punctuation
+
+    // Multi-char & single-char operators / punctuation
     if (/[=:+\-*/%^#<>~.,;(){}[\]]/.test(ch)) {
-      out.push({ type: 'punct', text: ch });
-      i++;
+      let j = i + 1;
+      while (j < n && /[=:+\-*/%^#<>~.,;(){}[\]]/.test(line[j]) && !/^[-\[\]"'`]$/.test(line[j])) {
+        // Stop before `--` comment or `[[` string
+        if (line[j] === '-' && line[j + 1] === '-') break;
+        j++;
+      }
+      out.push({ type: 'punct', text: line.slice(i, j) });
+      i = j;
       continue;
     }
-    // Whitespace
+
+    // Whitespace / other
     let j = i + 1;
     while (j < n && /\s/.test(line[j])) j++;
     out.push({ type: 'plain', text: line.slice(i, j) });
     i = j;
   }
-  return out;
+
+  return { tokens: out, nextState: state };
+}
+
+export function tokenizeLuauLine(line: string): LuauToken[] {
+  return tokenizeLineWithState(line, null).tokens;
+}
+
+export function tokenizeLuauSource(lines: string[]): LuauToken[][] {
+  const result: LuauToken[][] = [];
+  let state: LongBracketState | null = null;
+  for (const line of lines) {
+    const step = tokenizeLineWithState(line, state);
+    result.push(step.tokens);
+    state = step.nextState;
+  }
+  return result;
 }

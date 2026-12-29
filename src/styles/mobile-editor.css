@@ -1,0 +1,1100 @@
+/* ============================================================================
+   ORVIA ENGINE — Mobile-Only Proportional Editor UI Scaling
+   Inspired by ItsMagic mobile layout ergonomics: comfortable touch targets,
+   crisp readable typography, and balanced Hierarchy / 3D View / Inspector.
+   Strictly scoped to html[data-mobile-device="true"] so PC remains 100% unchanged.
+   ============================================================================ */
+
+html[data-mobile-device="true"] .btn {
+  height: 34px;
+  padding: 0 13px;
+  font-size: 12.5px;
+  border-radius: 8px;
+  gap: 7px;
+}
+html[data-mobile-device="true"] .btn.small {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .btn.tiny {
+  height: 27px;
+  padding: 0 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .btn.icon {
+  width: 34px;
+  padding: 0;
+}
+html[data-mobile-device="true"] .btn.icon.small {
+  width: 30px;
+}
+html[data-mobile-device="true"] .iconbtn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+}
+html[data-mobile-device="true"] .input,
+html[data-mobile-device="true"] .select,
+html[data-mobile-device="true"] .num {
+  height: 32px;
+  padding: 0 9px;
+  font-size: 12.5px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .select {
+  padding-right: 26px;
+  background-position: calc(100% - 13px) 14px, calc(100% - 9px) 14px;
+}
+html[data-mobile-device="true"] .os-select {
+  height: 32px;
+  padding: 0 9px 0 10px;
+  font-size: 12.5px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .os-select-sm {
+  height: 28px;
+  padding: 0 8px 0 9px;
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .os-select-xs {
+  height: 26px;
+  padding: 0 7px 0 8px;
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .os-select-menu {
+  border-radius: 10px;
+}
+html[data-mobile-device="true"] .os-select-search {
+  padding: 8px 10px;
+}
+html[data-mobile-device="true"] .os-select-search input {
+  font-size: 13px;
+  padding: 3px 0;
+}
+html[data-mobile-device="true"] .os-select-option {
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .switch {
+  width: 38px;
+  height: 22px;
+}
+html[data-mobile-device="true"] .switch::after {
+  width: 16px;
+  height: 16px;
+  top: 2px;
+  left: 2px;
+}
+html[data-mobile-device="true"] .switch.on::after {
+  transform: translateX(16px);
+}
+html[data-mobile-device="true"] .slider-track-wrap {
+  height: 24px;
+}
+html[data-mobile-device="true"] .slider-input,
+html[data-mobile-device="true"] input[type="range"] {
+  height: 24px;
+}
+html[data-mobile-device="true"] input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+}
+html[data-mobile-device="true"] input[type="range"]::-webkit-slider-thumb {
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+}
+html[data-mobile-device="true"] input[type="range"]::-moz-range-track,
+html[data-mobile-device="true"] input[type="range"]::-moz-range-progress {
+  height: 6px;
+}
+html[data-mobile-device="true"] input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .colorfield {
+  height: 32px;
+  padding: 0 9px 0 5px;
+}
+html[data-mobile-device="true"] .color-swatch-input {
+  width: 22px;
+  height: 22px;
+}
+html[data-mobile-device="true"] .colorfield .hex {
+  font-size: 12px;
+}
+
+/* Menus, Popovers, Context Menus & Modals (including React Portals) */
+html[data-mobile-device="true"] .menu-pop-portal {
+  width: min(264px, calc(100vw - 16px)) !important;
+  max-height: calc(100dvh - 54px) !important;
+  padding: 6px;
+  border-radius: 11px;
+}
+html[data-mobile-device="true"] .menu-row {
+  height: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  font-size: 13px;
+  gap: 10px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .menu-row svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+html[data-mobile-device="true"] .menu-row .kbd {
+  font-size: 10.5px;
+}
+html[data-mobile-device="true"] .menu-title {
+  padding: 8px 10px 4px;
+  font-size: 10.5px;
+}
+html[data-mobile-device="true"] .vp-ctx-menu {
+  min-width: 232px;
+  max-height: calc(100dvh - 28px);
+  overflow-y: auto;
+  padding: 6px;
+}
+html[data-mobile-device="true"] .vp-ctx-item {
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 13px;
+  gap: 9px;
+}
+html[data-mobile-device="true"] .vp-ctx-seg button {
+  min-height: 34px;
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .ofs-ctx {
+  min-width: 224px;
+  padding: 6px;
+}
+html[data-mobile-device="true"] .ofs-ctx-item {
+  min-height: 36px;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+html[data-mobile-device="true"] .modal-backdrop {
+  padding: 10px;
+}
+html[data-mobile-device="true"] .modal {
+  max-height: calc(100dvh - 20px);
+  border-radius: 12px;
+}
+html[data-mobile-device="true"] .modal-head {
+  padding: 12px 14px 10px;
+}
+html[data-mobile-device="true"] .modal-head h2 {
+  font-size: 15px;
+}
+html[data-mobile-device="true"] .modal-body {
+  padding: 6px 14px 14px;
+  font-size: 13px;
+}
+html[data-mobile-device="true"] .modal-foot {
+  padding: 10px 14px;
+}
+html[data-mobile-device="true"] .orvia-godot-node-row {
+  height: auto;
+  min-height: 34px;
+  padding: 5px 8px;
+}
+html[data-mobile-device="true"] .orvia-godot-name {
+  font-size: 13px;
+}
+html[data-mobile-device="true"] .orvia-godot-desc {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .mobile-landscape-card {
+  width: min(350px, 92vw);
+  padding: 26px 22px;
+  gap: 12px;
+}
+html[data-mobile-device="true"] .mobile-landscape-card b {
+  font-size: 16px;
+}
+html[data-mobile-device="true"] .mobile-landscape-card p {
+  font-size: 13.5px;
+}
+html[data-mobile-device="true"] .mobile-landscape-card .btn {
+  height: 42px;
+  padding: 0 16px;
+  font-size: 13px;
+}
+
+/* ============================================================================
+   Editor Shell on Mobile Devices (.studio.studio-mobile)
+   ============================================================================ */
+
+html[data-mobile-device="true"] .studio.studio-mobile {
+  font-size: 13px;
+}
+
+/* Top Bar — Row 1 (Menu Strip) */
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip {
+  height: 36px;
+  padding: 0 8px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip .brand {
+  gap: 6px;
+  padding-right: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip .brand .mark {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip .brand .mark img {
+  width: 16px;
+  height: 16px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip .brand .word b {
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .menu-trigger {
+  height: 29px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar-chip-btn,
+html[data-mobile-device="true"] .studio.studio-mobile .topbar-lib-btn {
+  height: 29px;
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 6px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar-lib-btn svg {
+  width: 15px;
+  height: 15px;
+}
+@media (min-width: 700px) {
+  html[data-mobile-device="true"] .studio.studio-mobile .topbar-lib-btn .tb-hide-md {
+    display: inline;
+  }
+}
+
+/* Top Bar — Row 2 (Tools, Workspaces, Play Cluster, Save) */
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-main {
+  height: 40px;
+  padding: 0 8px;
+  gap: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-btn {
+  width: 31px;
+  height: 31px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-btn svg {
+  width: 16px;
+  height: 16px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-sep {
+  height: 22px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-dim-switch button {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-dim-switch button svg {
+  width: 13px;
+  height: 13px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .workspace-tabs {
+  padding: 2px;
+  gap: 2px;
+  border-radius: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .ws-tab {
+  height: 30px;
+  padding: 0 9px;
+  font-size: 12px;
+  gap: 5px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .ws-tab svg {
+  width: 16px;
+  height: 16px;
+}
+@media (min-width: 960px) {
+  html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .ws-tab span {
+    display: inline;
+  }
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-play-cluster {
+  padding: 2px 4px;
+  gap: 4px;
+  border-radius: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-play-btn,
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-pause-btn,
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-stop-btn,
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-restart-btn {
+  height: 31px;
+  min-width: 34px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 7px;
+  justify-content: center;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-play-btn svg,
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-pause-btn svg,
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-stop-btn svg,
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-restart-btn svg {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-save-btn {
+  height: 31px;
+  padding: 0 12px;
+  font-size: 12px;
+  gap: 6px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-save-btn svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* 3-Column Proportions & Touch Splitters */
+html[data-mobile-device="true"] .studio.studio-mobile .studio-col-left {
+  min-width: 148px;
+  max-width: 340px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .studio-col-center {
+  min-width: 200px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .studio-col-right {
+  min-width: 168px;
+  max-width: 380px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .studio-splitter-x {
+  width: 6px;
+  margin-left: -3px;
+  margin-right: -3px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .studio-splitter-x::before {
+  inset: 0 -8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .studio-splitter-y {
+  height: 6px;
+  margin-top: -3px;
+  margin-bottom: -3px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .studio-splitter-y::before {
+  inset: -8px 0;
+}
+
+/* Hierarchy (Outliner) */
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-head,
+html[data-mobile-device="true"] .studio.studio-mobile .files-side-head,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-head {
+  height: 32px;
+  padding: 0 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .panel-head-title {
+  font-size: 12.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .panel-head-meta {
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-tab,
+html[data-mobile-device="true"] .studio.studio-mobile .files-side-tab {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-controls {
+  padding: 6px 7px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-search-row {
+  gap: 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-plus-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-plus-btn svg {
+  width: 16px;
+  height: 16px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-search-row .outliner-search-box {
+  height: 32px;
+  padding: 0 8px;
+  gap: 6px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-search-input {
+  font-size: 12.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-search-icon,
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-search-clear svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-search-clear {
+  width: 24px;
+  height: 24px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-filter-bar {
+  padding: 3px;
+  gap: 2px;
+  border-radius: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-filter-btn {
+  height: 26px;
+  font-size: 10.5px;
+  border-radius: 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .collection-row,
+html[data-mobile-device="true"] .studio.studio-mobile .object-row {
+  height: 32px;
+  font-size: 12.5px;
+  margin: 1px 4px;
+  gap: 6px;
+  padding-right: 6px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .bone-tree-row {
+  height: 28px;
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .tree-caret {
+  width: 20px;
+  height: 22px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .tree-caret svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .kind-glyph {
+  width: 20px;
+  height: 20px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .kind-glyph svg,
+html[data-mobile-device="true"] .studio.studio-mobile .col-world-icon {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .col-count,
+html[data-mobile-device="true"] .studio.studio-mobile .object-row .kind-meta {
+  font-size: 10.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .collection-row .mini,
+html[data-mobile-device="true"] .studio.studio-mobile .object-row .mini {
+  width: 25px;
+  height: 25px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .collection-row .mini svg,
+html[data-mobile-device="true"] .studio.studio-mobile .object-row .mini svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-rename {
+  height: 26px;
+  font-size: 12.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-selection-bar {
+  display: flex;
+  gap: 6px;
+  padding: 6px 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-selection-bar .btn {
+  flex: 1;
+  height: 30px;
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-footer {
+  display: flex;
+  padding: 5px 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-footer-icons .btn.icon.small {
+  width: 31px;
+  height: 31px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-footer-icons .btn.icon.small svg {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-import-actions {
+  padding: 0 7px 6px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-import-row {
+  min-height: 32px;
+  font-size: 12px;
+  gap: 7px;
+  padding: 4px 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .outliner-import-row svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* Project Files Panel (res://) */
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-header {
+  padding: 5px 6px;
+  gap: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-path-bar {
+  font-size: 11px;
+  padding: 4px 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-tbtn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 5px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-tbtn svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-quick-row {
+  padding: 5px 6px 3px;
+  gap: 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-quick-row .ofs-tpl-btn {
+  height: 28px;
+  font-size: 11px;
+  gap: 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-search-row {
+  padding: 6px 8px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-search-input {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-row {
+  min-height: 30px;
+  font-size: 12px;
+  gap: 6px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-chevron {
+  width: 18px;
+  height: 18px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-chevron svg {
+  width: 13px;
+  height: 13px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-ico svg {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-folder-emoji {
+  font-size: 15px;
+  width: 17px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-name {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-meta {
+  font-size: 10.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-mini-btn {
+  width: 26px;
+  height: 26px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-mini-btn svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .ofs-footer {
+  padding: 4px 8px;
+  font-size: 10.5px;
+}
+
+/* Center View 3D Header & Viewport Overlays */
+html[data-mobile-device="true"] .studio.studio-mobile .vp-scene-tabs {
+  height: 29px;
+  padding: 0 6px;
+  gap: 3px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-scene-tab {
+  height: 25px;
+  font-size: 11.5px;
+  margin-top: 3px;
+  padding: 0 6px 0 9px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-scene-tab-close,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-scene-tab-add {
+  width: 22px;
+  height: 22px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-scene-tab-close svg,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-scene-tab-add svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-scene-tab-right {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11px;
+  gap: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-inline-toolbar {
+  height: 33px;
+  padding: 0 6px;
+  gap: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-it-scroll {
+  gap: 3px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-it-pinned {
+  gap: 2px;
+  padding-left: 5px;
+  margin-left: 2px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-it-sep {
+  height: 18px;
+  margin: 0 3px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-it-btn {
+  width: 29px;
+  height: 27px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-it-btn svg {
+  width: 16px;
+  height: 16px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-it-drop {
+  height: 27px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  gap: 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-it-drop svg {
+  width: 13px;
+  height: 13px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-top-left-row {
+  top: 8px;
+  left: 8px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-persp-pill,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-preview-pill {
+  position: static;
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  gap: 5px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-persp-pill svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cam-frame-wrap {
+  top: 42px;
+  left: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cam-frame-pill {
+  height: 28px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  max-width: 180px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cam-frame-panel {
+  width: 248px;
+  max-height: 52vh;
+  padding: 10px;
+  gap: 7px;
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cf-title,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cf-lbl,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cf-slider-head {
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cf-select,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cf-num,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cf-btn,
+html[data-mobile-device="true"] .studio.studio-mobile .vp-cf-xr-toggle {
+  height: 28px;
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .axis-gizmo-3d,
+html[data-mobile-device="true"] .studio.studio-mobile .axis-gizmo-3d canvas {
+  width: 68px;
+  height: 68px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-zoom-bar {
+  bottom: 8px;
+  height: 28px;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-zoom-track {
+  width: 78px;
+  height: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-zoom-thumb {
+  width: 12px;
+  height: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-zoom-bound {
+  font-size: 9.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-zoom-current {
+  font-size: 10.5px;
+  min-width: 54px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .tool-options {
+  width: min(264px, calc(100% - 16px));
+  padding: 10px;
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .tool-options h4 {
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .tool-options .hint {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-stats {
+  font-size: 11px;
+  padding: 5px 9px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vp-hint {
+  font-size: 11.5px;
+  padding: 5px 11px;
+}
+
+/* Inspector */
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-kind-label {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-tabs {
+  padding: 4px 6px;
+  gap: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-tabs button {
+  height: 32px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-tabs button svg {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-tabs .tab-label {
+  display: inline;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-filter-box {
+  height: 32px;
+  margin: 6px 8px;
+  padding: 0 9px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-filter-input {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-filter-icon,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-filter-clear svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-filter-clear {
+  width: 22px;
+  height: 22px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero {
+  padding: 8px 9px;
+  gap: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-icon svg {
+  width: 18px;
+  height: 18px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-name {
+  font-size: 13px;
+  padding: 2px 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-sub {
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-action-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-action-btn svg {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .section-head {
+  height: 34px;
+  padding: 0 9px;
+  gap: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .section-caret svg {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .section-title {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .key-diamond-btn {
+  width: 28px;
+  height: 28px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .key-diamond-btn svg {
+  width: 13px;
+  height: 13px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .section-body {
+  padding: 7px 9px 12px;
+  gap: 9px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .field {
+  grid-template-columns: minmax(66px, 38%) minmax(0, 1fr);
+  gap: 7px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .field.col,
+html[data-mobile-device="true"] .studio.studio-mobile .field:has(.vec3),
+html[data-mobile-device="true"] .studio.studio-mobile .field:has(.inspector-scale-row) {
+  grid-template-columns: 1fr;
+  gap: 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .field > label {
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vec3 {
+  gap: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vec3 .axis {
+  width: 16px;
+  font-size: 10px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .vec3 .num {
+  height: 30px;
+  font-size: 11.5px;
+  padding: 0 5px 0 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-scale-lock {
+  width: 30px;
+  height: 30px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-scale-lock svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .toggle-row,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-vis-row {
+  min-height: 30px;
+  gap: 8px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .toggle-row-label,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-vis-label {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .toggle-row-hint,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-subtle-note,
+html[data-mobile-device="true"] .studio.studio-mobile .muted {
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-vis-state {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-stat {
+  padding: 7px 9px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-stat span {
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-stat b {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .slider-meta label {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .slider-val {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .mod-head {
+  padding: 8px 9px;
+  min-height: 34px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .mod-title {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .mod-head .mini {
+  width: 26px;
+  height: 26px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .mod-head .mini svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .material-row {
+  height: 34px;
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .material-row-del {
+  width: 26px;
+  height: 26px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .empty-note {
+  font-size: 12px;
+  padding: 18px 12px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .godot-inspector-meta {
+  padding: 8px 9px;
+  gap: 4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .godot-inspector-cat {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .godot-inspector-inherit {
+  font-size: 10.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .godot-inspector-desc {
+  font-size: 11.5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .luau-inspector-card {
+  padding: 8px 9px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .luau-ctx-badge {
+  font-size: 10px;
+  padding: 2px 6px;
+}
+
+/* Bottom Dock */
+html[data-mobile-device="true"] .studio.studio-mobile .dock-resizer {
+  height: 8px;
+  margin-top: -4px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .dock-head {
+  height: 32px;
+  padding: 0;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .dock-tab {
+  height: 100%;
+  padding: 0 10px;
+  font-size: 11.5px;
+  gap: 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .dock-tab svg {
+  width: 14px;
+  height: 14px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .dock-meta-controls {
+  gap: 4px;
+  padding: 0 5px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .dock-ctrl-btn {
+  width: 28px;
+  height: 26px;
+  border-radius: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .dock-ctrl-btn svg {
+  width: 15px;
+  height: 15px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .animed-toolbar {
+  padding: 5px 7px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .animed-left {
+  width: 146px;
+}
+html[data-mobile-device="true"] .studio.studio-mobile .animed-tree-row {
+  font-size: 11.5px;
+  min-height: 26px;
+}
+
+/* Official Luau Script Editor — Mobile Touch Ergonomics */
+html[data-mobile-device="true"] .luau-backdrop {
+  padding: 4px;
+  align-items: flex-start;
+}
+html[data-mobile-device="true"] .luau-window {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+}
+html[data-mobile-device="true"] .luau-ribbon {
+  height: 44px;
+  padding: 0 8px;
+  gap: 6px;
+}
+html[data-mobile-device="true"] .luau-rbs-btn {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .luau-rbs-iconbtn {
+  width: 32px;
+  height: 32px;
+}
+html[data-mobile-device="true"] .luau-name-input,
+html[data-mobile-device="true"] .luau-ctx-select,
+html[data-mobile-device="true"] .luau-enable-pill {
+  height: 32px;
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .luau-tabs-strip {
+  height: 36px;
+}
+html[data-mobile-device="true"] .luau-doc-tab {
+  font-size: 12px;
+  padding: 0 10px;
+}
+html[data-mobile-device="true"] .luau-tab-close {
+  width: 22px;
+  height: 22px;
+}
+html[data-mobile-device="true"] .luau-code-wrap {
+  --luau-font-size: 13.5px;
+  --luau-line-height: 22px;
+}
+html[data-mobile-device="true"] .luau-gutter {
+  width: 48px;
+}
+html[data-mobile-device="true"] .luau-gutter-line {
+  font-size: 11px;
+}
+html[data-mobile-device="true"] .luau-ac-item {
+  min-height: 38px;
+  padding: 6px 8px;
+}
+html[data-mobile-device="true"] .luau-ac-label {
+  font-size: 12px;
+}
+html[data-mobile-device="true"] .luau-ac-detail {
+  font-size: 10.5px;
+}
+html[data-mobile-device="true"] .luau-backdrop.is-kb-open .luau-debugger {
+  display: none;
+}
+

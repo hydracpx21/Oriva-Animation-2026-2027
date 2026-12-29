@@ -153,9 +153,16 @@ interface ExternalSessionState {
 
 interface McpToolDef {
   name: string;
+  bridgeName: string;
   description: string;
   permission: McpScope;
   liveOnly?: boolean;
+  annotations: {
+    readOnlyHint: boolean;
+    destructiveHint?: boolean;
+    idempotentHint?: boolean;
+    openWorldHint: boolean;
+  };
   inputSchema: Record<string, unknown>;
 }
 
@@ -165,122 +172,156 @@ const CONNECTIONS_FILE = path.resolve(DATA_DIR, 'mcp-connections.json');
 const LEGACY_TOKENS_FILE = path.resolve(DATA_DIR, 'mcp-tokens.json');
 const EXTERNAL_FILE = path.resolve(DATA_DIR, 'mcp-external.json');
 const AUDIT_FILE = path.resolve(DATA_DIR, 'mcp-audit.json');
+const SESSIONS_FILE = path.resolve(DATA_DIR, 'mcp-sessions.json');
 const PROJECT_FULL_CACHE_REL = '.orvia-cache/project.full.json';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 12; // 12h
 const BRIDGE_TIMEOUT_MS = 12_000;
 const EXTERNAL_TIMEOUT_MS = 12_000;
-const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'];
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const VALID_EXPIRY_DAYS = new Set([7, 30, 90]);
 
 const MCP_SERVER_INFO = {
   name: 'ORVIA ENGINE MCP Server',
-  version: '1.0.0',
+  version: '1.1.0',
 };
 
 const MCP_TOOLS: McpToolDef[] = [
   {
-    name: 'orvia.list_projects',
+    name: 'orvia_list_projects',
+    bridgeName: 'orvia.list_projects',
     permission: 'projects:read',
     description: 'Lista os projetos reais (.orvia) salvos na conta do usuário.',
-    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
-    name: 'orvia.get_project_details',
+    name: 'orvia_get_project_details',
+    bridgeName: 'orvia.get_project_details',
     permission: 'scene:read',
     description: 'Retorna manifesto, objetos, materiais, ambiente e configurações de um projeto salvo.',
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: { projectId: { type: 'string', description: 'ID do projeto .orvia (opcional: usa o mais recente).' } },
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.get_scene_summary',
+    name: 'orvia_get_scene_summary',
+    bridgeName: 'orvia.get_scene_summary',
     permission: 'scene:read',
     description: 'Retorna resumo da cena ativa (ou último projeto salvo se o editor estiver fechado).',
-    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
-    name: 'orvia.list_objects',
+    name: 'orvia_list_objects',
+    bridgeName: 'orvia.list_objects',
     permission: 'scene:read',
     description: 'Lista todos os objetos da cena com ID, nome, tipo, visibilidade e transformação.',
-    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
-    name: 'orvia.list_audio_clips',
+    name: 'orvia_list_audio_clips',
+    bridgeName: 'orvia.list_audio_clips',
     permission: 'audio:read',
     description: 'Lista clipes de áudio sincronizados no projeto.',
-    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
-    name: 'orvia.create_primitive',
+    name: 'orvia_create_primitive',
+    bridgeName: 'orvia.create_primitive',
     permission: 'scene:write',
     liveOnly: true,
     description: 'Cria uma primitiva 3D na cena aberta no editor (cube, sphere, cylinder, cone, torus, plane, capsule).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
-      properties: { kind: { type: 'string', default: 'cube' } },
+      properties: { kind: { type: 'string', description: 'Tipo da primitiva 3D', default: 'cube' } },
       required: ['kind'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.create_light',
+    name: 'orvia_create_light',
+    bridgeName: 'orvia.create_light',
     permission: 'scene:write',
     liveOnly: true,
     description: 'Cria uma luz real na cena aberta (point, directional, spot, area, ambient).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: { type: { type: 'string', enum: ['point', 'directional', 'spot', 'area', 'ambient'], default: 'point' } },
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.set_light',
+    name: 'orvia_set_light',
+    bridgeName: 'orvia.set_light',
     permission: 'scene:write',
     liveOnly: true,
     description: 'Ajusta propriedades de uma luz existente na cena aberta.',
-    inputSchema: {
-      type: 'object',
-      properties: { objectId: { type: 'string' }, patch: { type: 'object' } },
-      required: ['patch'],
-    },
-  },
-  {
-    name: 'orvia.create_camera',
-    permission: 'scene:write',
-    liveOnly: true,
-    description: 'Cria uma câmera cinematográfica na cena aberta.',
-    inputSchema: { type: 'object', properties: {} },
-  },
-  {
-    name: 'orvia.delete_object',
-    permission: 'scene:write',
-    liveOnly: true,
-    description: 'Exclui um objeto da cena aberta pelo ID, nome ou seleção atual.',
-    inputSchema: {
-      type: 'object',
-      properties: { objectId: { type: 'string' } },
-    },
-  },
-  {
-    name: 'orvia.set_transform',
-    permission: 'scene:write',
-    liveOnly: true,
-    description: 'Define posição, rotação (radianos) ou escala de um objeto na cena aberta.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
-        objectId: { type: 'string' },
-        position: { type: 'array', items: { type: 'number' } },
-        rotation: { type: 'array', items: { type: 'number' } },
-        scale: { type: 'array', items: { type: 'number' } },
+        objectId: { type: 'string', description: 'ID ou nome da luz' },
+        patch: { type: 'object', properties: {}, additionalProperties: true, description: 'Propriedades da luz a atualizar' },
       },
-      required: ['objectId'],
+      required: ['patch'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.set_material',
+    name: 'orvia_create_camera',
+    bridgeName: 'orvia.create_camera',
+    permission: 'scene:write',
+    liveOnly: true,
+    description: 'Cria uma câmera cinematográfica na cena aberta.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'orvia_delete_object',
+    bridgeName: 'orvia.delete_object',
+    permission: 'scene:write',
+    liveOnly: true,
+    description: 'Exclui um objeto da cena aberta pelo ID, nome ou seleção atual.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: { objectId: { type: 'string', description: 'ID ou nome do objeto a remover' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'orvia_set_transform',
+    bridgeName: 'orvia.set_transform',
+    permission: 'scene:write',
+    liveOnly: true,
+    description: 'Define posição, rotação (radianos) ou escala de um objeto na cena aberta.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        objectId: { type: 'string', description: 'ID ou nome do objeto' },
+        position: { type: 'array', items: { type: 'number' }, description: 'Vetor [x, y, z]' },
+        rotation: { type: 'array', items: { type: 'number' }, description: 'Vetor [x, y, z] em radianos' },
+        scale: { type: 'array', items: { type: 'number' }, description: 'Vetor [x, y, z]' },
+      },
+      required: ['objectId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'orvia_set_material',
+    bridgeName: 'orvia.set_material',
     permission: 'scene:write',
     liveOnly: true,
     description: 'Ajusta propriedades PBR de um material (color, roughness, metallic, emissive, emissiveIntensity).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -291,24 +332,30 @@ const MCP_TOOLS: McpToolDef[] = [
         emissive: { type: 'string' },
         emissiveIntensity: { type: 'number' },
       },
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.set_environment',
+    name: 'orvia_set_environment',
+    bridgeName: 'orvia.set_environment',
     permission: 'scene:write',
     liveOnly: true,
     description: 'Configura ambiente e iluminação global da cena aberta.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
-      properties: { patch: { type: 'object' } },
+      properties: { patch: { type: 'object', properties: {}, additionalProperties: true } },
       required: ['patch'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.set_physics',
+    name: 'orvia_set_physics',
+    bridgeName: 'orvia.set_physics',
     permission: 'physics:write',
     liveOnly: true,
     description: 'Ativa/desativa simulação física ou ajusta gravidade, atrito e restituição.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -317,13 +364,16 @@ const MCP_TOOLS: McpToolDef[] = [
         friction: { type: 'number' },
         restitution: { type: 'number' },
       },
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.set_expression',
+    name: 'orvia_set_expression',
+    bridgeName: 'orvia.set_expression',
     permission: 'scene:write',
     liveOnly: true,
     description: 'Define peso de expressão facial (smile, frown, blink, jawOpen, browRaise, squint).',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -332,34 +382,43 @@ const MCP_TOOLS: McpToolDef[] = [
         value: { type: 'number' },
       },
       required: ['objectId', 'expression', 'value'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.set_frame',
+    name: 'orvia_set_frame',
+    bridgeName: 'orvia.set_frame',
     permission: 'timeline:control',
     liveOnly: true,
     description: 'Move a agulha da timeline para um frame específico.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: { frame: { type: 'number' } },
       required: ['frame'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.play_pause',
+    name: 'orvia_play_pause',
+    bridgeName: 'orvia.play_pause',
     permission: 'timeline:control',
     liveOnly: true,
     description: 'Controla o Play Mode real: play, pause, stop, restart ou toggle.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: { action: { type: 'string', enum: ['play', 'pause', 'stop', 'restart', 'toggle'] } },
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.add_keyframe',
+    name: 'orvia_add_keyframe',
+    bridgeName: 'orvia.add_keyframe',
     permission: 'timeline:control',
     liveOnly: true,
     description: 'Grava keyframe de posição, rotação e escala para o objeto no frame atual.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -367,13 +426,16 @@ const MCP_TOOLS: McpToolDef[] = [
         paths: { type: 'array', items: { type: 'string' } },
       },
       required: ['objectId'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.add_dialogue',
+    name: 'orvia_add_dialogue',
+    bridgeName: 'orvia.add_dialogue',
     permission: 'scene:write',
     liveOnly: true,
     description: 'Adiciona uma fala com visemas de Lip Sync gerados a partir do texto.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -385,13 +447,16 @@ const MCP_TOOLS: McpToolDef[] = [
         emotion: { type: 'string' },
       },
       required: ['text'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.apply_lipsync',
+    name: 'orvia_apply_lipsync',
+    bridgeName: 'orvia.apply_lipsync',
     permission: 'timeline:control',
     liveOnly: true,
     description: 'Aplica os visemas de um diálogo como keyframes reais na ação ativa.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
@@ -399,17 +464,21 @@ const MCP_TOOLS: McpToolDef[] = [
         intensity: { type: 'number' },
       },
       required: ['dialogueId'],
+      additionalProperties: false,
     },
   },
   {
-    name: 'orvia.update_style',
+    name: 'orvia_update_style',
+    bridgeName: 'orvia.update_style',
     permission: 'style:write',
     liveOnly: true,
     description: 'Atualiza propriedades de estilo visual 2D/3D do projeto.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
-      properties: { patch: { type: 'object' } },
+      properties: { patch: { type: 'object', properties: {}, additionalProperties: true } },
       required: ['patch'],
+      additionalProperties: false,
     },
   },
 ];
@@ -719,7 +788,30 @@ function isValidCsrfOrigin(req: Request): boolean {
   }
 }
 
+function isLocalHostValue(host: string): boolean {
+  return /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?$/i.test(host.trim());
+}
+
+function isPrivatePreviewHost(urlOrHost: string): boolean {
+  try {
+    const host = urlOrHost.includes('://') ? new URL(urlOrHost).hostname : urlOrHost.split(':')[0];
+    return /^ais-dev-[a-z0-9-]+\.[a-z0-9.-]+\.run\.app$/i.test(host.trim());
+  } catch {
+    return false;
+  }
+}
+
 function resolvePublicBaseUrl(req: Request): string {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase();
+  const proto = forwardedProto === 'https' || forwardedProto === 'http'
+    ? forwardedProto
+    : req.secure
+      ? 'https'
+      : 'http';
+  const rawHost = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '').split(',')[0].trim();
+  if (rawHost && /^[a-zA-Z0-9.:[\]-]{1,253}$/.test(rawHost) && !isLocalHostValue(rawHost)) {
+    return `${proto}://${rawHost}`;
+  }
   const envAppUrl = process.env['APP_URL']?.trim();
   if (envAppUrl) {
     try {
@@ -729,15 +821,8 @@ function resolvePublicBaseUrl(req: Request): string {
       }
     } catch { /* fall through to request headers */ }
   }
-  const forwardedProto = String(req.headers['x-forwarded-proto'] ?? '').split(',')[0].trim().toLowerCase();
-  const proto = forwardedProto === 'https' || forwardedProto === 'http'
-    ? forwardedProto
-    : req.secure
-      ? 'https'
-      : 'http';
-  const rawHost = String(req.headers['x-forwarded-host'] ?? req.headers.host ?? '127.0.0.1:3000').split(',')[0].trim();
-  const host = /^[a-zA-Z0-9.:[\]-]{1,253}$/.test(rawHost) ? rawHost : '127.0.0.1:3000';
-  return `${proto}://${host}`;
+  const fallbackHost = rawHost && /^[a-zA-Z0-9.:[\]-]{1,253}$/.test(rawHost) ? rawHost : '127.0.0.1:3000';
+  return `${proto}://${fallbackHost}`;
 }
 
 function extractBearer(req: Request): string | null {
@@ -1099,19 +1184,55 @@ function dispatchToLiveBridge(
   });
 }
 
-function pruneSessions(): void {
+function loadPersistedSessions(): void {
+  if (sessions.size > 0) return;
+  const parsed = readJsonSafe<{ sessions?: unknown }>(SESSIONS_FILE, {});
+  if (!Array.isArray(parsed.sessions)) return;
   const now = Date.now();
-  for (const [id, sess] of sessions.entries()) {
-    if (now - sess.lastActiveAt > SESSION_TTL_MS) {
-      sessions.delete(id);
+  for (const item of parsed.sessions) {
+    if (
+      item
+      && typeof item === 'object'
+      && typeof (item as McpSession).id === 'string'
+      && typeof (item as McpSession).ownerId === 'string'
+      && typeof (item as McpSession).connectionId === 'string'
+      && now - Number((item as McpSession).lastActiveAt || 0) <= SESSION_TTL_MS
+    ) {
+      const s = item as McpSession;
+      sessions.set(s.id, s);
     }
   }
 }
 
-function invalidateConnectionSessions(connectionId: string): void {
-  for (const [sid, sess] of sessions.entries()) {
-    if (sess.connectionId === connectionId) sessions.delete(sid);
+function savePersistedSessions(): void {
+  try {
+    writeJsonAtomic(SESSIONS_FILE, 'mcp-sessions', { sessions: Array.from(sessions.values()) });
+  } catch { /* best-effort persistence */ }
+}
+
+function pruneSessions(): void {
+  loadPersistedSessions();
+  const now = Date.now();
+  let changed = false;
+  for (const [id, sess] of sessions.entries()) {
+    if (now - sess.lastActiveAt > SESSION_TTL_MS) {
+      sessions.delete(id);
+      changed = true;
+    }
   }
+  if (changed) savePersistedSessions();
+}
+
+function invalidateConnectionSessions(connectionId: string): void {
+  loadPersistedSessions();
+  let changed = false;
+  for (const [sid, sess] of sessions.entries()) {
+    if (sess.connectionId === connectionId) {
+      sessions.delete(sid);
+      changed = true;
+    }
+  }
+  if (changed) savePersistedSessions();
 }
 
 function getSessionFromHeader(req: Request, conn: StoredMcpConnection): { present: boolean; session: McpSession | null } {
@@ -1126,38 +1247,43 @@ function getSessionFromHeader(req: Request, conn: StoredMcpConnection): { presen
   return { present: true, session: sess };
 }
 
+function findMcpTool(requestedName: string): McpToolDef | undefined {
+  return MCP_TOOLS.find((t) => t.name === requestedName || t.bridgeName === requestedName);
+}
+
 async function executeMcpToolCall(
   conn: StoredMcpConnection,
   toolName: string,
   args: Record<string, unknown>,
 ): Promise<{ isError: boolean; data: unknown }> {
-  const def = MCP_TOOLS.find((t) => t.name === toolName);
+  const def = findMcpTool(toolName);
   if (!def) {
     appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'error', detail: 'Ferramenta desconhecida' });
     return { isError: true, data: { error: `Ferramenta desconhecida: "${toolName}".` } };
   }
   if (!conn.permissions.includes(def.permission)) {
-    appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'denied', detail: `Permissão ausente: ${def.permission}` });
+    appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'denied', detail: `Permissão ausente: ${def.permission}` });
     return { isError: true, data: { error: `Permissão "${def.permission}" negada para esta conexão.` } };
   }
 
   try {
-    if (toolName === 'orvia.list_projects') {
+    if (def.name === 'orvia_list_projects') {
       const projects = listOwnerProjects(conn.ownerId);
-      appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'ok', detail: `${projects.length} projeto(s)` });
+      appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'ok', detail: `${projects.length} projeto(s)` });
       return { isError: false, data: { projects } };
     }
 
-    if (toolName === 'orvia.get_project_details') {
+    if (def.name === 'orvia_get_project_details') {
       const projectId = typeof args.projectId === 'string' ? args.projectId : undefined;
       const snap = readOwnerProjectSnapshot(conn.ownerId, projectId);
       if (!snap) {
-        return { isError: true, data: { error: 'Nenhum projeto salvo encontrado no disco para esta conta.' } };
+        return { isError: false, data: { found: false, projects: listOwnerProjects(conn.ownerId), message: 'Nenhum projeto salvo encontrado no disco para esta conta.' } };
       }
       const objects = Array.isArray(snap.objects) ? snap.objects : [];
       const materials = Array.isArray(snap.materials) ? snap.materials : [];
       const audioClips = Array.isArray(snap.audioClips) ? snap.audioClips : [];
       const data = {
+        found: true,
         id: snap.id,
         name: snap.name,
         engineMode: snap.engineMode ?? '3d',
@@ -1183,7 +1309,7 @@ async function executeMcpToolCall(
           metallic: m.metallic,
         })),
       };
-      appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'ok', detail: `Projeto "${String(snap.name ?? snap.id)}"` });
+      appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'ok', detail: `Projeto "${String(snap.name ?? snap.id)}"` });
       return { isError: false, data };
     }
 
@@ -1191,9 +1317,11 @@ async function executeMcpToolCall(
     if (!def.liveOnly && !bridge) {
       const snap = readOwnerProjectSnapshot(conn.ownerId);
       if (!snap) {
-        return { isError: true, data: { error: 'Nenhum projeto aberto ou salvo encontrado.' } };
+        if (def.name === 'orvia_list_objects') return { isError: false, data: { source: 'empty', objects: [] } };
+        if (def.name === 'orvia_list_audio_clips') return { isError: false, data: { source: 'empty', clips: [] } };
+        return { isError: false, data: { source: 'empty', objectCount: 0, message: 'Nenhum projeto salvo encontrado ainda.' } };
       }
-      if (toolName === 'orvia.get_scene_summary') {
+      if (def.name === 'orvia_get_scene_summary') {
         const data = {
           source: 'saved_disk_snapshot',
           id: snap.id,
@@ -1206,10 +1334,10 @@ async function executeMcpToolCall(
           dialogueCount: Array.isArray(snap.dialogues) ? snap.dialogues.length : 0,
           environmentBackground: (snap.environment as any)?.background ?? null,
         };
-        appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'ok', detail: 'Lido do snapshot salvo' });
+        appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'ok', detail: 'Lido do snapshot salvo' });
         return { isError: false, data };
       }
-      if (toolName === 'orvia.list_objects') {
+      if (def.name === 'orvia_list_objects') {
         const objs = Array.isArray(snap.objects) ? snap.objects : [];
         const data = {
           source: 'saved_disk_snapshot',
@@ -1224,10 +1352,10 @@ async function executeMcpToolCall(
             hasSkin: Boolean(o.skin),
           })),
         };
-        appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'ok', detail: `${objs.length} objeto(s) do disco` });
+        appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'ok', detail: `${objs.length} objeto(s) do disco` });
         return { isError: false, data };
       }
-      if (toolName === 'orvia.list_audio_clips') {
+      if (def.name === 'orvia_list_audio_clips') {
         const clips = Array.isArray(snap.audioClips) ? snap.audioClips : [];
         const data = {
           source: 'saved_disk_snapshot',
@@ -1241,17 +1369,17 @@ async function executeMcpToolCall(
             muted: c.muted,
           })),
         };
-        appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'ok', detail: `${clips.length} clipe(s) do disco` });
+        appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'ok', detail: `${clips.length} clipe(s) do disco` });
         return { isError: false, data };
       }
     }
 
-    const result = await dispatchToLiveBridge(conn, toolName, args);
-    appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'ok', detail: 'Executado no editor ao vivo' });
+    const result = await dispatchToLiveBridge(conn, def.bridgeName, args);
+    appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'ok', detail: 'Executado no editor ao vivo' });
     return { isError: false, data: result };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Erro ao executar ferramenta MCP.';
-    appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: toolName, status: 'error', detail: msg });
+    appendAudit({ ownerId: conn.ownerId, connectionId: conn.id, tokenLabel: conn.label, method: 'tools/call', tool: def.name, status: 'error', detail: msg });
     return { isError: true, data: { error: msg } };
   }
 }
@@ -1275,7 +1403,12 @@ async function handleJsonRpcMessage(
   const method = msg.method;
   const params = (msg.params && typeof msg.params === 'object' ? msg.params : {}) as Record<string, unknown>;
 
-  if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
+  if (
+    method === 'notifications/initialized'
+    || method === 'initialized'
+    || method === 'notifications/cancelled'
+    || method === 'notifications/roots/list_changed'
+  ) {
     return { response: null };
   }
 
@@ -1298,6 +1431,7 @@ async function handleJsonRpcMessage(
       createdAt: now,
       lastActiveAt: now,
     });
+    savePersistedSessions();
     appendAudit({
       ownerId: conn.ownerId,
       connectionId: conn.id,
@@ -1315,9 +1449,11 @@ async function handleJsonRpcMessage(
           protocolVersion: negotiated,
           capabilities: {
             tools: { listChanged: false },
-            resources: { listChanged: false },
+            resources: { subscribe: false, listChanged: false },
+            prompts: { listChanged: false },
           },
           serverInfo: MCP_SERVER_INFO,
+          instructions: 'ORVIA ENGINE MCP Server: inspecione projetos .orvia, objetos 3D/2D, materiais, luzes, física, áudio e timeline de animação.',
         },
       },
     };
@@ -1325,14 +1461,28 @@ async function handleJsonRpcMessage(
 
   const sessCheck = getSessionFromHeader(req, conn);
   if (sessCheck.present && !sessCheck.session) {
-    return {
-      httpStatus: 404,
-      response: {
-        jsonrpc: '2.0',
-        id: id ?? null,
-        error: { code: -32004, message: 'Sessão MCP inválida ou expirada. Execute initialize novamente.' },
-      },
-    };
+    // Re-attach session seamlessly when capability link is valid (prevents transient 404s across reconnects/restarts)
+    const rawSid = String(req.headers['mcp-session-id'] ?? '').trim();
+    if (/^orvia_sess_[a-zA-Z0-9_-]{12,64}$/.test(rawSid)) {
+      const now = Date.now();
+      sessions.set(rawSid, {
+        id: rawSid,
+        ownerId: conn.ownerId,
+        connectionId: conn.id,
+        createdAt: now,
+        lastActiveAt: now,
+      });
+      savePersistedSessions();
+    } else {
+      return {
+        httpStatus: 404,
+        response: {
+          jsonrpc: '2.0',
+          id: id ?? null,
+          error: { code: -32004, message: 'Sessão MCP inválida ou expirada. Execute initialize novamente.' },
+        },
+      };
+    }
   }
 
   if (method === 'tools/list') {
@@ -1340,6 +1490,7 @@ async function handleJsonRpcMessage(
       name: t.name,
       description: t.description,
       inputSchema: t.inputSchema,
+      annotations: t.annotations,
     }));
     appendAudit({
       ownerId: conn.ownerId,
@@ -1372,6 +1523,36 @@ async function handleJsonRpcMessage(
           isError: outcome.isError,
           content: [{ type: 'text', text: JSON.stringify(outcome.data) }],
         },
+      },
+    };
+  }
+
+  if (method === 'prompts/list') {
+    return {
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: { prompts: [] },
+      },
+    };
+  }
+
+  if (method === 'resources/templates/list') {
+    return {
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: { resourceTemplates: [] },
+      },
+    };
+  }
+
+  if (method === 'logging/setLevel') {
+    return {
+      response: {
+        jsonrpc: '2.0',
+        id,
+        result: {},
       },
     };
   }
@@ -1468,10 +1649,25 @@ function applyExternalMcpCorsHeaders(req: Request, res: Response): void {
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
         res.setHeader('Access-Control-Allow-Origin', parsed.origin);
         res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id');
+        res.setHeader('Access-Control-Expose-Headers', 'Mcp-Session-Id, MCP-Protocol-Version');
       }
     } catch { /* ignore malformed origin */ }
   }
+}
+
+function sendJsonRpcReply(req: Request, res: Response, statusCode: number, payload: unknown): void {
+  const accept = String(req.headers.accept ?? '').toLowerCase();
+  const wantsSseOnly = accept.includes('text/event-stream') && !accept.includes('application/json') && !accept.includes('*/*');
+  if (wantsSseOnly) {
+    res.status(statusCode);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-transform');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.write(`event: message\ndata: ${JSON.stringify(payload)}\n\n`);
+    res.end();
+    return;
+  }
+  res.status(statusCode).json(payload);
 }
 
 async function handleMcpPost(
@@ -1523,7 +1719,7 @@ async function handleMcpPost(
       res.status(202).end();
       return;
     }
-    res.status(statusCode).json(replies);
+    sendJsonRpcReply(req, res, statusCode, replies);
     return;
   }
 
@@ -1542,7 +1738,7 @@ async function handleMcpPost(
     res.status(202).end();
     return;
   }
-  res.status(out.httpStatus ?? 200).json(out.response);
+  sendJsonRpcReply(req, res, out.httpStatus ?? 200, out.response);
 }
 
 function handleMcpGet(
@@ -1567,10 +1763,16 @@ function handleMcpGet(
   const conn = auth.conn;
   const accept = String(req.headers.accept ?? '');
   if (accept.includes('text/event-stream')) {
-    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
     res.write(': orvia-mcp-connected\n\n');
+    // Support legacy HTTP+SSE (2024-11-05) clients that connect via GET without Mcp-Session-Id
+    if (!req.headers['mcp-session-id']) {
+      res.write(`event: endpoint\ndata: ${req.originalUrl}\n\n`);
+    }
     const keepAlive = setInterval(() => {
       try {
         res.write(`: keepalive ${Date.now()}\n\n`);
@@ -1611,14 +1813,17 @@ function handleMcpDelete(
     return;
   }
   const sessCheck = getSessionFromHeader(req, auth.conn);
-  if (sessCheck.session) sessions.delete(sessCheck.session.id);
+  if (sessCheck.session) {
+    sessions.delete(sessCheck.session.id);
+    savePersistedSessions();
+  }
   res.status(204).end();
 }
 
 function handleMcpOptions(req: Request, res: Response): void {
   applyExternalMcpCorsHeaders(req, res);
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept, Mcp-Session-Id');
+  res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID');
   res.setHeader('Access-Control-Max-Age', '600');
   res.status(204).end();
 }
@@ -1725,10 +1930,13 @@ export function createMcpRouter(): Router {
     ).length;
 
     // Never expose a default/predefined endpointUrl or placeholder token when no connection exists.
+    const resolvedBase = resolvePublicBaseUrl(req);
     res.json({
-      protocolVersion: '2025-03-26',
+      protocolVersion: '2025-06-18',
       supportedVersions: SUPPORTED_PROTOCOL_VERSIONS,
       serverInfo: MCP_SERVER_INFO,
+      publicBaseUrl: resolvedBase,
+      isPrivatePreviewHost: isPrivatePreviewHost(resolvedBase),
       bridgeConnected: countBridgesForOwner(user.id) > 0,
       bridgeConnections: countBridgesForOwner(user.id),
       activeSessions,
@@ -1940,6 +2148,204 @@ export function createMcpRouter(): Router {
       detail: 'Conexão excluída, link revogado e sessões encerradas.',
     });
     res.json({ ok: true });
+  });
+
+  router.post('/connections/:id/verify', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!isValidCsrfOrigin(req)) {
+      res.status(403).json({ error: 'Origem inválida.' });
+      return;
+    }
+    const user = requireStudioUser(req, res);
+    if (!user) return;
+    if (!checkRateLimit(`mcp-verify:${user.id}`, 30, 60_000)) {
+      res.status(429).json({ error: 'Muitas verificações seguidas. Aguarde um instante.' });
+      return;
+    }
+
+    const id = String(req.params.id ?? '');
+    const conn = readConnections().find((c) => c.id === id && c.ownerId === user.id);
+    if (!conn) {
+      res.status(404).json({ error: 'Conexão MCP não encontrada.' });
+      return;
+    }
+    const secret = resolveConnectionSecret(conn);
+    if (!secret) {
+      res.status(400).json({ error: 'Clique em "Novo link" para gerar e testar um novo endereço MCP.' });
+      return;
+    }
+
+    const relPath = `/api/mcp/c/${encodeURIComponent(conn.id)}/${encodeURIComponent(secret)}`;
+    const localPort = req.socket?.localPort || Number(process.env['PORT']) || 3000;
+    const localUrl = `http://127.0.0.1:${localPort}${relPath}`;
+
+    let publicUrl = `${resolvePublicBaseUrl(req)}${relPath}`;
+    const customBase = typeof req.body?.customBaseUrl === 'string' ? req.body.customBaseUrl.trim() : '';
+    if (customBase) {
+      try {
+        const safeCustom = await assertSafeExternalUrl(customBase, 'http');
+        publicUrl = `${safeCustom.origin}${relPath}`;
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Domínio público inválido.' });
+        return;
+      }
+    }
+
+    const runHandshake = async (targetUrl: string) => {
+      const started = performance.now();
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 8000);
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream',
+          'User-Agent': 'ChatGPT-MCP-Probe/1.0',
+        };
+        const initRes = await fetch(targetUrl, {
+          method: 'POST',
+          headers,
+          redirect: 'manual',
+          signal: ctrl.signal,
+          body: JSON.stringify({
+            jsonrpc: '2.0',
+            id: 1,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-06-18',
+              capabilities: {},
+              clientInfo: { name: 'External AI Probe', version: '1.0.0' },
+            },
+          }),
+        });
+        const location = initRes.headers.get('location') || '';
+        if (initRes.status >= 300 && initRes.status < 400) {
+          const isDevGate = location.includes('__cookie_check') || location.includes('accounts.google');
+          return {
+            ok: false as const,
+            httpStatus: initRes.status,
+            blockedByPreviewAuth: isDevGate,
+            error: isDevGate
+              ? 'Este link usa a prévia privada do editor (ais-dev), que exige login do Google e bloqueia IAs externas como o ChatGPT.'
+              : `O endpoint retornou redirecionamento HTTP ${initRes.status} (${location || 'sem destino'}).`,
+          };
+        }
+        const ct = (initRes.headers.get('content-type') || '').toLowerCase();
+        const initBody = await initRes.text();
+        if (!initRes.ok) {
+          return {
+            ok: false as const,
+            httpStatus: initRes.status,
+            blockedByPreviewAuth: false,
+            error: `Endpoint respondeu HTTP ${initRes.status}: ${initBody.slice(0, 160)}`,
+          };
+        }
+        if (!ct.includes('application/json') && !ct.includes('text/event-stream')) {
+          return {
+            ok: false as const,
+            httpStatus: initRes.status,
+            blockedByPreviewAuth: initBody.includes('_aistudio') || initBody.includes('<!doctype'),
+            error: `Resposta inesperada (${ct || 'HTML'}) no endpoint MCP.`,
+          };
+        }
+        const initJson = ct.includes('text/event-stream')
+          ? parseSseJsonRpc(initBody)[0]
+          : (JSON.parse(initBody) as Record<string, unknown>);
+        if (!initJson || initJson.error) {
+          return {
+            ok: false as const,
+            httpStatus: initRes.status,
+            blockedByPreviewAuth: false,
+            error: String((initJson?.error as { message?: string })?.message || 'Erro no initialize MCP.'),
+          };
+        }
+
+        const sid = initRes.headers.get('mcp-session-id');
+        const sessHeaders = sid ? { ...headers, 'Mcp-Session-Id': sid } : headers;
+        await fetch(targetUrl, {
+          method: 'POST',
+          headers: sessHeaders,
+          redirect: 'manual',
+          signal: ctrl.signal,
+          body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+        }).catch(() => undefined);
+
+        const listRes = await fetch(targetUrl, {
+          method: 'POST',
+          headers: sessHeaders,
+          redirect: 'manual',
+          signal: ctrl.signal,
+          body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+        });
+        const listCt = (listRes.headers.get('content-type') || '').toLowerCase();
+        const listText = await listRes.text();
+        if (!listRes.ok) {
+          return {
+            ok: false as const,
+            httpStatus: listRes.status,
+            blockedByPreviewAuth: false,
+            error: `tools/list falhou (HTTP ${listRes.status}).`,
+          };
+        }
+        const listJson = listCt.includes('text/event-stream')
+          ? parseSseJsonRpc(listText)[0]
+          : (JSON.parse(listText) as Record<string, unknown>);
+        const listResult = (listJson?.result ?? {}) as Record<string, unknown>;
+        const toolsArr = Array.isArray(listResult.tools)
+          ? (listResult.tools as Array<{ name?: string }>).map((t) => String(t.name ?? '')).filter(Boolean)
+          : [];
+
+        if (sid) {
+          await fetch(targetUrl, { method: 'DELETE', headers: sessHeaders, redirect: 'manual', signal: ctrl.signal }).catch(() => undefined);
+        }
+        const initResult = (initJson.result ?? {}) as Record<string, unknown>;
+        return {
+          ok: true as const,
+          httpStatus: listRes.status,
+          blockedByPreviewAuth: false,
+          protocolVersion: String(initResult.protocolVersion ?? '2025-06-18'),
+          serverInfo: initResult.serverInfo as { name?: string; version?: string } | undefined,
+          toolCount: toolsArr.length,
+          tools: toolsArr,
+          latencyMs: Math.max(1, Math.round(performance.now() - started)),
+        };
+      } catch (err) {
+        return {
+          ok: false as const,
+          blockedByPreviewAuth: false,
+          error: err instanceof Error ? err.message : 'Falha de conexão com o endpoint MCP.',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    const localCheck = await runHandshake(localUrl);
+    let externalCheck: Awaited<ReturnType<typeof runHandshake>>;
+    try {
+      await assertSafeExternalUrl(publicUrl, 'http');
+      externalCheck = await runHandshake(publicUrl);
+    } catch (err) {
+      externalCheck = {
+        ok: false,
+        blockedByPreviewAuth: isPrivatePreviewHost(publicUrl),
+        error: err instanceof Error ? err.message : 'URL pública não acessível externamente.',
+      };
+    }
+
+    res.json({
+      ok: localCheck.ok && externalCheck.ok,
+      localOk: localCheck.ok,
+      publicReachable: externalCheck.ok,
+      blockedByPreviewAuth: externalCheck.blockedByPreviewAuth,
+      testedUrl: publicUrl,
+      httpStatus: externalCheck.httpStatus ?? localCheck.httpStatus,
+      protocolVersion: localCheck.ok ? localCheck.protocolVersion : undefined,
+      serverInfo: localCheck.ok ? localCheck.serverInfo : undefined,
+      toolCount: localCheck.ok ? localCheck.toolCount : undefined,
+      tools: localCheck.ok ? localCheck.tools : undefined,
+      latencyMs: externalCheck.ok ? externalCheck.latencyMs : localCheck.ok ? localCheck.latencyMs : undefined,
+      error: externalCheck.ok ? undefined : (externalCheck.error || localCheck.error),
+    });
   });
 
   router.delete('/logs', (req: Request, res: Response) => {

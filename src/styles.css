@@ -5132,21 +5132,40 @@ input[type="range"]::-moz-range-thumb {
 .vp-inline-toolbar {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 4px;
   height: 30px;
   padding: 0 6px;
   background: var(--panel);
+  overflow: hidden;
+}
+.vp-it-scroll {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
 }
-.vp-inline-toolbar::-webkit-scrollbar { display: none; }
+.vp-it-scroll::-webkit-scrollbar { display: none; }
 .vp-inline-toolbar .spacer { flex: 1; min-width: 4px; }
 .vp-it-group {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   flex: none;
+}
+.vp-it-pinned {
+  flex: none;
+  padding-left: 5px;
+  margin-left: 2px;
+  border-left: 1px solid var(--line-soft);
+  background: var(--panel);
 }
 .vp-it-sep {
   width: 1px;
@@ -6747,6 +6766,8 @@ input[type="range"]::-moz-range-thumb {
 
 /* ── Code Surface & Floating Find Bar ── */
 .luau-code-wrap {
+  --luau-font-size: 12.5px;
+  --luau-line-height: 20px;
   position: relative;
   flex: 1;
   min-height: 150px;
@@ -6829,11 +6850,14 @@ input[type="range"]::-moz-range-thumb {
 .luau-gutter {
   width: 52px;
   flex: none;
-  padding: 10px 0;
   background: var(--bg-2);
   border-right: 1px solid var(--line-soft);
   overflow: hidden;
   user-select: none;
+}
+.luau-gutter-inner {
+  padding: 10px 0 40px;
+  will-change: transform;
 }
 .luau-gutter-line {
   display: flex;
@@ -6841,14 +6865,14 @@ input[type="range"]::-moz-range-thumb {
   justify-content: flex-end;
   gap: 5px;
   width: 100%;
-  height: 20px;
+  height: var(--luau-line-height);
   padding: 0 8px 0 4px;
   border: 0;
   background: transparent;
   color: var(--dim);
   font-family: var(--mono);
   font-size: 11px;
-  line-height: 20px;
+  line-height: var(--luau-line-height);
   cursor: pointer;
 }
 .luau-gutter-line:hover {
@@ -6882,28 +6906,57 @@ input[type="range"]::-moz-range-thumb {
   min-width: 0;
   overflow: hidden;
 }
-.luau-highlight,
-.luau-textarea {
+.luau-highlight-viewport {
   position: absolute;
   inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.luau-highlight,
+.luau-textarea {
   margin: 0;
   padding: 10px 14px;
   border: 0;
   font-family: var(--mono);
-  font-size: 12.5px;
-  line-height: 20px;
+  font-size: var(--luau-font-size);
+  line-height: var(--luau-line-height);
+  font-weight: 400;
+  font-style: normal;
+  font-synthesis: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  font-kerning: none;
   letter-spacing: 0;
+  word-spacing: 0;
   tab-size: 4;
   white-space: pre;
   box-sizing: border-box;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 .luau-highlight {
-  overflow: hidden;
+  position: relative;
+  min-width: 100%;
+  width: max-content;
   pointer-events: none;
   color: var(--text);
+  will-change: transform;
+}
+.luau-highlight * {
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  font-weight: 400;
+  font-style: normal;
+  font-synthesis: none;
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+  font-kerning: none;
+  letter-spacing: 0;
+  word-spacing: 0;
 }
 .luau-code-line {
-  height: 20px;
+  height: var(--luau-line-height);
 }
 .luau-code-line.is-active {
   background: rgba(255, 255, 255, 0.035);
@@ -6924,6 +6977,8 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .luau-textarea {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   overflow: auto;
@@ -6931,22 +6986,27 @@ input[type="range"]::-moz-range-thumb {
   outline: none;
   background: transparent;
   color: transparent;
+  -webkit-text-fill-color: transparent;
   caret-color: var(--accent-2);
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: pan-x pan-y;
 }
 .luau-textarea::selection {
-  background: rgba(53, 214, 200, 0.28);
+  background: rgba(53, 214, 200, 0.34);
   color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
-/* Luau Syntax Tokens */
-.luau-tok-keyword { color: #ff7b9c; font-weight: 600; }
+/* Luau Syntax Tokens (identical metrics to textarea — color-only differentiation) */
+.luau-tok-keyword { color: #ff7b9c; }
 .luau-tok-type { color: #5bd6c9; }
 .luau-tok-string { color: #a5e88b; }
 .luau-tok-number { color: #ffbe66; }
-.luau-tok-comment { color: #5e6879; font-style: italic; }
+.luau-tok-comment { color: #6c778b; }
 .luau-tok-global { color: #7db4ff; }
 .luau-tok-call { color: #dcd0ff; }
-.luau-tok-punct { color: #8b95a9; }
+.luau-tok-punct { color: #96a1b8; }
 .luau-tok-plain { color: #eef1f7; }
 
 /* Autocomplete Popup */
@@ -7170,7 +7230,7 @@ input[type="range"]::-moz-range-thumb {
   color: var(--text);
 }
 
-/* Horizontal mobile adaptation */
+/* Horizontal compact adaptation */
 @media (max-height: 520px), (max-width: 820px) {
   .luau-backdrop {
     padding: 4px;
@@ -7181,18 +7241,18 @@ input[type="range"]::-moz-range-thumb {
     border-radius: 8px;
   }
   .luau-ribbon {
-    height: 38px;
+    height: 40px;
     padding: 0 6px;
     gap: 5px;
   }
   .luau-sidebar {
-    width: 170px;
+    width: 184px;
   }
   .luau-name-input {
-    width: 118px;
+    width: 120px;
   }
   .luau-ctx-select {
-    width: 106px;
+    width: 108px;
   }
   .luau-output-filter,
   .luau-caret-stat {
@@ -7206,10 +7266,6 @@ input[type="range"]::-moz-range-thumb {
   }
   .luau-debugger {
     height: 112px;
-  }
-  .luau-highlight,
-  .luau-textarea {
-    font-size: 11.5px;
   }
 }
 

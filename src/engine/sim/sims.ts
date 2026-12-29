@@ -632,9 +632,12 @@ export function buildBodyColliderShape(
   },
 ): BodyColliderShape {
   const sc = fallback.scale ?? [1, 1, 1];
-  const sx = Math.max(0.05, Math.abs(sc[0]));
-  const sy = Math.max(0.05, Math.abs(sc[1]));
-  const sz = Math.max(0.05, Math.abs(sc[2]));
+  const signX = sc[0] < 0 ? -1 : 1;
+  const signY = sc[1] < 0 ? -1 : 1;
+  const signZ = sc[2] < 0 ? -1 : 1;
+  const sx = Math.max(1e-4, Math.abs(sc[0]));
+  const sy = Math.max(1e-4, Math.abs(sc[1]));
+  const sz = Math.max(1e-4, Math.abs(sc[2]));
   const shape: ColliderShape = raw?.shape ?? fallback.shape ?? 'auto';
   const componentKind: ColliderComponentKind = raw?.componentKind
     ?? (shape === 'polygon' ? 'CollisionPolygon' : 'CollisionShape');
@@ -643,28 +646,32 @@ export function buildBodyColliderShape(
   const hx = Math.max(0.001, baseSize ? Math.abs(baseSize[0]) * 0.5 * sx : fallback.halfX);
   let hy = Math.max(0.001, baseSize ? Math.abs(baseSize[1]) * 0.5 * sy : fallback.halfY);
   const hz = Math.max(0.001, baseSize ? Math.abs(baseSize[2]) * 0.5 * sz : fallback.halfZ);
-  if (shape === 'plane') hy = Math.max(0.04, hy);
+  if (shape === 'plane') hy = Math.max(0.02, hy);
 
-  const radius = Math.max(0.001, (raw?.radius !== undefined ? raw.radius * Math.max(sx, sz) : fallback.radius));
+  const radius = Math.max(0.001, raw?.radius !== undefined ? Math.abs(raw.radius) * Math.max(sx, sz) : fallback.radius);
   const height = shape === 'cylinder'
-    ? Math.max(0.01, (raw?.height !== undefined ? raw.height * sy : (fallback.height ?? Math.max(hy * 2, 0.5))))
-    : Math.max(radius * 2, (raw?.height !== undefined ? raw.height * sy : (fallback.height ?? Math.max(hy * 2, radius * 2))));
+    ? Math.max(0.005, raw?.height !== undefined ? Math.abs(raw.height) * sy : (fallback.height ?? Math.max(hy * 2, 0.5)))
+    : Math.max(radius * 2, raw?.height !== undefined ? Math.abs(raw.height) * sy : (fallback.height ?? Math.max(hy * 2, radius * 2)));
 
-  const rawCenter = raw?.center ?? fallback.center ?? [0, 0, 0];
-  const offset: Vec3 = [rawCenter[0] * sx, rawCenter[1] * sy, rawCenter[2] * sz];
+  // raw.center is in local pre-scale coordinates; fallback.center is already in world-meter coordinates.
+  const offset: Vec3 = raw?.center
+    ? [raw.center[0] * sx * signX, raw.center[1] * sy * signY, raw.center[2] * sz * signZ]
+    : fallback.center
+      ? [fallback.center[0], fallback.center[1], fallback.center[2]]
+      : [0, 0, 0];
   if (shape === 'plane' && !raw?.center) {
     offset[1] -= hy;
   }
 
   const rawSegEnd = raw?.segmentEnd ?? fallback.segmentEnd ?? [0, -1, 0];
-  const segmentEnd: Vec3 = [rawSegEnd[0] * sx, rawSegEnd[1] * sy, rawSegEnd[2] * sz];
+  const segmentEnd: Vec3 = [rawSegEnd[0] * sx * signX, rawSegEnd[1] * sy * signY, rawSegEnd[2] * sz * signZ];
 
   const rawPts = raw?.points && raw.points.length >= 3
     ? raw.points
     : ([[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]] as Array<[number, number]>);
-  const scaledPts: Array<[number, number]> = rawPts.map(([px, py]) => [px * sx, py * sy]);
+  const scaledPts: Array<[number, number]> = rawPts.map(([px, py]) => [px * sx * signX, py * sy * signY]);
   const convexParts = shape === 'polygon' ? triangulatePolygon2D(scaledPts) : [];
-  const extrudeHalfZ = Math.max(0.05, ((raw?.extrudeDepth ?? 1) * 0.5) * sz);
+  const extrudeHalfZ = Math.max(0.005, ((raw?.extrudeDepth ?? 1) * 0.5) * sz);
   const meshTriangles = raw?.shape === 'trimesh' || shape === 'trimesh' || shape === 'convex'
     ? fallback.meshTriangles
     : undefined;
@@ -1437,10 +1444,32 @@ function collideShapes(
     const triQuat = isFlip ? _qWorldA : _qWorldB;
     const otherShape = isFlip ? shapeB : shapeA;
     const otherCenter = isFlip ? _vCenterB : _vCenterA;
-    const otherRadius = otherShape.shape === 'sphere'
-      ? otherShape.radius
-      : Math.max(otherShape.radius, Math.min(otherShape.halfExtents[0], otherShape.halfExtents[1]));
+    const otherQuat = isFlip ? _qWorldB : _qWorldA;
     if (otherShape.shape !== 'trimesh') {
+      const otherKind = effectiveKind(otherShape);
+      if (otherKind === 'capsule' || otherKind === 'cylinder') {
+        const r = Math.max(0.01, otherShape.radius);
+        const halfShaft = otherKind === 'capsule'
+          ? Math.max(0, otherShape.height * 0.5 - r)
+          : Math.max(0, otherShape.height * 0.5 - Math.min(r, otherShape.height * 0.25));
+        let deepest: Contact | null = null;
+        if (halfShaft <= 0.01) {
+          deepest = collideSphereTrimesh(otherCenter, r, triCenter, triQuat, triShape, is2d);
+        } else {
+          _axA1.set(0, 1, 0).applyQuaternion(otherQuat).normalize();
+          const steps = [-halfShaft, 0, halfShaft];
+          for (let si = 0; si < steps.length; si++) {
+            _vSegA0.copy(otherCenter).addScaledVector(_axA1, steps[si]);
+            const hit = collideSphereTrimesh(_vSegA0, r, triCenter, triQuat, triShape, is2d);
+            if (hit && (!deepest || hit.depth > deepest.depth)) deepest = hit;
+          }
+        }
+        if (deepest) return isFlip ? flipContact(deepest) : deepest;
+        return null;
+      }
+      const otherRadius = otherShape.shape === 'sphere'
+        ? otherShape.radius
+        : Math.max(otherShape.radius, Math.min(otherShape.halfExtents[0], otherShape.halfExtents[1], otherShape.halfExtents[2]));
       const hit = collideSphereTrimesh(otherCenter, otherRadius, triCenter, triQuat, triShape, is2d);
       if (hit) return isFlip ? flipContact(hit) : hit;
       // Fall through only when triangles don't exist

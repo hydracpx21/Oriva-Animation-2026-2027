@@ -12,6 +12,7 @@ import './styles/extensions-mcp.css';
 import './styles/export-dialog.css';
 import './styles/color-wheel.css';
 import './styles/motion.css';
+import './styles/mobile-editor.css';
 import './settings/settingsStore';
 import '@fontsource/noto-sans-jp/japanese-400.css';
 import '@fontsource/noto-sans-jp/japanese-600.css';

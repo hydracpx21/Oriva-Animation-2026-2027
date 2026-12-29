@@ -209,7 +209,8 @@ export function ViewportHeaderBar({
       {/* Viewport Inline Tool Strip */}
       {workspace !== 'nodes' && (
         <div className="vp-inline-toolbar" role="toolbar" aria-label="Ferramentas da viewport">
-          <div className="vp-it-group" role="group" aria-label="Ferramenta de transformação">
+          <div className="vp-it-scroll">
+            <div className="vp-it-group" role="group" aria-label="Ferramenta de transformação">
             <button
               type="button"
               className={`vp-it-btn${tool === 'select' ? ' active' : ''}`}
@@ -307,10 +308,9 @@ export function ViewportHeaderBar({
               <ChevronDown size={11} />
             </button>
           </div>
+          </div>
 
-          <span className="spacer" />
-
-          <div className="vp-it-group">
+          <div className="vp-it-group vp-it-pinned" role="group" aria-label="Colisores, foco, câmera e menu rápido">
             <button
               type="button"
               className={`vp-it-btn${showColliders ? ' active' : ''}`}

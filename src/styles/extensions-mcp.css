@@ -1133,3 +1133,26 @@
   background: var(--line-soft);
 }
 
+.oxm-origin-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oxm-origin-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oxm-origin-input-wrap .oxm-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.oxm-field-error {
+  font-size: 11px;
+  color: var(--danger);
+}
+
+

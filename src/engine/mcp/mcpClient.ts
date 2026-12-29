@@ -567,6 +567,8 @@ export interface OfficialMcpConfig {
   protocolVersion: string;
   supportedVersions: string[];
   serverInfo: { name: string; version: string };
+  publicBaseUrl?: string;
+  isPrivatePreviewHost?: boolean;
   bridgeConnected: boolean;
   bridgeConnections: number;
   activeSessions: number;
@@ -577,6 +579,10 @@ export interface OfficialMcpConfig {
 
 export interface OfficialMcpVerifyResult {
   ok: boolean;
+  localOk?: boolean;
+  publicReachable?: boolean;
+  blockedByPreviewAuth?: boolean;
+  testedUrl?: string;
   httpStatus?: number;
   protocolVersion?: string;
   serverInfo?: { name?: string; version?: string };
@@ -732,6 +738,31 @@ export async function clearOfficialMcpAuditLogs(): Promise<void> {
     headers: mcpAuthHeaders(false),
   });
   if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível limpar os logs MCP.'));
+}
+
+/**
+ * Tests both the local MCP server handshake and real external reachability (e.g., whether ChatGPT
+ * can reach the public connection URL without being blocked by private preview login redirects).
+ */
+export async function verifyOfficialMcpConnectionById(
+  id: string,
+  customBaseUrl?: string,
+): Promise<OfficialMcpVerifyResult> {
+  const res = await fetch(`/api/mcp/connections/${encodeURIComponent(id)}/verify`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(customBaseUrl?.trim() ? { customBaseUrl: customBaseUrl.trim() } : {}),
+  });
+  const data = (await res.json().catch(() => ({}))) as OfficialMcpVerifyResult & { error?: string };
+  if (!res.ok && data.ok === undefined) {
+    return {
+      ok: false,
+      httpStatus: res.status,
+      error: data.error || `Falha ao verificar endpoint (HTTP ${res.status}).`,
+    };
+  }
+  return data;
 }
 
 /**

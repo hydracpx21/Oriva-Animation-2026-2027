@@ -7,6 +7,21 @@ export type EngineEventMap = {
   'ai:state': { objectId: string; from: string; to: string };
   'blueprint:log': { blueprintId: string; source: string; message: string; level: 'info' | 'warn' | 'error' };
   'blueprint:error': { blueprintId: string; source: string; error: string };
+  'luau:log': {
+    scriptId: string;
+    scriptName: string;
+    runContext: 'client' | 'server' | 'shared';
+    message: string;
+    level: 'info' | 'warn';
+    line?: number;
+  };
+  'luau:error': {
+    scriptId: string;
+    scriptName: string;
+    runContext: 'client' | 'server' | 'shared';
+    error: string;
+    line?: number;
+  };
   'asset:loaded': { id: string; kind: 'geometry' | 'texture' | 'material' | 'audio' };
   'asset:disposed': { id: string; kind: 'geometry' | 'texture' | 'material' | 'audio' };
   custom: { name: string; payload?: unknown };

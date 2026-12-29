@@ -28,11 +28,23 @@ export function isMobileControlsAllowed(): boolean {
   return isMobileDevice() || detectUiMode() === 'mobile';
 }
 
+export function syncMobileDeviceAttr(mobile = isMobileDevice()): boolean {
+  if (typeof document !== 'undefined') {
+    document.documentElement.dataset.mobileDevice = mobile ? 'true' : 'false';
+  }
+  return mobile;
+}
+
+if (typeof document !== 'undefined') {
+  syncMobileDeviceAttr();
+}
+
 export function useIsMobileDevice(): boolean {
-  const [mobile, setMobile] = useState<boolean>(isMobileDevice);
+  const [mobile, setMobile] = useState<boolean>(() => syncMobileDeviceAttr());
   useEffect(() => {
     const coarse = window.matchMedia?.('(pointer: coarse)');
-    const update = () => setMobile(isMobileDevice());
+    const update = () => setMobile(syncMobileDeviceAttr());
+    update();
     coarse?.addEventListener('change', update);
     window.addEventListener('resize', update);
     return () => {

@@ -378,7 +378,11 @@ export class SceneRuntime {
   private readonly _boundsTmpBox = new THREE.Box3();
   private readonly _boundsVecA = new THREE.Vector3();
   private readonly _boundsVecB = new THREE.Vector3();
+  private readonly _boundsVecC = new THREE.Vector3();
   private readonly _armInvScratch = new THREE.Matrix4();
+  private readonly _boundsUnscaledMat = new THREE.Matrix4();
+  private readonly _boundsRelMat = new THREE.Matrix4();
+  private readonly _boundsWorldBox = new THREE.Box3();
   private readonly _physPosScratch = new THREE.Vector3();
   private readonly _physQuatScratch = new THREE.Quaternion();
   private readonly _physScaleScratch = new THREE.Vector3();
@@ -855,6 +859,7 @@ export class SceneRuntime {
     }
     this.rebuildCrowds(project);
     this.applyBaseState();
+    this.updateSkeleton();
     this.rebuildPhysics(project);
     this.syncAllColliderGizmos(project);
     this.setShading(this.shading);
@@ -2217,10 +2222,29 @@ export class SceneRuntime {
     if (rt.cameraIcon) updateCameraFrustum(rt.cameraIcon, data);
   }
 
-  private measureBodyBounds(rt: Runtime, obj: SceneObject): { radius: number; bottomOffset: number; halfX: number; halfY: number; halfZ: number } {
+  private measureBodyBounds(rt: Runtime, obj: SceneObject): {
+    radius: number;
+    bottomOffset: number;
+    halfX: number;
+    halfY: number;
+    halfZ: number;
+    centerLocal: Vec3;
+  } {
     rt.group.updateWorldMatrix(true, true);
-    const box = this._boundsBox.makeEmpty();
-    const tmp = this._boundsTmpBox;
+    rt.group.matrixWorld.decompose(this._physPosScratch, this._physQuatScratch, this._physScaleScratch);
+    const unscaledGroup = this._boundsUnscaledMat.compose(
+      this._physPosScratch,
+      this._physQuatScratch,
+      this._boundsVecC.set(1, 1, 1),
+    );
+    const worldToGroupUnscaled = this._armInvScratch.copy(unscaledGroup).invert();
+
+    const localBox = this._boundsBox.makeEmpty();
+    const worldBox = this._boundsWorldBox.makeEmpty();
+    const tmpBox = this._boundsTmpBox;
+    const relMat = this._boundsRelMat;
+    const tmpV = this._boundsVecA;
+
     const isHelperNode = (node: THREE.Object3D): boolean => {
       let cur: THREE.Object3D | null = node;
       while (cur) {
@@ -2230,53 +2254,103 @@ export class SceneRuntime {
       }
       return false;
     };
-    const expandObject = (root: THREE.Object3D) => {
-      root.traverse((child) => {
-        if (!(child instanceof THREE.Mesh)) return;
-        if (isHelperNode(child)) return;
-        const geo = child.geometry;
-        if (!geo) return;
+
+    const expandMesh = (child: THREE.Mesh) => {
+      const geo = child.geometry;
+      if (!geo) return;
+      const posAttr = geo.getAttribute('position');
+      if (!posAttr || posAttr.count === 0) return;
+      relMat.multiplyMatrices(worldToGroupUnscaled, child.matrixWorld);
+      if (obj.kind === 'armature' || child !== rt.mesh) {
+        const step = posAttr.count > 1600 ? Math.ceil(posAttr.count / 900) : 1;
+        for (let i = 0; i < posAttr.count; i += step) {
+          tmpV.fromBufferAttribute(posAttr, i).applyMatrix4(relMat);
+          localBox.expandByPoint(tmpV);
+          tmpV.fromBufferAttribute(posAttr, i).applyMatrix4(child.matrixWorld);
+          worldBox.expandByPoint(tmpV);
+        }
+      } else {
         if (!geo.boundingBox) geo.computeBoundingBox();
         if (!geo.boundingBox || geo.boundingBox.isEmpty()) return;
-        tmp.copy(geo.boundingBox).applyMatrix4(child.matrixWorld);
-        box.union(tmp);
+        tmpBox.copy(geo.boundingBox).applyMatrix4(relMat);
+        localBox.union(tmpBox);
+        tmpBox.copy(geo.boundingBox).applyMatrix4(child.matrixWorld);
+        worldBox.union(tmpBox);
+      }
+    };
+
+    const visitedMeshes = new Set<THREE.Object3D>();
+    const expandObject = (root: THREE.Object3D, skipBoneAttached: boolean) => {
+      root.traverse((child) => {
+        if (!(child instanceof THREE.Mesh)) return;
+        if (visitedMeshes.has(child) || isHelperNode(child)) return;
+        if (skipBoneAttached) {
+          const cid = child.userData?.objectId as string | undefined;
+          const cObj = cid ? this.objById.get(cid) : undefined;
+          if (cObj?.boneAttachment) return;
+        }
+        visitedMeshes.add(child);
+        expandMesh(child);
       });
     };
-    expandObject(rt.group);
+
+    expandObject(rt.group, obj.kind === 'armature');
     if (obj.kind === 'armature' && this.project) {
       for (const other of this.project.objects) {
-        if (other.skin?.armatureId === obj.id) {
+        if (other.skin?.armatureId === obj.id && !other.boneAttachment) {
           const otherRt = this.runtimes.get(other.id);
           if (otherRt?.mesh) {
             otherRt.group.updateWorldMatrix(true, true);
-            expandObject(otherRt.mesh);
+            expandObject(otherRt.mesh, false);
           }
         }
       }
     }
-    const worldPos = this._boundsVecA;
-    rt.group.getWorldPosition(worldPos);
-    if (box.isEmpty()) {
+
+    if (localBox.isEmpty()) {
       const r = bodyRadius(obj);
       const halfY = obj.kind === 'armature' ? Math.max(0.001, r * 1.4) : Math.max(0.001, r * 0.7);
-      return { radius: Math.max(0.001, r), bottomOffset: obj.kind === 'armature' ? 0 : halfY, halfX: Math.max(0.001, r * 0.7), halfY, halfZ: Math.max(0.001, r * 0.7) };
+      return {
+        radius: Math.max(0.001, r),
+        bottomOffset: obj.kind === 'armature' ? 0 : halfY,
+        halfX: Math.max(0.001, r * 0.7),
+        halfY,
+        halfZ: Math.max(0.001, r * 0.7),
+        centerLocal: [0, obj.kind === 'armature' ? halfY : 0, 0],
+      };
     }
+
+    const center = this._boundsVecA;
     const size = this._boundsVecB;
-    box.getSize(size);
-    const bottomOffset = worldPos.y - box.min.y;
+    localBox.getCenter(center);
+    localBox.getSize(size);
+    const bottomOffset = this._physPosScratch.y - worldBox.min.y;
     const halfX = Math.max(0.001, size.x * 0.5);
     const halfY = Math.max(0.001, size.y * 0.5);
     const halfZ = Math.max(0.001, size.z * 0.5);
     const radius = Math.max(0.001, Math.hypot(size.x, size.y, size.z) * 0.5);
-    return { radius, bottomOffset, halfX, halfY, halfZ };
+    return {
+      radius,
+      bottomOffset,
+      halfX,
+      halfY,
+      halfZ,
+      centerLocal: [center.x, center.y, center.z],
+    };
+  }
+
+  private getGroupWorldScale(rt: Runtime): Vec3 {
+    rt.group.updateWorldMatrix(true, false);
+    rt.group.matrixWorld.decompose(this._physPosScratch, this._physQuatScratch, this._physScaleScratch);
+    return [this._physScaleScratch.x, this._physScaleScratch.y, this._physScaleScratch.z];
   }
 
   private resolveObjectShapes(obj: SceneObject, rt: Runtime | undefined, worldScaleOverride?: Vec3): {
-    boundsInfo: { radius: number; bottomOffset: number; halfX: number; halfY: number; halfZ: number };
+    boundsInfo: { radius: number; bottomOffset: number; halfX: number; halfY: number; halfZ: number; centerLocal: Vec3 };
     shapes: BodyColliderShape[];
     defaultShape: BodyState['shape'];
   } {
-    const scaleVec: Vec3 = worldScaleOverride ?? obj.transform.scale;
+    const scaleVec: Vec3 = worldScaleOverride ?? (rt ? this.getGroupWorldScale(rt) : obj.transform.scale);
     const boundsInfo = rt
       ? this.measureBodyBounds(rt, obj)
       : {
@@ -2285,6 +2359,7 @@ export class SceneRuntime {
           halfX: bodyRadius(obj) * 0.7,
           halfY: obj.kind === 'armature' ? 0.85 : bodyRadius(obj) * 0.7,
           halfZ: bodyRadius(obj) * 0.7,
+          centerLocal: [0, obj.kind === 'armature' ? 0.85 : 0, 0] as Vec3,
         };
     const isFlatMesh = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
     const defaultShape = obj.physics?.collider?.shape
@@ -2292,7 +2367,6 @@ export class SceneRuntime {
     const rawCols = obj.physics?.colliders?.length
       ? obj.physics.colliders
       : (obj.physics?.collider ? [obj.physics.collider] : []);
-    const armCenterY = obj.kind === 'armature' ? boundsInfo.halfY : 0;
     const wantsTrimesh = rawCols.some((c) => c.shape === 'trimesh');
     let meshTriangles: Float32Array | undefined;
     if (wantsTrimesh && rt?.mesh?.geometry) {
@@ -2305,9 +2379,9 @@ export class SceneRuntime {
         const step = Math.max(1, Math.ceil(totalTris / maxTris));
         const sampledTris = Math.ceil(totalTris / step);
         const arr = new Float32Array(sampledTris * 9);
-        const scX = scaleVec[0];
-        const scY = scaleVec[1];
-        const scZ = scaleVec[2];
+        const scX = scaleVec[0] * rt.mesh.scale.x;
+        const scY = scaleVec[1] * rt.mesh.scale.y;
+        const scZ = scaleVec[2] * rt.mesh.scale.z;
         let o = 0;
         for (let t = 0; t < totalTris && o + 8 < arr.length; t += step) {
           const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
@@ -2326,16 +2400,39 @@ export class SceneRuntime {
       halfX: boundsInfo.halfX,
       halfY: boundsInfo.halfY,
       halfZ: boundsInfo.halfZ,
-      radius: obj.kind === 'armature' ? Math.max(0.22, Math.min(boundsInfo.halfX, boundsInfo.halfZ)) : boundsInfo.radius,
-      height: obj.kind === 'armature' ? Math.max(0.8, boundsInfo.halfY * 2) : Math.max(boundsInfo.halfY * 2, boundsInfo.radius * 2),
-      center: [0, armCenterY, 0] as Vec3,
+      radius: obj.kind === 'armature'
+        ? Math.max(0.18, Math.min(0.42, Math.min(boundsInfo.halfX, boundsInfo.halfZ)))
+        : boundsInfo.radius,
+      height: obj.kind === 'armature'
+        ? Math.max(0.4, boundsInfo.halfY * 2)
+        : Math.max(boundsInfo.halfY * 2, boundsInfo.radius * 2),
+      center: boundsInfo.centerLocal,
       isTrigger: Boolean(obj.physics?.collider?.isTrigger),
       scale: scaleVec,
       meshTriangles,
     };
+    const rawMeshCenter = obj.kind === 'mesh' && obj.mesh && wantsTrimesh ? bounds(obj.mesh).center : null;
     const shapes = rawCols.length > 0
-      ? rawCols.map((c, idx) => buildBodyColliderShape(c, { ...fallback, id: c.id || `col_${idx}`, shape: c.shape ?? defaultShape }))
-      : [buildBodyColliderShape(undefined, fallback)];
+      ? rawCols.map((c, idx) => {
+          const effShape = c.shape ?? defaultShape;
+          let cleanCol = c;
+          if (effShape === 'trimesh' && c.center && rawMeshCenter) {
+            const cDist = Math.hypot(rawMeshCenter[0], rawMeshCenter[1], rawMeshCenter[2]);
+            if (
+              cDist > 0.01 &&
+              Math.abs(c.center[0] - rawMeshCenter[0]) < 0.005 &&
+              Math.abs(c.center[1] - rawMeshCenter[1]) < 0.005 &&
+              Math.abs(c.center[2] - rawMeshCenter[2]) < 0.005
+            ) {
+              cleanCol = { ...c, center: [0, 0, 0] };
+            }
+          }
+          const shapeFallback = effShape === 'trimesh'
+            ? { ...fallback, id: c.id || `col_${idx}`, shape: effShape, center: [0, 0, 0] as Vec3 }
+            : { ...fallback, id: c.id || `col_${idx}`, shape: effShape };
+          return buildBodyColliderShape(cleanCol, shapeFallback);
+        })
+      : [buildBodyColliderShape(undefined, fallback.shape === 'trimesh' ? { ...fallback, center: [0, 0, 0] } : fallback)];
     return { boundsInfo, shapes, defaultShape };
   }
 
@@ -2530,12 +2627,7 @@ export class SceneRuntime {
       return;
     }
 
-    let worldScale: Vec3 = obj.transform.scale;
-    if (obj.parentId) {
-      rt.group.updateWorldMatrix(true, false);
-      rt.group.getWorldScale(this._physScaleScratch);
-      worldScale = [this._physScaleScratch.x, this._physScaleScratch.y, this._physScaleScratch.z];
-    }
+    const worldScale: Vec3 = this.getGroupWorldScale(rt);
 
     const selectedColId = this.selectedCollider?.objectId === obj.id
       ? this.selectedCollider.colliderId
@@ -2549,8 +2641,9 @@ export class SceneRuntime {
       bodyType: obj.physics?.bodyType,
       col: obj.physics?.collider,
       cols: obj.physics?.colliders,
-      scale: worldScale.map((n) => Math.round(n * 1000) / 1000),
+      scale: worldScale.map((n) => Math.round(n * 1e5) / 1e5),
       meshSig: rt.meshSig ?? '',
+      armSig: rt.armatureSig ?? '',
       selCol: selectedColId,
       hasLive: Boolean(liveBody?.shapes?.length),
       mob: this.isMobile ? 1 : 0,
@@ -2570,7 +2663,7 @@ export class SceneRuntime {
     holder.name = 'colliderHelpers';
     holder.userData.helper = true;
     // Counteract world scale so gizmos match 1:1 world collision dimensions in PhysicsSim
-    const invS = (v: number) => (Math.abs(v) > 1e-4 ? 1 / v : 1);
+    const invS = (v: number) => (Math.abs(v) > 1e-4 ? 1 / v : (v < 0 ? -1 : 1));
     holder.scale.set(invS(worldScale[0]), invS(worldScale[1]), invS(worldScale[2]));
 
     const ringSegs = this.isMobile ? 16 : 24;
@@ -2808,16 +2901,13 @@ export class SceneRuntime {
     let worldPos: Vec3 = obj.transform.position;
     let worldRot: Vec3 = obj.transform.rotation;
     let worldScale: Vec3 = obj.transform.scale;
-    if (rt && obj.parentId) {
+    if (rt) {
       rt.group.updateWorldMatrix(true, false);
-      const wp = new THREE.Vector3();
-      const wq = new THREE.Quaternion();
-      const ws = new THREE.Vector3();
-      rt.group.matrixWorld.decompose(wp, wq, ws);
-      const we = new THREE.Euler().setFromQuaternion(wq, 'XYZ');
-      worldPos = [wp.x, wp.y, wp.z];
-      worldRot = [we.x, we.y, we.z];
-      worldScale = [ws.x, ws.y, ws.z];
+      rt.group.matrixWorld.decompose(this._physPosScratch, this._physQuatScratch, this._physScaleScratch);
+      this._physEulerScratch.setFromQuaternion(this._physQuatScratch, 'XYZ');
+      worldPos = [this._physPosScratch.x, this._physPosScratch.y, this._physPosScratch.z];
+      worldRot = [this._physEulerScratch.x, this._physEulerScratch.y, this._physEulerScratch.z];
+      worldScale = [this._physScaleScratch.x, this._physScaleScratch.y, this._physScaleScratch.z];
     }
 
     if (obj.kind === 'terrain' && obj.terrain) {
@@ -3084,14 +3174,53 @@ export class SceneRuntime {
     if (!rt) return false;
     if (patch.position) {
       rt.group.position.set(patch.position[0], patch.position[1], patch.position[2]);
-      this.physics.setBodyPosition(id, patch.position[0], patch.position[1], patch.position[2]);
     }
     if (patch.rotation) {
       rt.group.rotation.set(patch.rotation[0], patch.rotation[1], patch.rotation[2], 'XYZ');
-      this.physics.setBodyRotation(id, patch.rotation[0], patch.rotation[1], patch.rotation[2]);
     }
     if (patch.scale) {
       rt.group.scale.set(patch.scale[0], patch.scale[1], patch.scale[2]);
+    }
+    if (rt.group.parent && rt.group.parent !== this.scene) {
+      rt.group.updateWorldMatrix(true, false);
+      rt.group.matrixWorld.decompose(this._physPosScratch, this._physQuatScratch, this._physScaleScratch);
+      this._physEulerScratch.setFromQuaternion(this._physQuatScratch, 'XYZ');
+      if (patch.position) {
+        this.physics.setBodyPosition(id, this._physPosScratch.x, this._physPosScratch.y, this._physPosScratch.z);
+      }
+      if (patch.rotation) {
+        this.physics.setBodyRotation(id, this._physEulerScratch.x, this._physEulerScratch.y, this._physEulerScratch.z);
+      }
+    } else {
+      if (patch.position) this.physics.setBodyPosition(id, patch.position[0], patch.position[1], patch.position[2]);
+      if (patch.rotation) this.physics.setBodyRotation(id, patch.rotation[0], patch.rotation[1], patch.rotation[2]);
+    }
+    if (patch.scale && this.project) {
+      const refreshSubtree = (targetId: string) => {
+        const targetObj = this.objById.get(targetId);
+        const targetRt = this.runtimes.get(targetId);
+        if (targetObj && targetRt) {
+          const body = this.physics.getBody(targetId);
+          const ws = this.getGroupWorldScale(targetRt);
+          if (body) {
+            const resolved = this.resolveObjectShapes(targetObj, targetRt, ws);
+            body.shapes = resolved.shapes;
+            body.halfX = resolved.boundsInfo.halfX;
+            body.halfY = resolved.boundsInfo.halfY;
+            body.halfZ = resolved.boundsInfo.halfZ;
+            body.radius = resolved.boundsInfo.radius;
+            body.bottomOffset = resolved.boundsInfo.bottomOffset;
+          }
+          delete targetRt.sigs.colliders;
+          if (this.showColliders) {
+            this.syncColliderGizmos(targetRt, targetObj, this.is2dMode);
+          }
+        }
+        for (const o of this.project!.objects) {
+          if (o.parentId === targetId) refreshSubtree(o.id);
+        }
+      };
+      refreshSubtree(id);
     }
     this.reflectionDirty = true;
     return true;

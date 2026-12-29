@@ -18,7 +18,7 @@ import {
   revokeOfficialMcpConnection,
   rotateOfficialMcpConnectionLink,
   updateOfficialMcpConnection,
-  verifyOfficialMcpConnection,
+  verifyOfficialMcpConnectionById,
   type OfficialMcpAuditEntry,
   type OfficialMcpConfig,
   type OfficialMcpConnectionMeta,
@@ -54,6 +54,28 @@ const RISK_LABEL: Record<'low' | 'medium' | 'high', string> = {
   medium: 'Risco médio',
   high: 'Risco alto',
 };
+
+function normalizeCustomOrigin(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function replaceUrlOrigin(urlStr: string, origin: string | null): string {
+  if (!origin) return urlStr;
+  try {
+    const u = new URL(urlStr);
+    return `${origin}${u.pathname}${u.search}`;
+  } catch {
+    return urlStr;
+  }
+}
 
 function copyText(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
@@ -98,6 +120,7 @@ export function OfficialMcpEndpointSection({
   const [verifyResults, setVerifyResults] = useState<Record<string, OfficialMcpVerifyResult>>({});
   const [busyConnId, setBusyConnId] = useState<string | null>(null);
   const [justCreated, setJustCreated] = useState<{ id: string; label: string; url: string } | null>(null);
+  const [customPublicOrigin, setCustomPublicOrigin] = useState('');
 
   const refresh = useCallback(async () => {
     setError(null);
@@ -239,11 +262,18 @@ export function OfficialMcpEndpointSection({
     }
   };
 
-  const runRealVerify = async (connId: string, connectionUrl: string) => {
+  const resolvedCustomOrigin = normalizeCustomOrigin(customPublicOrigin);
+  const hasInvalidCustomOrigin = customPublicOrigin.trim().length > 0 && !resolvedCustomOrigin;
+
+  const runRealVerify = async (connId: string) => {
+    if (hasInvalidCustomOrigin) {
+      setError('Informe um domínio público HTTPS válido (ex.: https://seu-app.run.app).');
+      return;
+    }
     setVerifyingId(connId);
     setError(null);
     try {
-      const res = await verifyOfficialMcpConnection(connectionUrl);
+      const res = await verifyOfficialMcpConnectionById(connId, resolvedCustomOrigin ?? undefined);
       setVerifyResults((prev) => ({ ...prev, [connId]: res }));
       await refresh();
     } finally {
@@ -310,44 +340,83 @@ export function OfficialMcpEndpointSection({
         </div>
       )}
 
-      {/* Newly created link highlight */}
-      {justCreated && (
-        <div className="oxm-token-reveal">
-          <div className="oxm-token-reveal-head">
-            <ShieldCheck size={14} />
-            <strong>Link pronto para “{justCreated.label}”</strong>
-          </div>
-          <p>
-            Cole este link diretamente na sua IA ou cliente MCP externo — não é necessário informar token ou cabeçalho de autorização.
-          </p>
-          <div className="oxm-endpoint-box">
-            <span className="oxm-endpoint-label">LINK</span>
-            <input
-              type="text"
-              readOnly
-              aria-label="Link direto de conexão MCP"
-              className="oxm-endpoint-input oxm-mono"
-              value={justCreated.url}
-              onFocus={(e) => e.currentTarget.select()}
-            />
-            <button
-              type="button"
-              className="btn primary oxm-btn-sm"
-              onClick={() => void triggerCopy('created-url', justCreated.url)}
-            >
-              {copiedKey === 'created-url' ? <Check size={12} /> : <Copy size={12} />}
-              <span>{copiedKey === 'created-url' ? 'Copiado' : 'Copiar link'}</span>
-            </button>
-            <button
-              type="button"
-              className="btn ghost oxm-btn-sm"
-              onClick={() => setJustCreated(null)}
-            >
-              Fechar
-            </button>
+      {config?.isPrivatePreviewHost && !resolvedCustomOrigin && (
+        <div className="oxm-notice is-warn">
+          <strong>Acesso externo bloqueado na prévia privada:</strong> o endereço atual (<code>ais-dev</code>) exige login do Google e redireciona o ChatGPT antes dele chegar ao servidor MCP. Para conectar no ChatGPT, <strong>publique o aplicativo</strong> (URL pública) ou informe um domínio/túnel HTTPS público abaixo.
+        </div>
+      )}
+
+      {config && (connections.length > 0 || config.isPrivatePreviewHost) && (
+        <div className="oxm-origin-row">
+          <div className="oxm-field">
+            <label htmlFor="oxm-public-origin">Domínio público / Túnel HTTPS (opcional)</label>
+            <div className="oxm-origin-input-wrap">
+              <input
+                id="oxm-public-origin"
+                type="url"
+                className="oxm-input oxm-mono"
+                value={customPublicOrigin}
+                onChange={(e) => setCustomPublicOrigin(e.target.value)}
+                placeholder={config.publicBaseUrl || 'https://seu-app-publico.run.app'}
+              />
+              {customPublicOrigin.trim() && (
+                <button
+                  type="button"
+                  className="btn ghost oxm-btn-sm"
+                  onClick={() => setCustomPublicOrigin('')}
+                >
+                  Limpar
+                </button>
+              )}
+            </div>
+            {hasInvalidCustomOrigin && (
+              <span className="oxm-field-error">Digite uma URL completa começando com https:// ou http://</span>
+            )}
           </div>
         </div>
       )}
+
+      {/* Newly created link highlight */}
+      {justCreated && (() => {
+        const createdDisplayUrl = replaceUrlOrigin(justCreated.url, resolvedCustomOrigin);
+        return (
+          <div className="oxm-token-reveal">
+            <div className="oxm-token-reveal-head">
+              <ShieldCheck size={14} />
+              <strong>Link pronto para “{justCreated.label}”</strong>
+            </div>
+            <p>
+              Cole este link diretamente no ChatGPT ou cliente MCP externo — não é necessário informar token ou cabeçalho de autorização.
+            </p>
+            <div className="oxm-endpoint-box">
+              <span className="oxm-endpoint-label">LINK</span>
+              <input
+                type="text"
+                readOnly
+                aria-label="Link direto de conexão MCP"
+                className="oxm-endpoint-input oxm-mono"
+                value={createdDisplayUrl}
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <button
+                type="button"
+                className="btn primary oxm-btn-sm"
+                onClick={() => void triggerCopy('created-url', createdDisplayUrl)}
+              >
+                {copiedKey === 'created-url' ? <Check size={12} /> : <Copy size={12} />}
+                <span>{copiedKey === 'created-url' ? 'Copiado' : 'Copiar link'}</span>
+              </button>
+              <button
+                type="button"
+                className="btn ghost oxm-btn-sm"
+                onClick={() => setJustCreated(null)}
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Creation Form */}
       {creating && (
@@ -455,12 +524,16 @@ export function OfficialMcpEndpointSection({
                 ? 'is-connected'
                 : '';
 
-            const claudeSnippet = conn.connectionUrl
+            const displayUrl = conn.connectionUrl
+              ? replaceUrlOrigin(conn.connectionUrl, resolvedCustomOrigin)
+              : null;
+
+            const claudeSnippet = displayUrl
               ? JSON.stringify(
                   {
                     mcpServers: {
                       'orvia-engine': {
-                        url: conn.connectionUrl,
+                        url: displayUrl,
                       },
                     },
                   },
@@ -469,8 +542,8 @@ export function OfficialMcpEndpointSection({
                 )
               : '';
 
-            const curlSnippet = conn.connectionUrl
-              ? `curl -X POST "${conn.connectionUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"mcp-client","version":"1.0"}}}'`
+            const curlSnippet = displayUrl
+              ? `curl -X POST "${displayUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"mcp-client","version":"1.0"}}}'`
               : '';
 
             return (
@@ -501,12 +574,12 @@ export function OfficialMcpEndpointSection({
                       className={`oxm-switch${conn.enabled && !conn.expired ? ' is-on' : ''}`}
                       onClick={() => void handleToggleEnabled(conn.id, !conn.enabled)}
                     />
-                    {conn.linkAvailable && conn.connectionUrl && (
+                    {conn.linkAvailable && displayUrl && (
                       <button
                         type="button"
                         className="btn ghost oxm-btn-sm"
                         disabled={verifyingId === conn.id}
-                        onClick={() => void runRealVerify(conn.id, conn.connectionUrl!)}
+                        onClick={() => void runRealVerify(conn.id)}
                       >
                         <RefreshCw size={12} className={verifyingId === conn.id ? 'net-spin' : ''} />
                         <span>{verifyingId === conn.id ? 'Testando…' : 'Testar'}</span>
@@ -541,7 +614,7 @@ export function OfficialMcpEndpointSection({
                   </div>
                 </div>
 
-                {conn.linkAvailable && conn.connectionUrl ? (
+                {conn.linkAvailable && displayUrl ? (
                   <>
                     <div className="oxm-endpoint-box">
                       <span className="oxm-endpoint-label">LINK</span>
@@ -550,13 +623,13 @@ export function OfficialMcpEndpointSection({
                         readOnly
                         aria-label={`Link da conexão ${conn.label}`}
                         className="oxm-endpoint-input oxm-mono"
-                        value={conn.connectionUrl}
+                        value={displayUrl}
                         onFocus={(e) => e.currentTarget.select()}
                       />
                       <button
                         type="button"
                         className="btn oxm-btn-sm"
-                        onClick={() => void triggerCopy(`url-${conn.id}`, conn.connectionUrl!)}
+                        onClick={() => void triggerCopy(`url-${conn.id}`, displayUrl)}
                       >
                         {copiedKey === `url-${conn.id}` ? <Check size={12} /> : <Copy size={12} />}
                         <span>{copiedKey === `url-${conn.id}` ? 'Copiado' : 'Copiar link'}</span>
@@ -623,11 +696,17 @@ export function OfficialMcpEndpointSection({
                 )}
 
                 {vRes && (
-                  <div className={`oxm-notice${vRes.ok ? ' is-ok' : ' is-error'}`}>
+                  <div className={`oxm-notice${vRes.ok ? ' is-ok' : vRes.localOk ? ' is-warn' : ' is-error'}`}>
                     {vRes.ok ? (
                       <>
-                        Conexão e handshake confirmados em <strong>{vRes.latencyMs}ms</strong>{' '}
+                        Conexão e handshake confirmados para IAs externas em <strong>{vRes.latencyMs}ms</strong>{' '}
                         · MCP {vRes.protocolVersion} · {vRes.toolCount} ferramenta(s) disponível(is).
+                      </>
+                    ) : vRes.localOk && vRes.publicReachable === false ? (
+                      <>
+                        Protocolo MCP válido no servidor ({vRes.toolCount ?? 0} ferramenta(s) em {vRes.latencyMs ?? 0}ms),
+                        mas o ChatGPT ainda não consegue acessar esta URL externamente:{' '}
+                        <strong>{vRes.error}</strong>
                       </>
                     ) : (
                       vRes.error || 'Falha na validação do link.'

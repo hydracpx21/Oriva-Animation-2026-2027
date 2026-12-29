@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bone, Box, Camera, ChevronDown, ChevronRight, Circle, Copy, CopyPlus,
-  Eye, EyeOff, File, FileAudio, FileCode2, Flame, Focus, FolderPlus, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
+  Bone, Box, Camera, ChevronDown, ChevronRight, Circle,
+  Eye, EyeOff, File, FileAudio, FileCode2, Flame, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
   Sun, Trash2, Unlock, Upload, Wind, X,
 } from 'lucide-react';
 import type { ObjectKind, SceneObject } from '../../types';
@@ -13,8 +13,6 @@ import { fetchProjectTree, subscribeProjectFs, type OrviaFsEntry } from '../../s
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { GodotNodePickerModal } from './GodotNodePickerModal';
 import { useT } from '../../i18n/useT';
-
-type KindFilter = 'all' | 'mesh' | 'light' | 'camera' | 'rig';
 
 const COL_PALETTE = ['#35d6c8', '#8b7cff', '#f59e0b', '#ec4899', '#10b981', '#60a5fa'];
 
@@ -30,30 +28,6 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   group: 'Grupo',
   empty: 'Vazio',
 };
-
-const FILTER_ITEMS_3D: Array<{ id: KindFilter; label: string; title: string }> = [
-  { id: 'all', label: 'Tudo', title: 'Mostrar todos os objetos 3D' },
-  { id: 'mesh', label: 'Malha', title: 'Filtrar malhas e terrenos 3D' },
-  { id: 'light', label: 'Luz', title: 'Filtrar luzes' },
-  { id: 'camera', label: 'Câm', title: 'Filtrar câmeras' },
-  { id: 'rig', label: 'Rig', title: 'Filtrar armaduras e simulações' },
-];
-
-const FILTER_ITEMS_2D: Array<{ id: KindFilter; label: string; title: string }> = [
-  { id: 'all', label: 'Tudo', title: 'Mostrar todos os elementos 2D' },
-  { id: 'mesh', label: 'Sprites', title: 'Filtrar sprites 2D' },
-  { id: 'light', label: 'Luz', title: 'Filtrar luzes' },
-  { id: 'camera', label: 'Câm', title: 'Filtrar câmeras' },
-  { id: 'rig', label: 'Nós', title: 'Filtrar nós e grupos 2D' },
-];
-
-function matchesFilter(kind: ObjectKind, filter: KindFilter): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'mesh') return kind === 'mesh' || kind === 'terrain';
-  if (filter === 'light') return kind === 'light';
-  if (filter === 'camera') return kind === 'camera';
-  return kind === 'armature' || kind === 'particles' || kind === 'cloth' || kind === 'hair' || kind === 'empty' || kind === 'group';
-}
 
 function KindIcon({ kind, isSprite2d, isUi2d, size = 13 }: { kind: ObjectKind; isSprite2d?: boolean; isUi2d?: boolean; size?: number }) {
   if (isUi2d) return <LayoutGrid size={size} />;
@@ -83,10 +57,6 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const updateObject = useStudio((s) => s.updateObject);
   const toggleVisible = useStudio((s) => s.toggleVisible);
   const toggleLock = useStudio((s) => s.toggleLock);
-  const duplicateSelected = useStudio((s) => s.duplicateSelected);
-  const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
-  const deleteSelected = useStudio((s) => s.deleteSelected);
-  const isolateObjects = useStudio((s) => s.isolateObjects);
   const setParent = useStudio((s) => s.setParent);
   const attachToBone = useStudio((s) => s.attachToBone);
   const setCollection = useStudio((s) => s.setCollection);
@@ -95,7 +65,6 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const setCollectionColor = useStudio((s) => s.setCollectionColor);
   const toggleCollection = useStudio((s) => s.toggleCollection);
   const deleteCollection = useStudio((s) => s.deleteCollection);
-  const addCollection = useStudio((s) => s.addCollection);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const openLuauEditor = useStudio((s) => s.openLuauEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
@@ -147,7 +116,6 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   }, []);
 
   const engineMode = resolveEngineMode(project);
-  const [filter, setFilter] = useState<KindFilter>('all');
 
   const is2d = engineMode === '2d';
   const objects = useMemo(
@@ -155,8 +123,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
     [project?.objects, engineMode],
   );
   const objectIdSet = useMemo(() => new Set(objects.map((o) => o.id)), [objects]);
-  const isFiltering = Boolean(search.trim()) || filter !== 'all';
-  const filterItems = is2d ? FILTER_ITEMS_2D : FILTER_ITEMS_3D;
+  const isFiltering = Boolean(search.trim());
 
   const importedItems = useMemo(() => {
     if (!project) return [];
@@ -245,11 +212,10 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return objects.filter((o) => {
-      if (!matchesFilter(o.kind, filter)) return false;
       if (q && !o.name.toLowerCase().includes(q) && !KIND_LABELS[o.kind].toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [objects, search, filter]);
+  }, [objects, search]);
 
   if (!project) return null;
 
@@ -628,20 +594,6 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 )}
               </div>
             </div>
-
-            <div className="outliner-filter-bar" role="group" aria-label="Filtrar por tipo">
-              {filterItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={item.title}
-                  className={`outliner-filter-btn${filter === item.id ? ' active' : ''}`}
-                  onClick={() => setFilter(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="panel-body outliner-body">
@@ -657,9 +609,9 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                     type="button"
                     className="btn tiny"
                     style={{ marginTop: 10 }}
-                    onClick={() => { setSearch(''); setFilter('all'); }}
+                    onClick={() => setSearch('')}
                   >
-                    Limpar filtros
+                    Limpar busca
                   </button>
                 </div>
               )
@@ -772,66 +724,6 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 {is2d ? 'Adicione um sprite 2D, câmera ou luz.' : 'Adicione um objeto, modelo ou personagem 3D.'}
               </div>
             )}
-          </div>
-
-          {selection.objectIds.length > 0 && (
-            <div className="outliner-selection-bar">
-              <button
-                type="button"
-                className="btn tiny"
-                title="Duplicar objeto com todos os filhos"
-                onClick={() => duplicateHierarchy()}
-              >
-                <CopyPlus size={11} /> Duplicar
-              </button>
-              <button
-                type="button"
-                className="btn tiny"
-                title="Isolar seleção (alternar visibilidade dos demais)"
-                onClick={() => isolateObjects(selection.objectIds)}
-              >
-                <Focus size={11} /> Isolar
-              </button>
-            </div>
-          )}
-
-          <div className="outliner-footer">
-            <div className="outliner-footer-icons" style={{ width: '100%', justifyContent: 'space-between' }}>
-              <button
-                type="button"
-                className="btn small icon"
-                title="Adicionar imagem / sprite 2D"
-                onClick={() => img2dRef.current?.click()}
-              >
-                <ImageIcon size={12} />
-              </button>
-              <button
-                type="button"
-                className="btn small icon"
-                title="Duplicar seleção"
-                onClick={duplicateSelected}
-                disabled={!selection.objectIds.length}
-              >
-                <Copy size={12} />
-              </button>
-              <button
-                type="button"
-                className="btn small icon danger-hover"
-                title="Excluir seleção"
-                onClick={deleteSelected}
-                disabled={!selection.objectIds.length}
-              >
-                <Trash2 size={12} />
-              </button>
-              <button
-                type="button"
-                className="btn small icon"
-                title="Nova coleção"
-                onClick={() => addCollection()}
-              >
-                <FolderPlus size={12} />
-              </button>
-            </div>
           </div>
         </div>
       )}

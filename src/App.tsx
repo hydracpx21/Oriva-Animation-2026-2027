@@ -11,7 +11,7 @@ import {
 import { runTransitionTasks } from './components/cinematic/bootTasks';
 import { useStudio } from './store/studioStore';
 import { useAuthStore } from './store/authStore';
-import { detectUiMode, type UiMode } from './lib/uiMode';
+import { detectUiMode, useIsMobileDevice, type UiMode } from './lib/uiMode';
 import { cinematicAudio } from './audio/cinematicAudio';
 import { ToastHost } from './components/ui/controls';
 import { UpdateModal } from './components/updater/UpdateModal';
@@ -34,6 +34,7 @@ const TRANSITION_MIN_MS = 9000;
 
 export default function App() {
   const project = useStudio((s) => s.project);
+  useIsMobileDevice();
   const [phase, setPhase] = useState<Phase>('intro');
   const [mode, setMode] = useState<UiMode>(detectUiMode);
   const [transition, setTransition] = useState<TransitionState | null>(null);
