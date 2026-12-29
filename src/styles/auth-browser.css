@@ -276,8 +276,9 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
+  width: 100%;
   height: 64px;
-  flex: 0 0 64px;
+  flex: 0 0 auto;
 }
 
 .ov-login-field > span {
@@ -292,8 +293,9 @@
   position: relative;
   display: flex;
   align-items: center;
+  width: 100%;
   height: 42px;
-  flex: 0 0 42px;
+  flex: 0 0 auto;
 }
 
 .ov-login-icon {
@@ -349,12 +351,14 @@
   color: var(--text);
 }
 
-/* Fixed 64px slot: holds Name input in register mode or session note in login mode */
+/* Fixed 64px slot: holds Name input in register mode */
 .ov-login-slot-fixed {
+  width: 100%;
   height: 64px;
-  flex: 0 0 64px;
+  flex: 0 0 auto;
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  justify-content: flex-end;
 }
 
 .ov-login-slot-fixed > .ov-login-field {

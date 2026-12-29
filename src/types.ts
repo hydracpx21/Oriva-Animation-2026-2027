@@ -719,14 +719,18 @@ export interface SkyboxData {
 export type WeatherType =
   | 'clear'
   | 'cloudy'
+  | 'overcast'
   | 'drizzle'
   | 'rain'
   | 'storm'
   | 'snow'
+  | 'blizzard'
   | 'fog'
-  | 'windy';
+  | 'windy'
+  | 'sandstorm'
+  | 'aurora';
 
-export type WeatherFrequency = 'low' | 'normal' | 'high' | 'extreme';
+export type WeatherFrequency = 'low' | 'normal' | 'high' | 'extreme' | 'custom';
 
 export interface DynamicWeatherData {
   enabled: boolean;
@@ -741,6 +745,8 @@ export interface DynamicWeatherData {
   currentWeather: WeatherType;
   /** Frequency of automatic random weather events. */
   frequency: WeatherFrequency;
+  /** Custom interval in seconds when frequency is 'custom'. */
+  customIntervalSec?: number;
   /** Smooth transition speed multiplier (0.2..3). */
   transitionSpeed: number;
   cloudsEnabled: boolean;

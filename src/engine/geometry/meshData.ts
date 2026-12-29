@@ -711,13 +711,13 @@ export function createPrimitive(kind: string, params: PrimitiveParams = {}): Mes
   switch (kind) {
     case 'plane': return plane(params.size ?? 2, params.segments ?? 1);
     case 'grid': return grid(params.size ?? 2, params.segments ?? 8);
-    case 'circle': return circle(params.radius ?? 0.75, params.segments ?? 32);
+    case 'circle': return circle(params.radius ?? 0.5, params.segments ?? 32);
     case 'cylinder': return cylinder(params.radius ?? 0.5, params.radius ?? 0.5, params.height ?? 1, params.segments ?? 24);
     case 'cone': return cone(params.radius ?? 0.5, params.height ?? 1, params.segments ?? 24);
-    case 'sphere': return uvSphere(params.radius ?? 0.6, params.segments ?? 28, params.rings ?? 18);
-    case 'icosphere': return icosphere(params.radius ?? 0.6, params.subdivisions ?? 2);
-    case 'torus': return torus(params.radius ?? 0.45, params.tube ?? 0.16, params.rings ?? 18, params.segments ?? 36);
-    case 'capsule': return capsule(params.radius ?? 0.3, params.height ?? 0.9, 8, 18);
-    case 'cube': default: return cube(params.size ?? 1.6, params.segments ?? 1);
+    case 'sphere': return uvSphere(params.radius ?? 0.5, params.segments ?? 28, params.rings ?? 18);
+    case 'icosphere': return icosphere(params.radius ?? 0.5, params.subdivisions ?? 2);
+    case 'torus': return torus(params.radius ?? 0.4, params.tube ?? 0.12, params.rings ?? 18, params.segments ?? 36);
+    case 'capsule': return capsule(params.radius ?? 0.3, params.height ?? 1.15, 8, 18);
+    case 'cube': default: return cube(params.size ?? 1.0, params.segments ?? 1);
   }
 }

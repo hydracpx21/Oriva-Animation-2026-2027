@@ -47,7 +47,7 @@ export const DEFAULT_ENVIRONMENT: EnvironmentData = {
   fogFar: 60,
   ambientColor: '#f0f2f5',
   ambientIntensity: 0.72,
-  groundVisible: true,
+  groundVisible: false,
   groundColor: '#484b52',
   gridVisible: true,
   studioLightMode: 'auto',

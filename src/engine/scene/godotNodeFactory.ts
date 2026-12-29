@@ -10,12 +10,13 @@ import type {
   Vec3,
 } from '../../types';
 import { baseObject, createMeshObject, defaultMaterial, uid } from '../../lib/utils';
-import { bounds, createPrimitive, orientOutward, torus } from '../geometry/meshData';
+import { createPrimitive, orientOutward, torus } from '../geometry/meshData';
 import { createHumanoidArmature } from '../rig/humanoid';
 import { resolveCamera } from '../camera/cinematic';
 import { normalizeLightData } from '../render/lightingUtils';
 import { createBlankTerrainData } from '../terrain/TerrainSystem';
 import { getLiveUi2DViewportSize, syncUi2DToTransform } from './ui2dSync';
+import { buildAutoPhysicsForObject, buildFittedColliderForObject } from '../physics/autoPhysics';
 import type { GodotNodeDef } from './godotNodesCatalog';
 
 /* ------------------------------------------------------------------ */
@@ -298,7 +299,6 @@ export function instantiateGodotNodeInProject(
     : null;
   const b = def.builder;
   const meta = buildGodotMeta(def);
-  const groundY = proj.physics?.groundY ?? 0;
 
   let obj: SceneObject;
 
@@ -314,25 +314,28 @@ export function instantiateGodotNodeInProject(
       : 'custom') as any;
     obj = createMeshObject({ ...mesh, primitive: primKey }, name, collectionId, mat.id);
     if (b.scale) obj.transform.scale = [...b.scale];
-    const mb = bounds(mesh);
-    const sy = b.scale ? b.scale[1] : 1;
-    const yPos = groundY - mb.min[1] * sy;
-    obj.transform.position = [
-      options?.atPosition ? options.atPosition[0] : 0,
-      options?.atPosition ? options.atPosition[1] : yPos,
-      options?.atPosition ? options.atPosition[2] : 0,
-    ];
+    obj.transform.position = options?.atPosition
+      ? [options.atPosition[0], options.atPosition[1], options.atPosition[2]]
+      : [0, 0, 0];
     if (b.physics) {
+      const fittedCol = b.physics.colliderShape
+        ? buildFittedColliderForObject(obj, b.physics.colliderShape, proj.objects, {
+            isTrigger: Boolean(b.physics.isTrigger),
+            enabled: true,
+          })
+        : undefined;
       obj.physics = {
         enabled: b.physics.enabled,
         bodyType: b.physics.bodyType ?? (b.physics.isStatic ? 'static' : 'dynamic'),
         mass: b.physics.mass ?? (b.physics.isStatic ? 0 : 1),
         gravity: b.physics.gravity ?? false,
         isStatic: b.physics.isStatic ?? false,
-        collider: b.physics.colliderShape
-          ? { shape: b.physics.colliderShape, isTrigger: Boolean(b.physics.isTrigger), enabled: true }
-          : undefined,
+        collider: fittedCol,
+        colliders: fittedCol ? [fittedCol] : undefined,
       };
+    } else {
+      const autoPhys = buildAutoPhysicsForObject(obj, proj.objects);
+      if (autoPhys) obj.physics = autoPhys;
     }
   } else if (b.type === 'light') {
     obj = baseObject('light', name, collectionId);
@@ -385,7 +388,7 @@ export function instantiateGodotNodeInProject(
     obj.armature = createHumanoidArmature();
     obj.transform.position = [
       options?.atPosition?.[0] ?? 0,
-      options?.atPosition?.[1] ?? groundY,
+      options?.atPosition?.[1] ?? 0,
       options?.atPosition?.[2] ?? 0,
     ];
   } else if (b.type === 'particles') {
@@ -454,7 +457,7 @@ export function instantiateGodotNodeInProject(
     obj.terrain = createBlankTerrainData({ width: b.width ?? 24, depth: b.depth ?? 24 });
     obj.transform.position = [
       options?.atPosition?.[0] ?? 0,
-      options?.atPosition?.[1] ?? groundY,
+      options?.atPosition?.[1] ?? 0,
       options?.atPosition?.[2] ?? 0,
     ];
     obj.physics = {

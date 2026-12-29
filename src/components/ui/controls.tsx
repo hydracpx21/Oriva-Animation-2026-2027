@@ -48,15 +48,29 @@ export function Field({ label, children, col }: { label: string; children: React
   );
 }
 
+function formatNumberDisplay(value: number, precision: number, minDecimals: number): string {
+  const rounded = Number(value.toFixed(precision));
+  const safe = Object.is(rounded, -0) ? 0 : rounded;
+  const raw = String(safe);
+  if (minDecimals <= 0) return raw;
+  if (raw.includes('e') || raw.includes('E')) return safe.toFixed(minDecimals);
+  const dot = raw.indexOf('.');
+  if (dot === -1) return safe.toFixed(minDecimals);
+  const currentDecimals = raw.length - dot - 1;
+  return currentDecimals < minDecimals ? safe.toFixed(minDecimals) : raw;
+}
+
 export function NumberField({
-  value, onChange, step = 0.01, min, max, precision = 3, disabled, title,
+  value, onChange, step = 0.01, min, max, precision = 3, minDecimals = 0, disabled, title,
 }: {
   value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number;
-  precision?: number; disabled?: boolean; title?: string;
+  precision?: number; minDecimals?: number; disabled?: boolean; title?: string;
 }) {
-  const [text, setText] = useState(String(Number(value.toFixed(precision))));
+  const [text, setText] = useState(formatNumberDisplay(value, precision, minDecimals));
   const [focused, setFocused] = useState(false);
-  useEffect(() => { if (!focused) setText(String(Number(value.toFixed(precision)))); }, [value, precision, focused]);
+  useEffect(() => {
+    if (!focused) setText(formatNumberDisplay(value, precision, minDecimals));
+  }, [value, precision, minDecimals, focused]);
   const commit = (raw: string) => {
     const n = Number(raw.replace(',', '.'));
     if (Number.isFinite(n)) {
@@ -64,7 +78,7 @@ export function NumberField({
       if (min !== undefined) v = Math.max(min, v);
       if (max !== undefined) v = Math.min(max, v);
       onChange(v);
-    } else setText(String(value));
+    } else setText(formatNumberDisplay(value, precision, minDecimals));
   };
   return (
     <input
@@ -86,10 +100,10 @@ export function NumberField({
 }
 
 export function Vec3Field({
-  value, onChange, step = 0.01, precision = 3, suffix,
+  value, onChange, step = 0.01, precision = 3, minDecimals = 0, suffix,
 }: {
   value: [number, number, number]; onChange: (v: [number, number, number]) => void;
-  step?: number; precision?: number; suffix?: string[];
+  step?: number; precision?: number; minDecimals?: number; suffix?: string[];
 }) {
   return (
     <div className="vec3">
@@ -100,6 +114,7 @@ export function Vec3Field({
             value={value[i]}
             step={step}
             precision={precision}
+            minDecimals={minDecimals}
             onChange={(v) => {
               const next: [number, number, number] = [...value];
               next[i] = v;

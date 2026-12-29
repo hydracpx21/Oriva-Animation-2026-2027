@@ -24,6 +24,7 @@ import {
   type ModelInspectInfo,
 } from '../../engine/io/modelIO';
 import { boneLabel } from '../../engine/rig/humanoid';
+import { formatDimensionsMeters } from '../../engine/scene/worldUnits';
 import { Modal, SelectField, useToast, Toast } from '../ui/controls';
 
 type BrowserFilter = 'all' | AssetCategory | 'custom';
@@ -65,7 +66,7 @@ export function ModelBrowserModal({
   const [inspectError, setInspectError] = useState<string | null>(null);
   const [unitScale, setUnitScale] = useState<string>('1');
   const [centerOrigin, setCenterOrigin] = useState(false);
-  const [placeOnFloor, setPlaceOnFloor] = useState(true);
+  const [placeOnFloor, setPlaceOnFloor] = useState(false);
   const [targetMode, setTargetMode] = useState<'root' | 'child' | 'bone' | 'replace'>('root');
   const [targetArmatureId, setTargetArmatureId] = useState<string>('');
   const [targetBoneId, setTargetBoneId] = useState<string>('');
@@ -174,7 +175,7 @@ export function ModelBrowserModal({
     try {
       const info = await inspectModelFiles(arr);
       setInspectInfo(info);
-      setUnitScale('1');
+      setUnitScale(String(info.recommendedScale || 1));
     } catch (e: any) {
       setInspectError(e?.message ?? 'Não foi possível inspecionar este arquivo 3D.');
     } finally {
@@ -183,10 +184,11 @@ export function ModelBrowserModal({
   };
 
   const resolveImportOptions = (): ModelImportOptions => {
-    const numeric = Math.max(0.0001, Number(unitScale) || 1);
+    const isAutoHumanoid = Boolean(inspectInfo?.isHumanoid);
+    const numeric = isAutoHumanoid ? 1 : Math.max(0.0001, Number(unitScale) || 1);
     return {
       unitScale: numeric,
-      autoNormalizeScale: false,
+      autoNormalizeScale: isAutoHumanoid,
       centerOrigin,
       placeOnFloor,
     };
@@ -449,33 +451,70 @@ export function ModelBrowserModal({
 
                 {inspectInfo && (
                   <>
-                    <div className="mb-inspect-stats">
-                      <span><b>{inspectInfo.meshCount}</b> malha(s)</span>
-                      <span><b>{inspectInfo.verts.toLocaleString('pt-BR')}</b> vértices</span>
-                      <span><b>{inspectInfo.faces.toLocaleString('pt-BR')}</b> triângulos</span>
-                      <span><b>{inspectInfo.materialCount}</b> materiais</span>
-                      <span><b>{inspectInfo.bones}</b> ossos</span>
-                      <span><b>{inspectInfo.clips}</b> animações</span>
-                      <span>
-                        Dim: <b>{inspectInfo.boundsSize.map((v) => v.toFixed(2)).join('×')}m</b>
-                      </span>
-                    </div>
+                    {(() => {
+                      const effFactor = inspectInfo.isHumanoid
+                        ? (inspectInfo.recommendedScale || 1)
+                        : Math.max(0.0001, Number(unitScale) || 1);
+                      const finalDims: [number, number, number] = [
+                        inspectInfo.boundsSize[0] * effFactor,
+                        inspectInfo.boundsSize[1] * effFactor,
+                        inspectInfo.boundsSize[2] * effFactor,
+                      ];
+                      return (
+                        <div className="mb-inspect-stats">
+                          <span><b>{inspectInfo.meshCount}</b> malha(s)</span>
+                          <span><b>{inspectInfo.verts.toLocaleString('pt-BR')}</b> vértices</span>
+                          <span><b>{inspectInfo.faces.toLocaleString('pt-BR')}</b> triângulos</span>
+                          <span><b>{inspectInfo.materialCount}</b> materiais</span>
+                          <span><b>{inspectInfo.bones}</b> ossos</span>
+                          <span><b>{inspectInfo.clips}</b> animações</span>
+                          <span>
+                            Final: <b>{formatDimensionsMeters(finalDims)}</b>
+                          </span>
+                        </div>
+                      );
+                    })()}
+                    {(inspectInfo.detectedUnitReason || inspectInfo.isHumanoid) && (
+                      <div style={{ fontSize: 10.5, color: 'var(--accent)', marginBottom: 6 }}>
+                        {inspectInfo.isHumanoid
+                          ? `Personagem ${inspectInfo.humanoidGender === 'female' ? 'feminino (1,65 m)' : 'masculino (1,85 m)'}`
+                          : 'Escala real ajustada automaticamente'}
+                        {inspectInfo.detectedUnitReason ? ` — ${inspectInfo.detectedUnitReason}` : ''}
+                      </div>
+                    )}
 
                     <div className="mb-import-opts">
-                      <label className="mb-opt-col">
-                        <span>Escala</span>
-                        <SelectField
-                          size="sm"
-                          value={unitScale}
-                          onChange={setUnitScale}
-                          options={[
-                            { value: '1', label: '1.0x (Original — escala real)' },
-                            { value: '0.01', label: '0.01x (cm → m)' },
-                            { value: '0.1', label: '0.1x' },
-                            { value: '10', label: '10x' },
-                          ]}
-                        />
-                      </label>
+                      {!inspectInfo.isHumanoid && (
+                        <label className="mb-opt-col">
+                          <span>Unidade</span>
+                          <SelectField
+                            size="sm"
+                            value={unitScale}
+                            onChange={(v) => setUnitScale(v)}
+                            options={(() => {
+                              const presets = [
+                                { value: '1', label: '1.0x (Metros — original)' },
+                                { value: '0.01', label: '0.01x (Centímetros → m)' },
+                                { value: '0.001', label: '0.001x (Milímetros → m)' },
+                                { value: '0.0254', label: '0.0254x (Polegadas → m)' },
+                                { value: '0.3048', label: '0.3048x (Pés → m)' },
+                                { value: '0.1', label: '0.1x (Decímetros → m)' },
+                                { value: '10', label: '10x (m → ×10)' },
+                                { value: '100', label: '100x (cm invertido → m)' },
+                                { value: '1000', label: '1000x (mm invertido → m)' },
+                              ];
+                              const hasCurrent = presets.some((p) => p.value === unitScale);
+                              if (!hasCurrent && Number.isFinite(Number(unitScale)) && Number(unitScale) > 0) {
+                                return [
+                                  { value: unitScale, label: `${Number(unitScale).toFixed(4)}x (${inspectInfo.suggestedUnitLabel})` },
+                                  ...presets,
+                                ];
+                              }
+                              return presets;
+                            })()}
+                          />
+                        </label>
+                      )}
                       <label className="mb-opt-col">
                         <span>Destino na Cena</span>
                         <SelectField

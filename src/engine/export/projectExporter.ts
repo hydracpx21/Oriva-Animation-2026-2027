@@ -422,7 +422,7 @@ function buildRuntimeSceneSummary(project: Project) {
       colorA: project.environment?.colorA ?? '#131722',
       colorB: project.environment?.colorB ?? '#090b10',
       gridVisible: project.environment?.gridVisible ?? true,
-      groundVisible: project.environment?.groundVisible ?? true,
+      groundVisible: false,
       skybox: project.environment?.skybox && (project.environment.skybox.bakedDataUrl || (project.environment.skybox.kind !== 'model' && project.environment.skybox.dataUrl))
         ? {
             kind: project.environment.skybox.kind,
@@ -443,13 +443,14 @@ function buildRuntimeSceneSummary(project: Project) {
             autoWeather: project.environment.weather.autoWeather ?? true,
             currentWeather: project.environment.weather.currentWeather ?? 'clear',
             frequency: project.environment.weather.frequency ?? 'normal',
+            customIntervalSec: project.environment.weather.customIntervalSec ?? 40,
             transitionSpeed: project.environment.weather.transitionSpeed ?? 1,
             cloudsEnabled: project.environment.weather.cloudsEnabled ?? true,
             starsEnabled: project.environment.weather.starsEnabled ?? true,
             particlesEnabled: project.environment.weather.particlesEnabled ?? true,
             lightningEnabled: project.environment.weather.lightningEnabled ?? true,
             windStrength: project.environment.weather.windStrength ?? 0.85,
-            nightDarkness: project.environment.weather.nightDarkness ?? 0.92,
+            nightDarkness: project.environment.weather.nightDarkness ?? 0.94,
           }
         : null,
     },
@@ -765,17 +766,29 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     // Dynamic weather runtime state for exported game
     const WCFG = SCENE.environment && SCENE.environment.weather && SCENE.environment.weather.enabled ? SCENE.environment.weather : null;
     const WPRESETS = {
-      clear:   { rain: 0, snow: 0, fog: 0, cloud: 0.18, dark: 0.05, wind: 0.3, light: 1.0, bolt: 0 },
-      cloudy:  { rain: 0, snow: 0, fog: 0.18, cloud: 0.72, dark: 0.42, wind: 0.55, light: 0.58, bolt: 0 },
-      drizzle: { rain: 0.32, snow: 0, fog: 0.34, cloud: 0.78, dark: 0.52, wind: 0.65, light: 0.5, bolt: 0 },
-      rain:    { rain: 0.76, snow: 0, fog: 0.52, cloud: 0.9, dark: 0.72, wind: 1.05, light: 0.36, bolt: 0.06 },
-      storm:   { rain: 1.0, snow: 0, fog: 0.68, cloud: 0.98, dark: 0.95, wind: 1.85, light: 0.2, bolt: 1.0 },
-      snow:    { rain: 0, snow: 1.0, fog: 0.48, cloud: 0.8, dark: 0.3, wind: 0.6, light: 0.62, bolt: 0 },
-      fog:     { rain: 0, snow: 0, fog: 0.96, cloud: 0.84, dark: 0.45, wind: 0.22, light: 0.44, bolt: 0 },
-      windy:   { rain: 0, snow: 0, fog: 0.22, cloud: 0.56, dark: 0.3, wind: 1.95, light: 0.78, bolt: 0 },
+      clear:     { rain: 0, snow: 0, fog: 0, cloud: 0.16, dark: 0.04, wind: 0.25, light: 1.0, bolt: 0, dust: 0, aurora: 0.05 },
+      cloudy:    { rain: 0, snow: 0, fog: 0.16, cloud: 0.68, dark: 0.36, wind: 0.5, light: 0.62, bolt: 0, dust: 0, aurora: 0 },
+      overcast:  { rain: 0, snow: 0, fog: 0.38, cloud: 0.94, dark: 0.72, wind: 0.75, light: 0.38, bolt: 0.04, dust: 0, aurora: 0 },
+      drizzle:   { rain: 0.34, snow: 0, fog: 0.34, cloud: 0.78, dark: 0.52, wind: 0.62, light: 0.5, bolt: 0, dust: 0, aurora: 0 },
+      rain:      { rain: 0.78, snow: 0, fog: 0.54, cloud: 0.9, dark: 0.74, wind: 1.05, light: 0.34, bolt: 0.06, dust: 0, aurora: 0 },
+      storm:     { rain: 1.0, snow: 0, fog: 0.7, cloud: 0.98, dark: 0.96, wind: 1.9, light: 0.18, bolt: 1.0, dust: 0, aurora: 0 },
+      snow:      { rain: 0, snow: 0.76, fog: 0.46, cloud: 0.8, dark: 0.28, wind: 0.55, light: 0.64, bolt: 0, dust: 0, aurora: 0 },
+      blizzard:  { rain: 0, snow: 1.0, fog: 0.88, cloud: 0.96, dark: 0.55, wind: 2.15, light: 0.34, bolt: 0, dust: 0, aurora: 0 },
+      fog:       { rain: 0, snow: 0, fog: 0.96, cloud: 0.84, dark: 0.44, wind: 0.2, light: 0.42, bolt: 0, dust: 0, aurora: 0 },
+      windy:     { rain: 0, snow: 0, fog: 0.2, cloud: 0.54, dark: 0.28, wind: 1.95, light: 0.78, bolt: 0, dust: 0.35, aurora: 0 },
+      sandstorm: { rain: 0, snow: 0, fog: 0.86, cloud: 0.88, dark: 0.64, wind: 2.05, light: 0.42, bolt: 0, dust: 1.0, aurora: 0 },
+      aurora:    { rain: 0, snow: 0, fog: 0.14, cloud: 0.2, dark: 0.08, wind: 0.32, light: 0.86, bolt: 0, dust: 0, aurora: 1.0 },
     };
     const WKEYS = Object.keys(WPRESETS);
     const WFREQ = { low: [70, 110], normal: [35, 55], high: [16, 28], extreme: [8, 14] };
+    function nextWeatherTimer() {
+      if (WCFG && WCFG.frequency === 'custom') {
+        const b = Math.max(5, Math.min(240, Number(WCFG.customIntervalSec) || 40));
+        return b * (0.8 + Math.random() * 0.4);
+      }
+      const fr = WFREQ[(WCFG && WCFG.frequency) || 'normal'] || WFREQ.normal;
+      return fr[0] + Math.random() * (fr[1] - fr[0]);
+    }
     let wHour = WCFG ? (WCFG.timeOfDay || 13.5) : 12;
     let wType = WCFG ? (WCFG.currentWeather || 'clear') : 'clear';
     let wCur = Object.assign({}, WPRESETS[wType] || WPRESETS.clear);
@@ -785,12 +798,13 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     let wStars = [];
     let wDrops = [];
     let wFlakes = [];
+    let wDust = [];
     if (WCFG) {
-      const fr = WFREQ[WCFG.frequency] || WFREQ.normal;
-      wTimer = fr[0] + Math.random() * (fr[1] - fr[0]);
+      wTimer = nextWeatherTimer();
       for (let i = 0; i < 110; i++) wStars.push({ u: Math.random(), v: Math.random() * 0.55, r: 0.7 + Math.random() * 1.4, p: Math.random() * 6.28 });
       for (let i = 0; i < 180; i++) wDrops.push({ x: Math.random(), y: Math.random(), s: 0.7 + Math.random() * 0.6 });
-      for (let i = 0; i < 130; i++) wFlakes.push({ x: Math.random(), y: Math.random(), r: 1.2 + Math.random() * 2.2, p: Math.random() * 6.28 });
+      for (let i = 0; i < 150; i++) wFlakes.push({ x: Math.random(), y: Math.random(), r: 1.2 + Math.random() * 2.2, p: Math.random() * 6.28 });
+      for (let i = 0; i < 140; i++) wDust.push({ x: Math.random(), y: Math.random(), r: 1 + Math.random() * 2, s: 0.7 + Math.random() * 0.8 });
     }
 
     canvas.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
@@ -1406,36 +1420,36 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       let wLight = 1;
       if (WCFG && SCENE.engineMode !== '2d') {
         if (WCFG.dayNightEnabled && WCFG.cycleSpeed > 0) wHour = (wHour + (dt * WCFG.cycleSpeed) / 12) % 24;
+        const sunElev = Math.sin(((wHour - 6) / 24) * Math.PI * 2);
+        wDay = Math.max(0, Math.min(1, (sunElev + 0.14) / 0.38));
         if (WCFG.autoWeather) {
           wTimer -= dt;
           if (wTimer <= 0) {
-            const choices = WKEYS.filter((k) => k !== wType);
+            const choices = WKEYS.filter((k) => k !== wType && (k !== 'aurora' || wDay < 0.4));
             wType = choices[Math.floor(Math.random() * choices.length)];
-            const fr = WFREQ[WCFG.frequency] || WFREQ.normal;
-            wTimer = fr[0] + Math.random() * (fr[1] - fr[0]);
+            wTimer = nextWeatherTimer();
           }
         }
         const wt = WPRESETS[wType] || WPRESETS.clear;
         const wk = 1 - Math.exp(-dt * 0.45 * (WCFG.transitionSpeed || 1));
-        for (const key of ['rain', 'snow', 'fog', 'cloud', 'dark', 'wind', 'light', 'bolt']) wCur[key] += (wt[key] - wCur[key]) * wk;
-        if (WCFG.lightningEnabled && wCur.bolt > 0.25) {
+        for (const key of ['rain', 'snow', 'fog', 'cloud', 'dark', 'wind', 'light', 'bolt', 'dust', 'aurora']) wCur[key] += (wt[key] - wCur[key]) * wk;
+        if (WCFG.lightningEnabled && wCur.bolt > 0.22) {
           wBoltTimer -= dt;
           if (wBoltTimer <= 0) { wFlash = 1; wBoltTimer = 3 + Math.random() * 6; }
         }
         if (wFlash > 0) wFlash = Math.max(0, wFlash - dt * 4.2);
-        const sunElev = Math.sin(((wHour - 6) / 24) * Math.PI * 2);
-        wDay = Math.max(0, Math.min(1, (sunElev + 0.14) / 0.38));
-        wLight = (0.06 + (1 - (WCFG.nightDarkness || 0.92)) * 0.2 + wDay * 0.94 * wCur.light) + wFlash * 0.7;
+        const nf = Math.pow(Math.max(0, 1 - (WCFG.nightDarkness || 0.94)), 2.2);
+        wLight = (0.025 + nf * 0.18 + wDay * 0.97 * wCur.light) + wFlash * 0.75;
       }
 
       const grad = ctx.createLinearGradient(0, 0, 0, h);
       if (WCFG && SCENE.engineMode !== '2d') {
-        const tr = Math.round(2 + wDay * 37);
-        const tg = Math.round(4 + wDay * 94);
-        const tb = Math.round(10 + wDay * 166);
-        const br = Math.round(5 + wDay * 154);
-        const bg = Math.round(9 + wDay * 187);
-        const bb = Math.round(20 + wDay * 215);
+        const tr = Math.round(1 + wDay * 36 + wCur.dust * wDay * 55);
+        const tg = Math.round(2 + wDay * 92 + wCur.dust * wDay * 35);
+        const tb = Math.round(6 + wDay * 164 - wCur.dust * wDay * 65);
+        const br = Math.round(3 + wDay * 150 + wCur.dust * wDay * 48);
+        const bg = Math.round(6 + wDay * 184 + wCur.dust * wDay * 24);
+        const bb = Math.round(14 + wDay * 212 - wCur.dust * wDay * 90);
         grad.addColorStop(0, 'rgb(' + tr + ',' + tg + ',' + tb + ')');
         grad.addColorStop(1, 'rgb(' + br + ',' + bg + ',' + bb + ')');
       } else {
@@ -1457,7 +1471,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         const prevAlpha = ctx.globalAlpha;
         ctx.globalAlpha = 1;
         const prevFilter = ctx.filter;
-        const bright = Math.max(0.06, Math.min(2.5, (sb.intensity == null ? 1 : sb.intensity) * wLight));
+        const bright = Math.max(0.02, Math.min(2.5, (sb.intensity == null ? 1 : sb.intensity) * wLight));
         const blurPx = Math.max(0, (sb.blur || 0) * 10);
         if (typeof ctx.filter === 'string') {
           ctx.filter = blurPx > 0.1
@@ -1480,12 +1494,20 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             ctx.fillRect(st.u * w, st.v * h, st.r, st.r);
           }
         }
+        if (wCur.aurora > 0.05 && wDay < 0.6) {
+          const aa = wCur.aurora * (1 - wDay / 0.6) * 0.38;
+          const ag = ctx.createLinearGradient(0, h * 0.04, 0, h * 0.42);
+          ag.addColorStop(0, 'rgba(30,235,140,' + aa.toFixed(2) + ')');
+          ag.addColorStop(1, 'rgba(85,105,245,0)');
+          ctx.fillStyle = ag;
+          ctx.fillRect(-30, 0, w + 60, h * 0.45);
+        }
         if (wDay < 0.95) {
-          ctx.fillStyle = 'rgba(3,6,14,' + ((1 - wDay) * (WCFG.nightDarkness || 0.92) * 0.62).toFixed(2) + ')';
+          ctx.fillStyle = 'rgba(2,4,10,' + ((1 - wDay) * (WCFG.nightDarkness || 0.94) * 0.88).toFixed(2) + ')';
           ctx.fillRect(-30, -30, w + 60, h + 60);
         }
         if (wFlash > 0.05) {
-          ctx.fillStyle = 'rgba(210,230,255,' + (wFlash * 0.42).toFixed(2) + ')';
+          ctx.fillStyle = 'rgba(210,230,255,' + (wFlash * 0.45).toFixed(2) + ')';
           ctx.fillRect(-30, -30, w + 60, h + 60);
         }
       }
@@ -1544,16 +1566,16 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
 
       if (WCFG && SCENE.engineMode !== '2d') {
         if (wCur.fog > 0.12) {
-          const fr = Math.round(12 + wDay * 140);
-          const fg = Math.round(18 + wDay * 150);
-          const fb = Math.round(30 + wDay * 165);
-          ctx.fillStyle = 'rgba(' + fr + ',' + fg + ',' + fb + ',' + Math.min(0.45, wCur.fog * 0.36).toFixed(2) + ')';
+          const fr = Math.round(6 + wDay * 140 + wCur.dust * wDay * 50);
+          const fg = Math.round(10 + wDay * 146 + wCur.dust * wDay * 10);
+          const fb = Math.round(18 + wDay * 160 - wCur.dust * wDay * 85);
+          ctx.fillStyle = 'rgba(' + fr + ',' + fg + ',' + fb + ',' + Math.min(0.55, wCur.fog * 0.42).toFixed(2) + ')';
           ctx.fillRect(-30, -30, w + 60, h + 60);
         }
         if (WCFG.particlesEnabled && wCur.rain > 0.04) {
           const count = Math.floor(wDrops.length * Math.min(1, wCur.rain));
           const slant = (WCFG.windStrength || 0.85) * wCur.wind * 7;
-          ctx.strokeStyle = 'rgba(195,218,245,' + Math.min(0.65, (0.2 + wCur.rain * 0.4) * (0.45 + wDay * 0.55)).toFixed(2) + ')';
+          ctx.strokeStyle = 'rgba(195,218,245,' + Math.min(0.65, (0.2 + wCur.rain * 0.4) * (0.35 + wDay * 0.65)).toFixed(2) + ')';
           ctx.lineWidth = 1;
           ctx.beginPath();
           for (let i = 0; i < count; i++) {
@@ -1568,15 +1590,28 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         }
         if (WCFG.particlesEnabled && wCur.snow > 0.04) {
           const count = Math.floor(wFlakes.length * Math.min(1, wCur.snow));
-          const bright = Math.round(60 + wDay * 190);
+          const bright = Math.round(40 + wDay * 210);
           ctx.fillStyle = 'rgba(' + bright + ',' + (bright + 4) + ',' + Math.min(255, bright + 10) + ',' + Math.min(0.85, wCur.snow * 0.8).toFixed(2) + ')';
           for (let i = 0; i < count; i++) {
             const f = wFlakes[i];
-            f.y = (f.y + dt * (0.09 + (f.r * 0.025))) % 1;
-            f.x = (f.x + dt * (0.02 * (WCFG.windStrength || 0.85) + Math.sin(now * 0.001 + f.p) * 0.015) + 1) % 1;
+            f.y = (f.y + dt * (0.09 + wCur.snow * 0.14 + (f.r * 0.025))) % 1;
+            f.x = (f.x + dt * (0.03 * wCur.wind * (WCFG.windStrength || 0.85) + Math.sin(now * 0.001 + f.p) * 0.015) + 1) % 1;
             ctx.beginPath();
             ctx.arc(f.x * w, f.y * h, f.r, 0, Math.PI * 2);
             ctx.fill();
+          }
+        }
+        if (WCFG.particlesEnabled && wCur.dust > 0.06) {
+          const count = Math.floor(wDust.length * Math.min(1, wCur.dust));
+          const rD = Math.round(48 + wDay * 165);
+          const gD = Math.round(35 + wDay * 125);
+          const bD = Math.round(22 + wDay * 75);
+          ctx.fillStyle = 'rgba(' + rD + ',' + gD + ',' + bD + ',' + Math.min(0.65, wCur.dust * 0.55).toFixed(2) + ')';
+          for (let i = 0; i < count; i++) {
+            const g = wDust[i];
+            g.x = (g.x + dt * (0.35 + wCur.wind * 0.25) * g.s) % 1;
+            g.y = (g.y + dt * 0.05 * Math.sin(now * 0.003 + g.s * 6) + 1) % 1;
+            ctx.fillRect(g.x * w, g.y * h, g.r * 1.4, g.r);
           }
         }
       }

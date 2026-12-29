@@ -4,12 +4,16 @@ import type { DynamicWeatherData, WeatherFrequency, WeatherType } from '../../ty
 export const WEATHER_LABELS: Record<WeatherType, string> = {
   clear: 'Céu limpo',
   cloudy: 'Nublado',
+  overcast: 'Encoberto',
   drizzle: 'Garoa',
   rain: 'Chuva',
   storm: 'Tempestade',
   snow: 'Neve',
+  blizzard: 'Nevasca',
   fog: 'Neblina',
   windy: 'Ventania',
+  sandstorm: 'Tempestade de areia',
+  aurora: 'Aurora boreal',
 };
 
 export const WEATHER_FREQUENCY_LABELS: Record<WeatherFrequency, string> = {
@@ -17,6 +21,7 @@ export const WEATHER_FREQUENCY_LABELS: Record<WeatherFrequency, string> = {
   normal: 'Normal (35–55s)',
   high: 'Alta (16–28s)',
   extreme: 'Extrema (8–14s)',
+  custom: 'Personalizada',
 };
 
 export const DEFAULT_DYNAMIC_WEATHER: DynamicWeatherData = {
@@ -27,24 +32,46 @@ export const DEFAULT_DYNAMIC_WEATHER: DynamicWeatherData = {
   autoWeather: true,
   currentWeather: 'clear',
   frequency: 'normal',
+  customIntervalSec: 40,
   transitionSpeed: 1,
   cloudsEnabled: true,
   starsEnabled: true,
   particlesEnabled: true,
   lightningEnabled: true,
   windStrength: 0.85,
-  nightDarkness: 0.92,
+  nightDarkness: 0.94,
 };
 
 export function normalizeWeatherData(raw?: Partial<DynamicWeatherData> | null): DynamicWeatherData {
+  const validType = raw?.currentWeather && raw.currentWeather in WEATHER_LABELS
+    ? raw.currentWeather
+    : DEFAULT_DYNAMIC_WEATHER.currentWeather;
+  const validFreq = raw?.frequency && raw.frequency in WEATHER_FREQUENCY_LABELS
+    ? raw.frequency
+    : DEFAULT_DYNAMIC_WEATHER.frequency;
   return {
     ...DEFAULT_DYNAMIC_WEATHER,
     ...(raw ?? {}),
-    timeOfDay: Number.isFinite(raw?.timeOfDay) ? (((raw!.timeOfDay as number) % 24) + 24) % 24 : DEFAULT_DYNAMIC_WEATHER.timeOfDay,
-    cycleSpeed: Number.isFinite(raw?.cycleSpeed) ? Math.max(0, Math.min(8, raw!.cycleSpeed as number)) : DEFAULT_DYNAMIC_WEATHER.cycleSpeed,
-    transitionSpeed: Number.isFinite(raw?.transitionSpeed) ? Math.max(0.15, Math.min(4, raw!.transitionSpeed as number)) : DEFAULT_DYNAMIC_WEATHER.transitionSpeed,
-    windStrength: Number.isFinite(raw?.windStrength) ? Math.max(0, Math.min(2.5, raw!.windStrength as number)) : DEFAULT_DYNAMIC_WEATHER.windStrength,
-    nightDarkness: Number.isFinite(raw?.nightDarkness) ? Math.max(0.4, Math.min(1, raw!.nightDarkness as number)) : DEFAULT_DYNAMIC_WEATHER.nightDarkness,
+    currentWeather: validType,
+    frequency: validFreq,
+    customIntervalSec: Number.isFinite(raw?.customIntervalSec)
+      ? Math.max(5, Math.min(240, Math.round(raw!.customIntervalSec as number)))
+      : DEFAULT_DYNAMIC_WEATHER.customIntervalSec,
+    timeOfDay: Number.isFinite(raw?.timeOfDay)
+      ? (((raw!.timeOfDay as number) % 24) + 24) % 24
+      : DEFAULT_DYNAMIC_WEATHER.timeOfDay,
+    cycleSpeed: Number.isFinite(raw?.cycleSpeed)
+      ? Math.max(0, Math.min(8, raw!.cycleSpeed as number))
+      : DEFAULT_DYNAMIC_WEATHER.cycleSpeed,
+    transitionSpeed: Number.isFinite(raw?.transitionSpeed)
+      ? Math.max(0.15, Math.min(4, raw!.transitionSpeed as number))
+      : DEFAULT_DYNAMIC_WEATHER.transitionSpeed,
+    windStrength: Number.isFinite(raw?.windStrength)
+      ? Math.max(0, Math.min(2.5, raw!.windStrength as number))
+      : DEFAULT_DYNAMIC_WEATHER.windStrength,
+    nightDarkness: Number.isFinite(raw?.nightDarkness)
+      ? Math.max(0.4, Math.min(1, raw!.nightDarkness as number))
+      : DEFAULT_DYNAMIC_WEATHER.nightDarkness,
   };
 }
 
@@ -54,26 +81,35 @@ interface WeatherPreset {
   rain: number;            // 0..1
   snow: number;            // 0..1
   fog: number;             // 0..1
-  wind: number;            // 0..2
+  wind: number;            // 0..2.2
   lightDim: number;        // 0.15..1
   lightning: number;       // 0..1
   mistOpacity: number;     // 0..1
+  dust: number;            // 0..1
+  aurora: number;          // 0..1
 }
 
 const WEATHER_PRESETS: Record<WeatherType, WeatherPreset> = {
-  clear:   { cloudCoverage: 0.18, cloudDarkness: 0.05, rain: 0,    snow: 0,    fog: 0.00, wind: 0.28, lightDim: 1.00, lightning: 0,    mistOpacity: 0.0 },
-  cloudy:  { cloudCoverage: 0.72, cloudDarkness: 0.42, rain: 0,    snow: 0,    fog: 0.18, wind: 0.55, lightDim: 0.58, lightning: 0,    mistOpacity: 0.18 },
-  drizzle: { cloudCoverage: 0.78, cloudDarkness: 0.52, rain: 0.32, snow: 0,    fog: 0.34, wind: 0.65, lightDim: 0.50, lightning: 0,    mistOpacity: 0.32 },
-  rain:    { cloudCoverage: 0.90, cloudDarkness: 0.72, rain: 0.76, snow: 0,    fog: 0.52, wind: 1.05, lightDim: 0.36, lightning: 0.05, mistOpacity: 0.52 },
-  storm:   { cloudCoverage: 0.98, cloudDarkness: 0.95, rain: 1.00, snow: 0,    fog: 0.68, wind: 1.85, lightDim: 0.20, lightning: 1.00, mistOpacity: 0.72 },
-  snow:    { cloudCoverage: 0.80, cloudDarkness: 0.30, rain: 0,    snow: 1.00, fog: 0.48, wind: 0.60, lightDim: 0.62, lightning: 0,    mistOpacity: 0.42 },
-  fog:     { cloudCoverage: 0.84, cloudDarkness: 0.45, rain: 0,    snow: 0,    fog: 0.96, wind: 0.22, lightDim: 0.44, lightning: 0,    mistOpacity: 0.88 },
-  windy:   { cloudCoverage: 0.56, cloudDarkness: 0.30, rain: 0,    snow: 0,    fog: 0.22, wind: 1.95, lightDim: 0.78, lightning: 0,    mistOpacity: 0.45 },
+  clear:     { cloudCoverage: 0.16, cloudDarkness: 0.04, rain: 0,    snow: 0,    fog: 0.00, wind: 0.25, lightDim: 1.00, lightning: 0,    mistOpacity: 0.00, dust: 0.00, aurora: 0.05 },
+  cloudy:    { cloudCoverage: 0.68, cloudDarkness: 0.36, rain: 0,    snow: 0,    fog: 0.16, wind: 0.50, lightDim: 0.62, lightning: 0,    mistOpacity: 0.16, dust: 0.00, aurora: 0.00 },
+  overcast:  { cloudCoverage: 0.94, cloudDarkness: 0.72, rain: 0,    snow: 0,    fog: 0.38, wind: 0.75, lightDim: 0.38, lightning: 0.04, mistOpacity: 0.34, dust: 0.00, aurora: 0.00 },
+  drizzle:   { cloudCoverage: 0.78, cloudDarkness: 0.52, rain: 0.34, snow: 0,    fog: 0.34, wind: 0.62, lightDim: 0.50, lightning: 0,    mistOpacity: 0.32, dust: 0.00, aurora: 0.00 },
+  rain:      { cloudCoverage: 0.90, cloudDarkness: 0.74, rain: 0.78, snow: 0,    fog: 0.54, wind: 1.05, lightDim: 0.34, lightning: 0.06, mistOpacity: 0.54, dust: 0.00, aurora: 0.00 },
+  storm:     { cloudCoverage: 0.98, cloudDarkness: 0.96, rain: 1.00, snow: 0,    fog: 0.70, wind: 1.90, lightDim: 0.18, lightning: 1.00, mistOpacity: 0.74, dust: 0.00, aurora: 0.00 },
+  snow:      { cloudCoverage: 0.80, cloudDarkness: 0.28, rain: 0,    snow: 0.76, fog: 0.46, wind: 0.55, lightDim: 0.64, lightning: 0,    mistOpacity: 0.42, dust: 0.00, aurora: 0.00 },
+  blizzard:  { cloudCoverage: 0.96, cloudDarkness: 0.55, rain: 0,    snow: 1.00, fog: 0.88, wind: 2.15, lightDim: 0.34, lightning: 0,    mistOpacity: 0.86, dust: 0.00, aurora: 0.00 },
+  fog:       { cloudCoverage: 0.84, cloudDarkness: 0.44, rain: 0,    snow: 0,    fog: 0.96, wind: 0.20, lightDim: 0.42, lightning: 0,    mistOpacity: 0.92, dust: 0.00, aurora: 0.00 },
+  windy:     { cloudCoverage: 0.54, cloudDarkness: 0.28, rain: 0,    snow: 0,    fog: 0.20, wind: 1.95, lightDim: 0.78, lightning: 0,    mistOpacity: 0.44, dust: 0.35, aurora: 0.00 },
+  sandstorm: { cloudCoverage: 0.88, cloudDarkness: 0.64, rain: 0,    snow: 0,    fog: 0.86, wind: 2.05, lightDim: 0.42, lightning: 0,    mistOpacity: 0.82, dust: 1.00, aurora: 0.00 },
+  aurora:    { cloudCoverage: 0.20, cloudDarkness: 0.08, rain: 0,    snow: 0,    fog: 0.14, wind: 0.32, lightDim: 0.86, lightning: 0,    mistOpacity: 0.14, dust: 0.00, aurora: 1.00 },
 };
 
-const ALL_WEATHER_TYPES: WeatherType[] = ['clear', 'cloudy', 'drizzle', 'rain', 'storm', 'snow', 'fog', 'windy'];
+const ALL_WEATHER_TYPES: WeatherType[] = [
+  'clear', 'cloudy', 'overcast', 'drizzle', 'rain', 'storm',
+  'snow', 'blizzard', 'fog', 'windy', 'sandstorm', 'aurora',
+];
 
-const FREQ_RANGES: Record<WeatherFrequency, [number, number]> = {
+const FREQ_RANGES: Record<Exclude<WeatherFrequency, 'custom'>, [number, number]> = {
   low: [70, 110],
   normal: [35, 55],
   high: [16, 28],
@@ -110,15 +146,20 @@ export interface WeatherLightingFrame {
   envIntensityMult: number;
   bgIntensityMult: number;
   exposureMult: number;
+  sceneSunScale: number;   // Scales user sun/ambient lights so lamps/torches pop at night
+  groundLightScale: number;// Scales unlit ground/grid plane brightness
   fogActive: boolean;
+  fogStrength: number;
   fogColor: THREE.Color;
   fogNear: number;
   fogFar: number;
   lightningFlash: number;
+  cloudDarkness: number;
 }
 
 const RAIN_COUNT = 2200;
-const SNOW_COUNT = 1600;
+const SNOW_COUNT = 1800;
+const DUST_COUNT = 1400;
 const MIST_COUNT = 220;
 const BOX_XZ = 46;
 const BOX_Y = 26;
@@ -146,9 +187,9 @@ function createMistTexture(): THREE.CanvasTexture {
   c.height = 128;
   const ctx = c.getContext('2d')!;
   const g = ctx.createRadialGradient(64, 64, 8, 64, 64, 62);
-  g.addColorStop(0, 'rgba(215,226,240,0.42)');
-  g.addColorStop(0.5, 'rgba(195,210,228,0.18)');
-  g.addColorStop(1, 'rgba(180,196,216,0)');
+  g.addColorStop(0, 'rgba(225,232,242,0.44)');
+  g.addColorStop(0.5, 'rgba(205,216,232,0.18)');
+  g.addColorStop(1, 'rgba(190,204,222,0)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c);
@@ -172,19 +213,28 @@ export function phaseLabelForHour(timeOfDay: number): string {
   return 'Noite';
 }
 
-function pickNextWeather(current: WeatherType): WeatherType {
-  // Natural weighted transitions so weather evolves convincingly
-  const weights: Partial<Record<WeatherType, Array<[WeatherType, number]>>> = {
-    clear:   [['cloudy', 3.0], ['windy', 1.8], ['fog', 1.2], ['drizzle', 1.0], ['snow', 0.8], ['rain', 0.7], ['storm', 0.4]],
-    cloudy:  [['clear', 2.0], ['drizzle', 2.2], ['rain', 2.0], ['fog', 1.6], ['windy', 1.4], ['snow', 1.2], ['storm', 1.0]],
-    drizzle: [['rain', 2.4], ['cloudy', 2.0], ['fog', 1.4], ['storm', 1.1], ['clear', 0.9], ['snow', 0.8]],
-    rain:    [['storm', 2.2], ['cloudy', 1.8], ['drizzle', 1.8], ['fog', 1.2], ['windy', 1.0], ['clear', 0.7]],
-    storm:   [['rain', 2.8], ['cloudy', 1.8], ['windy', 1.4], ['fog', 1.0], ['drizzle', 0.9]],
-    snow:    [['cloudy', 2.2], ['fog', 1.6], ['clear', 1.4], ['windy', 1.2], ['drizzle', 0.5]],
-    fog:     [['cloudy', 2.2], ['clear', 1.8], ['drizzle', 1.6], ['rain', 1.0], ['snow', 1.0]],
-    windy:   [['clear', 1.8], ['cloudy', 2.2], ['storm', 1.4], ['rain', 1.2], ['snow', 0.8], ['fog', 0.6]],
+function pickNextWeather(current: WeatherType, dayFactor: number): WeatherType {
+  // Natural meteorological Markov graph weighted by time of day
+  const isNight = dayFactor < 0.35;
+  const nightAuroraW = isNight ? 2.4 : 0.15;
+  const fogBoost = dayFactor < 0.5 ? 1.45 : 0.85;
+
+  const baseWeights: Partial<Record<WeatherType, Array<[WeatherType, number]>>> = {
+    clear:     [['cloudy', 2.8], ['windy', 1.7], ['fog', 1.1 * fogBoost], ['drizzle', 0.9], ['snow', 0.8], ['rain', 0.6], ['sandstorm', 0.55], ['aurora', nightAuroraW]],
+    cloudy:    [['clear', 1.8], ['overcast', 2.3], ['drizzle', 2.1], ['rain', 1.8], ['fog', 1.5 * fogBoost], ['windy', 1.4], ['snow', 1.1], ['storm', 0.8]],
+    overcast:  [['rain', 2.5], ['storm', 1.9], ['drizzle', 2.0], ['cloudy', 1.7], ['fog', 1.5], ['snow', 1.1], ['blizzard', 0.75]],
+    drizzle:   [['rain', 2.4], ['cloudy', 2.0], ['overcast', 1.6], ['fog', 1.4 * fogBoost], ['storm', 1.0], ['clear', 0.9], ['snow', 0.7]],
+    rain:      [['storm', 2.3], ['overcast', 1.9], ['drizzle', 1.8], ['cloudy', 1.6], ['fog', 1.2], ['windy', 0.9], ['clear', 0.6]],
+    storm:     [['rain', 2.8], ['overcast', 2.1], ['windy', 1.5], ['cloudy', 1.5], ['fog', 1.0], ['drizzle', 0.8]],
+    snow:      [['blizzard', 1.8], ['cloudy', 2.0], ['overcast', 1.4], ['fog', 1.5], ['clear', 1.4], ['windy', 1.1], ['aurora', nightAuroraW * 0.8]],
+    blizzard:  [['snow', 2.8], ['overcast', 1.8], ['windy', 1.6], ['fog', 1.4], ['cloudy', 1.1]],
+    fog:       [['cloudy', 2.2], ['clear', 1.6], ['drizzle', 1.6], ['overcast', 1.3], ['rain', 0.9], ['snow', 0.9], ['aurora', nightAuroraW * 0.6]],
+    windy:     [['clear', 1.7], ['cloudy', 2.0], ['sandstorm', 1.5], ['storm', 1.4], ['rain', 1.1], ['blizzard', 0.9], ['overcast', 1.1]],
+    sandstorm: [['windy', 2.6], ['clear', 1.6], ['fog', 1.2], ['cloudy', 1.2], ['overcast', 0.9]],
+    aurora:    [['clear', 2.6], ['cloudy', 1.4], ['snow', 1.0], ['fog', 1.1], ['windy', 0.8]],
   };
-  const table = weights[current] ?? ALL_WEATHER_TYPES.filter((w) => w !== current).map((w) => [w, 1]);
+
+  const table = baseWeights[current] ?? ALL_WEATHER_TYPES.filter((w) => w !== current).map((w) => [w, 1]);
   const total = table.reduce((s, [, w]) => s + w, 0);
   let r = Math.random() * total;
   for (const [type, w] of table) {
@@ -195,41 +245,44 @@ function pickNextWeather(current: WeatherType): WeatherType {
 }
 
 // Reusable scratch colors to avoid per-frame allocations
-const cDayZenith = new THREE.Color('#2762b0');
-const cDayHorizon = new THREE.Color('#9fc4eb');
-const cTwilightZenith = new THREE.Color('#1d2450');
-const cTwilightHorizon = new THREE.Color('#d97148');
-const cNightZenith = new THREE.Color('#02040a');
-const cNightHorizon = new THREE.Color('#050914');
-const cOvercastDay = new THREE.Color('#5a6573');
-const cOvercastNight = new THREE.Color('#04070d');
-const cStormDay = new THREE.Color('#1f2630');
-const cStormNight = new THREE.Color('#020306');
-const cFogDay = new THREE.Color('#98a4b2');
-const cFogNight = new THREE.Color('#090d16');
-const cSnowDay = new THREE.Color('#b6c6d9');
-const cSnowNight = new THREE.Color('#0b1220');
+const cDayZenith = new THREE.Color('#235da8');
+const cDayHorizon = new THREE.Color('#97bfe8');
+const cTwilightZenith = new THREE.Color('#181f46');
+const cTwilightHorizon = new THREE.Color('#d86c42');
+const cNightZenith = new THREE.Color('#010206');
+const cNightHorizon = new THREE.Color('#03060e');
+const cOvercastDay = new THREE.Color('#535f6e');
+const cOvercastNight = new THREE.Color('#020409');
+const cStormDay = new THREE.Color('#1a212b');
+const cStormNight = new THREE.Color('#010204');
+const cFogDay = new THREE.Color('#9aa6b5');
+const cFogNight = new THREE.Color('#050810');
+const cSnowDay = new THREE.Color('#b4c4d8');
+const cSnowNight = new THREE.Color('#060a14');
+const cSandDay = new THREE.Color('#b88958');
+const cSandNight = new THREE.Color('#140d07');
 
 const cKeyDay = new THREE.Color('#fff7ea');
-const cKeySunset = new THREE.Color('#ff8c4a');
-const cKeyMoon = new THREE.Color('#7aa2e6');
-const cKeyStorm = new THREE.Color('#90a4c2');
-const cLightning = new THREE.Color('#d9e9ff');
+const cKeySunset = new THREE.Color('#ff8946');
+const cKeyMoon = new THREE.Color('#6b95dc');
+const cKeyStorm = new THREE.Color('#869ab8');
+const cLightning = new THREE.Color('#d8e8ff');
 
-const cFillDay = new THREE.Color('#d2e2ff');
-const cFillTwilight = new THREE.Color('#756ca8');
-const cFillNight = new THREE.Color('#15223d');
+const cFillDay = new THREE.Color('#cfe0ff');
+const cFillTwilight = new THREE.Color('#6d629c');
+const cFillNight = new THREE.Color('#0c162b');
 
-const cAmbDay = new THREE.Color('#c8d9f0');
-const cAmbTwilight = new THREE.Color('#5b4f78');
-const cAmbNight = new THREE.Color('#0c1428');
+const cAmbDay = new THREE.Color('#c5d7ef');
+const cAmbTwilight = new THREE.Color('#4a3f68');
+const cAmbNight = new THREE.Color('#050a16');
 
-const cHemiGroundDay = new THREE.Color('#424852');
-const cHemiGroundNight = new THREE.Color('#04060b');
+const cHemiGroundDay = new THREE.Color('#3f454f');
+const cHemiGroundNight = new THREE.Color('#020306');
 
 /**
  * Unified Dynamic Atmosphere, Day/Night Cycle & Weather Engine.
- * Layers cleanly with a single imported 360° Skybox OR acts as a standalone procedural sky dome.
+ * Works inside a SINGLE Skybox (procedural sky dome or layered over an imported 360°/HDR/3D skybox)
+ * across both Editor and Runtime.
  */
 export class DynamicWeatherSystem {
   readonly group = new THREE.Group();
@@ -238,6 +291,8 @@ export class DynamicWeatherSystem {
   private rainSeeds: Float32Array;
   private snowPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private snowSeeds: Float32Array;
+  private dustPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  private dustSeeds: Float32Array;
   private mistPoints: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private mistSeeds: Float32Array;
   private snowTex: THREE.CanvasTexture;
@@ -281,11 +336,15 @@ export class DynamicWeatherSystem {
     envIntensityMult: 1,
     bgIntensityMult: 1,
     exposureMult: 1,
+    sceneSunScale: 1,
+    groundLightScale: 1,
     fogActive: false,
+    fogStrength: 0,
     fogColor: new THREE.Color('#9aa6b5'),
     fogNear: 20,
     fogFar: 180,
     lightningFlash: 0,
+    cloudDarkness: 0,
   };
 
   private lastEmitAt = 0;
@@ -295,14 +354,16 @@ export class DynamicWeatherSystem {
   private tmpZenith = new THREE.Color();
   private tmpHorizon = new THREE.Color();
   private tmpCloudTint = new THREE.Color();
+  private tmpCloudLit = new THREE.Color();
   private tmpFog = new THREE.Color();
-  private tmpVec = new THREE.Vector3();
+  private tmpToneA = new THREE.Color();
+  private tmpToneB = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
     this.group.name = 'orvia-dynamic-weather';
     this.group.visible = false;
 
-    // 1. Atmospheric Sky Dome Shader (Sun, Moon, Stars, Drifting FBM Clouds, Lightning, Night Darkness)
+    // 1. Atmospheric Sky Dome Shader (Sun, Moon, Stars, Aurora, Sandstorm, Drifting FBM Clouds, Horizon Fog, Lightning, Night Darkness)
     const domeGeo = new THREE.SphereGeometry(280, 48, 32);
     const domeMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
@@ -315,8 +376,11 @@ export class DynamicWeatherSystem {
         uTime: { value: 0 },
         uOpacity: { value: 1 },
         uIsOverlay: { value: 0 },
-        uZenith: { value: new THREE.Color('#2762b0') },
-        uHorizon: { value: new THREE.Color('#9fc4eb') },
+        uNightDarkness: { value: 0.94 },
+        uZenith: { value: new THREE.Color('#235da8') },
+        uHorizon: { value: new THREE.Color('#97bfe8') },
+        uFogColor: { value: new THREE.Color('#97bfe8') },
+        uFogStrength: { value: 0 },
         uCloudColor: { value: new THREE.Color('#ffffff') },
         uCloudLitColor: { value: new THREE.Color('#fff5e0') },
         uSunDir: { value: new THREE.Vector3(0.4, 0.7, 0.4).normalize() },
@@ -326,6 +390,8 @@ export class DynamicWeatherSystem {
         uCloudCoverage: { value: 0.25 },
         uCloudDarkness: { value: 0.1 },
         uStarsAlpha: { value: 0 },
+        uAurora: { value: 0 },
+        uSandstorm: { value: 0 },
         uLightning: { value: 0 },
         uWindOffset: { value: new THREE.Vector2(0, 0) },
       },
@@ -343,8 +409,11 @@ export class DynamicWeatherSystem {
         uniform float uTime;
         uniform float uOpacity;
         uniform float uIsOverlay;
+        uniform float uNightDarkness;
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
+        uniform vec3 uFogColor;
+        uniform float uFogStrength;
         uniform vec3 uCloudColor;
         uniform vec3 uCloudLitColor;
         uniform vec3 uSunDir;
@@ -354,6 +423,8 @@ export class DynamicWeatherSystem {
         uniform float uCloudCoverage;
         uniform float uCloudDarkness;
         uniform float uStarsAlpha;
+        uniform float uAurora;
+        uniform float uSandstorm;
         uniform float uLightning;
         uniform vec2 uWindOffset;
 
@@ -392,48 +463,61 @@ export class DynamicWeatherSystem {
           float hUp = max(0.0, h);
 
           // Base gradient sky
-          float gradMix = pow(hUp, 0.58);
+          float gradMix = pow(hUp, 0.56);
           vec3 sky = mix(uHorizon, uZenith, gradMix);
 
           // Warm sunrise/sunset horizon band near sun azimuth
           float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
           float moonDot = max(0.0, dot(dir, normalize(uMoonDir)));
           float horizonBand = exp(-abs(h) * 5.2);
-          sky += vec3(0.95, 0.38, 0.16) * pow(sunDot, 3.0) * horizonBand * uTwilightFactor * 0.85;
+          sky += vec3(0.95, 0.38, 0.16) * pow(sunDot, 3.0) * horizonBand * uTwilightFactor * 0.85 * (1.0 - uSandstorm * 0.6);
 
           // Subtle lower hemisphere grounding
           if (h < 0.0) {
-            sky = mix(uHorizon, uZenith * 0.25, min(1.0, -h * 3.0));
+            sky = mix(uHorizon, uZenith * 0.22, min(1.0, -h * 3.0));
           }
 
-          // Sun disk & Mie aureole (hidden under thick clouds)
-          float cloudBlock = clamp(1.0 - uCloudCoverage * 0.85, 0.08, 1.0);
+          // Sun disk & Mie aureole (hidden under thick clouds / sandstorm)
+          float cloudBlock = clamp(1.0 - max(uCloudCoverage, uSandstorm) * 0.88, 0.05, 1.0);
           float sunHalo = pow(sunDot, 16.0) * 0.55 + pow(sunDot, 220.0) * 1.4;
           float sunDisk = smoothstep(0.9985, 0.9994, sunDot) * 2.2;
           vec3 sunCol = mix(vec3(1.0, 0.55, 0.28), vec3(1.0, 0.96, 0.88), clamp(uDayFactor, 0.0, 1.0));
           float sunVis = smoothstep(-0.08, 0.14, uSunDir.y) * smoothstep(-0.02, 0.06, h) * cloudBlock;
           sky += sunCol * (sunHalo + sunDisk) * sunVis;
 
-          // Moon disk & soft halo
-          float moonHalo = pow(moonDot, 42.0) * 0.35;
-          float moonDisk = smoothstep(0.9988, 0.9995, moonDot) * 1.35;
-          float moonVis = smoothstep(-0.05, 0.12, uMoonDir.y) * smoothstep(-0.02, 0.08, h) * (1.0 - uDayFactor * 0.85) * cloudBlock;
-          sky += vec3(0.76, 0.86, 1.0) * (moonHalo + moonDisk) * moonVis;
+          // Moon disk & crisp cool halo
+          float moonHalo = pow(moonDot, 42.0) * 0.28;
+          float moonDisk = smoothstep(0.9988, 0.9995, moonDot) * 1.25;
+          float moonVis = smoothstep(-0.05, 0.12, uMoonDir.y) * smoothstep(-0.02, 0.08, h) * (1.0 - uDayFactor * 0.88) * cloudBlock;
+          sky += vec3(0.72, 0.84, 1.0) * (moonHalo + moonDisk) * moonVis;
 
           // Twinkling night starfield
           float starAlpha = 0.0;
-          if (uStarsAlpha > 0.01 && h > 0.03) {
-            vec2 starUv = vec2(atan(dir.z, dir.x) * 42.0, asin(clamp(dir.y, -1.0, 1.0)) * 52.0);
+          if (uStarsAlpha > 0.01 && h > 0.02) {
+            vec2 starUv = vec2(atan(dir.z, dir.x) * 44.0, asin(clamp(dir.y, -1.0, 1.0)) * 54.0);
             vec2 cell = floor(starUv);
             vec2 local = fract(starUv) - 0.5;
             float rnd = hash21(cell);
-            if (rnd > 0.972) {
+            if (rnd > 0.966) {
               float d = length(local);
-              float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + rnd * 4.0) + rnd * 62.0);
-              float star = smoothstep(0.18, 0.02, d) * twinkle * smoothstep(0.03, 0.22, h);
+              float twinkle = 0.65 + 0.35 * sin(uTime * (2.0 + rnd * 4.5) + rnd * 62.0);
+              float star = smoothstep(0.19, 0.02, d) * twinkle * smoothstep(0.02, 0.22, h);
               starAlpha = star * uStarsAlpha * cloudBlock;
-              sky += mix(vec3(0.82, 0.88, 1.0), vec3(1.0, 0.92, 0.82), fract(rnd * 17.3)) * starAlpha * 1.25;
+              sky += mix(vec3(0.80, 0.88, 1.0), vec3(1.0, 0.92, 0.80), fract(rnd * 17.3)) * starAlpha * 1.35;
             }
+          }
+
+          // Shimmering Aurora Borealis ribbons during night / twilight
+          float auroraGlow = 0.0;
+          if (uAurora > 0.01 && h > 0.05 && uDayFactor < 0.72) {
+            vec2 aUv = vec2(atan(dir.z, dir.x) * 1.9 + dir.x * 0.6, h * 3.8);
+            float wave = sin(aUv.x * 2.4 + uTime * 0.28 + fbm(aUv * 1.5 + uTime * 0.05) * 3.2);
+            float curtain = exp(-pow(wave, 2.0) * 3.4) * smoothstep(0.05, 0.32, h) * smoothstep(0.95, 0.25, h);
+            float rays = 0.55 + 0.45 * noise(vec2(aUv.x * 9.0 + uTime * 0.45, aUv.y * 2.5 - uTime * 0.2));
+            float nightVis = (1.0 - smoothstep(0.1, 0.72, uDayFactor));
+            auroraGlow = curtain * rays * uAurora * nightVis * (0.45 + 0.55 * cloudBlock);
+            vec3 aCol = mix(vec3(0.10, 0.92, 0.54), vec3(0.36, 0.42, 0.96), clamp(h * 1.5, 0.0, 1.0));
+            sky += aCol * auroraGlow * 0.85;
           }
 
           // Layered procedural FBM drifting clouds
@@ -444,30 +528,42 @@ export class DynamicWeatherSystem {
             float n1 = fbm(p1);
             float n2 = fbm(p2);
             float combined = n1 * 0.68 + n2 * 0.32;
-            float threshold = mix(0.82, 0.18, clamp(uCloudCoverage, 0.0, 1.0));
+            float threshold = mix(0.82, 0.16, clamp(uCloudCoverage, 0.0, 1.0));
             cloudDensity = smoothstep(threshold - 0.18, threshold + 0.22, combined);
             cloudDensity *= smoothstep(0.01, 0.20, h);
             float rimLight = pow(max(sunDot, moonDot * 0.55), 3.0) * (1.0 - cloudDensity * 0.55);
             vec3 cCol = mix(uCloudColor, uCloudLitColor, rimLight * (1.0 - uCloudDarkness * 0.55));
-            // Storm lightning internal cloud glow
             cCol += vec3(0.75, 0.86, 1.0) * uLightning * (0.45 + n2 * 0.95);
             sky = mix(sky, cCol, clamp(cloudDensity * (0.55 + uCloudDarkness * 0.42), 0.0, 0.96));
           }
+
+          // Horizon fog & sandstorm haze integration with scene fog
+          float horizonFog = exp(-abs(h) * mix(6.5, 1.85, clamp(max(uFogStrength, uSandstorm), 0.0, 1.0)));
+          float fogBlend = clamp(horizonFog * uFogStrength * 0.95 + uSandstorm * 0.48, 0.0, 0.96);
+          sky = mix(sky, uFogColor, fogBlend);
 
           // Ambient lightning sky flash
           sky += vec3(0.55, 0.68, 0.95) * uLightning * 0.55;
 
           float outAlpha = uOpacity;
           if (uIsOverlay > 0.5) {
-            // Over an imported 360° skybox: keep the imported skybox visible on clear day,
-            // smoothly cover with dark night veil, stars, moon, clouds & lightning flashes!
-            float nightVeil = (1.0 - uDayFactor) * 0.86;
-            float hazeVeil = uCloudDarkness * 0.58;
-            float celestialAlpha = max(sunDisk * sunVis * 0.35, max(moonVis * moonDisk, starAlpha));
-            outAlpha = clamp(max(max(nightVeil, max(hazeVeil, cloudDensity * 0.88)), celestialAlpha) + uLightning * 0.45, 0.0, 0.96) * uOpacity;
+            // Over a SINGLE imported 360°/HDR/3D skybox: keep the imported skybox vivid on clear day,
+            // smoothly cover with deep night darkness, fog/sandstorm veil, stars, aurora, moon, clouds & lightning!
+            float nightVeil = (1.0 - uDayFactor) * (0.85 + 0.135 * uNightDarkness);
+            float hazeVeil = max(uCloudDarkness * 0.56, fogBlend);
+            float celestialAlpha = max(
+              max(sunDisk * sunVis * 0.35, max(moonVis * moonDisk, starAlpha)),
+              auroraGlow * 0.85
+            );
+            outAlpha = clamp(
+              max(max(nightVeil, max(hazeVeil, cloudDensity * 0.90)), celestialAlpha) + uLightning * 0.45,
+              0.0,
+              0.985
+            ) * uOpacity;
           }
 
           gl_FragColor = vec4(sky, outAlpha);
+          #include <colorspace_fragment>
         }
       `,
     });
@@ -477,7 +573,7 @@ export class DynamicWeatherSystem {
     this.group.add(this.skyDome);
 
     // 2. 3D Rain / Storm Streaks
-    this.rainSeeds = new Float32Array(RAIN_COUNT * 4); // x, y, z, speed
+    this.rainSeeds = new Float32Array(RAIN_COUNT * 4);
     const rainPos = new Float32Array(RAIN_COUNT * 6);
     for (let i = 0; i < RAIN_COUNT; i++) {
       this.rainSeeds[i * 4] = (Math.random() - 0.5) * BOX_XZ;
@@ -500,9 +596,9 @@ export class DynamicWeatherSystem {
     this.rainLines.renderOrder = 20;
     this.group.add(this.rainLines);
 
-    // 3. 3D Snow Flakes
+    // 3. 3D Snow / Blizzard Flakes
     this.snowTex = createSoftCircleTexture();
-    this.snowSeeds = new Float32Array(SNOW_COUNT * 4); // x, y, z, phase
+    this.snowSeeds = new Float32Array(SNOW_COUNT * 4);
     const snowPos = new Float32Array(SNOW_COUNT * 3);
     for (let i = 0; i < SNOW_COUNT; i++) {
       this.snowSeeds[i * 4] = (Math.random() - 0.5) * BOX_XZ;
@@ -528,7 +624,34 @@ export class DynamicWeatherSystem {
     this.snowPoints.renderOrder = 21;
     this.group.add(this.snowPoints);
 
-    // 4. Low-lying Fog / Mist / Wind Gust Wisps
+    // 4. Wind-blown Dust / Sandstorm Grains
+    this.dustSeeds = new Float32Array(DUST_COUNT * 4);
+    const dustPos = new Float32Array(DUST_COUNT * 3);
+    for (let i = 0; i < DUST_COUNT; i++) {
+      this.dustSeeds[i * 4] = (Math.random() - 0.5) * BOX_XZ;
+      this.dustSeeds[i * 4 + 1] = Math.random() * 14 - 2.0;
+      this.dustSeeds[i * 4 + 2] = (Math.random() - 0.5) * BOX_XZ;
+      this.dustSeeds[i * 4 + 3] = 0.7 + Math.random() * 0.9;
+    }
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+    const dustMat = new THREE.PointsMaterial({
+      color: '#d4a36a',
+      map: this.snowTex,
+      size: 0.16,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      fog: true,
+    });
+    this.dustPoints = new THREE.Points(dustGeo, dustMat);
+    this.dustPoints.frustumCulled = false;
+    this.dustPoints.visible = false;
+    this.dustPoints.renderOrder = 20;
+    this.group.add(this.dustPoints);
+
+    // 5. Low-lying Fog / Mist / Sandstorm Wisps
     this.mistTex = createMistTexture();
     this.mistSeeds = new Float32Array(MIST_COUNT * 4);
     const mistPos = new Float32Array(MIST_COUNT * 3);
@@ -556,7 +679,7 @@ export class DynamicWeatherSystem {
     this.mistPoints.renderOrder = 19;
     this.group.add(this.mistPoints);
 
-    // 5. Jagged Lightning Bolt
+    // 6. Jagged Lightning Bolt
     this.boltPositions = new Float32Array(12 * 3);
     const boltGeo = new THREE.BufferGeometry();
     boltGeo.setAttribute('position', new THREE.BufferAttribute(this.boltPositions, 3));
@@ -596,17 +719,21 @@ export class DynamicWeatherSystem {
   }
 
   private scheduleNextChange() {
+    if (this.config.frequency === 'custom') {
+      const base = Math.max(5, Math.min(240, this.config.customIntervalSec ?? 40));
+      this.nextChangeTimer = base * (0.8 + Math.random() * 0.4);
+      return;
+    }
     const [lo, hi] = FREQ_RANGES[this.config.frequency] ?? FREQ_RANGES.normal;
     this.nextChangeTimer = lo + Math.random() * (hi - lo);
   }
 
   syncConfig(raw?: Partial<DynamicWeatherData> | null) {
     const next = normalizeWeatherData(raw);
-    const sig = `${next.enabled}|${next.timeOfDay.toFixed(2)}|${next.currentWeather}|${next.frequency}`;
+    const sig = `${next.enabled}|${next.timeOfDay.toFixed(2)}|${next.currentWeather}|${next.frequency}|${next.customIntervalSec}`;
     const prev = this.config;
     this.config = next;
 
-    // Only snap simulated clock/weather when the user explicitly changes them in Inspector
     if (sig !== this.lastConfigSig) {
       if (Math.abs(next.timeOfDay - prev.timeOfDay) > 0.02 || next.enabled !== prev.enabled) {
         this.simTimeOfDay = next.timeOfDay;
@@ -615,7 +742,7 @@ export class DynamicWeatherSystem {
         this.activeWeather = next.currentWeather;
         this.scheduleNextChange();
       }
-      if (next.frequency !== prev.frequency) {
+      if (next.frequency !== prev.frequency || next.customIntervalSec !== prev.customIntervalSec) {
         this.scheduleNextChange();
       }
       this.lastConfigSig = sig;
@@ -629,6 +756,16 @@ export class DynamicWeatherSystem {
     this.activeWeather = type;
     this.scheduleNextChange();
     this.emitSnapshot(true);
+  }
+
+  randomizeWeather() {
+    this.activeWeather = pickNextWeather(this.activeWeather, this.lighting.dayFactor);
+    this.scheduleNextChange();
+    this.emitSnapshot(true);
+  }
+
+  setDomeCenter(pos: THREE.Vector3) {
+    this.skyDome.position.copy(pos);
   }
 
   triggerLightning(cameraPos?: THREE.Vector3) {
@@ -687,21 +824,34 @@ export class DynamicWeatherSystem {
 
     // 1. Advance automatic day/night clock
     if (cfg.dayNightEnabled && cfg.cycleSpeed > 0) {
-      // 1x speed = 1 game hour every ~12 real seconds (full 24h cycle in ~4.8 min)
       this.simTimeOfDay = (this.simTimeOfDay + (dt * cfg.cycleSpeed) / 12) % 24;
     }
 
-    // 2. Advance random automatic weather event scheduler
+    // 2. Compute sun & moon orbital directions first so weather RNG knows day/night
+    const hourAngle = ((this.simTimeOfDay - 6) / 24) * Math.PI * 2;
+    const sunElev = Math.sin(hourAngle);
+    const sunHoriz = Math.cos(hourAngle);
+    this.lighting.sunDirection.set(sunHoriz * 0.85, sunElev, 0.42).normalize();
+    this.lighting.moonDirection.copy(this.lighting.sunDirection).negate();
+    this.lighting.sunElevation = sunElev;
+
+    const dayFactor = THREE.MathUtils.smoothstep(sunElev, -0.14, 0.24);
+    const twilightFactor =
+      Math.max(0, 1 - Math.abs(sunElev - 0.03) / 0.24) *
+      THREE.MathUtils.smoothstep(sunElev, -0.22, -0.04);
+
+    // 3. Advance random automatic weather event scheduler
     if (cfg.autoWeather) {
       this.nextChangeTimer -= dt;
       if (this.nextChangeTimer <= 0) {
-        this.activeWeather = pickNextWeather(this.activeWeather);
+        this.activeWeather = pickNextWeather(this.activeWeather, dayFactor);
         this.scheduleNextChange();
+        this.emitSnapshot(true);
       }
     }
 
-    // 3. Smooth natural transition toward target weather preset
-    const target = WEATHER_PRESETS[this.activeWeather];
+    // 4. Smooth natural transition toward target weather preset
+    const target = WEATHER_PRESETS[this.activeWeather] ?? WEATHER_PRESETS.clear;
     const k = 1 - Math.exp(-dt * 0.42 * cfg.transitionSpeed);
     const cur = this.current;
     cur.cloudCoverage += (target.cloudCoverage - cur.cloudCoverage) * k;
@@ -713,9 +863,11 @@ export class DynamicWeatherSystem {
     cur.lightDim += (target.lightDim - cur.lightDim) * k;
     cur.lightning += (target.lightning - cur.lightning) * k;
     cur.mistOpacity += (target.mistOpacity - cur.mistOpacity) * k;
+    cur.dust += (target.dust - cur.dust) * k;
+    cur.aurora += (target.aurora - cur.aurora) * k;
 
-    // 4. Lightning logic during storms
-    if (cfg.lightningEnabled && cur.lightning > 0.25) {
+    // 5. Lightning logic during storms / heavy overcast
+    if (cfg.lightningEnabled && cur.lightning > 0.22) {
       this.lightningCooldown -= dt;
       if (this.lightningCooldown <= 0) {
         this.triggerLightning(cameraPos);
@@ -739,22 +891,14 @@ export class DynamicWeatherSystem {
       this.boltLine.visible = false;
     }
 
-    // 5. Compute sun & moon orbital directions (06:00 sunrise, 12:00 zenith, 18:00 sunset, 00:00 nadir)
-    const hourAngle = ((this.simTimeOfDay - 6) / 24) * Math.PI * 2;
-    const sunElev = Math.sin(hourAngle); // -1..+1
-    const sunHoriz = Math.cos(hourAngle);
-    this.lighting.sunDirection.set(sunHoriz * 0.85, sunElev, 0.42).normalize();
-    this.lighting.moonDirection.copy(this.lighting.sunDirection).negate();
-    this.lighting.sunElevation = sunElev;
-
-    // Day factor: smoothly plunges to 0 by astronomical twilight so night is TRULY DARK
-    const dayFactor = THREE.MathUtils.smoothstep(sunElev, -0.14, 0.24);
-    const twilightFactor = Math.max(0, 1 - Math.abs(sunElev - 0.03) / 0.24) * THREE.MathUtils.smoothstep(sunElev, -0.22, -0.04);
-    const darkness = cfg.nightDarkness; // default 0.92
+    const darkness = cfg.nightDarkness; // 0.4..1, default 0.94
+    // Perceptual gamma-calibrated floor so linear intensities actually look dark in sRGB + ACESFilmic
+    const nightFloor = Math.pow(Math.max(0, 1 - darkness), 2.2);
 
     this.lighting.dayFactor = dayFactor;
     this.lighting.twilightFactor = twilightFactor;
     this.lighting.lightningFlash = this.lightningFlash;
+    this.lighting.cloudDarkness = cur.cloudDarkness;
 
     // 6. Compute Sky Dome colors
     this.tmpZenith.copy(cNightZenith).lerp(cDayZenith, dayFactor);
@@ -763,29 +907,60 @@ export class DynamicWeatherSystem {
     this.tmpHorizon.lerp(cTwilightHorizon, twilightFactor * 0.88);
 
     const cloudMix = Math.min(1, cur.cloudDarkness * 0.85);
-    const overcastTone = this.tmpFog.copy(cOvercastNight).lerp(cOvercastDay, dayFactor);
-    const stormTone = new THREE.Color().copy(cStormNight).lerp(cStormDay, dayFactor);
-    this.tmpZenith.lerp(overcastTone, cloudMix * 0.65).lerp(stormTone, cur.lightning * 0.65);
-    this.tmpHorizon.lerp(overcastTone, cloudMix * 0.72).lerp(stormTone, cur.lightning * 0.55);
+    const overcastTone = this.tmpToneA.copy(cOvercastNight).lerp(cOvercastDay, dayFactor);
+    const stormTone = this.tmpToneB.copy(cStormNight).lerp(cStormDay, dayFactor);
+    this.tmpZenith.lerp(overcastTone, cloudMix * 0.65).lerp(stormTone, cur.lightning * 0.68);
+    this.tmpHorizon.lerp(overcastTone, cloudMix * 0.72).lerp(stormTone, cur.lightning * 0.58);
 
-    const snowFactor = cur.snow;
-    if (snowFactor > 0.02) {
-      const snowSky = new THREE.Color().copy(cSnowNight).lerp(cSnowDay, dayFactor);
-      this.tmpZenith.lerp(snowSky, snowFactor * 0.55);
-      this.tmpHorizon.lerp(snowSky, snowFactor * 0.68);
+    if (cur.snow > 0.02) {
+      const snowSky = this.tmpFog.copy(cSnowNight).lerp(cSnowDay, dayFactor);
+      this.tmpZenith.lerp(snowSky, cur.snow * 0.55);
+      this.tmpHorizon.lerp(snowSky, cur.snow * 0.68);
     }
 
-    // Cloud color (bright white-grey in day, very dark navy-charcoal at night!)
+    if (cur.dust > 0.02) {
+      const sandSky = this.tmpFog.copy(cSandNight).lerp(cSandDay, dayFactor);
+      this.tmpZenith.lerp(sandSky, cur.dust * 0.72);
+      this.tmpHorizon.lerp(sandSky, cur.dust * 0.88);
+    }
+
+    // Cloud tint (crisp sunlit white-grey during day, very dark navy-charcoal at night!)
     this.tmpCloudTint
       .copy(cOvercastNight)
-      .lerp(new THREE.Color('#dbe4f0'), dayFactor * (1 - cur.cloudDarkness * 0.68))
-      .lerp(new THREE.Color('#e08a58'), twilightFactor * 0.55)
-      .lerp(stormTone, cur.lightning * 0.6);
+      .lerp(this.tmpFog.set('#dbe4f0'), dayFactor * (1 - cur.cloudDarkness * 0.68))
+      .lerp(this.tmpToneA.set('#e08a58'), twilightFactor * 0.55)
+      .lerp(stormTone, cur.lightning * 0.62);
+    if (cur.dust > 0.05) {
+      this.tmpCloudTint.lerp(this.tmpFog.copy(cSandNight).lerp(cSandDay, dayFactor), cur.dust * 0.6);
+    }
 
-    const cloudLit = new THREE.Color()
-      .copy(cKeyMoon).multiplyScalar(0.28 * (1 - dayFactor))
-      .add(new THREE.Color('#fff4db').multiplyScalar(dayFactor))
+    this.tmpCloudLit
+      .copy(cKeyMoon).multiplyScalar(0.18 * (1 - dayFactor))
+      .add(this.tmpFog.set('#fff4db').multiplyScalar(dayFactor))
       .lerp(cKeySunset, twilightFactor * 0.7);
+
+    // Fog color & density integrated with sky horizon
+    const fogStrength = Math.max(cur.fog, cur.rain * 0.48, cur.snow * 0.48, cur.dust * 0.86);
+    this.lighting.fogStrength = fogStrength;
+    this.lighting.fogActive = fogStrength > 0.05 || dayFactor < 0.3;
+    this.lighting.fogColor.copy(this.tmpHorizon);
+    if (cur.fog > 0.2) {
+      const fTint = this.tmpFog.copy(cFogNight).lerp(cFogDay, dayFactor);
+      this.lighting.fogColor.lerp(fTint, Math.min(1, cur.fog * 0.82));
+    }
+    if (cur.dust > 0.05) {
+      const sTint = this.tmpFog.copy(cSandNight).lerp(cSandDay, dayFactor);
+      this.lighting.fogColor.lerp(sTint, Math.min(1, cur.dust * 0.9));
+    }
+    // Keep night fog deep dark when there isn't bright daylight
+    if (dayFactor < 0.25 && fogStrength < 0.35) {
+      this.lighting.fogColor.multiplyScalar(0.45 + 0.55 * dayFactor / 0.25);
+    }
+    this.lighting.fogNear = THREE.MathUtils.lerp(42, 2.8, fogStrength);
+    this.lighting.fogFar = THREE.MathUtils.lerp(240, 26, fogStrength);
+    if (this.lightningFlash > 0.05) {
+      this.lighting.fogColor.lerp(cLightning, this.lightningFlash * 0.45);
+    }
 
     // 7. Position Sky Dome cleanly centered on active camera inside far clip plane
     const safeDomeScale = Math.max(0.15, Math.min(1, (cameraFar * 0.62) / 280));
@@ -795,28 +970,31 @@ export class DynamicWeatherSystem {
     const u = this.skyDome.material.uniforms;
     u.uTime.value = this.elapsed;
     u.uIsOverlay.value = hasImportedSkybox ? 1 : 0;
+    u.uNightDarkness.value = darkness;
     u.uOpacity.value = 1;
     (u.uZenith.value as THREE.Color).copy(this.tmpZenith);
     (u.uHorizon.value as THREE.Color).copy(this.tmpHorizon);
+    (u.uFogColor.value as THREE.Color).copy(this.lighting.fogColor);
+    u.uFogStrength.value = fogStrength;
     (u.uCloudColor.value as THREE.Color).copy(this.tmpCloudTint);
-    (u.uCloudLitColor.value as THREE.Color).copy(cloudLit);
+    (u.uCloudLitColor.value as THREE.Color).copy(this.tmpCloudLit);
     (u.uSunDir.value as THREE.Vector3).copy(this.lighting.sunDirection);
     (u.uMoonDir.value as THREE.Vector3).copy(this.lighting.moonDirection);
     u.uDayFactor.value = dayFactor;
     u.uTwilightFactor.value = twilightFactor;
     u.uCloudCoverage.value = cfg.cloudsEnabled ? cur.cloudCoverage : 0;
     u.uCloudDarkness.value = cur.cloudDarkness;
-    u.uStarsAlpha.value = cfg.starsEnabled ? (1 - dayFactor) * THREE.MathUtils.smoothstep(-sunElev, 0.02, 0.20) : 0;
+    u.uStarsAlpha.value = cfg.starsEnabled ? (1 - dayFactor) * THREE.MathUtils.smoothstep(-sunElev, 0.01, 0.20) : 0;
+    u.uAurora.value = cur.aurora;
+    u.uSandstorm.value = cur.dust;
     u.uLightning.value = this.lightningFlash;
     const windMult = Math.max(0.08, cfg.windStrength * (0.35 + cur.wind));
     (u.uWindOffset.value as THREE.Vector2).x += dt * 0.028 * windMult;
     (u.uWindOffset.value as THREE.Vector2).y += dt * 0.011 * windMult;
 
     // 8. Compute TRUE Day/Night + Weather Lighting Frame
-    const nightFloor = 1 - darkness; // default 0.08 (truly dark night!)
     const moonVisible = THREE.MathUtils.smoothstep(this.lighting.moonDirection.y, -0.05, 0.25);
 
-    // Key light switches smoothly from Sun (day) -> Amber (twilight) -> Crisp dim Moonlight (night)
     const activeDir = dayFactor > 0.06 ? this.lighting.sunDirection : this.lighting.moonDirection;
     this.lighting.keyPosition.copy(activeDir).multiplyScalar(22);
     this.lighting.keyPosition.y = Math.max(3.5, this.lighting.keyPosition.y);
@@ -825,8 +1003,12 @@ export class DynamicWeatherSystem {
     if (cur.lightning > 0.35 && dayFactor > 0.2) {
       this.lighting.keyColor.lerp(cKeyStorm, cur.lightning * 0.55);
     }
+    if (cur.dust > 0.1) {
+      this.lighting.keyColor.lerp(cSandDay, cur.dust * 0.55 * dayFactor);
+    }
+
     const dayKey = (0.35 + 1.55 * dayFactor) * cur.lightDim;
-    const nightKey = (0.09 + 0.14 * moonVisible) * (0.55 + 0.45 * cur.lightDim) * (0.45 + nightFloor * 1.6);
+    const nightKey = (0.025 + 0.105 * moonVisible) * (0.45 + 0.55 * cur.lightDim) * (0.35 + nightFloor * 2.2);
     this.lighting.keyIntensity = THREE.MathUtils.lerp(nightKey, dayKey, dayFactor) + this.lightningFlash * 2.8;
     if (this.lightningFlash > 0.05) {
       this.lighting.keyColor.lerp(cLightning, Math.min(1, this.lightningFlash * 0.9));
@@ -834,43 +1016,32 @@ export class DynamicWeatherSystem {
 
     // Fill light virtually disappears at night
     this.lighting.fillColor.copy(cFillNight).lerp(cFillDay, dayFactor).lerp(cFillTwilight, twilightFactor * 0.65);
-    this.lighting.fillIntensity = THREE.MathUtils.lerp(0.025 + nightFloor * 0.08, 0.55 * cur.lightDim, dayFactor) + this.lightningFlash * 0.5;
+    this.lighting.fillIntensity = THREE.MathUtils.lerp(0.004 + nightFloor * 0.04, 0.55 * cur.lightDim, dayFactor) + this.lightningFlash * 0.5;
 
-    // Ambient light drops dramatically at night so shadows & surfaces are genuinely dark
+    // Ambient light drops genuinely low at night so shadows & surfaces are truly dark
     this.lighting.ambientColor.copy(cAmbNight).lerp(cAmbDay, dayFactor).lerp(cAmbTwilight, twilightFactor * 0.5);
-    this.lighting.ambientIntensity = THREE.MathUtils.lerp(0.03 + nightFloor * 0.12, 0.38 * (0.65 + 0.35 * cur.lightDim), dayFactor) + this.lightningFlash * 0.6;
+    this.lighting.ambientIntensity = THREE.MathUtils.lerp(0.004 + nightFloor * 0.075, 0.38 * (0.65 + 0.35 * cur.lightDim), dayFactor) + this.lightningFlash * 0.55;
 
     // Hemisphere GI light follows sky/ground
     this.lighting.hemiSkyColor.copy(this.tmpHorizon);
     this.lighting.hemiGroundColor.copy(cHemiGroundNight).lerp(cHemiGroundDay, dayFactor);
-    this.lighting.hemiIntensity = THREE.MathUtils.lerp(0.06 + nightFloor * 0.18, 0.68 * (0.6 + 0.4 * cur.lightDim), dayFactor) + this.lightningFlash * 0.5;
+    this.lighting.hemiIntensity = THREE.MathUtils.lerp(0.012 + nightFloor * 0.12, 0.68 * (0.6 + 0.4 * cur.lightDim), dayFactor) + this.lightningFlash * 0.5;
 
-    // Crucially dim IBL Environment & imported Skybox at night so NO daytime glow remains!
-    this.lighting.envIntensityMult = THREE.MathUtils.lerp(
-      Math.max(0.04, 0.05 + nightFloor * 0.25),
-      Math.max(0.28, cur.lightDim),
-      dayFactor,
-    ) + this.lightningFlash * 0.45;
-    this.lighting.bgIntensityMult = THREE.MathUtils.lerp(
-      Math.max(0.05, 0.06 + nightFloor * 0.3),
-      Math.max(0.32, 0.45 + 0.55 * cur.lightDim),
-      dayFactor,
-    ) + this.lightningFlash * 0.8;
-    this.lighting.exposureMult = THREE.MathUtils.lerp(0.84, 1.0, dayFactor) + this.lightningFlash * 0.22;
+    // Crush IBL Environment & imported Skybox at night so NO daytime glow lingers
+    this.lighting.envIntensityMult =
+      THREE.MathUtils.lerp(Math.max(0.006, 0.008 + nightFloor * 0.16), Math.max(0.24, cur.lightDim), dayFactor) +
+      this.lightningFlash * 0.45;
+    this.lighting.bgIntensityMult =
+      THREE.MathUtils.lerp(Math.max(0.010, 0.012 + nightFloor * 0.22), Math.max(0.28, 0.42 + 0.58 * cur.lightDim), dayFactor) +
+      this.lightningFlash * 0.85;
+    this.lighting.exposureMult = THREE.MathUtils.lerp(0.68, 1.0, dayFactor) + this.lightningFlash * 0.22;
 
-    // Atmospheric fog integrates seamlessly with time of day + weather
-    const fogStrength = Math.max(cur.fog, cur.rain * 0.45, cur.snow * 0.42);
-    this.lighting.fogActive = fogStrength > 0.06 || dayFactor < 0.25;
-    this.lighting.fogColor.copy(this.tmpHorizon);
-    if (cur.fog > 0.25) {
-      const fTint = new THREE.Color().copy(cFogNight).lerp(cFogDay, dayFactor);
-      this.lighting.fogColor.lerp(fTint, Math.min(1, cur.fog * 0.85));
-    }
-    this.lighting.fogNear = THREE.MathUtils.lerp(36, 3.5, fogStrength);
-    this.lighting.fogFar = THREE.MathUtils.lerp(220, 28, fogStrength);
-    if (this.lightningFlash > 0.05) {
-      this.lighting.fogColor.lerp(cLightning, this.lightningFlash * 0.45);
-    }
+    // User directional/ambient lights scale down at night (local point/spot/area lights stay 100% bright!)
+    this.lighting.sceneSunScale =
+      THREE.MathUtils.lerp(0.025 + nightFloor * 0.18, cur.lightDim, dayFactor) + this.lightningFlash * 0.65;
+    // Unlit ground/grid shader multiplier
+    this.lighting.groundLightScale =
+      THREE.MathUtils.lerp(0.055 + nightFloor * 0.18, 0.5 + 0.5 * cur.lightDim, dayFactor) + this.lightningFlash * 0.55;
 
     // 9. Update 3D Weather Particles wrapped around camera position
     this.updateParticles(dt, cameraPos, cfg, cur, dayFactor);
@@ -888,6 +1059,7 @@ export class DynamicWeatherSystem {
   ) {
     const showRain = cfg.particlesEnabled && cur.rain > 0.03;
     const showSnow = cfg.particlesEnabled && cur.snow > 0.03;
+    const showDust = cfg.particlesEnabled && cur.dust > 0.05;
     const showMist = cfg.particlesEnabled && cur.mistOpacity > 0.05;
 
     this.rainLines.visible = showRain;
@@ -927,8 +1099,8 @@ export class DynamicWeatherSystem {
       }
       this.rainLines.geometry.attributes.position.needsUpdate = true;
       const mat = this.rainLines.material;
-      mat.opacity = Math.min(0.72, (0.22 + cur.rain * 0.42) * (0.55 + dayFactor * 0.45) + this.lightningFlash * 0.3);
-      mat.color.set('#b8d0ec').multiplyScalar(0.32 + dayFactor * 0.68 + this.lightningFlash * 0.8);
+      mat.opacity = Math.min(0.72, (0.20 + cur.rain * 0.42) * (0.45 + dayFactor * 0.55) + this.lightningFlash * 0.3);
+      mat.color.set('#b8d0ec').multiplyScalar(0.18 + dayFactor * 0.82 + this.lightningFlash * 0.85);
     }
 
     this.snowPoints.visible = showSnow;
@@ -936,15 +1108,15 @@ export class DynamicWeatherSystem {
       const activeCount = Math.floor(SNOW_COUNT * Math.min(1, cur.snow * 1.1));
       this.snowPoints.geometry.setDrawRange(0, activeCount);
       const pos = this.snowPoints.geometry.attributes.position.array as Float32Array;
-      const windX = cfg.windStrength * cur.wind * 1.65;
+      const windX = cfg.windStrength * cur.wind * (1.8 + cur.snow * 2.4);
       const halfXZ = BOX_XZ * 0.5;
 
       for (let i = 0; i < activeCount; i++) {
         const s = i * 4;
         const ph = this.snowSeeds[s + 3];
-        this.snowSeeds[s] += (windX + Math.sin(this.elapsed * 1.2 + ph) * 0.75) * dt;
-        this.snowSeeds[s + 1] -= (1.8 + (ph % 1.4)) * dt;
-        this.snowSeeds[s + 2] += Math.cos(this.elapsed * 0.9 + ph) * 0.55 * dt;
+        this.snowSeeds[s] += (windX + Math.sin(this.elapsed * 1.2 + ph) * 0.8) * dt;
+        this.snowSeeds[s + 1] -= (1.8 + cur.snow * 2.2 + (ph % 1.4)) * dt;
+        this.snowSeeds[s + 2] += Math.cos(this.elapsed * 0.9 + ph) * 0.6 * dt;
 
         if (this.snowSeeds[s + 1] < -BOX_Y * 0.35) this.snowSeeds[s + 1] += BOX_Y;
         if (this.snowSeeds[s] > halfXZ) this.snowSeeds[s] -= BOX_XZ;
@@ -959,8 +1131,35 @@ export class DynamicWeatherSystem {
       this.snowPoints.geometry.attributes.position.needsUpdate = true;
       const mat = this.snowPoints.material;
       mat.opacity = Math.min(0.88, cur.snow * 0.85);
-      // Snow dims realistically at night instead of glowing pure white
-      mat.color.set('#eaf3ff').multiplyScalar(0.18 + dayFactor * 0.82 + this.lightningFlash * 0.65);
+      mat.color.set('#eaf3ff').multiplyScalar(0.10 + dayFactor * 0.90 + this.lightningFlash * 0.65);
+    }
+
+    this.dustPoints.visible = showDust;
+    if (showDust) {
+      const activeCount = Math.floor(DUST_COUNT * Math.min(1, cur.dust * 1.1));
+      this.dustPoints.geometry.setDrawRange(0, activeCount);
+      const pos = this.dustPoints.geometry.attributes.position.array as Float32Array;
+      const speedX = (4.5 + cfg.windStrength * cur.wind * 7.5);
+      const halfXZ = BOX_XZ * 0.5;
+      for (let i = 0; i < activeCount; i++) {
+        const s = i * 4;
+        const m = this.dustSeeds[s + 3];
+        this.dustSeeds[s] += speedX * m * dt;
+        this.dustSeeds[s + 1] += Math.sin(this.elapsed * 2.1 + m * 6) * 0.6 * dt;
+        this.dustSeeds[s + 2] += speedX * 0.25 * m * dt;
+        if (this.dustSeeds[s] > halfXZ) this.dustSeeds[s] -= BOX_XZ;
+        if (this.dustSeeds[s + 2] > halfXZ) this.dustSeeds[s + 2] -= BOX_XZ;
+        if (this.dustSeeds[s + 1] > 12) this.dustSeeds[s + 1] = -2;
+        else if (this.dustSeeds[s + 1] < -2) this.dustSeeds[s + 1] = 12;
+
+        pos[i * 3] = cameraPos.x + this.dustSeeds[s];
+        pos[i * 3 + 1] = Math.max(-1.0, cameraPos.y * 0.35 + this.dustSeeds[s + 1]);
+        pos[i * 3 + 2] = cameraPos.z + this.dustSeeds[s + 2];
+      }
+      this.dustPoints.geometry.attributes.position.needsUpdate = true;
+      const mat = this.dustPoints.material;
+      mat.opacity = Math.min(0.68, cur.dust * (0.28 + dayFactor * 0.34));
+      mat.color.set('#d8a66a').multiplyScalar(0.14 + dayFactor * 0.86);
     }
 
     this.mistPoints.visible = showMist;
@@ -977,8 +1176,7 @@ export class DynamicWeatherSystem {
       }
       this.mistPoints.geometry.attributes.position.needsUpdate = true;
       const mat = this.mistPoints.material;
-      mat.opacity = Math.min(0.32, cur.mistOpacity * (0.14 + dayFactor * 0.14));
-      this.tmpVec.set(this.lighting.fogColor.r, this.lighting.fogColor.g, this.lighting.fogColor.b);
+      mat.opacity = Math.min(0.34, cur.mistOpacity * (0.08 + dayFactor * 0.20));
       mat.color.copy(this.lighting.fogColor).lerp(cLightning, this.lightningFlash * 0.4);
     }
   }
@@ -991,6 +1189,8 @@ export class DynamicWeatherSystem {
     this.rainLines.material.dispose();
     this.snowPoints.geometry.dispose();
     this.snowPoints.material.dispose();
+    this.dustPoints.geometry.dispose();
+    this.dustPoints.material.dispose();
     this.snowTex.dispose();
     this.mistPoints.geometry.dispose();
     this.mistPoints.material.dispose();

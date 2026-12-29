@@ -19,7 +19,11 @@ import { computeMeshBounds } from '../../engine/edit/meshOps';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { createBlankTerrainData } from '../../engine/terrain/TerrainSystem';
 import { DEFAULT_CUSTOM_FRAGMENT_SHADER, DEFAULT_CUSTOM_VERTEX_SHADER } from '../../engine/materials/nodegraph';
-import { SUPPORTED_SKYBOX_ACCEPT, importSkyboxFiles } from '../../engine/io/modelIO';
+import { SUPPORTED_SKYBOX_ACCEPT, computeObjectsWorldBounds, importSkyboxFiles } from '../../engine/io/modelIO';
+import {
+  collectObjectSubtree,
+  formatDimensionsMeters,
+} from '../../engine/scene/worldUnits';
 import {
   DEFAULT_DYNAMIC_WEATHER,
   WEATHER_FREQUENCY_LABELS,
@@ -112,6 +116,12 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const addObjectCollider = useStudio((s) => s.addObjectCollider);
   const updateObjectCollider = useStudio((s) => s.updateObjectCollider);
   const removeObjectCollider = useStudio((s) => s.removeObjectCollider);
+  const autoFitObjectCollider = useStudio((s) => s.autoFitObjectCollider);
+  const autoSetupProjectPhysics = useStudio((s) => s.autoSetupProjectPhysics);
+  const showColliders = useStudio((s) => s.showColliders);
+  const setShowColliders = useStudio((s) => s.setShowColliders);
+  const selectedCollider = useStudio((s) => s.selectedCollider);
+  const setSelectedCollider = useStudio((s) => s.setSelectedCollider);
   const setObjectAI = useStudio((s) => s.setObjectAI);
   const updateTerrain = useStudio((s) => s.updateTerrain);
   const flattenTerrain = useStudio((s) => s.flattenTerrain);
@@ -175,7 +185,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const [tab, setTab] = useState<Tab>('object');
   const [handSide, setHandSide] = useState<'L' | 'R'>('L');
   const [propFilter, setPropFilter] = useState('');
-  const [scaleLocked, setScaleLocked] = useState(true);
+  const [scaleLocked, setScaleLocked] = useState(false);
   const [skyboxBusy, setSkyboxBusy] = useState(false);
   const [weatherLive, setWeatherLive] = useState<WeatherLiveSnapshot | null>(null);
 
@@ -525,160 +535,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </div>
             </Section>
 
-            {!is2d && (() => {
-              const w = normalizeWeatherData(project.environment.weather);
-              const updateWeather = (patch: Partial<DynamicWeatherData>, live = false) =>
-                updateEnvironment({ weather: { ...w, ...patch } }, live);
-              const liveTime = weatherLive && weatherLive.enabled ? weatherLive.formattedTime : formatHour(w.timeOfDay);
-              const livePhase = weatherLive && weatherLive.enabled ? weatherLive.phaseLabel : phaseLabelForHour(w.timeOfDay);
-              const liveCond = weatherLive && weatherLive.enabled ? weatherLive.weatherLabel : WEATHER_LABELS[w.currentWeather];
-              return (
-                <Section title="Clima Dinâmico &amp; Dia/Noite">
-                  <ToggleRow
-                    label="Ativar clima dinâmico"
-                    hint="Funciona em uma única Skybox no Editor e no Runtime"
-                    on={w.enabled}
-                    onChange={(enabled) => updateWeather({ enabled })}
-                  />
-                  {w.enabled && (
-                    <>
-                      <div className="inspector-subtle-note" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                        <div className="row between" style={{ fontSize: 11 }}>
-                          <span style={{ opacity: 0.78 }}>{livePhase} · <b>{liveCond}</b></span>
-                          <span className="badge mono">{liveTime}</span>
-                        </div>
-                        {w.autoWeather && weatherLive?.enabled && (
-                          <div style={{ fontSize: 10, opacity: 0.65 }}>
-                            Próxima mudança aleatória em ~{weatherLive.nextChangeSec}s
-                          </div>
-                        )}
-                      </div>
-
-                      <ToggleRow
-                        label="Ciclo automático dia / noite"
-                        on={w.dayNightEnabled}
-                        onChange={(dayNightEnabled) => updateWeather({ dayNightEnabled })}
-                      />
-                      <SliderField
-                        label="Hora do dia (0–24h)"
-                        value={w.timeOfDay}
-                        min={0}
-                        max={23.95}
-                        step={0.1}
-                        onChange={(timeOfDay) => updateWeather({ timeOfDay }, true)}
-                      />
-                      <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-                        {[
-                          { label: 'Amanhecer', h: 6.2 },
-                          { label: 'Dia', h: 12.5 },
-                          { label: 'Entardecer', h: 18.2 },
-                          { label: 'Noite', h: 23.0 },
-                        ].map((preset) => (
-                          <button
-                            key={preset.label}
-                            type="button"
-                            className="btn tiny"
-                            style={{ flex: '1 1 auto' }}
-                            onClick={() => updateWeather({ timeOfDay: preset.h }, false)}
-                          >
-                            {preset.label}
-                          </button>
-                        ))}
-                      </div>
-                      {w.dayNightEnabled && (
-                        <SliderField
-                          label="Velocidade do ciclo"
-                          value={w.cycleSpeed}
-                          min={0}
-                          max={6}
-                          step={0.1}
-                          onChange={(cycleSpeed) => updateWeather({ cycleSpeed }, true)}
-                        />
-                      )}
-                      <SliderField
-                        label="Escuridão da noite"
-                        value={w.nightDarkness}
-                        min={0.5}
-                        max={1}
-                        step={0.02}
-                        onChange={(nightDarkness) => updateWeather({ nightDarkness }, true)}
-                      />
-
-                      <ToggleRow
-                        label="Clima aleatório automático"
-                        hint="Alterna eventos com transições naturais"
-                        on={w.autoWeather}
-                        onChange={(autoWeather) => updateWeather({ autoWeather })}
-                      />
-                      <Field label="Frequência dos eventos">
-                        <SelectField
-                          value={w.frequency}
-                          onChange={(v) => updateWeather({ frequency: v as WeatherFrequency })}
-                          options={(Object.keys(WEATHER_FREQUENCY_LABELS) as WeatherFrequency[]).map((key) => ({
-                            value: key,
-                            label: WEATHER_FREQUENCY_LABELS[key],
-                          }))}
-                        />
-                      </Field>
-                      <Field label="Clima inicial / testar">
-                        <SelectField
-                          value={w.currentWeather}
-                          onChange={(v) => {
-                            const next = v as WeatherType;
-                            updateWeather({ currentWeather: next });
-                            window.dispatchEvent(new CustomEvent('orvia:weather-trigger', { detail: { type: next } }));
-                          }}
-                          options={(Object.keys(WEATHER_LABELS) as WeatherType[]).map((key) => ({
-                            value: key,
-                            label: WEATHER_LABELS[key],
-                          }))}
-                        />
-                      </Field>
-                      <SliderField
-                        label="Velocidade de transição"
-                        value={w.transitionSpeed}
-                        min={0.2}
-                        max={3}
-                        step={0.05}
-                        onChange={(transitionSpeed) => updateWeather({ transitionSpeed }, true)}
-                      />
-                      <SliderField
-                        label="Força do vento"
-                        value={w.windStrength}
-                        min={0}
-                        max={2.2}
-                        step={0.05}
-                        onChange={(windStrength) => updateWeather({ windStrength }, true)}
-                      />
-
-                      <ToggleRow label="Nuvens dinâmicas" on={w.cloudsEnabled} onChange={(cloudsEnabled) => updateWeather({ cloudsEnabled })} />
-                      <ToggleRow label="Estrelas e lua à noite" on={w.starsEnabled} onChange={(starsEnabled) => updateWeather({ starsEnabled })} />
-                      <ToggleRow label="Chuva, neve e névoa 3D" on={w.particlesEnabled} onChange={(particlesEnabled) => updateWeather({ particlesEnabled })} />
-                      <ToggleRow label="Raios e relâmpagos" on={w.lightningEnabled} onChange={(lightningEnabled) => updateWeather({ lightningEnabled })} />
-
-                      <div className="row" style={{ gap: 6 }}>
-                        <button
-                          type="button"
-                          className="btn small"
-                          style={{ flex: 1 }}
-                          onClick={() => window.dispatchEvent(new CustomEvent('orvia:weather-lightning'))}
-                        >
-                          Testar raio
-                        </button>
-                        <button
-                          type="button"
-                          className="btn small ghost"
-                          onClick={() => updateEnvironment({ weather: { ...DEFAULT_DYNAMIC_WEATHER, enabled: true } }, false)}
-                        >
-                          Restaurar
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </Section>
-              );
-            })()}
-
             <Section title="Transform" right={<KeyBtn path="position" />}>
               <Field label="Posição"><Vec3Field value={obj.transform.position} step={0.05} onChange={(v) => setT({ position: v })} /></Field>
               <Field label="Rotação"><Vec3Field value={[deg(obj.transform.rotation[0]), deg(obj.transform.rotation[1]), deg(obj.transform.rotation[2])]} step={1} precision={1} onChange={(v) => setT({ rotation: [rad(v[0]), rad(v[1]), rad(v[2])] })} /></Field>
@@ -687,6 +543,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   <Vec3Field
                     value={obj.transform.scale}
                     step={0.01}
+                    minDecimals={1}
                     onChange={(v) => {
                       if (!scaleLocked) {
                         setT({ scale: v });
@@ -718,6 +575,27 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   </button>
                 </div>
               </Field>
+              {!is2d && obj.kind !== 'light' && obj.kind !== 'camera' && (() => {
+                let dims: Vec3 | null = null;
+                if (obj.kind === 'terrain' && obj.terrain) {
+                  dims = [
+                    Math.abs(obj.terrain.width * obj.transform.scale[0]),
+                    Math.abs(obj.terrain.maxHeight * obj.transform.scale[1]),
+                    Math.abs(obj.terrain.depth * obj.transform.scale[2]),
+                  ];
+                } else {
+                  const sub = collectObjectSubtree(project.objects, obj.id);
+                  const wb = computeObjectsWorldBounds(sub);
+                  if (wb.hasGeometry) dims = wb.size;
+                }
+                if (!dims) return null;
+                return (
+                  <div className="row between" style={{ fontSize: 10.5, color: 'var(--muted)', paddingTop: 2 }}>
+                    <span>Dimensões (m)</span>
+                    <b style={{ color: 'var(--text)' }}>{formatDimensionsMeters(dims)}</b>
+                  </div>
+                );
+              })()}
             </Section>
 
             <Section title="Visibility">
@@ -956,8 +834,31 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </div>
               );
 
+              const roleBadge = bodyType === 'static'
+                ? { text: 'Estático · Mapa/Parede/Estrutura', color: '#34d399', bg: 'rgba(52, 211, 153, 0.12)', border: 'rgba(52, 211, 153, 0.32)' }
+                : bodyType === 'kinematic'
+                  ? { text: 'Cinemático · Personagem', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.12)', border: 'rgba(56, 189, 248, 0.32)' }
+                  : { text: 'Dinâmico · Corpo Rígido', color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.12)', border: 'rgba(96, 165, 250, 0.32)' };
+
               return (
                 <Section title={is2d ? 'Física 2D & Colisores' : 'Física & Colisores'}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      alignSelf: 'flex-start',
+                      padding: '2px 8px',
+                      borderRadius: 6,
+                      fontSize: 10.5,
+                      fontWeight: 600,
+                      color: roleBadge.color,
+                      background: roleBadge.bg,
+                      border: `1px solid ${roleBadge.border}`,
+                      marginBottom: 4,
+                    }}
+                  >
+                    {roleBadge.text}
+                  </div>
                   <Field label="Tipo de Corpo">
                     <SelectField
                       value={bodyType}
@@ -966,7 +867,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                         setObjectPhysics(obj.id, {
                           bodyType: bt,
                           isStatic: bt === 'static',
-                          enabled: bt !== 'static',
+                          enabled: true,
                           gravity: bt === 'static' ? false : obj.physics?.gravity ?? (bt === 'dynamic'),
                         });
                       }}
@@ -983,6 +884,37 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     on={rigidOn}
                     onChange={(v) => setObjectPhysics(obj.id, { enabled: v })}
                   />
+                  <ToggleRow
+                    label="Mostrar colisores na View 3D"
+                    hint="Contornos estilo Godot 4 no Editor e Runtime"
+                    on={showColliders}
+                    onChange={setShowColliders}
+                  />
+                  {showColliders && (
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        fontSize: 9.5,
+                        color: 'var(--muted)',
+                        padding: '2px 0 4px',
+                      }}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#14d8b4' }} /> Estático
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#00b4ff' }} /> Dinâmico
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#f59e0b' }} /> Sensor
+                      </span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#facc15' }} /> Selecionado
+                      </span>
+                    </div>
+                  )}
                   {!isStatic && (
                     <>
                       <ToggleRow
@@ -1100,13 +1032,92 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       </div>
 
                       {cols.length === 0 && (
-                        <div className="inspector-subtle-note">
-                          Nenhum colisor explícito. Adicione CollisionShape (Box, Sphere, Capsule, Cylinder, Segment, Convex, Trimesh, Boundary) ou CollisionPolygon.
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div className="inspector-subtle-note">
+                            Nenhum colisor explícito. Gere um colisor ajustado à geometria ou adicione manualmente acima.
+                          </div>
+                          <button
+                            type="button"
+                            className="btn tiny"
+                            onClick={() => autoFitObjectCollider(obj.id)}
+                          >
+                            <Sparkles size={10} /> Gerar colisor automático
+                          </button>
                         </div>
                       )}
 
+                      {(() => {
+                        const childColliders = collectObjectSubtree(project.objects, obj.id).filter((sub) => {
+                          if (sub.id === obj.id) return false;
+                          const subCols = sub.physics?.colliders?.length
+                            ? sub.physics.colliders
+                            : (sub.physics?.collider ? [sub.physics.collider] : []);
+                          return subCols.length > 0 || sub.kind === 'terrain';
+                        });
+                        if (childColliders.length === 0) return null;
+                        return (
+                          <div
+                            style={{
+                              border: '1px solid rgba(20, 216, 180, 0.25)',
+                              borderRadius: 8,
+                              padding: 6,
+                              background: 'rgba(20, 216, 180, 0.04)',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 4,
+                              maxHeight: 156,
+                              overflowY: 'auto',
+                            }}
+                          >
+                            <div style={{ fontSize: 10, fontWeight: 600, color: '#14d8b4', marginBottom: 2 }}>
+                              Colisores das partes ({childColliders.length})
+                            </div>
+                            {childColliders.map((sub) => {
+                              const subCol = sub.physics?.colliders?.[0] ?? sub.physics?.collider;
+                              const subColId = subCol?.id ?? (sub.kind === 'terrain' ? 'terrain_col' : 'col_0');
+                              const subStatic = sub.kind === 'terrain' || sub.physics?.isStatic || sub.physics?.bodyType === 'static';
+                              const dotColor = subCol?.isTrigger ? '#f59e0b' : subStatic ? '#14d8b4' : '#00b4ff';
+                              return (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setSelection([sub.id]);
+                                    setSelectedCollider({ objectId: sub.id, colliderId: subColId });
+                                  }}
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    padding: '4px 6px',
+                                    borderRadius: 5,
+                                    border: '1px solid rgba(255,255,255,0.08)',
+                                    background: 'rgba(255,255,255,0.03)',
+                                    color: 'inherit',
+                                    fontSize: 10.5,
+                                    cursor: 'pointer',
+                                    textAlign: 'left',
+                                  }}
+                                  title={`Selecionar e editar colisor de "${sub.name}"`}
+                                >
+                                  <span style={{ width: 7, height: 7, borderRadius: 2, background: dotColor, flexShrink: 0 }} />
+                                  <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {sub.name}
+                                  </span>
+                                  <span style={{ fontSize: 9.5, color: 'var(--muted)', textTransform: 'uppercase' }}>
+                                    {subCol?.shape ?? (sub.kind === 'terrain' ? 'terrain' : 'box')}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
+
                       {cols.map((col, idx) => {
                         const colKey = col.id ?? idx;
+                        const colIdStr = String(col.id ?? `col_${idx}`);
+                        const isColSelected = selectedCollider?.objectId === obj.id && selectedCollider?.colliderId === colIdStr;
                         const compKind: ColliderComponentKind = col.componentKind ?? (col.shape === 'polygon' ? 'CollisionPolygon' : 'CollisionShape');
                         const isPoly = col.shape === 'polygon';
                         const colEnabled = col.enabled !== false;
@@ -1124,14 +1135,20 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                         return (
                           <div
                             key={String(colKey)}
+                            onClick={() => setSelectedCollider({ objectId: obj.id, colliderId: colIdStr })}
                             style={{
-                              border: '1px solid rgba(255,255,255,0.09)',
+                              border: isColSelected
+                                ? '1px solid rgba(250, 204, 21, 0.78)'
+                                : '1px solid rgba(255,255,255,0.09)',
                               borderRadius: 8,
                               padding: 8,
-                              background: 'rgba(255,255,255,0.025)',
+                              background: isColSelected
+                                ? 'rgba(250, 204, 21, 0.08)'
+                                : 'rgba(255,255,255,0.025)',
                               display: 'flex',
                               flexDirection: 'column',
                               gap: 6,
+                              cursor: 'pointer',
                             }}
                           >
                             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1139,12 +1156,20 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                 style={{
                                   fontSize: 10.5,
                                   fontWeight: 600,
-                                  color: col.isTrigger ? '#fbbf24' : isPoly ? '#34d399' : '#38bdf8',
+                                  color: isColSelected ? '#facc15' : col.isTrigger ? '#f59e0b' : (isPoly || isStatic) ? '#14d8b4' : '#00b4ff',
                                   flex: 1,
                                 }}
                               >
                                 {col.name || `${compKind} #${idx + 1}`}
                               </span>
+                              <button
+                                type="button"
+                                className="btn tiny"
+                                title="Ajustar automaticamente à geometria real do objeto"
+                                onClick={() => autoFitObjectCollider(obj.id, colKey)}
+                              >
+                                <Sparkles size={10} /> Auto-Ajustar
+                              </button>
                               <button
                                 type="button"
                                 className={`mini${!colEnabled ? ' is-off' : ''}`}
@@ -3002,11 +3027,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               )}
               <Field label="Cor superior"><ColorField value={project.environment.colorA} onChange={(v) => updateEnvironment({ colorA: v }, true)} /></Field>
               <Field label="Cor inferior"><ColorField value={project.environment.colorB} onChange={(v) => updateEnvironment({ colorB: v }, true)} /></Field>
-              {!is2d && <ToggleRow label="Chão" on={project.environment.groundVisible} onChange={(v) => updateEnvironment({ groundVisible: v })} />}
               <ToggleRow label="Grade" on={project.environment.gridVisible} onChange={(v) => updateEnvironment({ gridVisible: v })} />
               {!is2d && (
                 <>
-                  <Field label="Cor do chão"><ColorField value={project.environment.groundColor} onChange={(v) => updateEnvironment({ groundColor: v }, true)} /></Field>
                   <ToggleRow label="Névoa" on={project.environment.fogEnabled} onChange={(v) => updateEnvironment({ fogEnabled: v })} />
                   {project.environment.fogEnabled && (<>
                     <Field label="Cor da névoa"><ColorField value={project.environment.fogColor} onChange={(v) => updateEnvironment({ fogColor: v }, true)} /></Field>
@@ -3016,6 +3039,178 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </>
               )}
             </Section>
+
+            {!is2d && (() => {
+              const w = normalizeWeatherData(project.environment.weather);
+              const updateWeather = (patch: Partial<DynamicWeatherData>, live = false) =>
+                updateEnvironment({ weather: { ...w, ...patch } }, live);
+              const liveTime = weatherLive && weatherLive.enabled ? weatherLive.formattedTime : formatHour(w.timeOfDay);
+              const livePhase = weatherLive && weatherLive.enabled ? weatherLive.phaseLabel : phaseLabelForHour(w.timeOfDay);
+              const liveCond = weatherLive && weatherLive.enabled ? weatherLive.weatherLabel : WEATHER_LABELS[w.currentWeather];
+              return (
+                <Section title="Clima Dinâmico &amp; Dia/Noite" defaultOpen>
+                  <ToggleRow
+                    label="Ativar clima dinâmico"
+                    hint="Funciona em uma única Skybox no Editor e no Runtime"
+                    on={w.enabled}
+                    onChange={(enabled) => updateWeather({ enabled })}
+                  />
+                  {w.enabled && (
+                    <>
+                      <div className="inspector-subtle-note" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div className="row between" style={{ fontSize: 11 }}>
+                          <span style={{ opacity: 0.82 }}>{livePhase} · <b>{liveCond}</b></span>
+                          <span className="badge mono">{liveTime}</span>
+                        </div>
+                        {w.autoWeather && weatherLive?.enabled && (
+                          <div style={{ fontSize: 10, opacity: 0.68 }}>
+                            Próxima mudança aleatória em ~{weatherLive.nextChangeSec}s
+                          </div>
+                        )}
+                      </div>
+
+                      <ToggleRow
+                        label="Ciclo automático dia / noite"
+                        on={w.dayNightEnabled}
+                        onChange={(dayNightEnabled) => updateWeather({ dayNightEnabled })}
+                      />
+                      <SliderField
+                        label="Hora do dia (0–24h)"
+                        value={w.timeOfDay}
+                        min={0}
+                        max={23.95}
+                        step={0.1}
+                        onChange={(timeOfDay) => updateWeather({ timeOfDay }, true)}
+                      />
+                      <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                        {[
+                          { label: 'Amanhecer', h: 6.2 },
+                          { label: 'Dia', h: 12.5 },
+                          { label: 'Entardecer', h: 18.2 },
+                          { label: 'Noite', h: 23.0 },
+                        ].map((preset) => (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            className="btn tiny"
+                            style={{ flex: '1 1 auto' }}
+                            onClick={() => updateWeather({ timeOfDay: preset.h }, false)}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                      {w.dayNightEnabled && (
+                        <SliderField
+                          label="Velocidade do ciclo"
+                          value={w.cycleSpeed}
+                          min={0}
+                          max={6}
+                          step={0.1}
+                          onChange={(cycleSpeed) => updateWeather({ cycleSpeed }, true)}
+                        />
+                      )}
+                      <SliderField
+                        label="Escuridão da noite"
+                        value={w.nightDarkness}
+                        min={0.4}
+                        max={1}
+                        step={0.02}
+                        onChange={(nightDarkness) => updateWeather({ nightDarkness }, true)}
+                      />
+
+                      <ToggleRow
+                        label="Clima aleatório automático"
+                        hint="Alterna eventos com transições naturais"
+                        on={w.autoWeather}
+                        onChange={(autoWeather) => updateWeather({ autoWeather })}
+                      />
+                      <Field label="Frequência dos eventos">
+                        <SelectField
+                          value={w.frequency}
+                          onChange={(v) => updateWeather({ frequency: v as WeatherFrequency })}
+                          options={(Object.keys(WEATHER_FREQUENCY_LABELS) as WeatherFrequency[]).map((key) => ({
+                            value: key,
+                            label: WEATHER_FREQUENCY_LABELS[key],
+                          }))}
+                        />
+                      </Field>
+                      {w.frequency === 'custom' && (
+                        <SliderField
+                          label="Intervalo médio (s)"
+                          value={w.customIntervalSec ?? 40}
+                          min={5}
+                          max={240}
+                          step={5}
+                          onChange={(customIntervalSec) => updateWeather({ customIntervalSec }, true)}
+                        />
+                      )}
+                      <Field label="Clima inicial / testar">
+                        <SelectField
+                          value={w.currentWeather}
+                          onChange={(v) => {
+                            const next = v as WeatherType;
+                            updateWeather({ currentWeather: next });
+                            window.dispatchEvent(new CustomEvent('orvia:weather-trigger', { detail: { type: next } }));
+                          }}
+                          options={(Object.keys(WEATHER_LABELS) as WeatherType[]).map((key) => ({
+                            value: key,
+                            label: WEATHER_LABELS[key],
+                          }))}
+                        />
+                      </Field>
+                      <SliderField
+                        label="Velocidade de transição"
+                        value={w.transitionSpeed}
+                        min={0.2}
+                        max={3}
+                        step={0.05}
+                        onChange={(transitionSpeed) => updateWeather({ transitionSpeed }, true)}
+                      />
+                      <SliderField
+                        label="Força do vento"
+                        value={w.windStrength}
+                        min={0}
+                        max={2.2}
+                        step={0.05}
+                        onChange={(windStrength) => updateWeather({ windStrength }, true)}
+                      />
+
+                      <ToggleRow label="Nuvens dinâmicas" on={w.cloudsEnabled} onChange={(cloudsEnabled) => updateWeather({ cloudsEnabled })} />
+                      <ToggleRow label="Estrelas, lua e aurora" on={w.starsEnabled} onChange={(starsEnabled) => updateWeather({ starsEnabled })} />
+                      <ToggleRow label="Chuva, neve, poeira e névoa 3D" on={w.particlesEnabled} onChange={(particlesEnabled) => updateWeather({ particlesEnabled })} />
+                      <ToggleRow label="Raios e relâmpagos" on={w.lightningEnabled} onChange={(lightningEnabled) => updateWeather({ lightningEnabled })} />
+
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn small"
+                          style={{ flex: '1 1 auto' }}
+                          onClick={() => window.dispatchEvent(new CustomEvent('orvia:weather-randomize'))}
+                        >
+                          Sortear clima
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small"
+                          style={{ flex: '1 1 auto' }}
+                          onClick={() => window.dispatchEvent(new CustomEvent('orvia:weather-lightning'))}
+                        >
+                          Testar raio
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small ghost"
+                          onClick={() => updateEnvironment({ weather: { ...DEFAULT_DYNAMIC_WEATHER, enabled: true } }, false)}
+                        >
+                          Restaurar
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </Section>
+              );
+            })()}
 
             {!is2d && (
               <Section title="Iluminação Global &amp; Reflexos">
@@ -3148,6 +3343,28 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               <SliderField label="Gravidade" value={project.physics.gravity} min={0} max={30} step={0.1} onChange={(v) => updatePhysics({ gravity: v }, true)} />
               <SliderField label="Restituição" value={project.physics.restitution} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ restitution: v }, true)} />
               <SliderField label="Atrito" value={project.physics.friction} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ friction: v }, true)} />
+              <ToggleRow
+                label="Mostrar colisores na View 3D"
+                hint="Contornos estilo Godot 4 no Editor e Runtime"
+                on={showColliders}
+                onChange={setShowColliders}
+              />
+              <button
+                type="button"
+                className="btn tiny"
+                style={{ marginTop: 4, alignSelf: 'flex-start' }}
+                onClick={() => {
+                  const n = autoSetupProjectPhysics();
+                  notify(
+                    n > 0
+                      ? `Colisores automáticos aplicados em ${n} objeto(s) da cena.`
+                      : 'Todos os objetos elegíveis já possuem colisores configurados.',
+                    { title: 'Física automática', variant: n > 0 ? 'success' : 'info' },
+                  );
+                }}
+              >
+                <Sparkles size={11} /> Gerar física automática na cena
+              </button>
               <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com plataformas, colisores ou terreno da cena.</div>
             </Section>
 

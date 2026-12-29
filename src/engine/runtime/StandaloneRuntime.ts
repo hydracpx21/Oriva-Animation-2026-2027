@@ -58,6 +58,7 @@ export class StandaloneRuntime {
   private roomEnvTarget: THREE.WebGLRenderTarget | null = null;
   private readonly _sizeVec = new THREE.Vector2();
   private readonly _savedCamPos = new THREE.Vector3();
+  private readonly _camWorldPos = new THREE.Vector3();
 
   constructor(opts: StandaloneRuntimeOptions) {
     this.project = opts.project;
@@ -399,7 +400,6 @@ export class StandaloneRuntime {
     this.blueprintRunner.stepProject(this.project, dt, bpHost);
     this.luauRuntime.stepProject(this.project, dt, bpHost);
 
-    this.runtime.updateStylizedMaterials(this.elapsedSec);
     const size = this.renderer.getSize(this._sizeVec);
     const finalCam = this.activeRenderCamera();
     this.uiOverlay.setVisible(Boolean(finalCam));
@@ -413,8 +413,12 @@ export class StandaloneRuntime {
       engineProfiler.endFrame(dt);
       return;
     }
+    finalCam.updateMatrixWorld();
+    finalCam.getWorldPosition(this._camWorldPos);
     const camFar = (finalCam as THREE.PerspectiveCamera).far || 5000;
-    this.runtime.stepWeather(dt, finalCam.position, camFar);
+    this.runtime.stepWeather(dt, this._camWorldPos, camFar);
+    this.runtime.updateStylizedMaterials(this.elapsedSec);
+    this.runtime.updateRealtimeReflections(false);
     this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
     const shouldShake = this.shakeTimeLeft > 0 && this.shakeDuration > 0;
     if (shouldShake) {
@@ -436,7 +440,8 @@ export class StandaloneRuntime {
           exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
         }
       : basePost;
-    this.runtime.syncSkyboxCamera(finalCam.position, camFar);
+    finalCam.getWorldPosition(this._camWorldPos);
+    this.runtime.syncSkyboxCamera(this._camWorldPos, camFar);
     this.postPipeline.render({
       camera: finalCam,
       width: Math.max(1, size.x),

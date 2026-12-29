@@ -88,13 +88,17 @@ export function humanoidBoneSpecs(): BoneSpec[] {
   return specs;
 }
 
+export const MANNEQUIN_HEIGHT_METERS = 1.85;
+const MANNEQUIN_SCALE = MANNEQUIN_HEIGHT_METERS / 1.75;
+const scaleV = (p: Vec3, s = MANNEQUIN_SCALE): Vec3 => [p[0] * s, p[1] * s, p[2] * s];
+
 export function createHumanoidArmature(): ArmatureData {
   const bones: BoneData[] = humanoidBoneSpecs().map((s) => ({
     id: boneId(s.name),
     name: s.name,
     parentId: s.parent ? boneId(s.parent) : null,
-    head: s.head,
-    tail: s.tail,
+    head: scaleV(s.head),
+    tail: scaleV(s.tail),
     rest: [0, 0, 0],
   }));
   return { bones, pose: {}, display: 'octahedral' };
@@ -211,8 +215,8 @@ export function createMannequinMesh(): MeshData {
   for (const side of SIDES) {
     parts.push({ mesh: uvSphere(1, 14, 10), pos: mirror([0.185, 1.39, 0], side), scale: [0.075, 0.065, 0.075] });
   }
-  parts.push({ mesh: cylinder(0.048, 0.052, 0.12, 14, 2, true), pos: [0, 1.45, 0] });
-  parts.push({ mesh: uvSphere(1, 28, 18), pos: [0, 1.615, 0.004], scale: [0.115, 0.132, 0.112] });
+  parts.push({ mesh: cylinder(0.046, 0.050, 0.13, 14, 2, true), pos: [0, 1.465, 0] });
+  parts.push({ mesh: uvSphere(1, 28, 18), pos: [0, 1.635, 0.005], scale: [0.098, 0.115, 0.108] });
 
   for (const side of SIDES) {
     const shoulder = mirror(ARM.upper, side);
@@ -244,11 +248,12 @@ export function createMannequinMesh(): MeshData {
     parts.push({ mesh: uvSphere(1, 12, 8), pos: knee, scale: [0.062, 0.062, 0.062] });
     parts.push(limb(knee, ankle, 0.055, 12));
     parts.push({ mesh: uvSphere(1, 12, 8), pos: ankle, scale: [0.052, 0.052, 0.052] });
-    parts.push({ mesh: cube(1, 1), pos: mirror([0.105, 0.045, 0.075], side), scale: [0.085, 0.06, 0.20] });
-    parts.push({ mesh: cube(1, 1), pos: mirror([0.105, 0.035, 0.185], side), scale: [0.08, 0.045, 0.07] });
+    parts.push({ mesh: cube(1, 1), pos: mirror([0.105, 0.03, 0.075], side), scale: [0.088, 0.06, 0.20] });
+    parts.push({ mesh: cube(1, 1), pos: mirror([0.105, 0.0225, 0.185], side), scale: [0.082, 0.045, 0.07] });
   }
 
-  return weld(mergeMeshes(parts), 0.00002);
+  const welded = weld(mergeMeshes(parts), 0.00002);
+  return transformMesh(welded, [0, 0, 0], [0, 0, 0], [MANNEQUIN_SCALE, MANNEQUIN_SCALE, MANNEQUIN_SCALE]);
 }
 
 export function defaultExpressions(): ExpressionWeights {
@@ -344,7 +349,7 @@ export function resetPose(armature: ArmatureData) {
 /* Facial expressions                                                  */
 /* ------------------------------------------------------------------ */
 
-const HEAD_CENTER: Vec3 = [0, 1.615, 0.004];
+const HEAD_CENTER: Vec3 = [0, 1.635 * MANNEQUIN_SCALE, 0.005 * MANNEQUIN_SCALE];
 
 export function applyExpressions(mesh: MeshData, w: ExpressionWeights): MeshData {
   const out: MeshData = { positions: [...mesh.positions], faces: mesh.faces };

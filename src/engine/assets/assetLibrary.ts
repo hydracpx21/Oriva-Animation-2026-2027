@@ -115,9 +115,9 @@ function buildArmorChestMesh(): MeshData {
 }
 
 function buildTableMesh(): MeshData {
-  const top = transformMesh(cube(1.4, 1), [0, 0.75, 0], [0, 0, 0], [1, 0.06, 0.68]);
+  const top = transformMesh(cube(1.4, 1), [0, 0.73, 0], [0, 0, 0], [1, 0.0285, 0.68]);
   const leg = (x: number, z: number) => ({
-    mesh: transformMesh(cylinder(0.035, 0.028, 0.73, 10, 1, true), [x, 0.365, z], [0, 0, 0], [1, 1, 1]),
+    mesh: transformMesh(cylinder(0.032, 0.025, 0.71, 10, 1, true), [x, 0.355, z], [0, 0, 0], [1, 1, 1]),
   });
   return mergeMeshes([{ mesh: top }, leg(0.58, 0.38), leg(-0.58, 0.38), leg(0.58, -0.38), leg(-0.58, -0.38)]);
 }
@@ -132,10 +132,10 @@ function buildChairMesh(): MeshData {
 }
 
 function buildTreeMesh(): MeshData {
-  const trunk = transformMesh(cylinder(0.11, 0.17, 1.1, 8, 1, true), [0, 0.55, 0], [0, 0, 0], [1, 1, 1]);
-  const c1 = transformMesh(cone(0.75, 1.1, 9), [0, 1.35, 0], [0, 0, 0], [1, 1, 1]);
-  const c2 = transformMesh(cone(0.58, 0.95, 9), [0, 1.9, 0], [0, 0, 0], [1, 1, 1]);
-  const c3 = transformMesh(cone(0.38, 0.75, 9), [0, 2.35, 0], [0, 0, 0], [1, 1, 1]);
+  const trunk = transformMesh(cylinder(0.18, 0.28, 2.2, 8, 1, true), [0, 1.1, 0], [0, 0, 0], [1, 1, 1]);
+  const c1 = transformMesh(cone(1.45, 2.1, 9), [0, 2.7, 0], [0, 0, 0], [1, 1, 1]);
+  const c2 = transformMesh(cone(1.12, 1.85, 9), [0, 3.7, 0], [0, 0, 0], [1, 1, 1]);
+  const c3 = transformMesh(cone(0.75, 1.4, 9), [0, 4.5, 0], [0, 0, 0], [1, 1, 1]);
   return mergeMeshes([{ mesh: trunk }, { mesh: c1 }, { mesh: c2 }, { mesh: c3 }]);
 }
 
@@ -171,7 +171,7 @@ function buildCharacterAsset(withGear: boolean): AssetLibraryItem {
     const bladeMat = makeMat('Aço Energia', '#dbe4ff', 0.18, 0.9, '#8b7cff', 0.35);
     materials.push(visorMat, packMat, bladeMat);
 
-    const visorObj = makeMeshObj(`${armId}_visor`, 'Óculos Visor', buildVisorMesh(), visorMat.id, [0, 0.13, 0], [0, 0, 0], [1, 1, 1], armId);
+    const visorObj = makeMeshObj(`${armId}_visor`, 'Óculos Visor', buildVisorMesh(), visorMat.id, [0, 0.135, 0], [0, 0, 0], [1, 1, 1], armId);
     visorObj.boneAttachment = { armatureId: armId, boneId: boneId('head') };
 
     const packObj = makeMeshObj(`${armId}_pack`, 'Mochila Tática', buildBackpackMesh(), packMat.id, [0, 0.09, 0], [0, 0, 0], [1, 1, 1], armId);
@@ -369,23 +369,23 @@ export function getBuiltinAssetLibrary(): AssetLibraryItem[] {
       'builtin_prim_ico',
       'Esfera Geodésica',
       'primitives',
-      'Icoesfera subdividida para escultura e modelagem.',
+      'Icoesfera de 1,0 m subdividida para escultura e modelagem.',
       ['primitiva', 'esfera'],
-      icosphere(0.6, 2),
+      icosphere(0.5, 2),
       makeMat('Argila Escultura', '#c4cad8', 0.52, 0.04),
       undefined,
-      [0, 0.6, 0],
+      [0, 0.5, 0],
     ),
     singleAsset(
       'builtin_prim_torus',
       'Anel Torus',
       'primitives',
-      'Torus suave pronto para modificadores.',
+      'Torus suave em escala métrica (1,04 m) pronto para modificadores.',
       ['primitiva', 'torus'],
-      torus(0.6, 0.2, 28, 16),
+      torus(0.4, 0.12, 28, 16),
       makeMat('Cerâmica Neutra', '#b8c3d9', 0.34, 0.14),
       undefined,
-      [0, 0.6, 0],
+      [0, 0.4, 0],
     ),
   ];
 

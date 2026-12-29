@@ -168,9 +168,9 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     try {
       const res = await importModelFiles([file], p.collections[0].id, {
         unitScale: 1,
-        autoNormalizeScale: false,
+        autoNormalizeScale: true,
         centerOrigin: true,
-        placeOnFloor: true,
+        placeOnFloor: false,
       });
       useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
       const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';

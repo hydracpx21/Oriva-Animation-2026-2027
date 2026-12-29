@@ -15,6 +15,7 @@ import type {
 } from '../../types';
 import { baseObject, defaultMaterial, uid } from '../../lib/utils';
 import { bakeModelToEquirectangular360, loadEquirectangularTexture } from '../render/skyboxBaker';
+import { detectImportUnitScale, uniformScaleForTargetHeight } from '../scene/worldUnits';
 
 export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf';
 export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gltf,.fbx,.obj,.dae,.stl,.ply,.3mf';
@@ -22,6 +23,7 @@ export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gl
 export interface ModelImportOptions {
   unitScale?: number;
   autoNormalizeScale?: boolean;
+  targetHeightMeters?: number;
   centerOrigin?: boolean;
   placeOnFloor?: boolean;
 }
@@ -39,6 +41,10 @@ export interface ModelInspectInfo {
   materialCount: number;
   boundsSize: Vec3;
   recommendedScale: number;
+  suggestedUnitLabel: string;
+  detectedUnitReason: string | null;
+  isHumanoid: boolean;
+  humanoidGender: 'male' | 'female' | null;
 }
 
 const IMAGE_SKYBOX_EXTS = new Set(['hdr', 'exr', 'png', 'jpg', 'jpeg', 'webp']);
@@ -1415,6 +1421,8 @@ async function buildImportedModel(
 
   const boneIdByBone = new Map<THREE.Bone, ID>();
   const boneArmatureByBone = new Map<THREE.Bone, { armObj: SceneObject; invWorld: THREE.Matrix4 }>();
+  const armInfoByParentNode = new Map<THREE.Object3D, { armObj: SceneObject; invWorld: THREE.Matrix4 }>();
+  const armAncestorNodes = new Set<THREE.Object3D>();
   const boneNameLookup = new Map<string, { armatureId: ID; boneId: ID; restPos: THREE.Vector3; restQuat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; isRoot: boolean; restScale: THREE.Vector3 }>();
   const armaturesCreated: SceneObject[] = [];
 
@@ -1464,6 +1472,15 @@ async function buildImportedModel(
         : new THREE.Matrix4();
       objects.push(armObj);
       armaturesCreated.push(armObj);
+      armInfoByParentNode.set(armParentNode, { armObj, invWorld });
+      // Track armParentNode and every ancestor up to rootNode so their transforms are never
+      // applied a second time (scale²) under armObj, which already encodes matrixWorld.
+      let anc: THREE.Object3D | null = armParentNode;
+      while (anc) {
+        armAncestorNodes.add(anc);
+        if (anc === rootNode) break;
+        anc = anc.parent;
+      }
       for (const [b, id] of armExtracted.boneIdByBone) {
         boneIdByBone.set(b, id);
         boneArmatureByBone.set(b, { armObj, invWorld });
@@ -1488,6 +1505,9 @@ async function buildImportedModel(
     }
   }
   const primaryArmature = armaturesCreated[0] ?? null;
+  const primaryArmInfo = primaryArmature
+    ? ([...armInfoByParentNode.values()].find((v) => v.armObj === primaryArmature) ?? { armObj: primaryArmature, invWorld: new THREE.Matrix4() })
+    : null;
 
   const nodeToObjectId = new Map<THREE.Object3D, ID>();
   const nodeNameToObjectId = new Map<string, ID>();
@@ -1520,6 +1540,7 @@ async function buildImportedModel(
     parentId: ID | null,
     isRoot: boolean,
     boneAttach?: { armatureId: ID; boneId: ID },
+    directUnderArmInfo?: { armObj: SceneObject; invWorld: THREE.Matrix4 } | null,
   ) => {
     if ((node as THREE.Bone).isBone) {
       const thisBoneId = boneIdByBone.get(node as THREE.Bone);
@@ -1528,10 +1549,14 @@ async function buildImportedModel(
         ? { armatureId: thisArm.id, boneId: thisBoneId }
         : boneAttach;
       for (const child of node.children) {
-        await walk(child, thisArm?.id ?? parentId, false, nextAttach);
+        await walk(child, thisArm?.id ?? parentId, false, nextAttach, null);
       }
       return;
     }
+
+    const thisArmInfo = armInfoByParentNode.get(node) ?? directUnderArmInfo ?? primaryArmInfo;
+    const isSkippedArmAncestor = armAncestorNodes.has(node);
+
     const mesh = node as THREE.Mesh;
     const sm = node as THREE.SkinnedMesh;
     const hasMesh = Boolean(mesh.isMesh && mesh.geometry);
@@ -1554,9 +1579,25 @@ async function buildImportedModel(
         scale: [s.x, s.y, s.z],
       };
       effectiveParentId = skinnedTarget.armObj.id;
+    } else if (!boneAttach && directUnderArmInfo && (hasMesh || !isSkippedArmAncestor)) {
+      // Non-skinned child directly under a skipped armature ancestor: compute exact relative matrix
+      // against armObj so root scale (e.g. 0.01 or 100) is never multiplied twice.
+      const rel = directUnderArmInfo.invWorld.clone().multiply(node.matrixWorld);
+      const p = new THREE.Vector3();
+      const q = new THREE.Quaternion();
+      const s = new THREE.Vector3();
+      rel.decompose(p, q, s);
+      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
+      transform = {
+        position: [p.x, p.y, p.z],
+        rotation: [e.x, e.y, e.z],
+        scale: [s.x, s.y, s.z],
+      };
+      effectiveParentId = directUnderArmInfo.armObj.id;
     }
 
     let nodeId = effectiveParentId;
+    let passDirectArmInfo: { armObj: SceneObject; invWorld: THREE.Matrix4 } | null = null;
 
     if (hasMesh) {
       const parts = meshParts(
@@ -1610,10 +1651,16 @@ async function buildImportedModel(
           }
         }
       }
+    } else if (isSkippedArmAncestor && thisArmInfo) {
+      // Skip wrapper creation; armObj already holds this ancestor's world transform.
+      nodeId = thisArmInfo.armObj.id;
+      passDirectArmInfo = thisArmInfo;
     } else if (!isIdentityTransform(transform) || node.children.length > 0 || (isRoot && !primaryArmature)) {
       if (primaryArmature && node.children.some((c) => allBonesSet.has(c as THREE.Bone))) {
         const boneChild = node.children.find((c) => allBonesSet.has(c as THREE.Bone)) as THREE.Bone | undefined;
-        nodeId = (boneChild && boneArmatureByBone.get(boneChild)?.armObj.id) ?? primaryArmature.id;
+        const foundArm = (boneChild && boneArmatureByBone.get(boneChild)) ?? primaryArmInfo;
+        nodeId = foundArm?.armObj.id ?? primaryArmature.id;
+        passDirectArmInfo = foundArm;
       } else {
         const parent = makeEmpty(node, effectiveParentId, transform);
         if (isRoot && !parent.name) parent.name = name;
@@ -1623,11 +1670,11 @@ async function buildImportedModel(
     }
 
     for (const child of node.children) {
-      await walk(child, nodeId, false, hasMesh || nodeId !== effectiveParentId ? undefined : boneAttach);
+      await walk(child, nodeId, false, hasMesh || nodeId !== effectiveParentId ? undefined : boneAttach, passDirectArmInfo);
     }
   };
 
-  await walk(rootNode, primaryArmature?.id ?? null, true);
+  await walk(rootNode, primaryArmature?.id ?? null, true, undefined, primaryArmInfo);
 
   if (!objects.some((o) => o.kind === 'mesh')) throw new Error('Nenhuma malha encontrada no arquivo.');
   const actions = animations.length
@@ -1749,40 +1796,180 @@ export function groundObjectsToFloor(objects: SceneObject[], groundY = 0): void 
   }
 }
 
-function applyImportOptions(objects: SceneObject[], options?: ModelImportOptions) {
+function scaleVec3InPlace(v: Vec3, s: number): Vec3 {
+  return [v[0] * s, v[1] * s, v[2] * s];
+}
+
+function collectSubtreeIds(objects: SceneObject[], rootId: string): Set<string> {
+  const included = new Set<string>([rootId]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const o of objects) {
+      if (included.has(o.id)) continue;
+      if (
+        (o.parentId && included.has(o.parentId))
+        || (o.boneAttachment && included.has(o.boneAttachment.armatureId))
+      ) {
+        included.add(o.id);
+        changed = true;
+      }
+    }
+  }
+  return included;
+}
+
+/**
+ * Bakes uniform root scale + normalization `scaleFactor` directly into mesh vertices,
+ * morph targets, child local positions, bone rest poses, inverse bind translations,
+ * and animation translation tracks so imported roots always enter with `scale = [1, 1, 1]`.
+ */
+function bakeUniformScaleIntoHierarchy(
+  objects: SceneObject[],
+  actions: ActionData[],
+  scaleFactor: number,
+) {
+  const ids = new Set(objects.map((o) => o.id));
+  const roots = objects.filter((o) => !o.parentId || !ids.has(o.parentId));
+  const byId = new Map(objects.map((o) => [o.id, o]));
+
+  for (const r of roots) {
+    const [rx, ry, rz] = r.transform.scale;
+    const absX = Math.abs(rx);
+    const absY = Math.abs(ry);
+    const absZ = Math.abs(rz);
+    const maxR = Math.max(absX, absY, absZ, 1e-8);
+    const isUniformPos =
+      rx > 0 && ry > 0 && rz > 0
+      && Math.abs(rx - ry) / maxR <= 0.02
+      && Math.abs(rx - rz) / maxR <= 0.02;
+
+    if (!isUniformPos) {
+      // Preserve genuinely non-uniform root scales while still applying uniform normalization.
+      if (Math.abs(scaleFactor - 1) > 1e-5) {
+        r.transform.scale = [rx * scaleFactor, ry * scaleFactor, rz * scaleFactor];
+        r.transform.position = scaleVec3InPlace(r.transform.position, scaleFactor);
+      }
+      continue;
+    }
+
+    const s = ((rx + ry + rz) / 3) * scaleFactor;
+    const needBake = Math.abs(s - 1) > 1e-5 || Math.abs(rx - 1) > 1e-5 || Math.abs(ry - 1) > 1e-5 || Math.abs(rz - 1) > 1e-5;
+    if (!needBake) continue;
+
+    // Reset root scale to exact [1, 1, 1] and scale root world position by normalization factor.
+    r.transform.scale = [1, 1, 1];
+    if (Math.abs(scaleFactor - 1) > 1e-5) {
+      r.transform.position = scaleVec3InPlace(r.transform.position, scaleFactor);
+    }
+
+    const subIds = collectSubtreeIds(objects, r.id);
+    for (const id of subIds) {
+      const o = byId.get(id);
+      if (!o) continue;
+      if (o.id !== r.id) {
+        o.transform.position = scaleVec3InPlace(o.transform.position, s);
+      }
+      if (o.mesh?.positions.length) {
+        const pos = o.mesh.positions;
+        for (let i = 0; i < pos.length; i++) pos[i] *= s;
+      }
+      if (o.armature?.bones?.length) {
+        for (const b of o.armature.bones) {
+          b.head = scaleVec3InPlace(b.head, s);
+          b.tail = scaleVec3InPlace(b.tail, s);
+          if (b.restLocalPos) b.restLocalPos = scaleVec3InPlace(b.restLocalPos, s);
+          if (b.restWorldInv && b.restWorldInv.length === 16) {
+            b.restWorldInv[12] *= s;
+            b.restWorldInv[13] *= s;
+            b.restWorldInv[14] *= s;
+          }
+        }
+      }
+    }
+
+    // Keep imported animation tracks mathematically consistent with baked scale.
+    if (actions.length) {
+      const rootScaleAvg = (rx + ry + rz) / 3;
+      const invRootScale = rootScaleAvg > 1e-8 ? 1 / rootScaleAvg : 1;
+      for (const act of actions) {
+        for (const trk of act.tracks) {
+          if (!subIds.has(trk.targetId)) continue;
+          if (trk.targetId === r.id && trk.path === 'position') {
+            if (Math.abs(scaleFactor - 1) > 1e-5) {
+              for (const k of trk.keys) {
+                k.value = k.value.map((v) => v * scaleFactor);
+              }
+            }
+          } else if (trk.targetId === r.id && trk.path === 'scale') {
+            if (Math.abs(invRootScale - 1) > 1e-5) {
+              for (const k of trk.keys) {
+                k.value = k.value.map((v) => v * invRootScale);
+              }
+            }
+          } else if (trk.path === 'position' || trk.path.endsWith('.position')) {
+            if (Math.abs(s - 1) > 1e-5) {
+              for (const k of trk.keys) {
+                k.value = k.value.map((v) => v * s);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+function applyImportOptions(
+  objects: SceneObject[],
+  options?: ModelImportOptions,
+  sourceFormat = '',
+  sourceFileName = '',
+  actions: ActionData[] = [],
+  materialNames: string[] = [],
+) {
   const effective: ModelImportOptions = {
     unitScale: 1,
     autoNormalizeScale: false,
-    placeOnFloor: true,
+    placeOnFloor: false,
     ...options,
   };
   const requestedScale = typeof effective.unitScale === 'number' && Number.isFinite(effective.unitScale) && effective.unitScale > 0
     ? effective.unitScale
     : 1;
   let scaleFactor = requestedScale;
-  if (effective.autoNormalizeScale === true) {
+  const targetH = typeof effective.targetHeightMeters === 'number' && Number.isFinite(effective.targetHeightMeters) && effective.targetHeightMeters > 0
+    ? effective.targetHeightMeters
+    : 0;
+  if (targetH > 0) {
     const bounds = computeImportedBounds(objects);
-    const maxDim = Math.max(bounds.size[0], bounds.size[1], bounds.size[2]);
-    if (maxDim > 0 && (maxDim > 18 || maxDim < 0.08)) {
-      scaleFactor *= 2.0 / maxDim;
+    if (bounds.size[1] > 1e-4) {
+      scaleFactor = uniformScaleForTargetHeight(bounds.size[1], targetH);
+    }
+  } else if (effective.autoNormalizeScale === true) {
+    const bounds = computeImportedBounds(objects);
+    const boneNames: string[] = [];
+    const extraNames: string[] = [...materialNames];
+    for (const o of objects) {
+      if (o.name) extraNames.push(o.name);
+      if (o.armature?.bones?.length) {
+        for (const b of o.armature.bones) boneNames.push(b.name);
+      }
+    }
+    const detected = detectImportUnitScale(bounds.size, sourceFormat, boneNames.length, {
+      boneNames,
+      fileName: sourceFileName,
+      extraNames,
+    });
+    if (detected.scale !== 1) {
+      scaleFactor *= detected.scale;
     }
   }
+
+  bakeUniformScaleIntoHierarchy(objects, actions, scaleFactor);
+
   const ids = new Set(objects.map((o) => o.id));
   const roots = objects.filter((o) => !o.parentId || !ids.has(o.parentId));
-  if (Math.abs(scaleFactor - 1) > 1e-5) {
-    for (const r of roots) {
-      r.transform.scale = [
-        r.transform.scale[0] * scaleFactor,
-        r.transform.scale[1] * scaleFactor,
-        r.transform.scale[2] * scaleFactor,
-      ];
-      r.transform.position = [
-        r.transform.position[0] * scaleFactor,
-        r.transform.position[1] * scaleFactor,
-        r.transform.position[2] * scaleFactor,
-      ];
-    }
-  }
   if (effective.centerOrigin) {
     const after = computeImportedBounds(objects);
     const dx = -after.center[0];
@@ -1795,7 +1982,7 @@ function applyImportOptions(objects: SceneObject[], options?: ModelImportOptions
       ];
     }
   }
-  if (effective.placeOnFloor !== false) {
+  if (effective.placeOnFloor === true) {
     groundObjectsToFloor(objects, 0);
   }
 }
@@ -1810,9 +1997,11 @@ export async function inspectModelFiles(files: File[]): Promise<ModelInspectInfo
   let faces = 0;
   const bones = new Set<THREE.Bone>();
   const mats = new Set<string>();
+  const extraNames: string[] = [];
   const box = new THREE.Box3();
   parsed.scene.traverse((n) => {
     objectCount += 1;
+    if (n.name) extraNames.push(n.name);
     if ((n as THREE.Bone).isBone) bones.add(n as THREE.Bone);
     const m = n as THREE.Mesh;
     if (m.isMesh && m.geometry) {
@@ -1824,14 +2013,27 @@ export async function inspectModelFiles(files: File[]): Promise<ModelInspectInfo
       const sm = n as THREE.SkinnedMesh;
       if (sm.isSkinnedMesh && sm.skeleton) sm.skeleton.bones.forEach((b) => bones.add(b));
       const ms = Array.isArray(m.material) ? m.material : [m.material];
-      ms.forEach((mat) => { if (mat) mats.add(mat.uuid); });
+      ms.forEach((mat) => {
+        if (mat) {
+          mats.add(mat.uuid);
+          if (mat.name) extraNames.push(mat.name);
+        }
+      });
       box.expandByObject(m);
     }
   });
   const size = box.isEmpty() ? new THREE.Vector3(1, 1, 1) : box.getSize(new THREE.Vector3());
+  const format = (parsed.primaryFile.name.split('.').pop() ?? '').toUpperCase();
+  const boundsSize: Vec3 = [size.x, size.y, size.z];
+  const boneNames = [...bones].map((b) => b.name);
+  const detected = detectImportUnitScale(boundsSize, format, bones.size, {
+    boneNames,
+    fileName: parsed.primaryFile.name,
+    extraNames,
+  });
   return {
     primaryFileName: parsed.primaryFile.name,
-    format: (parsed.primaryFile.name.split('.').pop() ?? '').toUpperCase(),
+    format,
     objectCount,
     meshCount,
     verts,
@@ -1840,8 +2042,12 @@ export async function inspectModelFiles(files: File[]): Promise<ModelInspectInfo
     clips: parsed.animations.length,
     clipNames: parsed.animations.map((c, i) => c.name || `Clipe ${i + 1}`),
     materialCount: mats.size,
-    boundsSize: [size.x, size.y, size.z],
-    recommendedScale: 1,
+    boundsSize,
+    recommendedScale: detected.scale,
+    suggestedUnitLabel: detected.unitLabel,
+    detectedUnitReason: detected.reason,
+    isHumanoid: detected.isHumanoid,
+    humanoidGender: detected.gender,
   };
 }
 
@@ -1855,7 +2061,8 @@ export async function importParsedModel(
   // Clone the scene hierarchy so preview Three.js objects remain intact when re-importing
   const cloned = scene.clone(true);
   const res = await buildImportedModel(cloned, fileName, collectionId, animations);
-  applyImportOptions(res.objects, options);
+  const ext = fileName.split('.').pop() ?? '';
+  applyImportOptions(res.objects, options, ext, fileName, res.actions, res.materials.map((m) => m.name));
   return res;
 }
 
@@ -1867,7 +2074,8 @@ export async function importModelFiles(
   if (!files.length) throw new Error('Nenhum arquivo selecionado.');
   const parsed = await parseThreeObjectFromFiles(files);
   const res = await buildImportedModel(parsed.scene, parsed.primaryFile.name, collectionId, parsed.animations);
-  applyImportOptions(res.objects, options);
+  const ext = parsed.primaryFile.name.split('.').pop() ?? '';
+  applyImportOptions(res.objects, options, ext, parsed.primaryFile.name, res.actions, res.materials.map((m) => m.name));
   return res;
 }
 

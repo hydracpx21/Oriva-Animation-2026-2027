@@ -37,6 +37,7 @@ export interface RendererCallbacks {
   onBoneSelect?: (objectId: string, boneId: string | null) => void;
   onPlayInteract?: (objectId: string, name: string) => void;
   onEditTransformCommit?: (objectId: string, mesh: MeshData) => void;
+  onColliderSelect?: (objectId: string, colliderId: string | null) => void;
 }
 
 export type AxisGizmoDirection = 'px' | 'nx' | 'py' | 'ny' | 'pz' | 'nz';
@@ -47,6 +48,8 @@ export interface EditorStateInput {
   shading: 'solid' | 'material' | 'wireframe' | 'rendered';
   showOverlays: boolean;
   showGrid: boolean;
+  showColliders?: boolean;
+  selectedCollider?: { objectId: string; colliderId: string } | null;
   cameraView: boolean;
   orthographic: boolean;
   activeCameraId: string | null;
@@ -186,6 +189,7 @@ export class EditorRenderer {
   private readonly _axisTmpSpherical = new THREE.Spherical();
   private readonly _axisUpRef = new THREE.Vector3(0, 1, 0);
   private readonly _axisRightRef = new THREE.Vector3(1, 0, 0);
+  private readonly _weatherCamWorldPos = new THREE.Vector3();
   private readonly onOrbitStart = () => {
     this.axisAnim.active = false;
   };
@@ -680,6 +684,8 @@ export class EditorRenderer {
     if (input.shading !== undefined && input.shading !== this.runtime.shading) this.runtime.setShading(input.shading);
     if (input.showOverlays !== undefined) this.showOverlays = input.showOverlays;
     if (input.showGrid !== undefined) { this.showGrid = input.showGrid; this.runtime.setGridVisible(input.showGrid); }
+    if (input.showColliders !== undefined) this.runtime.setShowColliders(input.showColliders);
+    if (input.selectedCollider !== undefined) this.runtime.setSelectedCollider(input.selectedCollider);
     if (input.cameraView !== undefined || input.activeCameraId !== undefined) {
       this.setCameraView(input.cameraView ?? this.cameraView, input.activeCameraId !== undefined ? input.activeCameraId : this.activeCameraId);
     }
@@ -1232,6 +1238,26 @@ export class EditorRenderer {
     return { objectId, point: hit.point.clone(), localPoint: local, normal, faceIndex: hit.faceIndex ?? -1 };
   }
 
+  raycastCollider(clientX: number, clientY: number): { objectId: string; colliderId: string; point: THREE.Vector3 } | null {
+    const pickables = this.runtime.getColliderPickables();
+    if (!pickables.length) return null;
+    const canvasRect = this.canvas.getBoundingClientRect();
+    const view = this.resolveRenderView(false);
+    const localX = clientX - canvasRect.left - view.rect.x;
+    const localY = clientY - canvasRect.top - view.rect.y;
+    const rw = Math.max(1, view.rect.width);
+    const rh = Math.max(1, view.rect.height);
+    this.pointer.set((localX / rw) * 2 - 1, -(localY / rh) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, view.camera);
+    const hits = this.raycaster.intersectObjects(pickables, false);
+    if (!hits.length) return null;
+    const hit = hits[0];
+    const objectId = (hit.object.userData.objectId as string) ?? null;
+    const colliderId = (hit.object.userData.colliderId as string) ?? null;
+    if (!objectId || !colliderId) return null;
+    return { objectId, colliderId, point: hit.point.clone() };
+  }
+
   raycastObject(objectId: string, clientX: number, clientY: number) {
     const rt = this.runtime.runtimes.get(objectId);
     const target = rt?.terrainMesh ?? rt?.mesh;
@@ -1403,6 +1429,7 @@ export class EditorRenderer {
       return;
     }
     const hit = this.raycastScene(e.clientX, e.clientY);
+    const colHit = this.runtime.showColliders ? this.raycastCollider(e.clientX, e.clientY) : null;
     if (hit) {
       let targetId = hit.objectId;
       // Alt+Click selects root hierarchy (whole character/model instead of individual part)
@@ -1416,8 +1443,20 @@ export class EditorRenderer {
         if (cur) targetId = cur.id;
       }
       this.callbacks.onSelect([targetId], e.shiftKey);
+      if (colHit && colHit.objectId === targetId) {
+        this.callbacks.onColliderSelect?.(targetId, colHit.colliderId);
+      } else if (!e.altKey && this.runtime.showColliders) {
+        const hitObj = this.project?.objects.find((o) => o.id === targetId);
+        const firstCol = hitObj?.physics?.colliders?.[0] ?? hitObj?.physics?.collider;
+        const firstColId = firstCol ? (firstCol.id ?? 'col_0') : (hitObj?.kind === 'terrain' ? 'terrain_col' : null);
+        this.callbacks.onColliderSelect?.(targetId, firstColId);
+      }
+    } else if (colHit) {
+      this.callbacks.onSelect([colHit.objectId], e.shiftKey);
+      this.callbacks.onColliderSelect?.(colHit.objectId, colHit.colliderId);
     } else {
       this.callbacks.onSelect([], e.shiftKey);
+      this.callbacks.onColliderSelect?.('', null);
     }
   };
 
@@ -2062,7 +2101,8 @@ export class EditorRenderer {
     timeSec = performance.now() / 1000,
   ) {
     const camFar = (camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far || 500;
-    this.runtime.syncSkyboxCamera(camera.position, camFar);
+    camera.updateMatrixWorld();
+    this.runtime.syncSkyboxCamera(camera.getWorldPosition(this._weatherCamWorldPos), camFar);
     const output = this.outputMode;
     const fullW = output ? this.outputSize.width : (this.canvas.clientWidth || this.canvas.width || 1);
     const fullH = output ? this.outputSize.height : (this.canvas.clientHeight || this.canvas.height || 1);
@@ -2241,6 +2281,10 @@ export class EditorRenderer {
     const timeSec = now / 1000;
     if (this.dragging) this.runtime.markReflectionsDirty();
     this.renderer.shadowMap.enabled = this.runtime.shadowsEnabled;
+    const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && !view.missingPlayCamera);
+    view.camera.updateMatrixWorld();
+    const viewCamFar = (view.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far || 500;
+    this.runtime.stepWeather(dt, view.camera.getWorldPosition(this._weatherCamWorldPos), viewCamFar);
     this.runtime.updateStylizedMaterials(timeSec);
     this.runtime.updateRealtimeReflections(false, [
       this.gizmoHelper,
@@ -2250,10 +2294,7 @@ export class EditorRenderer {
       ...this.boxes.values(),
       ...this.selectionEdges.values(),
     ]);
-    const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && !view.missingPlayCamera);
     this.runtime.updateGrid(view.camera, activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target);
-    const viewCamFar = (view.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far || 500;
-    this.runtime.stepWeather(dt, view.camera.position, viewCamFar);
     const baseExposure = view.data
       ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
       : this.runtime.globalExposure;

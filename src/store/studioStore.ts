@@ -14,7 +14,7 @@ import {
 } from '../lib/utils';
 import { isMobileOnlyUiKind } from '../lib/uiMode';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
-import { bounds, cloneMeshData, createPrimitive, getVertex, visibleVertices } from '../engine/geometry/meshData';
+import { cloneMeshData, createPrimitive, getVertex, visibleVertices } from '../engine/geometry/meshData';
 import {
   bakeMatrixIntoMesh, bevelFaces, computeMeshBounds, deleteEdges, deleteFaces, deleteVertices, edgesForFaces,
   extrudeFaces, facesTouchingEdges, facesTouchingVertices, fillHoles, flipFaces, generateBoxUvs, hideFaces,
@@ -29,7 +29,6 @@ import { ensureTrack, removeKeyframe, removeTrack, setKeyframe } from '../engine
 import { bakeDialogueToAction } from '../engine/audio/lipSync';
 import { aimRotationAt, computeCameraMove, resolveCamera, type CameraMoveKind } from '../engine/camera/cinematic';
 import { aimDirectionRotation, normalizeLightData } from '../engine/render/lightingUtils';
-import { groundObjectsToFloor } from '../engine/io/modelIO';
 import { resolveEngineMode } from '../engine/scene/modeIsolation';
 import { getLiveUi2DViewportSize, syncTransformToUi2D, syncUi2DToTransform } from '../engine/scene/ui2dSync';
 import { getGodotNodeDef } from '../engine/scene/godotNodesCatalog';
@@ -41,6 +40,11 @@ import {
   sculptTerrainAt,
   type TerrainBrushMode,
 } from '../engine/terrain/TerrainSystem';
+import {
+  applyAutoPhysicsToObjects,
+  buildAutoPhysicsForObject,
+  buildFittedColliderForObject,
+} from '../engine/physics/autoPhysics';
 import { clock } from './clock';
 import { notify } from './toastStore';
 import { uploadDiskImage } from '../storage/orviaFsClient';
@@ -73,6 +77,8 @@ interface StudioState {
   snap: boolean;
   showOverlays: boolean;
   showGrid: boolean;
+  showColliders: boolean;
+  selectedCollider: { objectId: ID; colliderId: string } | null;
   boxSelectMode: boolean;
   orbitLocked: boolean;
   shading: 'solid' | 'material' | 'wireframe' | 'rendered';
@@ -120,6 +126,8 @@ interface StudioState {
   setSnap: (v: boolean) => void;
   setShowOverlays: (v: boolean) => void;
   setShowGrid: (v: boolean) => void;
+  setShowColliders: (v: boolean) => void;
+  setSelectedCollider: (target: { objectId: ID; colliderId: string } | null) => void;
   setBoxSelectMode: (v: boolean) => void;
   setOrbitLocked: (v: boolean) => void;
   setShading: (s: 'solid' | 'material' | 'wireframe' | 'rendered') => void;
@@ -185,6 +193,8 @@ interface StudioState {
   addObjectCollider: (id: ID, componentKind?: ColliderComponentKind, shape?: ColliderShape) => void;
   updateObjectCollider: (id: ID, colliderId: ID | number, patch: Partial<ColliderData>, coalesce?: boolean) => void;
   removeObjectCollider: (id: ID, colliderId: ID | number) => void;
+  autoFitObjectCollider: (id: ID, colliderId?: ID | number, shapeOverride?: ColliderShape) => void;
+  autoSetupProjectPhysics: () => number;
   setObjectAI: (id: ID, patch: Partial<AIAgentData>, coalesce?: boolean) => void;
 
   setObjectOrigin: (id: ID, mode: 'geometryCenter' | 'boundsCenter' | 'bottom' | 'cursor' | 'world') => void;
@@ -349,6 +359,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   snap: false,
   showOverlays: true,
   showGrid: true,
+  showColliders: true,
+  selectedCollider: null,
   boxSelectMode: false,
   orbitLocked: false,
   shading: 'material',
@@ -397,7 +409,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       project: normalizedProject, revision: get().revision + 1, past: [], future: [], dirty: false,
       selection: emptySelection(), mode: 'object', workspace: 'layout', tool: 'select',
       transformSpace: 'world', pivotMode: 'median', cursor3d: [0, 0, 0],
-      shading: 'material', showOverlays: true, showGrid: true,
+      shading: 'material', showOverlays: true, showGrid: true, showColliders: get().showColliders, selectedCollider: null,
       boxSelectMode: false, orbitLocked: false, snap: false,
       orthographic: is2d,
       cameraView: false,
@@ -668,7 +680,9 @@ export const useStudio = create<StudioState>((set, get) => ({
         if (i >= 0) objectIds.splice(i, 1); else objectIds.push(id);
       }
     } else objectIds = [...ids];
-    set({ selection: { ...emptySelection(), objectIds } });
+    const curCol = get().selectedCollider;
+    const nextCol = curCol && objectIds.includes(curCol.objectId) ? curCol : null;
+    set({ selection: { ...emptySelection(), objectIds }, selectedCollider: nextCol });
   },
   setBone: (boneId) => set({ selection: { ...get().selection, boneId } }),
   setMode: (mode) => {
@@ -726,6 +740,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   setSnap: (snap) => set({ snap }),
   setShowOverlays: (showOverlays) => set({ showOverlays }),
   setShowGrid: (showGrid) => set({ showGrid }),
+  setShowColliders: (showColliders) => set({ showColliders }),
+  setSelectedCollider: (selectedCollider) => set({ selectedCollider }),
   setBoxSelectMode: (boxSelectMode) => set({ boxSelectMode }),
   setOrbitLocked: (orbitLocked) => set({ orbitLocked }),
   setShading: (shading) => set({ shading }),
@@ -849,18 +865,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       const mat = ensureDefaultMaterial(proj);
       const mesh = createPrimitive(kind);
       const obj = createMeshObject({ ...mesh, primitive: kind as any }, nextName(proj, PRIMITIVE_LABELS[kind] ?? 'Objeto'), collectionId, mat.id);
-      const b = bounds(mesh);
-      const groundY = proj.physics?.groundY ?? 0;
-      const yPos = groundY - b.min[1];
-      obj.transform.position = [
-        atPosition ? atPosition[0] : 0,
-        yPos,
-        atPosition ? atPosition[2] : 0,
-      ];
-      const isFloor = kind === 'plane' || kind === 'grid';
-      obj.physics = isFloor
-        ? { enabled: false, mass: 0, gravity: false, isStatic: true }
-        : { enabled: false, mass: 1, gravity: false, isStatic: false };
+      obj.transform.position = atPosition
+        ? [atPosition[0], atPosition[1], atPosition[2]]
+        : [0, 0, 0];
+      obj.physics = buildAutoPhysicsForObject(obj, proj.objects) ?? { enabled: false, mass: 1, gravity: false, isStatic: false };
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, activeMaterialId: mat.id });
     });
@@ -905,7 +913,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       obj.terrain = createBlankTerrainData(opts);
       obj.transform.position = [
         atPosition ? atPosition[0] : 0,
-        proj.physics?.groundY ?? 0,
+        atPosition ? atPosition[1] : 0,
         atPosition ? atPosition[2] : 0,
       ];
       obj.physics = {
@@ -1054,7 +1062,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().mutate('Adicionar esqueleto', (proj) => {
       const obj = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       obj.armature = createHumanoidArmature();
-      obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
+      obj.physics = buildAutoPhysicsForObject(obj, proj.objects) ?? { enabled: false, mass: 75, gravity: false, isStatic: false };
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, mode: 'pose', workspace: 'rig' });
     });
@@ -1068,13 +1076,12 @@ export const useStudio = create<StudioState>((set, get) => ({
       const mat = ensureDefaultMaterial(proj);
       const armature = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       armature.armature = createHumanoidArmature();
-      armature.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
       const mesh = createMannequinMesh();
       const body = createMeshObject({ ...mesh, primitive: 'mannequin' }, nextName(proj, 'Personagem'), p.collections[0]?.id ?? '', mat.id);
       body.skin = skinBinding(armature.id);
       body.expressions = defaultExpressions();
       body.parentId = armature.id;
-      groundObjectsToFloor([armature, body], proj.physics?.groundY ?? 0);
+      armature.physics = buildAutoPhysicsForObject(armature, [armature, body]) ?? { enabled: false, mass: 75, gravity: false, isStatic: false };
       proj.objects.push(armature, body);
       set({ selection: { ...emptySelection(), objectIds: [armature.id] }, mode: 'pose', workspace: 'rig' });
     });
@@ -1390,24 +1397,28 @@ export const useStudio = create<StudioState>((set, get) => ({
       next.bodyType = 'static';
       next.isStatic = true;
       next.gravity = false;
-      next.enabled = false;
+      next.mass = 0;
+      next.enabled = patch.enabled !== undefined ? patch.enabled : true;
     } else if (patch.bodyType === 'kinematic') {
       next.bodyType = 'kinematic';
       next.isStatic = false;
-      next.enabled = true;
+      next.enabled = patch.enabled !== undefined ? patch.enabled : true;
+      if (!next.mass || next.mass <= 0) next.mass = 75;
     } else if (patch.bodyType === 'dynamic') {
       next.bodyType = 'dynamic';
       next.isStatic = false;
-      next.enabled = true;
+      next.enabled = patch.enabled !== undefined ? patch.enabled : true;
+      if (!next.mass || next.mass <= 0) next.mass = 1;
     } else if (patch.gravity === true) {
-      next.bodyType = 'dynamic';
       next.isStatic = false;
       next.enabled = true;
+      if (!next.bodyType || next.bodyType === 'static') next.bodyType = 'dynamic';
+      if (!next.mass || next.mass <= 0) next.mass = 1;
     } else if (patch.enabled === false) {
       next.gravity = false;
     } else if (patch.enabled === true && !patch.isStatic) {
-      next.isStatic = false;
-      if (!next.bodyType || next.bodyType === 'static') next.bodyType = 'dynamic';
+      // Preserve explicit static bodyType when user enables a static collider.
+      if (!next.bodyType) next.bodyType = next.isStatic ? 'static' : 'dynamic';
     }
     obj.physics = next;
   }, coalesce),
@@ -1589,6 +1600,61 @@ export const useStudio = create<StudioState>((set, get) => ({
       colliders: nextList,
     };
   }),
+
+  autoFitObjectCollider: (id, colliderId, shapeOverride) => get().mutate('Auto-ajustar colisor', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj) return;
+    const prevPhys = obj.physics ?? buildAutoPhysicsForObject(obj, p.objects) ?? {
+      enabled: true,
+      bodyType: 'dynamic' as const,
+      isStatic: false,
+      mass: 1,
+      gravity: true,
+      gravityScale: 1,
+    };
+    const existingList = prevPhys.colliders?.length
+      ? prevPhys.colliders.map((c) => ({ ...c }))
+      : prevPhys.collider
+        ? [{ ...prevPhys.collider }]
+        : [];
+    if (colliderId !== undefined && existingList.length > 0) {
+      const targetIdx = typeof colliderId === 'number'
+        ? colliderId
+        : existingList.findIndex((c, i) => (c.id ?? String(i)) === colliderId);
+      if (targetIdx >= 0 && targetIdx < existingList.length) {
+        const cur = existingList[targetIdx];
+        existingList[targetIdx] = buildFittedColliderForObject(
+          obj,
+          shapeOverride ?? cur.shape,
+          p.objects,
+          cur,
+        );
+        obj.physics = {
+          ...prevPhys,
+          enabled: true,
+          collider: existingList[0],
+          colliders: existingList,
+        };
+        return;
+      }
+    }
+    const created = buildFittedColliderForObject(obj, shapeOverride, p.objects);
+    const nextList = existingList.length ? [...existingList, created] : [created];
+    obj.physics = {
+      ...prevPhys,
+      enabled: true,
+      collider: nextList[0],
+      colliders: nextList,
+    };
+  }),
+
+  autoSetupProjectPhysics: () => {
+    let count = 0;
+    get().mutate('Configurar física automática da cena', (p) => {
+      count = applyAutoPhysicsToObjects(p.objects, false);
+    });
+    return count;
+  },
 
   setObjectAI: (id, patch, coalesce = false) => get().mutate('Configurar Agente IA', (p) => {
     const obj = p.objects.find((o) => o.id === id);
@@ -2556,13 +2622,12 @@ export const useStudio = create<StudioState>((set, get) => ({
           o.parentId = targetObj.id;
           o.boneAttachment = { armatureId: targetObj.id, boneId: options.boneId };
         }
-        if (!o.physics && (o.kind === 'mesh' || o.kind === 'empty' || o.kind === 'group' || o.kind === 'armature')) {
-          o.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
-        }
       }
     }
-    if (mode === 'root') {
-      groundObjectsToFloor(objects, p.physics?.groundY ?? 0);
+    // Automatically attach geometry-fitted Unity-like colliders & static/dynamic bodies
+    // to imported cubes, walls, buildings, maps, props, and armatures (skip bone-attached gear).
+    if (mode !== 'bone') {
+      applyAutoPhysicsToObjects(objects, false);
     }
     p.materials.push(...materials);
     p.textures.push(...textures);
@@ -2674,7 +2739,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const is2d = engineMode === '2d';
     get().mutate(is2d ? 'Alternar para 2D' : 'Alternar para 3D', (proj) => {
       proj.engineMode = engineMode;
-      proj.environment.groundVisible = !is2d;
+      proj.environment.groundVisible = false;
       proj.environment.gridVisible = true;
     });
     const curWs = get().workspace;

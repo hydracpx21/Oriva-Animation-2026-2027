@@ -124,6 +124,8 @@ export function TopBar({
   const setShowOverlays = useStudio((s) => s.setShowOverlays);
   const showGrid = useStudio((s) => s.showGrid);
   const setShowGrid = useStudio((s) => s.setShowGrid);
+  const showColliders = useStudio((s) => s.showColliders);
+  const setShowColliders = useStudio((s) => s.setShowColliders);
   const addPrimitive = useStudio((s) => s.addPrimitive);
   const addLight = useStudio((s) => s.addLight);
   const addCamera = useStudio((s) => s.addCamera);
@@ -532,6 +534,7 @@ export function TopBar({
             <Row label="Orthographic view" kbd="5" icon={orthographic ? Check : Square} onClick={() => run(() => setOrthographic(!orthographic))} />
             <Row label="Overlays" icon={showOverlays ? Check : Eye} onClick={() => run(() => setShowOverlays(!showOverlays))} />
             <Row label="Floor grid" icon={showGrid ? Check : Grid2x2} onClick={() => run(() => setShowGrid(!showGrid))} />
+            <Row label="Visible collision shapes" icon={showColliders ? Check : Box} onClick={() => run(() => setShowColliders(!showColliders))} />
           </>
         );
       case 'window':
@@ -559,9 +562,6 @@ export function TopBar({
             <div className="menu-title">Integrations</div>
             <Row label="Extensions & Plugins" icon={Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
             <Row label="MCP (External Tools)" icon={Plug} onClick={() => run(() => onOpenExtensions?.('mcp'))} />
-            <div className="menu-sep" />
-            <Row label={screenMode ? 'Sair do Modo Tela' : 'Modo Tela (Viewport 3D)'} icon={screenMode ? Check : Maximize2} onClick={() => run(toggleScreenMode)} />
-            <Row label={effectiveFullscreen ? 'Sair da tela cheia' : 'Tela cheia do editor'} icon={effectiveFullscreen ? Minimize2 : Maximize2} onClick={() => run(toggleFullscreen)} />
           </>
         );
       case 'help':
@@ -618,15 +618,6 @@ export function TopBar({
               <span className="tb-hide-md">{t('topModels')}</span>
             </button>
           )}
-          <button
-            type="button"
-            className={`iconbtn tb-btn${effectiveFullscreen ? ' active' : ''}`}
-            title={effectiveFullscreen ? 'Sair da tela cheia (Esc)' : 'Tela cheia do editor'}
-            aria-label={effectiveFullscreen ? 'Sair da tela cheia' : 'Tela cheia do editor'}
-            onClick={toggleFullscreen}
-          >
-            {effectiveFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-          </button>
           <button
             type="button"
             className="iconbtn tb-btn"

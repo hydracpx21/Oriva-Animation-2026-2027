@@ -125,8 +125,8 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     try {
       const res = await importModelFiles(files, targetColId, {
         unitScale: 1,
-        autoNormalizeScale: false,
-        placeOnFloor: true,
+        autoNormalizeScale: true,
+        placeOnFloor: false,
       });
       useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
       const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';

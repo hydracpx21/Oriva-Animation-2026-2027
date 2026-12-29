@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck, User } from 'lucide-react';
+import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, User } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { Brand } from '../ui/Brand';
 import { cinematicAudio } from '../../audio/cinematicAudio';
@@ -211,7 +211,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                 </div>
               </label>
 
-              {/* Slot 3: Fixed-height slot — Name input in register mode, session security note in login mode */}
+              {/* Slot 3: Fixed-height slot — Name input in register mode */}
               <div className="ov-login-slot-fixed">
                 {mode === 'register' ? (
                   <label className="ov-login-field">
@@ -230,12 +230,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                       />
                     </div>
                   </label>
-                ) : (
-                  <div className="ov-login-session-note" aria-hidden="true">
-                    <ShieldCheck size={15} className="ov-login-note-icon" />
-                    <span>Autenticação local protegida por hash PBKDF2-SHA256 neste dispositivo.</span>
-                  </div>
-                )}
+                ) : null}
               </div>
 
               {/* Permanently reserved feedback slot: zero vertical push on errors or status changes */}

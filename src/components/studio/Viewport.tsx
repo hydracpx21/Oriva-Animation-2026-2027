@@ -72,6 +72,8 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const stopPlay = usePlayMode((s) => s.stop);
   const setPlayUseActiveCam = usePlayMode((s) => s.setUseActiveCamera);
   const showGrid = useStudio((s) => s.showGrid);
+  const showColliders = useStudio((s) => s.showColliders);
+  const selectedCollider = useStudio((s) => s.selectedCollider);
   const boxSelectMode = useStudio((s) => s.boxSelectMode);
   const setBoxSelectMode = useStudio((s) => s.setBoxSelectMode);
   const orbitLocked = useStudio((s) => s.orbitLocked);
@@ -138,6 +140,9 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       onEditTransformCommit: (objectId, mesh) => {
         useStudio.getState().replaceMesh(objectId, mesh, false);
       },
+      onColliderSelect: (objectId, colliderId) => {
+        useStudio.getState().setSelectedCollider(objectId && colliderId ? { objectId, colliderId } : null);
+      },
     });
     rendererRef.current = r;
     setViewportRenderer(r);
@@ -179,6 +184,8 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       shading,
       showOverlays,
       showGrid,
+      showColliders,
+      selectedCollider,
       cameraView,
       orthographic,
       activeCameraId,
@@ -191,7 +198,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       snap,
     });
     if (mode !== 'sculpt' && mode !== 'terrain') r.setBrushCursor(null, null, sculpt.radius);
-  }, [mode, tool, shading, showOverlays, showGrid, cameraView, orthographic, activeCameraId, selection, transformSpace, pivotMode, cursor3d, snap, sculpt.radius]);
+  }, [mode, tool, shading, showOverlays, showGrid, showColliders, selectedCollider, cameraView, orthographic, activeCameraId, selection, transformSpace, pivotMode, cursor3d, snap, sculpt.radius]);
 
   const playableTargets = useMemo(() => {
     const all = project?.objects ?? [];
@@ -365,9 +372,9 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
       const result = await importModelFiles(arr, colId, {
         unitScale: 1,
-        autoNormalizeScale: false,
+        autoNormalizeScale: true,
         centerOrigin: true,
-        placeOnFloor: true,
+        placeOnFloor: false,
       });
       if (dropWorldPoint) {
         const importedIds = new Set(result.objects.map((o) => o.id));

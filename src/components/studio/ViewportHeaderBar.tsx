@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import {
   Bone, Box, Brush, Camera, Check, ChevronDown, Crosshair, Eye, Focus,
   Globe, Grid2x2, Lock, Magnet, Maximize2, Minimize2, Mountain, MousePointer2,
-  Move3d, Palette, Plus, Rotate3d, Scaling, Scan, SlidersHorizontal, Square,
+  Move3d, Palette, Plus, Rotate3d, Scaling, Scan, ShieldCheck, SlidersHorizontal, Square,
   SquareDashedMousePointer, Sun, Unlock, X,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
@@ -75,6 +75,8 @@ export function ViewportHeaderBar({
   const setShowOverlays = useStudio((s) => s.setShowOverlays);
   const showGrid = useStudio((s) => s.showGrid);
   const setShowGrid = useStudio((s) => s.setShowGrid);
+  const showColliders = useStudio((s) => s.showColliders);
+  const setShowColliders = useStudio((s) => s.setShowColliders);
   const cameraView = useStudio((s) => s.cameraView);
   const setCameraView = useStudio((s) => s.setCameraView);
   const orthographic = useStudio((s) => s.orthographic);
@@ -202,18 +204,6 @@ export function ViewportHeaderBar({
             <Plus size={12} />
           </button>
         </div>
-        <span className="spacer" />
-        <button
-          type="button"
-          className={`vp-scene-tab-right${screenMode ? ' active' : ''}`}
-          title={screenMode ? 'Sair do Modo Tela (Esc)' : 'Modo Tela (somente viewport 3D)'}
-          aria-label={screenMode ? 'Sair do Modo Tela' : 'Modo Tela'}
-          aria-pressed={screenMode}
-          onClick={handleToggleScreenMode}
-        >
-          {screenMode ? <Minimize2 size={11} /> : <Maximize2 size={11} />}
-          <span>Modo Tela</span>
-        </button>
       </div>
 
       {/* Viewport Inline Tool Strip */}
@@ -321,6 +311,15 @@ export function ViewportHeaderBar({
           <span className="spacer" />
 
           <div className="vp-it-group">
+            <button
+              type="button"
+              className={`vp-it-btn${showColliders ? ' active' : ''}`}
+              title={showColliders ? 'Ocultar colisores (Godot 4)' : 'Mostrar colisores (Godot 4)'}
+              onClick={() => setShowColliders(!showColliders)}
+              style={showColliders ? { color: '#14d8b4' } : undefined}
+            >
+              <ShieldCheck size={12} />
+            </button>
             <button
               type="button"
               className="vp-it-btn"
@@ -460,6 +459,10 @@ export function ViewportHeaderBar({
           <button type="button" className="menu-row" onClick={() => setShowGrid(!showGrid)}>
             {showGrid ? <Check size={13} /> : <Grid2x2 size={13} />}
             <span>Grade do piso</span>
+          </button>
+          <button type="button" className="menu-row" onClick={() => setShowColliders(!showColliders)}>
+            {showColliders ? <Check size={13} /> : <ShieldCheck size={13} />}
+            <span>Colisões visíveis</span>
           </button>
           <button
             type="button"
