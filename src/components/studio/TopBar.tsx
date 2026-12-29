@@ -530,7 +530,9 @@ export function TopBar({
             <Row label="Wireframe" icon={shading === 'wireframe' ? Check : Grid2x2} onClick={() => run(() => setShading('wireframe'))} />
             <Row label="Rendered" icon={shading === 'rendered' ? Check : Sun} onClick={() => run(() => setShading('rendered'))} />
             <div className="menu-sep" />
-            <Row label="View through camera" icon={cameraView ? Check : Camera} disabled={!activeCameraId} onClick={() => run(() => setCameraView(!cameraView))} />
+            {activeCameraId && (
+              <Row label="Pré-visualizar câmera" icon={cameraView ? Check : Camera} onClick={() => run(() => setCameraView(!cameraView))} />
+            )}
             <Row label="Orthographic view" kbd="5" icon={orthographic ? Check : Square} onClick={() => run(() => setOrthographic(!orthographic))} />
             <Row label="Overlays" icon={showOverlays ? Check : Eye} onClick={() => run(() => setShowOverlays(!showOverlays))} />
             <Row label="Floor grid" icon={showGrid ? Check : Grid2x2} onClick={() => run(() => setShowGrid(!showGrid))} />

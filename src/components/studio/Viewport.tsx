@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  ArrowUpFromLine, Box, Minimize2, Mountain, Play, Pause, Square, Upload,
+  ArrowUpFromLine, Box, Camera, Minimize2, Mountain, Play, Pause, Square, Upload,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
 import { CameraGuides } from './CameraGuides';
-import { ViewportCameraFramingPanel } from './ViewportCameraFramingPanel';
 import { AxisGizmo3D } from './AxisGizmo3D';
 import { NativeMobileHud } from './NativeMobileHud';
 import { Ui2DOverlay } from './Ui2DOverlay';
@@ -32,7 +31,6 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<EditorRenderer | null>(null);
-  const [camPip, setCamPip] = useState(false);
   const project = useStudio((s) => s.project);
   const revision = useStudio((s) => s.revision);
   const mode = useStudio((s) => s.mode);
@@ -117,11 +115,21 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     () => resolveValidPlayCamera(project, project?.activeCameraId),
     [project],
   );
+  const sceneCameras = useMemo(
+    () => (project?.objects ?? []).filter((o) => o.kind === 'camera' && isObjectCompatibleWithMode(o, engineMode, project?.objects ?? [])),
+    [project, engineMode],
+  );
   const activeCameraId = useMemo(() => {
     if (validPlayCamera) return validPlayCamera.id;
     if (selectedObj?.kind === 'camera') return selectedObj.id;
-    return project?.objects.find((o) => o.kind === 'camera')?.id ?? null;
-  }, [project, selectedObj, validPlayCamera]);
+    return sceneCameras[0]?.id ?? null;
+  }, [sceneCameras, selectedObj, validPlayCamera]);
+
+  useEffect(() => {
+    if (cameraView && sceneCameras.length === 0) {
+      useStudio.getState().setCameraView(false);
+    }
+  }, [cameraView, sceneCameras.length]);
 
   useEffect(() => {
     if (!canvasRef.current) return;
@@ -901,7 +909,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       <div className="viewport-overlay">
 
         {playStatus === 'stopped' && mode === 'object' && !is2d && (
-          <>
+          <div className="vp-top-left-row">
             <button
               type="button"
               className="vp-persp-pill"
@@ -911,18 +919,28 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               <Box size={11} />
               <span>{orthographic ? 'Ortográfica' : 'Perspectiva'}</span>
             </button>
-            {project && (
-              <ViewportCameraFramingPanel
-                project={project}
-                rendererRef={rendererRef}
-                pipEnabled={camPip}
-                onTogglePip={(next) => {
-                  setCamPip(next);
-                  rendererRef.current?.setCameraPipEnabled(next);
+            {sceneCameras.length > 0 && activeCameraId && (
+              <button
+                type="button"
+                className={`vp-persp-pill vp-preview-pill${cameraView ? ' is-active' : ''}`}
+                aria-pressed={cameraView}
+                title={cameraView ? 'Desativar pré-visualização e voltar à câmera do editor' : 'Pré-visualizar câmera da cena na View 3D'}
+                onClick={() => {
+                  const store = useStudio.getState();
+                  if (!cameraView) {
+                    store.setActiveCamera(activeCameraId);
+                    rendererRef.current?.setCameraPipEnabled(false);
+                    store.setCameraView(true);
+                  } else {
+                    store.setCameraView(false);
+                  }
                 }}
-              />
+              >
+                <Camera size={11} />
+                <span>Pré-visualizar</span>
+              </button>
             )}
-          </>
+          </div>
         )}
 
         {playStatus === 'stopped' && (

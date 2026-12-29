@@ -443,6 +443,10 @@ export interface BodyColliderShape {
   extrudeHalfZ: number;
   /** Optional local triangle vertices for trimesh/convex shapes (9 floats per tri). */
   meshTriangles?: Float32Array;
+  /** Precomputed local AABBs for each triangle (6 floats per tri: minX,minY,minZ,maxX,maxY,maxZ). */
+  triBounds?: Float32Array;
+  /** Overall local AABB for trimesh fast rejection: [minX,minY,minZ,maxX,maxY,maxZ]. */
+  triAabb?: [number, number, number, number, number, number];
   collisionLayer: number;
   collisionMask: number;
   /** Conservative local bounding radius around shape offset for fast broadphase AABB. */
@@ -665,6 +669,9 @@ export function buildBodyColliderShape(
     ? fallback.meshTriangles
     : undefined;
 
+  let triBounds: Float32Array | undefined;
+  let triAabb: [number, number, number, number, number, number] | undefined;
+
   let localBoundRadius = Math.hypot(hx, hy, hz);
   if (shape === 'sphere') {
     localBoundRadius = radius;
@@ -682,10 +689,37 @@ export function buildBodyColliderShape(
     }
     localBoundRadius = Math.hypot(maxP, extrudeHalfZ);
   } else if (shape === 'trimesh' && meshTriangles && meshTriangles.length >= 9) {
+    const triCount = Math.floor(meshTriangles.length / 9);
+    triBounds = new Float32Array(triCount * 6);
+    let gMinX = Infinity, gMinY = Infinity, gMinZ = Infinity;
+    let gMaxX = -Infinity, gMaxY = -Infinity, gMaxZ = -Infinity;
     let maxD2 = 0.01;
-    for (let i = 0; i < meshTriangles.length; i += 3) {
-      const d2 = meshTriangles[i] * meshTriangles[i] + meshTriangles[i + 1] * meshTriangles[i + 1] + meshTriangles[i + 2] * meshTriangles[i + 2];
-      if (d2 > maxD2) maxD2 = d2;
+    for (let t = 0; t < triCount; t++) {
+      const i = t * 9;
+      const ax = meshTriangles[i], ay = meshTriangles[i + 1], az = meshTriangles[i + 2];
+      const bx = meshTriangles[i + 3], by = meshTriangles[i + 4], bz = meshTriangles[i + 5];
+      const cx = meshTriangles[i + 6], cy = meshTriangles[i + 7], cz = meshTriangles[i + 8];
+      const minX = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+      const maxX = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
+      const minY = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+      const maxY = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
+      const minZ = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz);
+      const maxZ = az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz);
+      const b = t * 6;
+      triBounds[b] = minX; triBounds[b + 1] = minY; triBounds[b + 2] = minZ;
+      triBounds[b + 3] = maxX; triBounds[b + 4] = maxY; triBounds[b + 5] = maxZ;
+      if (minX < gMinX) gMinX = minX; if (maxX > gMaxX) gMaxX = maxX;
+      if (minY < gMinY) gMinY = minY; if (maxY > gMaxY) gMaxY = maxY;
+      if (minZ < gMinZ) gMinZ = minZ; if (maxZ > gMaxZ) gMaxZ = maxZ;
+      const da = ax * ax + ay * ay + az * az;
+      const db = bx * bx + by * by + bz * bz;
+      const dc = cx * cx + cy * cy + cz * cz;
+      if (da > maxD2) maxD2 = da;
+      if (db > maxD2) maxD2 = db;
+      if (dc > maxD2) maxD2 = dc;
+    }
+    if (Number.isFinite(gMinX)) {
+      triAabb = [gMinX, gMinY, gMinZ, gMaxX, gMaxY, gMaxZ];
     }
     localBoundRadius = Math.sqrt(maxD2);
   }
@@ -707,6 +741,8 @@ export function buildBodyColliderShape(
     convexParts,
     extrudeHalfZ,
     meshTriangles,
+    triBounds,
+    triAabb,
     collisionLayer: raw?.collisionLayer ?? 1,
     collisionMask: raw?.collisionMask ?? 1,
     localBoundRadius,
@@ -1211,12 +1247,44 @@ function collideSphereTrimesh(
   _triLocalPt.copy(sphereCenter).sub(meshCenter).applyQuaternion(_qInv);
   if (is2d) _triLocalPt.z = 0;
 
+  const sx0 = _triLocalPt.x - sphereRadius;
+  const sx1 = _triLocalPt.x + sphereRadius;
+  const sy0 = _triLocalPt.y - sphereRadius;
+  const sy1 = _triLocalPt.y + sphereRadius;
+  const sz0 = is2d ? -Infinity : _triLocalPt.z - sphereRadius;
+  const sz1 = is2d ? Infinity : _triLocalPt.z + sphereRadius;
+
+  // Whole-mesh local AABB rejection before iterating triangles
+  const aabb = meshShape.triAabb;
+  if (aabb) {
+    if (
+      aabb[3] < sx0 || aabb[0] > sx1 ||
+      aabb[4] < sy0 || aabb[1] > sy1 ||
+      (!is2d && (aabb[5] < sz0 || aabb[2] > sz1))
+    ) {
+      return null;
+    }
+  }
+
   let deepest = 0;
   let bestNx = 0, bestNy = 1, bestNz = 0;
   let bestPx = 0, bestPy = 0, bestPz = 0;
   const r2 = sphereRadius * sphereRadius;
+  const tb = meshShape.triBounds;
+  const triCount = Math.floor(tris.length / 9);
 
-  for (let i = 0; i < tris.length; i += 9) {
+  for (let t = 0; t < triCount; t++) {
+    if (tb) {
+      const b = t * 6;
+      if (
+        tb[b + 3] < sx0 || tb[b] > sx1 ||
+        tb[b + 4] < sy0 || tb[b + 1] > sy1 ||
+        (!is2d && (tb[b + 5] < sz0 || tb[b + 2] > sz1))
+      ) {
+        continue;
+      }
+    }
+    const i = t * 9;
     const ax = tris[i], ay = tris[i + 1], az = tris[i + 2];
     const bx = tris[i + 3], by = tris[i + 4], bz = tris[i + 5];
     const cx = tris[i + 6], cy = tris[i + 7], cz = tris[i + 8];
@@ -1320,6 +1388,28 @@ const _triNormA = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()
 const _triNormB = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 const _triEdgeDirA = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
 const _triEdgeDirB = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+const _cylProxyShape: BodyColliderShape = {
+  id: '__cyl_proxy',
+  componentKind: 'CollisionShape3D',
+  enabled: true,
+  shape: 'box',
+  isTrigger: false,
+  oneWay: false,
+  offset: [0, 0, 0],
+  rotation: [0, 0, 0],
+  halfExtents: [0.5, 0.5, 0.5],
+  radius: 0.5,
+  height: 1,
+  segmentEnd: [0, -1, 0],
+  points: [],
+  convexParts: [],
+  extrudeHalfZ: 0.5,
+  collisionLayer: 1,
+  collisionMask: 1,
+  localBoundRadius: 1,
+};
+const _cylProxyBodyA = { pos: [0, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3 } as BodyState;
+const _cylProxyBodyB = { pos: [0, 0, 0] as Vec3, rot: [0, 0, 0] as Vec3 } as BodyState;
 
 function collideShapes(
   bodyA: BodyState, shapeA: BodyColliderShape,
@@ -1480,19 +1570,25 @@ function collideShapes(
       }
       return isFlip ? flipContact(deepest) : deepest;
     }
-    // Cylinder vs Box / Polygon: use tight cylinder OBB half extents for SAT
-    const cylBox: BodyColliderShape = {
-      ...cylShape,
-      shape: 'box',
-      halfExtents: [cylShape.radius, cylShape.height * 0.5, is2d ? 0.05 : cylShape.radius],
-    };
-    const res = collideShapes(
-      { ...bodyA, pos: [cylCenter.x, cylCenter.y, cylCenter.z], rot: [0, 0, 0] } as BodyState,
-      cylBox,
-      { ...bodyB, pos: [otherCenter.x, otherCenter.y, otherCenter.z], rot: [0, 0, 0] } as BodyState,
-      otherShape,
-      is2d,
-    );
+    // Cylinder vs Box / Polygon: use reusable tight OBB proxy (zero allocations)
+    const proxyShape = _cylProxyShape;
+    proxyShape.collisionLayer = cylShape.collisionLayer;
+    proxyShape.collisionMask = cylShape.collisionMask;
+    proxyShape.isTrigger = cylShape.isTrigger;
+    proxyShape.oneWay = cylShape.oneWay;
+    proxyShape.enabled = cylShape.enabled;
+    proxyShape.halfExtents[0] = cylShape.radius;
+    proxyShape.halfExtents[1] = cylShape.height * 0.5;
+    proxyShape.halfExtents[2] = is2d ? 0.05 : cylShape.radius;
+    proxyShape.radius = cylShape.radius;
+    proxyShape.height = cylShape.height;
+    proxyShape.offset[0] = 0; proxyShape.offset[1] = 0; proxyShape.offset[2] = 0;
+    proxyShape.rotation[0] = 0; proxyShape.rotation[1] = 0; proxyShape.rotation[2] = 0;
+    _cylProxyBodyA.pos[0] = cylCenter.x; _cylProxyBodyA.pos[1] = cylCenter.y; _cylProxyBodyA.pos[2] = cylCenter.z;
+    _cylProxyBodyA.rot[0] = 0; _cylProxyBodyA.rot[1] = 0; _cylProxyBodyA.rot[2] = 0;
+    _cylProxyBodyB.pos[0] = otherCenter.x; _cylProxyBodyB.pos[1] = otherCenter.y; _cylProxyBodyB.pos[2] = otherCenter.z;
+    _cylProxyBodyB.rot[0] = 0; _cylProxyBodyB.rot[1] = 0; _cylProxyBodyB.rot[2] = 0;
+    const res = collideShapes(_cylProxyBodyA, proxyShape, _cylProxyBodyB, otherShape, is2d);
     return isFlip ? flipContact(res) : res;
   }
 
@@ -2067,9 +2163,18 @@ export class PhysicsSim {
         }
       }
 
+      this.updateBodyBroadAabb(b);
       for (const other of this.bodies) {
         if (other.id === b.id) continue;
         if (other.shape === 'terrain') continue;
+        // Fast world AABB overlap rejection before touching narrowphase
+        if (
+          b.aabbMaxX < other.aabbMinX || b.aabbMinX > other.aabbMaxX ||
+          b.aabbMaxY < other.aabbMinY || b.aabbMinY > other.aabbMaxY ||
+          b.aabbMaxZ < other.aabbMinZ || b.aabbMinZ > other.aabbMaxZ
+        ) {
+          continue;
+        }
         for (const sA of b.shapes) {
           if (!sA.enabled) continue;
           for (const sB of other.shapes) {
@@ -2293,7 +2398,7 @@ export class PhysicsSim {
     const n = this.bodies.length;
     if (n === 0) return;
 
-    const steps = Math.max(1, Math.min(8, Math.ceil(dt / 0.01)));
+    const steps = Math.max(1, Math.min(4, Math.ceil(dt / 0.016)));
     const h = dt / steps;
     this.cachedSurface.clear();
     if (sampleGroundY) {

@@ -464,15 +464,16 @@ export function ViewportHeaderBar({
             {showColliders ? <Check size={13} /> : <ShieldCheck size={13} />}
             <span>Colisões visíveis</span>
           </button>
-          <button
-            type="button"
-            className="menu-row"
-            disabled={!activeCameraId}
-            onClick={() => { setCameraView(!cameraView); setPopOpen(null); }}
-          >
-            {cameraView ? <Check size={13} /> : <Camera size={13} />}
-            <span>Ver pela câmera ativa</span>
-          </button>
+          {activeCameraId && (
+            <button
+              type="button"
+              className="menu-row"
+              onClick={() => { setCameraView(!cameraView); setPopOpen(null); }}
+            >
+              {cameraView ? <Check size={13} /> : <Camera size={13} />}
+              <span>Pré-visualizar câmera</span>
+            </button>
+          )}
           {!is2d && (
             <button type="button" className="menu-row" onClick={() => { setOrthographic(!orthographic); setPopOpen(null); }}>
               {orthographic ? <Check size={13} /> : <Square size={13} />}

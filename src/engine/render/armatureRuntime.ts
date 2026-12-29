@@ -141,26 +141,41 @@ export class ArmatureRuntime {
     this.updateVisuals();
   }
 
+  private _poseEuler = new THREE.Euler();
+  private _poseQuat = new THREE.Quaternion();
+  private _invGroup = new THREE.Matrix4();
+  private _relPool = new Map<string, THREE.Matrix4>();
+  private _visHead = new THREE.Vector3();
+  private _visTail = new THREE.Vector3();
+  private _visQuat = new THREE.Quaternion();
+  private _visScale = new THREE.Vector3();
+
   applyPose(
     data: ArmatureData,
     overrides: Map<string, Vec3> | null,
     posOverrides?: Map<string, Vec3> | null,
     scaleOverrides?: Map<string, Vec3> | null,
   ) {
-    const euler = new THREE.Euler();
-    const q = new THREE.Quaternion();
+    const euler = this._poseEuler;
+    const q = this._poseQuat;
     for (const [id, b] of this.bones) {
       const pose = overrides?.get(id) ?? data.pose[id] ?? [0, 0, 0];
-      euler.set(pose[0], pose[1], pose[2], 'XYZ');
+      const rx = Number.isFinite(pose[0]) ? pose[0] : 0;
+      const ry = Number.isFinite(pose[1]) ? pose[1] : 0;
+      const rz = Number.isFinite(pose[2]) ? pose[2] : 0;
+      euler.set(rx, ry, rz, 'XYZ');
       q.setFromEuler(euler);
       b.obj.quaternion.copy(b.restLocalQuat).multiply(q);
 
       const posDelta = posOverrides?.get(id);
       if (posDelta) {
+        const px = Number.isFinite(posDelta[0]) ? posDelta[0] : 0;
+        const py = Number.isFinite(posDelta[1]) ? posDelta[1] : 0;
+        const pz = Number.isFinite(posDelta[2]) ? posDelta[2] : 0;
         b.obj.position.set(
-          b.restLocalPos.x + posDelta[0],
-          b.restLocalPos.y + posDelta[1],
-          b.restLocalPos.z + posDelta[2],
+          b.restLocalPos.x + px,
+          b.restLocalPos.y + py,
+          b.restLocalPos.z + pz,
         );
       } else {
         b.obj.position.copy(b.restLocalPos);
@@ -168,36 +183,46 @@ export class ArmatureRuntime {
 
       const scaleMult = scaleOverrides?.get(id);
       if (scaleMult) {
+        const sx = Math.max(0.01, Math.min(20, Number.isFinite(scaleMult[0]) ? scaleMult[0] : 1));
+        const sy = Math.max(0.01, Math.min(20, Number.isFinite(scaleMult[1]) ? scaleMult[1] : 1));
+        const sz = Math.max(0.01, Math.min(20, Number.isFinite(scaleMult[2]) ? scaleMult[2] : 1));
         b.obj.scale.set(
-          b.restLocalScale.x * scaleMult[0],
-          b.restLocalScale.y * scaleMult[1],
-          b.restLocalScale.z * scaleMult[2],
+          b.restLocalScale.x * sx,
+          b.restLocalScale.y * sy,
+          b.restLocalScale.z * sz,
         );
       } else {
         b.obj.scale.copy(b.restLocalScale);
       }
     }
-    this.group.updateMatrixWorld(true);
+    this.group.updateWorldMatrix(true, true);
   }
 
   relativeMatrices(): Map<string, THREE.Matrix4> {
-    const invGroup = new THREE.Matrix4().copy(this.group.matrixWorld).invert();
-    const map = new Map<string, THREE.Matrix4>();
+    const det = this.group.matrixWorld.determinant();
+    const hasValidInv = Math.abs(det) > 1e-8 && Number.isFinite(det);
+    if (hasValidInv) this._invGroup.copy(this.group.matrixWorld).invert();
+    else this._invGroup.identity();
     for (const [id, b] of this.bones) {
-      const m = new THREE.Matrix4().multiplyMatrices(invGroup, b.obj.matrixWorld);
-      map.set(id, m);
+      let m = this._relPool.get(id);
+      if (!m) {
+        m = new THREE.Matrix4();
+        this._relPool.set(id, m);
+      }
+      if (hasValidInv) m.multiplyMatrices(this._invGroup, b.obj.matrixWorld);
+      else m.copy(b.obj.matrixWorld);
     }
-    return map;
+    return this._relPool;
   }
 
-  updateVisuals() {
-    const rel = this.relativeMatrices();
+  updateVisuals(precomputedRel?: Map<string, THREE.Matrix4>) {
+    const rel = precomputedRel ?? this.relativeMatrices();
     const lineAttr = this.lines.geometry.getAttribute('position') as THREE.BufferAttribute;
     const jointAttr = this.joints.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const head = new THREE.Vector3();
-    const tail = new THREE.Vector3();
-    const quat = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
+    const head = this._visHead;
+    const tail = this._visTail;
+    const quat = this._visQuat;
+    const scale = this._visScale;
     let i = 0;
     for (const [id, b] of this.bones) {
       const m = rel.get(id)!;
@@ -293,6 +318,10 @@ const DEFAULT_EXPR: ExpressionWeights = {
   smile: 0, frown: 0, blink: 0, jawOpen: 0, browRaise: 0, squint: 0,
 };
 
+const _armToMesh = new THREE.Matrix4();
+const _boneDelta = new THREE.Matrix4();
+const _skinMatPool: THREE.Matrix4[] = [];
+
 export function deformSkin(
   skin: SkinRT,
   arm: ArmatureRuntime,
@@ -302,58 +331,86 @@ export function deformSkin(
   poseSig: string,
   meshToArm?: THREE.Matrix4 | null,
 ): boolean {
-  const expr = { ...DEFAULT_EXPR, ...(expressions ?? {}) };
-  const exprSig = JSON.stringify(expr);
+  const sm = expressions?.smile ?? DEFAULT_EXPR.smile;
+  const fr = expressions?.frown ?? DEFAULT_EXPR.frown;
+  const bl = expressions?.blink ?? DEFAULT_EXPR.blink;
+  const jo = expressions?.jawOpen ?? DEFAULT_EXPR.jawOpen;
+  const br = expressions?.browRaise ?? DEFAULT_EXPR.browRaise;
+  const sq = expressions?.squint ?? DEFAULT_EXPR.squint;
+  const exprSig = `${sm.toFixed(3)}|${fr.toFixed(3)}|${bl.toFixed(3)}|${jo.toFixed(3)}|${br.toFixed(3)}|${sq.toFixed(3)}`;
   if (!skin.exprPositions || skin.exprSig !== exprSig) {
-    const hasActiveExpr = Object.values(expr).some((v) => Math.abs(v) > 1e-4);
-    skin.exprPositions = hasActiveExpr
-      ? new Float32Array(applyExpressions(skin.source, expr).positions)
-      : new Float32Array(skin.source.positions);
+    const hasActiveExpr =
+      Math.abs(sm) > 1e-4 || Math.abs(fr) > 1e-4 || Math.abs(bl) > 1e-4 ||
+      Math.abs(jo) > 1e-4 || Math.abs(br) > 1e-4 || Math.abs(sq) > 1e-4;
+    if (hasActiveExpr) {
+      const expr: ExpressionWeights = {
+        smile: sm, frown: fr, blink: bl, jawOpen: jo, browRaise: br, squint: sq,
+      };
+      skin.exprPositions = new Float32Array(applyExpressions(skin.source, expr).positions);
+    } else {
+      skin.exprPositions = new Float32Array(skin.source.positions);
+    }
     skin.exprSig = exprSig;
   }
   if (skin.sig === poseSig) return false;
   skin.sig = poseSig;
 
-  const armToMesh = meshToArm ? meshToArm.clone().invert() : null;
-  const mats = new Map<string, THREE.Matrix4>();
-  for (const boneId of skin.weights.boneIds) {
+  const useMeshSpace = Boolean(meshToArm && Math.abs(meshToArm.determinant()) > 1e-8);
+  if (useMeshSpace && meshToArm) {
+    _armToMesh.copy(meshToArm).invert();
+  }
+  const boneIds = skin.weights.boneIds;
+  const boneCount = boneIds.length;
+  while (_skinMatPool.length < boneCount) {
+    _skinMatPool.push(new THREE.Matrix4());
+  }
+  const boneMats: Array<Float32Array | ArrayLike<number> | null> = new Array(boneCount);
+  for (let bi = 0; bi < boneCount; bi++) {
+    const boneId = boneIds[bi];
     const rt = arm.bones.get(boneId);
-    if (!rt) continue;
-    const relM = rel.get(boneId)!;
-    const boneDelta = new THREE.Matrix4().multiplyMatrices(relM, rt.restWorldInv);
-    if (meshToArm && armToMesh) {
-      mats.set(boneId, armToMesh.clone().multiply(boneDelta).multiply(meshToArm));
-    } else {
-      mats.set(boneId, boneDelta);
+    const relM = rel.get(boneId);
+    if (!rt || !relM) {
+      boneMats[bi] = null;
+      continue;
     }
+    const outM = _skinMatPool[bi];
+    _boneDelta.multiplyMatrices(relM, rt.restWorldInv);
+    if (useMeshSpace && meshToArm) {
+      outM.multiplyMatrices(_armToMesh, _boneDelta).multiply(meshToArm);
+    } else {
+      outM.copy(_boneDelta);
+    }
+    boneMats[bi] = outM.elements;
   }
   const src = skin.exprPositions;
   const count = Math.min(Math.floor(src.length / 3), target.count);
   const out = target.array as Float32Array;
+  const allIndices = skin.weights.indices;
+  const allWeights = skin.weights.weights;
   for (let v = 0; v < count; v++) {
-    const x = src[v * 3], y = src[v * 3 + 1], z = src[v * 3 + 2];
-    const ids = skin.weights.indices[v];
-    const ws = skin.weights.weights[v];
+    const v3 = v * 3;
+    const x = src[v3], y = src[v3 + 1], z = src[v3 + 2];
+    const ids = allIndices[v];
+    const ws = allWeights[v];
     if (!ids?.length) {
-      out[v * 3] = x; out[v * 3 + 1] = y; out[v * 3 + 2] = z;
+      out[v3] = x; out[v3 + 1] = y; out[v3 + 2] = z;
       continue;
     }
     let ox = 0, oy = 0, oz = 0;
     let applied = 0;
     for (let k = 0; k < ids.length; k++) {
-      const m = mats.get(skin.weights.boneIds[ids[k]]);
-      if (!m) continue;
-      const e = m.elements;
+      const e = boneMats[ids[k]];
+      if (!e) continue;
       const w = ws[k];
       ox += (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
       oy += (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
       oz += (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
       applied += w;
     }
-    if (applied > 1e-5) {
-      out[v * 3] = ox; out[v * 3 + 1] = oy; out[v * 3 + 2] = oz;
+    if (applied > 1e-5 && Number.isFinite(ox) && Number.isFinite(oy) && Number.isFinite(oz)) {
+      out[v3] = ox; out[v3 + 1] = oy; out[v3 + 2] = oz;
     } else {
-      out[v * 3] = x; out[v * 3 + 1] = y; out[v * 3 + 2] = z;
+      out[v3] = x; out[v3 + 1] = y; out[v3 + 2] = z;
     }
   }
   target.needsUpdate = true;

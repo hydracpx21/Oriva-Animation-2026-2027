@@ -1246,7 +1246,15 @@ export const useStudio = create<StudioState>((set, get) => ({
         if (o.boneAttachment && remove.has(o.boneAttachment.armatureId)) o.boneAttachment = undefined;
       }
       for (const action of proj.actions) action.tracks = action.tracks.filter((t) => !remove.has(t.targetId));
-      set({ selection: emptySelection() });
+      const remainingCams = proj.objects.filter((o) => o.kind === 'camera');
+      const nextActiveCam = proj.activeCameraId && !remove.has(proj.activeCameraId)
+        ? proj.activeCameraId
+        : (remainingCams[0]?.id ?? null);
+      proj.activeCameraId = nextActiveCam;
+      set({
+        selection: emptySelection(),
+        ...(remainingCams.length === 0 ? { cameraView: false } : {}),
+      });
     });
     get().log('Objetos excluídos.');
     notify(`${removedCount} objeto(s) removido(s) da cena.`, { title: 'Objeto removido', variant: 'warning' });
@@ -1267,8 +1275,15 @@ export const useStudio = create<StudioState>((set, get) => ({
       }
       proj.objects = proj.objects.filter((o) => o.id !== id);
       for (const action of proj.actions) action.tracks = action.tracks.filter((tr) => tr.targetId !== id);
+      const remainingCams = proj.objects.filter((o) => o.kind === 'camera');
+      if (proj.activeCameraId === id) {
+        proj.activeCameraId = remainingCams[0]?.id ?? null;
+      }
       const sel = get().selection.objectIds.filter((x) => x !== id);
-      set({ selection: { ...emptySelection(), objectIds: sel } });
+      set({
+        selection: { ...emptySelection(), objectIds: sel },
+        ...(remainingCams.length === 0 ? { cameraView: false } : {}),
+      });
     });
     notify(`Componente "${target.name}" removido sem desmontar filhos.`, { title: 'Componente removido', variant: 'info' });
   },

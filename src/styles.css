@@ -5202,12 +5202,18 @@ input[type="range"]::-moz-range-thumb {
   color: var(--text);
 }
 
-/* Top-left floating Perspective / Orthographic button */
-.vp-persp-pill {
+/* Top-left floating Perspective / Orthographic & Camera Preview toggles */
+.vp-top-left-row {
   position: absolute;
   top: 8px;
   left: 8px;
   z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+.vp-persp-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -5221,11 +5227,17 @@ input[type="range"]::-moz-range-thumb {
   font-size: 10.5px;
   font-weight: 600;
   white-space: nowrap;
-  transition: background 0.12s, border-color 0.12s;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
 }
 .vp-persp-pill:hover {
   background: var(--panel-2);
   border-color: var(--accent-2);
+}
+.vp-preview-pill.is-active {
+  background: rgba(20, 42, 48, 0.92);
+  border-color: #35d6c8;
+  color: #e6fffb;
 }
 
 /* Camera framing pill & panel directly below Perspective pill */

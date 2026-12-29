@@ -38,6 +38,7 @@ import { stepMobileControls } from '../input/mobileControlsState';
 import { isMobileControlsAllowed, isMobileDevice } from '../../lib/uiMode';
 import { detectSoftwareGl } from './PostPipeline';
 import { initKtx2Support } from '../io/gltfHelpers';
+import { isPartOfRiggedCharacter } from '../physics/autoPhysics';
 
 function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -377,8 +378,19 @@ export class SceneRuntime {
   private readonly _boundsTmpBox = new THREE.Box3();
   private readonly _boundsVecA = new THREE.Vector3();
   private readonly _boundsVecB = new THREE.Vector3();
+  private readonly _armInvScratch = new THREE.Matrix4();
+  private readonly _physPosScratch = new THREE.Vector3();
+  private readonly _physQuatScratch = new THREE.Quaternion();
+  private readonly _physScaleScratch = new THREE.Vector3();
+  private readonly _physEulerScratch = new THREE.Euler();
+  private readonly _physParentQuatScratch = new THREE.Quaternion();
+  private readonly _physWorldQuatScratch = new THREE.Quaternion();
+  private readonly colliderLineMats = new Map<string, THREE.LineBasicMaterial>();
+  private readonly colliderFillMats = new Map<string, THREE.MeshBasicMaterial>();
   private objById = new Map<string, SceneObject>();
   private _surfaceCandidates: THREE.Object3D[] = [];
+  private _surfaceCandidateIds: string[] = [];
+  private _stepSurfaceCacheActive = false;
   private selectionOutlineMat = createSelectionOutlineMaterial('#35d6c8', 0.9);
   private selectionOutlinesAllowed = true;
   shadowsEnabled = true;
@@ -2289,7 +2301,7 @@ export class SceneRuntime {
       if (posAttr && posAttr.count >= 3) {
         const idxAttr = geo.getIndex();
         const totalTris = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
-        const maxTris = 2048;
+        const maxTris = this.isMobile ? 512 : 1024;
         const step = Math.max(1, Math.ceil(totalTris / maxTris));
         const sampledTris = Math.ceil(totalTris / step);
         const arr = new Float32Array(sampledTris * 9);
@@ -2332,11 +2344,15 @@ export class SceneRuntime {
   }
 
   setShowColliders(visible: boolean) {
+    const wasHidden = !this.showColliders;
     this.showColliders = visible;
     for (const rt of this.runtimes.values()) {
       if (rt.colliderHelpers) {
         rt.colliderHelpers.visible = this.isColliderGizmoVisible(rt);
       }
+    }
+    if (visible && wasHidden && this.project) {
+      this.syncAllColliderGizmos(this.project);
     }
   }
 
@@ -2380,32 +2396,74 @@ export class SceneRuntime {
     return list;
   }
 
+  private getColliderLineMat(colorHex: number, opacity: number, depthTest: boolean): THREE.LineBasicMaterial {
+    const key = `${colorHex}_${Math.round(opacity * 100)}_${depthTest ? 1 : 0}`;
+    let mat = this.colliderLineMats.get(key);
+    if (!mat) {
+      mat = new THREE.LineBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity,
+        depthTest,
+      });
+      mat.userData.sharedColliderMat = true;
+      this.colliderLineMats.set(key, mat);
+    }
+    return mat;
+  }
+
+  private getColliderFillMat(colorHex: number, opacity: number, depthTest: boolean): THREE.MeshBasicMaterial {
+    const key = `${colorHex}_${Math.round(opacity * 100)}_${depthTest ? 1 : 0}`;
+    let mat = this.colliderFillMats.get(key);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity,
+        depthWrite: false,
+        depthTest,
+        side: THREE.DoubleSide,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      mat.userData.sharedColliderMat = true;
+      this.colliderFillMats.set(key, mat);
+    }
+    return mat;
+  }
+
   private disposeColliderGizmos(rt: Runtime) {
     if (!rt.colliderHelpers) return;
     rt.colliderHelpers.traverse((child) => {
       const item = child as THREE.LineSegments | THREE.Mesh;
       item.geometry?.dispose?.();
-      if (Array.isArray(item.material)) item.material.forEach((m) => m?.dispose?.());
-      else item.material?.dispose?.();
+      if (Array.isArray(item.material)) {
+        item.material.forEach((m) => {
+          if (m && !m.userData?.sharedColliderMat) m.dispose?.();
+        });
+      } else if (item.material && !item.material.userData?.sharedColliderMat) {
+        item.material.dispose?.();
+      }
     });
     rt.colliderHelpers.removeFromParent();
     rt.colliderHelpers = undefined;
   }
 
   private syncColliderGizmos(rt: Runtime, obj: SceneObject, is2d: boolean) {
+    if (!this.showColliders) {
+      if (rt.colliderHelpers) rt.colliderHelpers.visible = false;
+      return;
+    }
+
     // Terrain HeightMapShape3D visualization (Godot 4 style)
     if (obj.kind === 'terrain' && obj.terrain) {
       const t = obj.terrain;
       const isSelectedTerrain = this.selectedCollider?.objectId === obj.id;
-      const sig = JSON.stringify({
-        kind: 'terrain',
-        w: t.width,
-        d: t.depth,
-        sx: t.segmentsX,
-        sz: t.segmentsZ,
-        sel: isSelectedTerrain,
-        hSum: t.heights.reduce((a, b, i) => (i % 7 === 0 ? a + b : a), 0).toFixed(2),
-      });
+      const hStride = Math.max(1, Math.floor(t.heights.length / 32));
+      let hSum = 0;
+      for (let i = 0; i < t.heights.length; i += hStride) hSum += t.heights[i] ?? 0;
+      const sig = `terrain|${t.width}|${t.depth}|${t.segmentsX}|${t.segmentsZ}|${isSelectedTerrain ? 1 : 0}|${hSum.toFixed(2)}`;
       if (rt.sigs.colliders === sig && rt.colliderHelpers) {
         rt.colliderHelpers.visible = this.isColliderGizmoVisible(rt);
         return;
@@ -2417,18 +2475,14 @@ export class SceneRuntime {
       holder.name = 'colliderHelpers';
       holder.userData.helper = true;
       const colorHex = isSelectedTerrain ? 0xfacc15 : 0x14d8b4;
-      const edgeMat = new THREE.LineBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: isSelectedTerrain ? 0.95 : 0.65,
-        depthTest: !isSelectedTerrain,
-      });
-      const stepX = Math.max(1, Math.ceil(t.segmentsX / 36));
-      const stepZ = Math.max(1, Math.ceil(t.segmentsZ / 36));
+      const edgeMat = this.getColliderLineMat(colorHex, isSelectedTerrain ? 0.95 : 0.65, !isSelectedTerrain);
+      const maxGrid = this.isMobile ? 20 : 32;
+      const stepX = Math.max(1, Math.ceil(t.segmentsX / maxGrid));
+      const stepZ = Math.max(1, Math.ceil(t.segmentsZ / maxGrid));
       const stride = t.segmentsX + 1;
       const halfW = t.width * 0.5;
       const halfD = t.depth * 0.5;
-      const pts: THREE.Vector3[] = [];
+      const segs: number[] = [];
       const heightAt = (ix: number, iz: number) => {
         const cx = Math.min(t.segmentsX, ix);
         const cz = Math.min(t.segmentsZ, iz);
@@ -2440,7 +2494,7 @@ export class SceneRuntime {
           const ix2 = Math.min(t.segmentsX, ix + stepX);
           const x0 = -halfW + (ix / t.segmentsX) * t.width;
           const x1 = -halfW + (ix2 / t.segmentsX) * t.width;
-          pts.push(new THREE.Vector3(x0, heightAt(ix, iz), z), new THREE.Vector3(x1, heightAt(ix2, iz), z));
+          segs.push(x0, heightAt(ix, iz), z, x1, heightAt(ix2, iz), z);
         }
       }
       for (let ix = 0; ix <= t.segmentsX; ix += stepX) {
@@ -2449,10 +2503,11 @@ export class SceneRuntime {
           const iz2 = Math.min(t.segmentsZ, iz + stepZ);
           const z0 = -halfD + (iz / t.segmentsZ) * t.depth;
           const z1 = -halfD + (iz2 / t.segmentsZ) * t.depth;
-          pts.push(new THREE.Vector3(x, heightAt(ix, iz), z0), new THREE.Vector3(x, heightAt(ix, iz2), z1));
+          segs.push(x, heightAt(ix, iz), z0, x, heightAt(ix, iz2), z1);
         }
       }
-      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(segs, 3));
       const lines = new THREE.LineSegments(lineGeo, edgeMat);
       lines.userData = { helper: true, isCollider: true, objectId: obj.id, colliderId: 'terrain_col' };
       lines.renderOrder = isSelectedTerrain ? 14 : 9;
@@ -2478,9 +2533,8 @@ export class SceneRuntime {
     let worldScale: Vec3 = obj.transform.scale;
     if (obj.parentId) {
       rt.group.updateWorldMatrix(true, false);
-      const ws = new THREE.Vector3();
-      rt.group.getWorldScale(ws);
-      worldScale = [ws.x, ws.y, ws.z];
+      rt.group.getWorldScale(this._physScaleScratch);
+      worldScale = [this._physScaleScratch.x, this._physScaleScratch.y, this._physScaleScratch.z];
     }
 
     const selectedColId = this.selectedCollider?.objectId === obj.id
@@ -2499,6 +2553,7 @@ export class SceneRuntime {
       meshSig: rt.meshSig ?? '',
       selCol: selectedColId,
       hasLive: Boolean(liveBody?.shapes?.length),
+      mob: this.isMobile ? 1 : 0,
     });
     if (rt.sigs.colliders === sig && rt.colliderHelpers) {
       rt.colliderHelpers.visible = this.isColliderGizmoVisible(rt);
@@ -2508,7 +2563,6 @@ export class SceneRuntime {
     this.disposeColliderGizmos(rt);
 
     const isStaticBody = (obj.physics?.bodyType ?? (obj.physics?.isStatic ? 'static' : 'dynamic')) === 'static' || Boolean(obj.physics?.isStatic);
-    // Use the exact live PhysicsSim shapes so contours reflect 1:1 Runtime collision geometry.
     const shapes = liveBody?.shapes?.length
       ? liveBody.shapes
       : this.resolveObjectShapes(obj, rt, worldScale).shapes;
@@ -2518,6 +2572,12 @@ export class SceneRuntime {
     // Counteract world scale so gizmos match 1:1 world collision dimensions in PhysicsSim
     const invS = (v: number) => (Math.abs(v) > 1e-4 ? 1 / v : 1);
     holder.scale.set(invS(worldScale[0]), invS(worldScale[1]), invS(worldScale[2]));
+
+    const ringSegs = this.isMobile ? 16 : 24;
+    const arcSegs = this.isMobile ? 10 : 14;
+    const sphereLat = this.isMobile ? 8 : 12;
+    const sphereLon = this.isMobile ? 12 : 18;
+    const maxWireTris = this.isMobile ? 256 : 512;
 
     for (const s of shapes) {
       const isSelectedShape = selectedColId === s.id;
@@ -2531,30 +2591,23 @@ export class SceneRuntime {
               ? 0x14d8b4
               : 0x00b4ff;
 
-      const edgeMat = new THREE.LineBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: isSelectedShape ? 1.0 : !s.enabled ? 0.35 : s.isTrigger ? 0.95 : isStaticBody ? 0.9 : 0.92,
-        depthTest: !isSelectedShape,
-      });
-      const fillMat = new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: isSelectedShape ? 0.24 : !s.enabled ? 0.04 : s.isTrigger ? 0.16 : isStaticBody ? 0.10 : 0.14,
-        depthWrite: false,
-        depthTest: !isSelectedShape,
-        side: THREE.DoubleSide,
-        polygonOffset: true,
-        polygonOffsetFactor: -1,
-        polygonOffsetUnits: -1,
-      });
+      const edgeMat = this.getColliderLineMat(
+        colorHex,
+        isSelectedShape ? 1.0 : !s.enabled ? 0.35 : s.isTrigger ? 0.95 : isStaticBody ? 0.9 : 0.92,
+        !isSelectedShape,
+      );
+      const fillMat = this.getColliderFillMat(
+        colorHex,
+        isSelectedShape ? 0.24 : !s.enabled ? 0.04 : s.isTrigger ? 0.16 : isStaticBody ? 0.10 : 0.14,
+        !isSelectedShape,
+      );
 
       const shapeGroup = new THREE.Group();
       shapeGroup.position.set(s.offset[0], s.offset[1], is2d ? 0.02 : s.offset[2]);
       shapeGroup.rotation.set(is2d ? 0 : s.rotation[0], is2d ? 0 : s.rotation[1], s.rotation[2], 'XYZ');
-      shapeGroup.userData = { helper: true, isCollider: true, objectId: obj.id, colliderId: s.id };
-
       const tagMeta = { helper: true, isCollider: true, objectId: obj.id, colliderId: s.id };
+      shapeGroup.userData = tagMeta;
+
       const addFillMesh = (geo: THREE.BufferGeometry, rx = 0) => {
         const mesh = new THREE.Mesh(geo, fillMat);
         if (rx !== 0) mesh.rotation.x = rx;
@@ -2563,14 +2616,14 @@ export class SceneRuntime {
         shapeGroup.add(mesh);
       };
 
-      const pts: THREE.Vector3[] = [];
+      const segs: number[] = [];
       const pushSeg = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => {
-        pts.push(new THREE.Vector3(ax, ay, az), new THREE.Vector3(bx, by, bz));
+        segs.push(ax, ay, az, bx, by, bz);
       };
-      const addCircle = (r: number, axis: 'xy' | 'xz' | 'yz', yOff = 0, startAng = 0, endAng = Math.PI * 2, segs = 24) => {
-        for (let i = 0; i < segs; i++) {
-          const a0 = startAng + (i / segs) * (endAng - startAng);
-          const a1 = startAng + ((i + 1) / segs) * (endAng - startAng);
+      const addCircle = (r: number, axis: 'xy' | 'xz' | 'yz', yOff = 0, startAng = 0, endAng = Math.PI * 2, count = ringSegs) => {
+        for (let i = 0; i < count; i++) {
+          const a0 = startAng + (i / count) * (endAng - startAng);
+          const a1 = startAng + ((i + 1) / count) * (endAng - startAng);
           const c0 = Math.cos(a0) * r, s0 = Math.sin(a0) * r;
           const c1 = Math.cos(a1) * r, s1 = Math.sin(a1) * r;
           if (axis === 'xy') pushSeg(c0, s0 + yOff, 0, c1, s1 + yOff, 0);
@@ -2580,26 +2633,26 @@ export class SceneRuntime {
       };
 
       if (s.shape === 'sphere') {
-        if (!is2d) addFillMesh(new THREE.SphereGeometry(s.radius, 20, 14));
-        else addFillMesh(new THREE.CircleGeometry(s.radius, 24));
-        addCircle(s.radius, 'xy', 0, 0, Math.PI * 2, 28);
+        if (!is2d) addFillMesh(new THREE.SphereGeometry(s.radius, sphereLon, sphereLat));
+        else addFillMesh(new THREE.CircleGeometry(s.radius, ringSegs));
+        addCircle(s.radius, 'xy', 0, 0, Math.PI * 2, ringSegs);
         if (!is2d) {
-          addCircle(s.radius, 'xz', 0, 0, Math.PI * 2, 28);
-          addCircle(s.radius, 'yz', 0, 0, Math.PI * 2, 28);
+          addCircle(s.radius, 'xz', 0, 0, Math.PI * 2, ringSegs);
+          addCircle(s.radius, 'yz', 0, 0, Math.PI * 2, ringSegs);
         }
       } else if (s.shape === 'capsule') {
         const r = s.radius;
         const halfShaft = Math.max(0, s.height * 0.5 - r);
-        if (!is2d) addFillMesh(new THREE.CapsuleGeometry(r, halfShaft * 2, 6, 16));
-        addCircle(r, 'xy', halfShaft, 0, Math.PI, 14);
-        addCircle(r, 'xy', -halfShaft, Math.PI, Math.PI * 2, 14);
+        if (!is2d) addFillMesh(new THREE.CapsuleGeometry(r, halfShaft * 2, this.isMobile ? 4 : 6, sphereLon));
+        addCircle(r, 'xy', halfShaft, 0, Math.PI, arcSegs);
+        addCircle(r, 'xy', -halfShaft, Math.PI, Math.PI * 2, arcSegs);
         pushSeg(-r, -halfShaft, 0, -r, halfShaft, 0);
         pushSeg(r, -halfShaft, 0, r, halfShaft, 0);
         if (!is2d) {
-          addCircle(r, 'xz', halfShaft, 0, Math.PI * 2, 20);
-          addCircle(r, 'xz', -halfShaft, 0, Math.PI * 2, 20);
-          addCircle(r, 'yz', halfShaft, 0, Math.PI, 14);
-          addCircle(r, 'yz', -halfShaft, Math.PI, Math.PI * 2, 14);
+          addCircle(r, 'xz', halfShaft, 0, Math.PI * 2, ringSegs);
+          addCircle(r, 'xz', -halfShaft, 0, Math.PI * 2, ringSegs);
+          addCircle(r, 'yz', halfShaft, 0, Math.PI, arcSegs);
+          addCircle(r, 'yz', -halfShaft, Math.PI, Math.PI * 2, arcSegs);
           pushSeg(0, -halfShaft, -r, 0, halfShaft, -r);
           pushSeg(0, -halfShaft, r, 0, halfShaft, r);
         }
@@ -2613,9 +2666,9 @@ export class SceneRuntime {
           pushSeg(r, halfH, 0, -r, halfH, 0);
           pushSeg(-r, halfH, 0, -r, -halfH, 0);
         } else {
-          addFillMesh(new THREE.CylinderGeometry(r, r, s.height, 20, 1));
-          addCircle(r, 'xz', halfH, 0, Math.PI * 2, 24);
-          addCircle(r, 'xz', -halfH, 0, Math.PI * 2, 24);
+          addFillMesh(new THREE.CylinderGeometry(r, r, s.height, sphereLon, 1));
+          addCircle(r, 'xz', halfH, 0, Math.PI * 2, ringSegs);
+          addCircle(r, 'xz', -halfH, 0, Math.PI * 2, ringSegs);
           pushSeg(-r, -halfH, 0, -r, halfH, 0);
           pushSeg(r, -halfH, 0, r, halfH, 0);
           pushSeg(0, -halfH, -r, 0, halfH, -r);
@@ -2631,15 +2684,16 @@ export class SceneRuntime {
         pushSeg(ex - tick, ey, ez, ex + tick, ey, ez);
         pushSeg(ex, ey - tick, ez, ex, ey + tick, ez);
       } else if (s.shape === 'trimesh' && s.meshTriangles && s.meshTriangles.length >= 9) {
-        // Draw every live PhysicsSim triangle so contours match runtime collision 1:1.
         const tris = s.meshTriangles;
         const triCount = Math.floor(tris.length / 9);
-        if (triCount <= 1024 && !is2d) {
+        if (triCount <= maxWireTris && !is2d) {
           const triGeo = new THREE.BufferGeometry();
-          triGeo.setAttribute('position', new THREE.BufferAttribute(tris.slice(), 3));
+          triGeo.setAttribute('position', new THREE.BufferAttribute(tris, 3));
           addFillMesh(triGeo);
         }
-        for (let i = 0; i + 8 < tris.length; i += 9) {
+        const wireStep = Math.max(1, Math.ceil(triCount / maxWireTris));
+        const stride = wireStep * 9;
+        for (let i = 0; i + 8 < tris.length; i += stride) {
           const ax = tris[i], ay = tris[i + 1], az = is2d ? 0 : tris[i + 2];
           const bx = tris[i + 3], by = tris[i + 4], bz = is2d ? 0 : tris[i + 5];
           const cx = tris[i + 6], cy = tris[i + 7], cz = is2d ? 0 : tris[i + 8];
@@ -2728,16 +2782,14 @@ export class SceneRuntime {
         }
       }
 
-      if (pts.length >= 2) {
-        const geo = new THREE.BufferGeometry().setFromPoints(pts);
+      if (segs.length >= 6) {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(segs, 3));
         const lines = new THREE.LineSegments(geo, edgeMat);
         lines.userData = tagMeta;
         lines.renderOrder = isSelectedShape ? 14 : 9;
         shapeGroup.add(lines);
-      } else {
-        edgeMat.dispose();
       }
-      if (shapeGroup.children.length === 0) fillMat.dispose();
       holder.add(shapeGroup);
     }
 
@@ -2791,7 +2843,7 @@ export class SceneRuntime {
       ? obj.physics.colliders
       : (obj.physics?.collider ? [obj.physics.collider] : []);
     const hasColliders = rawCols.length > 0;
-    const bodyType = obj.physics?.bodyType ?? (obj.physics?.isStatic ? 'static' : 'dynamic');
+    const bodyType = obj.physics?.bodyType ?? (obj.physics?.isStatic ? 'static' : obj.kind === 'armature' ? 'kinematic' : 'dynamic');
     const isStatic = bodyType === 'static' || Boolean(obj.physics?.isStatic);
     const allTriggers = hasColliders
       ? rawCols.every((c) => Boolean(c.isTrigger))
@@ -2801,7 +2853,9 @@ export class SceneRuntime {
 
     const useGravity = (isStatic || allTriggers)
       ? false
-      : Boolean(obj.physics?.gravity && (obj.physics?.enabled || bodyType === 'dynamic' || bodyType === 'kinematic'));
+      : obj.kind === 'armature' && bodyType !== 'dynamic'
+        ? false
+        : Boolean(obj.physics?.gravity && (obj.physics?.enabled || bodyType === 'dynamic' || bodyType === 'kinematic'));
 
     const { boundsInfo, shapes, defaultShape } = this.resolveObjectShapes(obj, rt, worldScale);
     const lockRotation = obj.physics?.lockRotation !== undefined
@@ -2836,8 +2890,8 @@ export class SceneRuntime {
       const rawCols = obj.physics?.colliders?.length
         ? obj.physics.colliders
         : (obj.physics?.collider ? [obj.physics.collider] : []);
-      // Skip skinned meshes bound to an armature unless the user explicitly added a collider to them.
-      if (obj.skin?.armatureId && rawCols.length === 0) continue;
+      // Skip skinned meshes and sub-parts inside a rigged character unless the user explicitly added a collider.
+      if (rawCols.length === 0 && (obj.skin?.armatureId || isPartOfRiggedCharacter(obj, modeObjects))) continue;
       this.registerPhysicsBody(obj, this.runtimes.get(obj.id), project);
     }
   }
@@ -2981,13 +3035,25 @@ export class SceneRuntime {
         const prop = parts[2] ?? 'rotation';
         if (prop === 'position') {
           if (!this.bonePosOverrides.has(targetId)) this.bonePosOverrides.set(targetId, new Map());
-          this.bonePosOverrides.get(targetId)!.set(boneId, [value[0], value[1], value[2]]);
+          this.bonePosOverrides.get(targetId)!.set(boneId, [
+            Number.isFinite(value[0]) ? value[0] : 0,
+            Number.isFinite(value[1]) ? value[1] : 0,
+            Number.isFinite(value[2]) ? value[2] : 0,
+          ]);
         } else if (prop === 'scale') {
           if (!this.boneScaleOverrides.has(targetId)) this.boneScaleOverrides.set(targetId, new Map());
-          this.boneScaleOverrides.get(targetId)!.set(boneId, [value[0], value[1], value[2]]);
+          this.boneScaleOverrides.get(targetId)!.set(boneId, [
+            Math.max(0.01, Math.min(20, Number.isFinite(value[0]) ? value[0] : 1)),
+            Math.max(0.01, Math.min(20, Number.isFinite(value[1]) ? value[1] : 1)),
+            Math.max(0.01, Math.min(20, Number.isFinite(value[2]) ? value[2] : 1)),
+          ]);
         } else {
           if (!this.boneOverrides.has(targetId)) this.boneOverrides.set(targetId, new Map());
-          this.boneOverrides.get(targetId)!.set(boneId, [value[0], value[1], value[2]]);
+          this.boneOverrides.get(targetId)!.set(boneId, [
+            Number.isFinite(value[0]) ? value[0] : 0,
+            Number.isFinite(value[1]) ? value[1] : 0,
+            Number.isFinite(value[2]) ? value[2] : 0,
+          ]);
         }
       } else if (path.startsWith('expression.') && obj) {
         const key = path.split('.')[1] as keyof ExpressionWeights;
@@ -3339,6 +3405,47 @@ export class SceneRuntime {
     return this.setLiveVisible(id, false);
   }
 
+  private buildPoseSignature(
+    armData: ArmatureData | undefined,
+    overrides: Map<string, Vec3> | undefined,
+    posOver: Map<string, Vec3> | undefined,
+    scaleOver: Map<string, Vec3> | undefined,
+    expr: Partial<ExpressionWeights> | undefined,
+    isIdentity: boolean,
+    matElements: ArrayLike<number>,
+  ): string {
+    let sig = '';
+    if (armData?.pose) {
+      for (const k in armData.pose) {
+        const v = armData.pose[k];
+        sig += `b${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
+      }
+    }
+    if (overrides?.size) {
+      for (const [k, v] of overrides) {
+        sig += `r${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
+      }
+    }
+    if (posOver?.size) {
+      for (const [k, v] of posOver) {
+        sig += `p${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
+      }
+    }
+    if (scaleOver?.size) {
+      for (const [k, v] of scaleOver) {
+        sig += `s${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
+      }
+    }
+    if (expr) {
+      sig += `e${Math.round((expr.smile ?? 0) * 1000)},${Math.round((expr.frown ?? 0) * 1000)},${Math.round((expr.blink ?? 0) * 1000)},${Math.round((expr.jawOpen ?? 0) * 1000)},${Math.round((expr.browRaise ?? 0) * 1000)},${Math.round((expr.squint ?? 0) * 1000)};`;
+    }
+    if (!isIdentity) {
+      sig += 'm';
+      for (let i = 0; i < 16; i++) sig += `${Math.round(matElements[i] * 1000)},`;
+    }
+    return sig;
+  }
+
   updateSkeleton() {
     if (!this.project) return;
     const relCache = new Map<string, Map<string, THREE.Matrix4>>();
@@ -3346,14 +3453,17 @@ export class SceneRuntime {
       if (obj.kind !== 'armature' || !obj.armature) continue;
       const rt = this.runtimes.get(obj.id);
       if (!rt?.armature) continue;
+      // Ensure parent hierarchy world matrices are current BEFORE applying pose and computing bone relative matrices.
+      rt.group.updateWorldMatrix(true, false);
       const overrides = this.boneOverrides.get(obj.id) ?? null;
       const posOver = this.bonePosOverrides.get(obj.id) ?? null;
       const scaleOver = this.boneScaleOverrides.get(obj.id) ?? null;
       rt.armature.applyPose(obj.armature, overrides, posOver, scaleOver);
-      rt.armature.updateVisuals();
-      relCache.set(obj.id, rt.armature.relativeMatrices());
+      const rel = rt.armature.relativeMatrices();
+      rt.armature.updateVisuals(rel);
+      relCache.set(obj.id, rel);
     }
-    const armInv = new THREE.Matrix4();
+    const armInv = this._armInvScratch;
     for (const obj of this.project.objects) {
       if (!obj.skin) continue;
       const rt = this.runtimes.get(obj.id);
@@ -3363,26 +3473,29 @@ export class SceneRuntime {
       if (!rel) continue;
       armRt.group.updateWorldMatrix(true, false);
       rt.group.updateWorldMatrix(true, false);
-      const meshToArm = armInv.copy(armRt.group.matrixWorld).invert().multiply(rt.group.matrixWorld);
-      const e = meshToArm.elements;
-      const isIdentity =
-        Math.abs(e[0] - 1) < 1e-5 && Math.abs(e[5] - 1) < 1e-5 && Math.abs(e[10] - 1) < 1e-5 &&
-        Math.abs(e[12]) < 1e-5 && Math.abs(e[13]) < 1e-5 && Math.abs(e[14]) < 1e-5 &&
-        Math.abs(e[1]) < 1e-5 && Math.abs(e[2]) < 1e-5 && Math.abs(e[4]) < 1e-5 &&
-        Math.abs(e[6]) < 1e-5 && Math.abs(e[8]) < 1e-5 && Math.abs(e[9]) < 1e-5;
+      const armDet = armRt.group.matrixWorld.determinant();
+      let isIdentity = true;
+      let meshToArm: THREE.Matrix4 | null = null;
+      if (Math.abs(armDet) > 1e-8 && Number.isFinite(armDet)) {
+        meshToArm = armInv.copy(armRt.group.matrixWorld).invert().multiply(rt.group.matrixWorld);
+        const e = meshToArm.elements;
+        isIdentity =
+          Math.abs(e[0] - 1) < 1e-5 && Math.abs(e[5] - 1) < 1e-5 && Math.abs(e[10] - 1) < 1e-5 &&
+          Math.abs(e[12]) < 1e-5 && Math.abs(e[13]) < 1e-5 && Math.abs(e[14]) < 1e-5 &&
+          Math.abs(e[1]) < 1e-5 && Math.abs(e[2]) < 1e-5 && Math.abs(e[4]) < 1e-5 &&
+          Math.abs(e[6]) < 1e-5 && Math.abs(e[8]) < 1e-5 && Math.abs(e[9]) < 1e-5;
+      }
       const attr = rt.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
-      const overrides = this.boneOverrides.get(obj.skin.armatureId);
-      const posOver = this.bonePosOverrides.get(obj.skin.armatureId);
-      const scaleOver = this.boneScaleOverrides.get(obj.skin.armatureId);
-      const armData = this.project.objects.find((o) => o.id === obj.skin!.armatureId)?.armature;
-      const poseSig = JSON.stringify({
-        base: armData?.pose ?? {},
-        over: overrides ? [...overrides.entries()] : [],
-        pos: posOver ? [...posOver.entries()] : [],
-        scale: scaleOver ? [...scaleOver.entries()] : [],
-        expr: rt.exprOverride ?? obj.expressions ?? {},
-        m2a: isIdentity ? 0 : Array.from(e, (v) => Math.round(v * 1000)),
-      });
+      const armData = this.objById.get(obj.skin.armatureId)?.armature;
+      const poseSig = this.buildPoseSignature(
+        armData,
+        this.boneOverrides.get(obj.skin.armatureId),
+        this.bonePosOverrides.get(obj.skin.armatureId),
+        this.boneScaleOverrides.get(obj.skin.armatureId),
+        rt.exprOverride ?? obj.expressions,
+        isIdentity,
+        meshToArm ? meshToArm.elements : armInv.elements,
+      );
       const changed = deformSkin(
         rt.skin,
         armRt.armature,
@@ -3430,13 +3543,10 @@ export class SceneRuntime {
         body.isStatic = true;
         if (rt.group.parent && rt.group.parent !== this.scene) {
           rt.group.updateWorldMatrix(true, false);
-          const wp = new THREE.Vector3();
-          const wq = new THREE.Quaternion();
-          const ws = new THREE.Vector3();
-          rt.group.matrixWorld.decompose(wp, wq, ws);
-          const we = new THREE.Euler().setFromQuaternion(wq, 'XYZ');
-          body.pos[0] = wp.x; body.pos[1] = wp.y; body.pos[2] = wp.z;
-          body.rot[0] = we.x; body.rot[1] = we.y; body.rot[2] = we.z;
+          rt.group.matrixWorld.decompose(this._physPosScratch, this._physQuatScratch, this._physScaleScratch);
+          this._physEulerScratch.setFromQuaternion(this._physQuatScratch, 'XYZ');
+          body.pos[0] = this._physPosScratch.x; body.pos[1] = this._physPosScratch.y; body.pos[2] = this._physPosScratch.z;
+          body.rot[0] = this._physEulerScratch.x; body.rot[1] = this._physEulerScratch.y; body.rot[2] = this._physEulerScratch.z;
         } else {
           body.pos[0] = rt.group.position.x;
           body.pos[1] = rt.group.position.y;
@@ -3449,13 +3559,20 @@ export class SceneRuntime {
         body.vel[1] = 0;
         body.vel[2] = 0;
       }
-      this.physics.step(
-        dt,
-        this.project.physics.gravity,
-        this.project.physics.restitution,
-        this.project.physics.friction,
-        (body) => this.sampleBodySurfaceY(body),
-      );
+      // Cache static raycast surface candidates once per physics step instead of per body per frame.
+      this.rebuildStepSurfaceCache();
+      this._stepSurfaceCacheActive = true;
+      try {
+        this.physics.step(
+          dt,
+          this.project.physics.gravity,
+          this.project.physics.restitution,
+          this.project.physics.friction,
+          (body) => this.sampleBodySurfaceY(body),
+        );
+      } finally {
+        this._stepSurfaceCacheActive = false;
+      }
       for (const body of this.physics.bodies) {
         const prev = savedStatic.get(body.id);
         if (prev !== undefined) {
@@ -3465,21 +3582,20 @@ export class SceneRuntime {
         if (body.isStatic) continue;
         const rt = this.runtimes.get(body.id);
         if (!rt) continue;
+        const obj = this.objById.get(body.id);
+        if (obj?.parentId && this.objById.get(obj.parentId)?.kind === 'armature') continue;
         if (rt.group.parent && rt.group.parent !== this.scene) {
           const parent = rt.group.parent;
           parent.updateWorldMatrix(true, false);
-          const localPos = new THREE.Vector3(body.pos[0], body.pos[1], body.pos[2]);
-          parent.worldToLocal(localPos);
-          rt.group.position.copy(localPos);
+          this._physPosScratch.set(body.pos[0], body.pos[1], body.pos[2]);
+          parent.worldToLocal(this._physPosScratch);
+          rt.group.position.copy(this._physPosScratch);
           if (!body.lockRotation) {
-            const pQuat = new THREE.Quaternion();
-            parent.getWorldQuaternion(pQuat);
-            pQuat.invert();
-            const wQuat = new THREE.Quaternion().setFromEuler(
-              new THREE.Euler(body.rot[0], body.rot[1], body.rot[2], 'XYZ'),
-            );
-            pQuat.multiply(wQuat);
-            rt.group.quaternion.copy(pQuat);
+            parent.getWorldQuaternion(this._physParentQuatScratch).invert();
+            this._physEulerScratch.set(body.rot[0], body.rot[1], body.rot[2], 'XYZ');
+            this._physWorldQuatScratch.setFromEuler(this._physEulerScratch);
+            this._physParentQuatScratch.multiply(this._physWorldQuatScratch);
+            rt.group.quaternion.copy(this._physParentQuatScratch);
           }
         } else {
           rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
@@ -3517,6 +3633,31 @@ export class SceneRuntime {
     return false;
   }
 
+  private rebuildStepSurfaceCache() {
+    const candidates = this._surfaceCandidates;
+    const ids = this._surfaceCandidateIds;
+    candidates.length = 0;
+    ids.length = 0;
+    const objById = this.objById;
+    for (const rt of this.runtimes.values()) {
+      if (!rt.mesh || !this.isVisibleInHierarchy(rt.group)) continue;
+      if (rt.mesh.userData?.helper) continue;
+      const obj = objById.get(rt.id);
+      if (!obj) continue;
+      const rawCols = obj.physics?.colliders?.length
+        ? obj.physics.colliders
+        : (obj.physics?.collider ? [obj.physics.collider] : []);
+      const hasExplicitSolidCollider = rawCols.some((c) => c.enabled !== false && !c.isTrigger);
+      const isTerrain = obj.kind === 'terrain' && Boolean(obj.terrain);
+      if (!isTerrain && !hasExplicitSolidCollider) continue;
+      const otherBody = this.physics.getBody(rt.id);
+      if (otherBody && !otherBody.isStatic) continue;
+      rt.group.updateWorldMatrix(true, false);
+      candidates.push(rt.mesh);
+      ids.push(rt.id);
+    }
+  }
+
   private collectSurfaceCandidates(excludeId: string): THREE.Object3D[] {
     const candidates = this._surfaceCandidates;
     candidates.length = 0;
@@ -3534,7 +3675,6 @@ export class SceneRuntime {
       const isTerrain = obj.kind === 'terrain' && Boolean(obj.terrain);
       if (!isTerrain && !hasExplicitSolidCollider) continue;
       const otherBody = this.physics.getBody(rt.id);
-      // Dynamic bodies collide pairwise in PhysicsSim; raycast support only checks explicit static terrains/colliders.
       if (otherBody && !otherBody.isStatic) continue;
       rt.group.updateWorldMatrix(true, false);
       candidates.push(rt.mesh);
@@ -3543,30 +3683,38 @@ export class SceneRuntime {
   }
 
   private sampleBodySurfaceY(body: BodyState): number | null {
-    if (body.is2d) return null;
-    const candidates = this.collectSurfaceCandidates(body.id);
+    if (body.is2d || !body.useGravity) return null;
+    const candidates = this._stepSurfaceCacheActive
+      ? this._surfaceCandidates
+      : this.collectSurfaceCandidates(body.id);
     if (!candidates.length) return null;
     const hx = Math.min(0.45, body.halfX * 0.55);
     const hz = Math.min(0.45, body.halfZ * 0.55);
     const bottomY = body.pos[1] - body.bottomOffset;
     const originY = bottomY + 0.15;
-    const offsets: Array<[number, number]> = [
-      [0, 0],
-      [hx, hz],
-      [-hx, hz],
-      [hx, -hz],
-      [-hx, -hz],
-    ];
+    // Use fewer rays on mobile for high FPS while keeping center + diagonal stability.
+    const offsets: Array<[number, number]> = this.isMobile
+      ? [[0, 0]]
+      : [[0, 0], [hx, hz], [-hx, hz], [hx, -hz], [-hx, -hz]];
     let highest: number | null = null;
     this.supportRay.near = 0;
-    this.supportRay.far = 2500;
-    for (const [ox, oz] of offsets) {
+    this.supportRay.far = 250;
+    for (let oi = 0; oi < offsets.length; oi++) {
+      const [ox, oz] = offsets[oi];
       this.rayOrigin.set(body.pos[0] + ox, originY, body.pos[2] + oz);
       this.supportRay.set(this.rayOrigin, this.downDir);
       const hits = this.supportRay.intersectObjects(candidates, false);
-      if (hits.length) {
-        const y = hits[0].point.y;
+      for (let hi = 0; hi < hits.length; hi++) {
+        const hit = hits[hi];
+        if (this._stepSurfaceCacheActive) {
+          const hitIdx = candidates.indexOf(hit.object);
+          if (hitIdx >= 0 && this.isRelatedHierarchy(body.id, this._surfaceCandidateIds[hitIdx])) {
+            continue;
+          }
+        }
+        const y = hit.point.y;
         if (y <= originY && (highest === null || y > highest)) highest = y;
+        break;
       }
     }
     return highest;
@@ -4033,6 +4181,10 @@ export class SceneRuntime {
       this.realtimeEnvTex?.dispose();
     }
     this.pmremGen?.dispose();
+    for (const m of this.colliderLineMats.values()) m.dispose();
+    this.colliderLineMats.clear();
+    for (const m of this.colliderFillMats.values()) m.dispose();
+    this.colliderFillMats.clear();
     this.defaultMaterial.dispose();
     this.clayMaterial.dispose();
     this.wireMaterial.dispose();

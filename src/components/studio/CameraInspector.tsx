@@ -97,7 +97,7 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
       <div className="cam-actions">
         <button className={`btn small${cameraView ? ' active' : ''}`}
           onClick={() => { setActiveCamera(obj.id); setCameraView(!cameraView); }}>
-          <Camera size={12} /> {cameraView ? 'Sair da vista' : 'Ver pela câmera'}
+          <Camera size={12} /> {cameraView ? 'Sair da pré-visualização' : 'Pré-visualizar'}
         </button>
         <button className="btn small" onClick={onRenderImage}><ImageIcon size={12} /> Captura</button>
         <button className="btn small" onClick={onRenderVideo}><Film size={12} /> Animação</button>

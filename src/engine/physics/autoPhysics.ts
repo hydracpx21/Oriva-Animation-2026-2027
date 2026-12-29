@@ -197,8 +197,8 @@ export function chooseDefaultColliderShape(
   if (prim === 'cube') return 'box';
 
   const triCount = getMeshTriangleCount(obj);
-  // Complex static geometry (buildings, rooms, stairs, arches, maps) uses exact trimesh collision.
-  if (bodyType === 'static' && triCount > 24) {
+  // Complex static geometry (buildings, rooms, stairs, arches, maps) uses trimesh within mobile budget.
+  if (bodyType === 'static' && triCount > 24 && triCount <= 6000) {
     return 'trimesh';
   }
 
@@ -277,11 +277,38 @@ export function buildFittedColliderForObject(
   };
 }
 
-export function isAutoPhysicsEligible(obj: SceneObject): boolean {
+export function isPartOfRiggedCharacter(obj: SceneObject, allObjects?: SceneObject[]): boolean {
+  if (obj.kind !== 'mesh') return false;
+  if (obj.skin?.armatureId) return true;
+  if (!allObjects?.length) return false;
+  const byId = new Map<string, SceneObject>();
+  const armaturesByParent = new Set<string>();
+  for (const o of allObjects) {
+    byId.set(o.id, o);
+    if (o.kind === 'armature' && o.parentId) {
+      armaturesByParent.add(o.parentId);
+    }
+  }
+  const seen = new Set<string>([obj.id]);
+  let curParent = obj.parentId;
+  while (curParent && !seen.has(curParent)) {
+    seen.add(curParent);
+    const parent = byId.get(curParent);
+    if (!parent) break;
+    // Any non-skinned mesh inside an armature hierarchy or under an imported character root containing an armature
+    if (parent.kind === 'armature' || armaturesByParent.has(parent.id)) {
+      return true;
+    }
+    curParent = parent.parentId;
+  }
+  return false;
+}
+
+export function isAutoPhysicsEligible(obj: SceneObject, allObjects?: SceneObject[]): boolean {
   if (obj.ui2d) return false;
   if (obj.boneAttachment) return false;
-  // Skinned meshes move with their armature's bones; the armature owns the capsule collider.
-  if (obj.kind === 'mesh' && obj.skin?.armatureId) return false;
+  // Skinned meshes and character sub-parts move with their armature; the armature owns the capsule collider.
+  if (isPartOfRiggedCharacter(obj, allObjects)) return false;
   if (!ELIGIBLE_KINDS.has(obj.kind)) return false;
   if (obj.kind === 'mesh' && (!obj.mesh || obj.mesh.positions.length < 9)) return false;
   return true;
@@ -291,7 +318,7 @@ export function buildAutoPhysicsForObject(
   obj: SceneObject,
   allObjects?: SceneObject[],
 ): NonNullable<SceneObject['physics']> | undefined {
-  if (!isAutoPhysicsEligible(obj)) return undefined;
+  if (!isAutoPhysicsEligible(obj, allObjects)) return undefined;
 
   const byId = new Map<string, SceneObject>();
   if (allObjects?.length) {
@@ -321,7 +348,8 @@ export function buildAutoPhysicsForObject(
     bodyType,
     isStatic,
     mass,
-    gravity: !isStatic,
+    // Keep kinematic character armatures upright and anchored (no free-fall disassembly without a floor/controller)
+    gravity: !isStatic && !isKinematic,
     gravityScale: 1,
     restitution: isStatic ? 0.1 : isKinematic ? 0.05 : 0.25,
     friction: isStatic ? 0.75 : isKinematic ? 0.8 : 0.6,
@@ -342,7 +370,7 @@ export function applyAutoPhysicsToObjects(
 ): number {
   let updated = 0;
   for (const obj of objects) {
-    if (!isAutoPhysicsEligible(obj)) continue;
+    if (!isAutoPhysicsEligible(obj, objects)) continue;
     const hasExplicit = Boolean(
       (obj.physics?.colliders && obj.physics.colliders.length > 0) || obj.physics?.collider,
     );
