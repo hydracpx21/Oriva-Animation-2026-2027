@@ -4,23 +4,25 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  KeyRound,
   Link2,
   Plus,
   RefreshCw,
+  RotateCw,
   ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import {
   MCP_PERMISSION_INFO,
-  createOfficialMcpToken,
+  createOfficialMcpConnection,
   fetchOfficialMcpConfig,
-  revokeOfficialMcpToken,
-  testOfficialMcpEndpoint,
-  updateOfficialMcpToken,
+  revokeOfficialMcpConnection,
+  rotateOfficialMcpConnectionLink,
+  updateOfficialMcpConnection,
+  verifyOfficialMcpConnection,
   type OfficialMcpAuditEntry,
   type OfficialMcpConfig,
-  type OfficialMcpTestResult,
+  type OfficialMcpConnectionMeta,
+  type OfficialMcpVerifyResult,
 } from '../../engine/mcp/mcpClient';
 import type { McpPermission } from '../../types';
 
@@ -38,6 +40,13 @@ const DEFAULT_NEW_SCOPES: McpPermission[] = [
   'projects:read',
   'scene:read',
   'audio:read',
+];
+
+const EXPIRATION_OPTIONS: Array<{ label: string; value: string }> = [
+  { label: 'Sem expiração', value: '' },
+  { label: '7 dias', value: '7' },
+  { label: '30 dias', value: '30' },
+  { label: '90 dias', value: '90' },
 ];
 
 const RISK_LABEL: Record<'low' | 'medium' | 'high', string> = {
@@ -67,8 +76,10 @@ function copyText(text: string): Promise<boolean> {
 
 export function OfficialMcpEndpointSection({
   onLogsChange,
+  onCountChange,
 }: {
   onLogsChange?: (logs: OfficialMcpAuditEntry[]) => void;
+  onCountChange?: (count: number) => void;
 }) {
   const [config, setConfig] = useState<OfficialMcpConfig | null>(null);
   const [loading, setLoading] = useState(true);
@@ -77,15 +88,16 @@ export function OfficialMcpEndpointSection({
   const [creating, setCreating] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newScopes, setNewScopes] = useState<McpPermission[]>(DEFAULT_NEW_SCOPES);
+  const [newExpiry, setNewExpiry] = useState('30');
   const [formBusy, setFormBusy] = useState(false);
 
-  const [revealedToken, setRevealedToken] = useState<{ label: string; value: string } | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [snippetMode, setSnippetMode] = useState<'none' | 'claude' | 'curl'>('none');
-  const [expandedTokenId, setExpandedTokenId] = useState<string | null>(null);
-
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<OfficialMcpTestResult | null>(null);
+  const [snippetState, setSnippetState] = useState<{ connId: string; mode: 'claude' | 'curl' } | null>(null);
+  const [expandedPermId, setExpandedPermId] = useState<string | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
+  const [verifyResults, setVerifyResults] = useState<Record<string, OfficialMcpVerifyResult>>({});
+  const [busyConnId, setBusyConnId] = useState<string | null>(null);
+  const [justCreated, setJustCreated] = useState<{ id: string; label: string; url: string } | null>(null);
 
   const refresh = useCallback(async () => {
     setError(null);
@@ -93,12 +105,13 @@ export function OfficialMcpEndpointSection({
       const data = await fetchOfficialMcpConfig();
       setConfig(data);
       onLogsChange?.(data.logs ?? []);
+      onCountChange?.(data.connections?.length ?? 0);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Falha ao carregar o endpoint MCP oficial.');
+      setError(e instanceof Error ? e.message : 'Falha ao carregar os links MCP.');
     } finally {
       setLoading(false);
     }
-  }, [onLogsChange]);
+  }, [onLogsChange, onCountChange]);
 
   useEffect(() => {
     void refresh();
@@ -112,12 +125,12 @@ export function OfficialMcpEndpointSection({
     }
   };
 
-  const handleCreateToken = async (e: React.FormEvent) => {
+  const handleCreateConnection = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     const label = newLabel.trim();
     if (label.length < 2) {
-      setError('Informe um nome para identificar o cliente de IA (mínimo 2 caracteres).');
+      setError('Informe um nome para identificar esta conexão (mínimo 2 caracteres).');
       return;
     }
     if (!newScopes.length) {
@@ -126,14 +139,24 @@ export function OfficialMcpEndpointSection({
     }
     setFormBusy(true);
     try {
-      const res = await createOfficialMcpToken(label, newScopes);
-      setRevealedToken({ label: res.meta.label, value: res.token });
+      const expiresInDays = newExpiry ? Number(newExpiry) : null;
+      const res = await createOfficialMcpConnection({
+        label,
+        permissions: newScopes,
+        expiresInDays,
+      });
+      setJustCreated({
+        id: res.connection.id,
+        label: res.connection.label,
+        url: res.connectionUrl,
+      });
       setNewLabel('');
       setNewScopes(DEFAULT_NEW_SCOPES);
+      setNewExpiry('30');
       setCreating(false);
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao gerar token.');
+      setError(err instanceof Error ? err.message : 'Erro ao criar link MCP.');
     } finally {
       setFormBusy(false);
     }
@@ -141,83 +164,95 @@ export function OfficialMcpEndpointSection({
 
   const handleToggleEnabled = async (id: string, enabled: boolean) => {
     setError(null);
+    setBusyConnId(id);
     try {
-      await updateOfficialMcpToken(id, { enabled });
+      await updateOfficialMcpConnection(id, { enabled });
       await refresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao atualizar token.');
+      setError(err instanceof Error ? err.message : 'Erro ao atualizar conexão.');
+    } finally {
+      setBusyConnId(null);
     }
   };
 
-  const handleToggleTokenScope = async (id: string, current: McpPermission[], scope: McpPermission) => {
-    const next = current.includes(scope)
-      ? current.filter((p) => p !== scope)
-      : [...current, scope];
+  const handleToggleScope = async (conn: OfficialMcpConnectionMeta, scope: McpPermission) => {
+    const next = conn.permissions.includes(scope)
+      ? conn.permissions.filter((p) => p !== scope)
+      : [...conn.permissions, scope];
     if (!next.length) {
-      setError('Cada token precisa manter pelo menos uma permissão ativa.');
+      setError('Cada conexão precisa manter pelo menos uma permissão ativa.');
       return;
     }
     setError(null);
+    setBusyConnId(conn.id);
     try {
-      await updateOfficialMcpToken(id, { permissions: next });
+      await updateOfficialMcpConnection(conn.id, { permissions: next });
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao atualizar permissões.');
-    }
-  };
-
-  const handleRevoke = async (id: string) => {
-    setError(null);
-    try {
-      await revokeOfficialMcpToken(id);
-      if (expandedTokenId === id) setExpandedTokenId(null);
-      await refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao revogar token.');
-    }
-  };
-
-  const handleTest = async () => {
-    setTesting(true);
-    setError(null);
-    setTestResult(null);
-    try {
-      const res = await testOfficialMcpEndpoint();
-      setTestResult(res);
-      await refresh();
-    } catch (err) {
-      setTestResult({
-        ok: false,
-        error: err instanceof Error ? err.message : 'Falha ao testar endpoint.',
-      });
     } finally {
-      setTesting(false);
+      setBusyConnId(null);
     }
   };
 
-  const endpointUrl = config?.endpointUrl || `${window.location.origin}/api/mcp`;
-  const tokenPlaceholder = revealedToken?.value ?? '<SEU_TOKEN_ORVIA_MCP>';
+  const handleRotate = async (conn: OfficialMcpConnectionMeta) => {
+    setError(null);
+    setBusyConnId(conn.id);
+    try {
+      const res = await rotateOfficialMcpConnectionLink(conn.id);
+      setJustCreated({
+        id: res.connection.id,
+        label: res.connection.label,
+        url: res.connectionUrl,
+      });
+      setVerifyResults((prev) => {
+        const next = { ...prev };
+        delete next[conn.id];
+        return next;
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao gerar novo link.');
+    } finally {
+      setBusyConnId(null);
+    }
+  };
 
-  const claudeSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        'orvia-engine': {
-          url: endpointUrl,
-          headers: {
-            Authorization: `Bearer ${tokenPlaceholder}`,
-          },
-        },
-      },
-    },
-    null,
-    2,
-  );
+  const handleDelete = async (id: string) => {
+    setError(null);
+    setBusyConnId(id);
+    try {
+      await revokeOfficialMcpConnection(id);
+      if (expandedPermId === id) setExpandedPermId(null);
+      if (snippetState?.connId === id) setSnippetState(null);
+      if (justCreated?.id === id) setJustCreated(null);
+      setVerifyResults((prev) => {
+        const next = { ...prev };
+        delete next[id];
+        return next;
+      });
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao excluir conexão.');
+    } finally {
+      setBusyConnId(null);
+    }
+  };
 
-  const curlSnippet = `curl -X POST "${endpointUrl}" \\
-  -H "Content-Type: application/json" \\
-  -H "Accept: application/json, text/event-stream" \\
-  -H "Authorization: Bearer ${tokenPlaceholder}" \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"curl-check","version":"1.0"}}}'`;
+  const runRealVerify = async (connId: string, connectionUrl: string) => {
+    setVerifyingId(connId);
+    setError(null);
+    try {
+      const res = await verifyOfficialMcpConnection(connectionUrl);
+      setVerifyResults((prev) => ({ ...prev, [connId]: res }));
+      await refresh();
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
+  const connections = config?.connections ?? [];
+  const activeCount = connections.filter((c) => c.enabled && !c.expired).length;
 
   return (
     <section className="oxm-panel oxm-official-panel">
@@ -225,15 +260,15 @@ export function OfficialMcpEndpointSection({
         <div className="oxm-official-title-wrap">
           <div className="oxm-official-title-row">
             <Link2 size={14} className="oxm-accent-ico" />
-            <h4>Endpoint Oficial ORVIA ENGINE (MCP)</h4>
+            <h4>Link MCP da ORVIA ENGINE (entrada)</h4>
             {config && (
               <span className={`oxm-live-dot${config.bridgeConnected ? ' is-online' : ''}`}>
-                {config.bridgeConnected ? 'Bridge ao vivo' : 'Editor desconectado'}
+                {config.bridgeConnected ? 'Editor conectado' : 'Editor aguardando'}
               </span>
             )}
           </div>
           <p className="oxm-stage-desc">
-            Conecte Claude e outros clientes MCP externos via Streamable HTTP (JSON-RPC 2.0) com token Bearer e permissões granulares.
+            Crie uma conexão para gerar apenas o link direto (sem token separado) pronto para conectar IAs externas via Streamable HTTP / JSON-RPC 2.0.
           </p>
         </div>
 
@@ -241,124 +276,114 @@ export function OfficialMcpEndpointSection({
           <button
             type="button"
             className="btn ghost oxm-btn-sm"
-            disabled={testing}
-            onClick={() => void handleTest()}
+            onClick={() => void refresh()}
+            disabled={loading}
           >
-            <RefreshCw size={12} className={testing ? 'net-spin' : ''} />
-            <span>{testing ? 'Testando…' : 'Testar endpoint'}</span>
+            <RefreshCw size={12} className={loading ? 'net-spin' : ''} />
+            <span>Atualizar</span>
           </button>
           <button
             type="button"
             className="btn primary oxm-btn-sm"
-            onClick={() => setCreating((v) => !v)}
+            onClick={() => {
+              setError(null);
+              setCreating((v) => !v);
+            }}
           >
             <Plus size={12} />
-            <span>{creating ? 'Fechar' : 'Novo token'}</span>
+            <span>{creating ? 'Fechar' : 'Criar link MCP'}</span>
           </button>
         </div>
       </div>
 
       {error && <div className="oxm-notice is-error">{error}</div>}
 
-      {/* Official URL Bar with Copy */}
-      <div className="oxm-endpoint-box">
-        <span className="oxm-endpoint-label">URL</span>
-        <input
-          type="text"
-          readOnly
-          aria-label="Endereço oficial MCP da ORVIA ENGINE"
-          className="oxm-endpoint-input oxm-mono"
-          value={endpointUrl}
-          onFocus={(e) => e.currentTarget.select()}
-        />
-        <button
-          type="button"
-          className="btn oxm-btn-sm"
-          onClick={() => void triggerCopy('url', endpointUrl)}
-        >
-          {copiedKey === 'url' ? <Check size={12} /> : <Copy size={12} />}
-          <span>{copiedKey === 'url' ? 'Copiado' : 'Copiar URL'}</span>
-        </button>
-      </div>
-
-      {config && (
+      {config && connections.length > 0 && (
         <div className="oxm-official-meta">
           <span>Protocolo MCP <strong>{config.protocolVersion}</strong></span>
           <span>·</span>
-          <span><strong>{config.tools.length}</strong> ferramentas disponíveis</span>
+          <span><strong>{config.tools.length}</strong> ferramenta(s)</span>
           <span>·</span>
-          <span><strong>{config.tokens.filter((t) => t.enabled).length}</strong> token(s) ativo(s)</span>
+          <span><strong>{activeCount}</strong> conexão(ões) ativa(s)</span>
           <span>·</span>
           <span><strong>{config.activeSessions}</strong> sessão(ões) externa(s)</span>
         </div>
       )}
 
-      {testResult && (
-        <div className={`oxm-notice${testResult.ok ? ' is-ok' : ' is-error'}`}>
-          {testResult.ok ? (
-            <>
-              Endpoint respondeu em <strong>{testResult.latencyMs}ms</strong> · MCP {testResult.protocolVersion} · {testResult.toolCount} ferramenta(s) · {testResult.projectCount} projeto(s) salvo(s) · {testResult.bridgeConnected ? 'Bridge do editor conectado' : 'Modo leitura em disco (abra o projeto para edição ao vivo)'}.
-            </>
-          ) : (
-            testResult.error || 'Falha no teste do endpoint.'
-          )}
-        </div>
-      )}
-
-      {/* One-time Token Reveal Banner */}
-      {revealedToken && (
+      {/* Newly created link highlight */}
+      {justCreated && (
         <div className="oxm-token-reveal">
           <div className="oxm-token-reveal-head">
             <ShieldCheck size={14} />
-            <strong>Token gerado para “{revealedToken.label}”</strong>
+            <strong>Link pronto para “{justCreated.label}”</strong>
           </div>
           <p>
-            Copie este segredo agora — por segurança, apenas o hash criptográfico fica salvo no servidor.
+            Cole este link diretamente na sua IA ou cliente MCP externo — não é necessário informar token ou cabeçalho de autorização.
           </p>
           <div className="oxm-endpoint-box">
+            <span className="oxm-endpoint-label">LINK</span>
             <input
               type="text"
               readOnly
+              aria-label="Link direto de conexão MCP"
               className="oxm-endpoint-input oxm-mono"
-              value={revealedToken.value}
+              value={justCreated.url}
               onFocus={(e) => e.currentTarget.select()}
             />
             <button
               type="button"
               className="btn primary oxm-btn-sm"
-              onClick={() => void triggerCopy('new-token', revealedToken.value)}
+              onClick={() => void triggerCopy('created-url', justCreated.url)}
             >
-              {copiedKey === 'new-token' ? <Check size={12} /> : <Copy size={12} />}
-              <span>{copiedKey === 'new-token' ? 'Copiado' : 'Copiar token'}</span>
+              {copiedKey === 'created-url' ? <Check size={12} /> : <Copy size={12} />}
+              <span>{copiedKey === 'created-url' ? 'Copiado' : 'Copiar link'}</span>
             </button>
             <button
               type="button"
               className="btn ghost oxm-btn-sm"
-              onClick={() => setRevealedToken(null)}
+              onClick={() => setJustCreated(null)}
             >
-              Ocultar
+              Fechar
             </button>
           </div>
         </div>
       )}
 
-      {/* Token Creation Form */}
+      {/* Creation Form */}
       {creating && (
-        <form className="oxm-token-form" onSubmit={(e) => void handleCreateToken(e)}>
-          <div className="oxm-field">
-            <label htmlFor="oxm-new-tok-label">Nome da integração</label>
-            <input
-              id="oxm-new-tok-label"
-              className="oxm-input"
-              value={newLabel}
-              onChange={(e) => setNewLabel(e.target.value)}
-              placeholder="Ex.: Claude Desktop, Cursor, IA do Estúdio"
-              autoFocus
-            />
+        <form className="oxm-token-form" onSubmit={(e) => void handleCreateConnection(e)}>
+          <div className="oxm-form-grid">
+            <div className="oxm-field">
+              <label htmlFor="oxm-new-conn-label">Nome da conexão</label>
+              <input
+                id="oxm-new-conn-label"
+                className="oxm-input"
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
+                placeholder="Ex.: Claude, ChatGPT, Cursor"
+                autoFocus
+              />
+            </div>
+
+            <div className="oxm-field">
+              <label htmlFor="oxm-new-conn-exp">Validade do link</label>
+              <select
+                id="oxm-new-conn-exp"
+                className="oxm-select"
+                value={newExpiry}
+                onChange={(e) => setNewExpiry(e.target.value)}
+              >
+                {EXPIRATION_OPTIONS.map((opt) => (
+                  <option key={opt.label} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="oxm-field">
-            <label>Permissões concedidas a este token</label>
+            <label>Permissões liberadas neste link</label>
             <div className="oxm-perm-list is-compact">
               {SERVER_SCOPES.map((scope) => {
                 const info = MCP_PERMISSION_INFO[scope];
@@ -370,7 +395,9 @@ export function OfficialMcpEndpointSection({
                       checked={checked}
                       onChange={() =>
                         setNewScopes((prev) =>
-                          prev.includes(scope) ? prev.filter((p) => p !== scope) : [...prev, scope],
+                          prev.includes(scope)
+                            ? prev.filter((p) => p !== scope)
+                            : [...prev, scope],
                         )
                       }
                     />
@@ -386,116 +413,243 @@ export function OfficialMcpEndpointSection({
           </div>
 
           <div className="oxm-actions is-end">
-            <button type="button" className="btn ghost oxm-btn-sm" onClick={() => setCreating(false)}>
+            <button
+              type="button"
+              className="btn ghost oxm-btn-sm"
+              onClick={() => setCreating(false)}
+            >
               Cancelar
             </button>
             <button type="submit" className="btn primary oxm-btn-sm" disabled={formBusy}>
-              <KeyRound size={12} />
-              <span>{formBusy ? 'Gerando…' : 'Gerar token seguro'}</span>
+              <Link2 size={12} />
+              <span>{formBusy ? 'Criando…' : 'Criar link real'}</span>
             </button>
           </div>
         </form>
       )}
 
-      {/* Integration Snippets (Claude / MCP Client JSON / curl) */}
-      <div className="oxm-snippet-bar">
-        <span className="oxm-snippet-label">Configuração pronta:</span>
-        <button
-          type="button"
-          className={`btn ghost oxm-btn-sm${snippetMode === 'claude' ? ' is-active-btn' : ''}`}
-          onClick={() => setSnippetMode((m) => (m === 'claude' ? 'none' : 'claude'))}
-        >
-          Claude / Cliente MCP (JSON)
-        </button>
-        <button
-          type="button"
-          className={`btn ghost oxm-btn-sm${snippetMode === 'curl' ? ' is-active-btn' : ''}`}
-          onClick={() => setSnippetMode((m) => (m === 'curl' ? 'none' : 'curl'))}
-        >
-          Comando curl
-        </button>
-      </div>
-
-      {snippetMode !== 'none' && (
-        <div className="oxm-snippet-box">
-          <div className="oxm-snippet-head">
-            <span>{snippetMode === 'claude' ? 'Configuração JSON (mcpServers)' : 'Teste HTTP / JSON-RPC 2.0'}</span>
-            <button
-              type="button"
-              className="btn ghost oxm-btn-sm"
-              onClick={() => void triggerCopy('snippet', snippetMode === 'claude' ? claudeSnippet : curlSnippet)}
-            >
-              {copiedKey === 'snippet' ? <Check size={12} /> : <Copy size={12} />}
-              <span>{copiedKey === 'snippet' ? 'Copiado' : 'Copiar'}</span>
-            </button>
-          </div>
-          <pre className="oxm-pre">{snippetMode === 'claude' ? claudeSnippet : curlSnippet}</pre>
-        </div>
-      )}
-
-      {/* Token List & Permission Manager */}
+      {/* Connections List — empty state shows NO links */}
       <div className="oxm-tokens-list">
         {loading ? (
-          <div className="oxm-meta">Carregando configuração MCP oficial…</div>
-        ) : !config?.tokens.length ? (
-          <div className="oxm-meta oxm-meta-empty">
-            Nenhum token ativo. Gere um token acima para autenticar Claude ou outra ferramenta de IA externa.
-          </div>
+          <div className="oxm-meta oxm-meta-empty">Carregando conexões MCP…</div>
+        ) : connections.length === 0 ? (
+          !creating && (
+            <div className="oxm-meta oxm-meta-empty">
+              Nenhum link MCP criado ainda. Clique em <strong>Criar link MCP</strong> para gerar um endereço real pronto para conectar sua IA externa.
+            </div>
+          )
         ) : (
-          config.tokens.map((tok) => {
-            const expanded = expandedTokenId === tok.id;
+          connections.map((conn) => {
+            const permsExpanded = expandedPermId === conn.id;
+            const isBusy = busyConnId === conn.id;
+            const vRes = verifyResults[conn.id];
+            const activeSnippet = snippetState?.connId === conn.id ? snippetState.mode : null;
+            const statusText = conn.expired
+              ? 'Expirada'
+              : conn.enabled
+                ? 'Ativa'
+                : 'Desativada';
+            const statusClass = conn.expired
+              ? 'is-error'
+              : conn.enabled
+                ? 'is-connected'
+                : '';
+
+            const claudeSnippet = conn.connectionUrl
+              ? JSON.stringify(
+                  {
+                    mcpServers: {
+                      'orvia-engine': {
+                        url: conn.connectionUrl,
+                      },
+                    },
+                  },
+                  null,
+                  2,
+                )
+              : '';
+
+            const curlSnippet = conn.connectionUrl
+              ? `curl -X POST "${conn.connectionUrl}" \\\n  -H "Content-Type: application/json" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"mcp-client","version":"1.0"}}}'`
+              : '';
+
             return (
-              <div key={tok.id} className="oxm-tok-row">
+              <div key={conn.id} className="oxm-tok-row">
                 <div className="oxm-tok-main">
                   <div className="oxm-row-head">
-                    <span className="oxm-row-name">{tok.label}</span>
-                    <span className="oxm-meta oxm-mono">{tok.prefix}</span>
+                    <span className="oxm-row-name">{conn.label}</span>
+                    <span className={`oxm-meta oxm-status-text ${statusClass}`}>{statusText}</span>
+                    <span className="oxm-meta oxm-mono">{conn.prefix}</span>
                     <span className="oxm-meta">
-                      {tok.permissions.length} permissão(ões) · {tok.requestCount} chamada(s)
-                      {tok.lastUsedAt
-                        ? ` · Último uso ${new Date(tok.lastUsedAt).toLocaleTimeString('pt-BR', { hour12: false })}`
-                        : ' · Nunca usado'}
+                      {conn.permissions.length} permissão(ões) · {conn.requestCount} chamada(s)
+                      {conn.expiresAt
+                        ? ` · Expira em ${new Date(conn.expiresAt).toLocaleDateString('pt-BR')}`
+                        : ' · Sem expiração'}
+                      {conn.lastUsedAt
+                        ? ` · Último uso ${new Date(conn.lastUsedAt).toLocaleTimeString('pt-BR', { hour12: false })}`
+                        : ' · Nunca usada'}
                     </span>
                   </div>
+
                   <div className="oxm-actions">
                     <button
                       type="button"
                       role="switch"
-                      aria-checked={tok.enabled}
-                      aria-label={tok.enabled ? 'Desativar token' : 'Ativar token'}
-                      className={`oxm-switch${tok.enabled ? ' is-on' : ''}`}
-                      onClick={() => void handleToggleEnabled(tok.id, !tok.enabled)}
+                      aria-checked={conn.enabled}
+                      disabled={isBusy || conn.expired}
+                      aria-label={conn.enabled ? 'Desativar link' : 'Ativar link'}
+                      className={`oxm-switch${conn.enabled && !conn.expired ? ' is-on' : ''}`}
+                      onClick={() => void handleToggleEnabled(conn.id, !conn.enabled)}
                     />
+                    {conn.linkAvailable && conn.connectionUrl && (
+                      <button
+                        type="button"
+                        className="btn ghost oxm-btn-sm"
+                        disabled={verifyingId === conn.id}
+                        onClick={() => void runRealVerify(conn.id, conn.connectionUrl!)}
+                      >
+                        <RefreshCw size={12} className={verifyingId === conn.id ? 'net-spin' : ''} />
+                        <span>{verifyingId === conn.id ? 'Testando…' : 'Testar'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn ghost oxm-btn-sm"
-                      onClick={() => setExpandedTokenId(expanded ? null : tok.id)}
+                      disabled={isBusy}
+                      onClick={() => void handleRotate(conn)}
                     >
-                      {expanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      <RotateCw size={12} />
+                      <span>Novo link</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost oxm-btn-sm"
+                      onClick={() => setExpandedPermId(permsExpanded ? null : conn.id)}
+                    >
+                      {permsExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
                       <span>Permissões</span>
                     </button>
                     <button
                       type="button"
                       className="btn danger oxm-btn-sm"
-                      aria-label="Revogar token"
-                      onClick={() => void handleRevoke(tok.id)}
+                      disabled={isBusy}
+                      aria-label="Excluir conexão"
+                      onClick={() => void handleDelete(conn.id)}
                     >
                       <Trash2 size={12} />
                     </button>
                   </div>
                 </div>
 
-                {expanded && (
+                {conn.linkAvailable && conn.connectionUrl ? (
+                  <>
+                    <div className="oxm-endpoint-box">
+                      <span className="oxm-endpoint-label">LINK</span>
+                      <input
+                        type="text"
+                        readOnly
+                        aria-label={`Link da conexão ${conn.label}`}
+                        className="oxm-endpoint-input oxm-mono"
+                        value={conn.connectionUrl}
+                        onFocus={(e) => e.currentTarget.select()}
+                      />
+                      <button
+                        type="button"
+                        className="btn oxm-btn-sm"
+                        onClick={() => void triggerCopy(`url-${conn.id}`, conn.connectionUrl!)}
+                      >
+                        {copiedKey === `url-${conn.id}` ? <Check size={12} /> : <Copy size={12} />}
+                        <span>{copiedKey === `url-${conn.id}` ? 'Copiado' : 'Copiar link'}</span>
+                      </button>
+                    </div>
+
+                    <div className="oxm-snippet-bar">
+                      <button
+                        type="button"
+                        className={`btn ghost oxm-btn-sm${activeSnippet === 'claude' ? ' is-active-btn' : ''}`}
+                        onClick={() =>
+                          setSnippetState(
+                            activeSnippet === 'claude' ? null : { connId: conn.id, mode: 'claude' },
+                          )
+                        }
+                      >
+                        JSON (mcpServers)
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn ghost oxm-btn-sm${activeSnippet === 'curl' ? ' is-active-btn' : ''}`}
+                        onClick={() =>
+                          setSnippetState(
+                            activeSnippet === 'curl' ? null : { connId: conn.id, mode: 'curl' },
+                          )
+                        }
+                      >
+                        Comando curl
+                      </button>
+                    </div>
+
+                    {activeSnippet && (
+                      <div className="oxm-snippet-box">
+                        <div className="oxm-snippet-head">
+                          <span>
+                            {activeSnippet === 'claude'
+                              ? 'Configuração pronta (apenas URL)'
+                              : 'Teste real HTTP / JSON-RPC 2.0'}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn ghost oxm-btn-sm"
+                            onClick={() =>
+                              void triggerCopy(
+                                `snip-${conn.id}`,
+                                activeSnippet === 'claude' ? claudeSnippet : curlSnippet,
+                              )
+                            }
+                          >
+                            {copiedKey === `snip-${conn.id}` ? <Check size={12} /> : <Copy size={12} />}
+                            <span>{copiedKey === `snip-${conn.id}` ? 'Copiado' : 'Copiar'}</span>
+                          </button>
+                        </div>
+                        <pre className="oxm-pre">
+                          {activeSnippet === 'claude' ? claudeSnippet : curlSnippet}
+                        </pre>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="oxm-notice is-warn">
+                    Este link continua funcionando nas IAs já conectadas. Clique em <strong>Novo link</strong> para gerar e copiar um novo endereço.
+                  </div>
+                )}
+
+                {vRes && (
+                  <div className={`oxm-notice${vRes.ok ? ' is-ok' : ' is-error'}`}>
+                    {vRes.ok ? (
+                      <>
+                        Conexão e handshake confirmados em <strong>{vRes.latencyMs}ms</strong>{' '}
+                        · MCP {vRes.protocolVersion} · {vRes.toolCount} ferramenta(s) disponível(is).
+                      </>
+                    ) : (
+                      vRes.error || 'Falha na validação do link.'
+                    )}
+                  </div>
+                )}
+
+                {permsExpanded && (
                   <div className="oxm-perm-list is-compact oxm-tok-perms">
                     {SERVER_SCOPES.map((scope) => {
                       const info = MCP_PERMISSION_INFO[scope];
-                      const checked = tok.permissions.includes(scope);
+                      const checked = conn.permissions.includes(scope);
                       return (
-                        <label key={scope} className={`oxm-perm-row${checked ? ' is-checked' : ''}`}>
+                        <label
+                          key={scope}
+                          className={`oxm-perm-row${checked ? ' is-checked' : ''}`}
+                        >
                           <input
                             type="checkbox"
                             checked={checked}
-                            onChange={() => void handleToggleTokenScope(tok.id, tok.permissions, scope)}
+                            disabled={isBusy}
+                            onChange={() => void handleToggleScope(conn, scope)}
                           />
                           <span className="oxm-perm-info">
                             <span className="oxm-perm-label">{info.label}</span>

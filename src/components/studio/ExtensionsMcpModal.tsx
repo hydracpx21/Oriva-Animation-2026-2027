@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Play,
   Plug,
   Plus,
@@ -20,15 +22,22 @@ import {
 import {
   DEFAULT_MCP_PERMISSIONS,
   MCP_PERMISSION_INFO,
+  callExternalMcpTool,
+  clearOfficialMcpAuditLogs,
+  connectExternalMcpServer,
+  createExternalMcpServer,
+  deleteExternalMcpServer,
+  disconnectExternalMcpServer,
+  fetchExternalMcpServers,
   mcpManager,
   validateMcpUrl,
+  type ExternalMcpServerMeta,
   type OfficialMcpAuditEntry,
 } from '../../engine/mcp/mcpClient';
 import { OfficialMcpEndpointSection } from './OfficialMcpEndpointSection';
 import type {
   ExtensionPermission,
   McpPermission,
-  McpServerConfig,
 } from '../../types';
 
 type HubTab = 'extensions' | 'mcp' | 'logs';
@@ -83,34 +92,68 @@ export function ExtensionsMcpModal({
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
   const [editingScriptText, setEditingScriptText] = useState('');
 
-  // Guided MCP server connection flow
+  // External MCP servers (proxied securely through the backend)
+  const [externalServers, setExternalServers] = useState<ExternalMcpServerMeta[]>([]);
+  const [extServersLoading, setExtServersLoading] = useState(false);
+  const [extServersError, setExtServersError] = useState<string | null>(null);
+  const [inboundCount, setInboundCount] = useState(0);
+  const [serverLogs, setServerLogs] = useState<OfficialMcpAuditEntry[]>([]);
+
+  // Add external MCP server form (link only)
   const [addingMcp, setAddingMcp] = useState(false);
   const [mcpName, setMcpName] = useState('');
-  const [mcpTransport, setMcpTransport] = useState<McpServerConfig['transport']>('http');
   const [mcpUrl, setMcpUrl] = useState('');
-  const [mcpToken, setMcpToken] = useState('');
+  const [mcpFormBusy, setMcpFormBusy] = useState(false);
   const [mcpFormError, setMcpFormError] = useState<string | null>(null);
-  const [probeMsg, setProbeMsg] = useState<string | null>(null);
-  const [probing, setProbing] = useState(false);
-  const [serverLogs, setServerLogs] = useState<OfficialMcpAuditEntry[]>([]);
 
   // Explicit MCP server authorization dialog
   const [authServerId, setAuthServerId] = useState<string | null>(null);
   const [authSelectedPerms, setAuthSelectedPerms] = useState<McpPermission[]>([]);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  // External tool execution panel
+  const [runnerServerId, setRunnerServerId] = useState<string | null>(null);
+  const [runnerToolName, setRunnerToolName] = useState('');
+  const [runnerArgsText, setRunnerArgsText] = useState('{}');
+  const [runnerBusy, setRunnerBusy] = useState(false);
+  const [runnerResult, setRunnerResult] = useState<string | null>(null);
+  const [runnerError, setRunnerError] = useState<string | null>(null);
+  const [clearingLogs, setClearingLogs] = useState(false);
+
+  const loadExternalServers = useCallback(async () => {
+    setExtServersLoading(true);
+    setExtServersError(null);
+    try {
+      const data = await fetchExternalMcpServers();
+      setExternalServers(data.servers ?? []);
+    } catch (err) {
+      setExtServersError(
+        err instanceof Error ? err.message : 'Falha ao carregar servidores MCP externos.',
+      );
+    } finally {
+      setExtServersLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    mcpManager.bindLocalHost();
     const u1 = extensionManager.subscribe(() => forceTick((v) => v + 1));
     const u2 = mcpManager.subscribe(() => forceTick((v) => v + 1));
     return () => { u1(); u2(); };
   }, []);
 
   useEffect(() => {
+    if (tab === 'mcp') {
+      void loadExternalServers();
+    }
+  }, [tab, loadExternalServers]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (authServerId) {
-          mcpManager.denyConnection(authServerId);
           setAuthServerId(null);
+          setAuthError(null);
         } else {
           onClose();
         }
@@ -122,10 +165,11 @@ export function ExtensionsMcpModal({
 
   const extensions = extensionManager.getAll();
   const extLogs = extensionManager.getLogs();
-  const servers = mcpManager.getServers();
   const mcpLogs = mcpManager.getLogs();
 
-  const authServer = authServerId ? servers.find((s) => s.id === authServerId) ?? null : null;
+  const authServer = authServerId
+    ? externalServers.find((s) => s.id === authServerId) ?? null
+    : null;
 
   const combinedLogs = useMemo(() => {
     const out: Array<{ id: string; time: string; source: string; dir: string; method: string; detail: string }> = [];
@@ -155,27 +199,101 @@ export function ExtensionsMcpModal({
     return out.sort((a, b) => b.time.localeCompare(a.time)).slice(0, 120);
   }, [mcpLogs, extLogs, serverLogs]);
 
-  const openAuthPrompt = (server: McpServerConfig) => {
+  const openAuthPrompt = (server: ExternalMcpServerMeta) => {
     const initial = Array.from(new Set<McpPermission>([
       'network:external',
       ...(server.permissions?.length ? server.permissions : DEFAULT_MCP_PERMISSIONS),
     ]));
-    mcpManager.requestConnection(server.id, initial);
     setAuthSelectedPerms(initial);
+    setAuthError(null);
     setAuthServerId(server.id);
   };
 
   const confirmAuthAndConnect = async () => {
     if (!authServer) return;
-    const id = authServer.id;
-    const perms = [...authSelectedPerms];
-    setAuthServerId(null);
-    await mcpManager.authorizeAndConnect(id, perms);
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      const res = await connectExternalMcpServer(authServer.id, {
+        permissions: authSelectedPerms,
+      });
+      setExternalServers((prev) =>
+        prev.map((s) => (s.id === res.server.id ? res.server : s)),
+      );
+      if (res.ok) {
+        setAuthServerId(null);
+        setAuthError(null);
+      } else {
+        setAuthError(res.error || 'O servidor recusou a conexão.');
+      }
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Falha ao conectar ao servidor MCP.');
+    } finally {
+      setAuthBusy(false);
+    }
   };
 
   const cancelAuthPrompt = () => {
-    if (authServerId) mcpManager.denyConnection(authServerId);
     setAuthServerId(null);
+    setAuthError(null);
+  };
+
+  const handleDisconnectExternal = async (id: string) => {
+    setExtServersError(null);
+    try {
+      const updated = await disconnectExternalMcpServer(id);
+      setExternalServers((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      if (runnerServerId === id) {
+        setRunnerServerId(null);
+        setRunnerResult(null);
+        setRunnerError(null);
+      }
+    } catch (err) {
+      setExtServersError(err instanceof Error ? err.message : 'Erro ao desconectar servidor.');
+    }
+  };
+
+  const handleDeleteExternal = async (id: string) => {
+    setExtServersError(null);
+    try {
+      await deleteExternalMcpServer(id);
+      setExternalServers((prev) => prev.filter((s) => s.id !== id));
+      if (runnerServerId === id) {
+        setRunnerServerId(null);
+        setRunnerResult(null);
+        setRunnerError(null);
+      }
+    } catch (err) {
+      setExtServersError(err instanceof Error ? err.message : 'Erro ao remover servidor.');
+    }
+  };
+
+  const handleRunExternalTool = async (srv: ExternalMcpServerMeta) => {
+    if (!runnerToolName) return;
+    setRunnerError(null);
+    setRunnerResult(null);
+    let parsedArgs: Record<string, unknown> = {};
+    try {
+      const raw = runnerArgsText.trim() ? JSON.parse(runnerArgsText) : {};
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        setRunnerError('Os argumentos devem ser um objeto JSON válido.');
+        return;
+      }
+      parsedArgs = raw as Record<string, unknown>;
+    } catch {
+      setRunnerError('JSON de argumentos inválido.');
+      return;
+    }
+
+    setRunnerBusy(true);
+    try {
+      const result = await callExternalMcpTool(srv.id, runnerToolName, parsedArgs);
+      setRunnerResult(JSON.stringify(result, null, 2));
+    } catch (err) {
+      setRunnerError(err instanceof Error ? err.message : 'Falha ao executar ferramenta.');
+    } finally {
+      setRunnerBusy(false);
+    }
   };
 
   const resetExtWizard = () => {
@@ -247,7 +365,7 @@ export function ExtensionsMcpModal({
     resetExtWizard();
   };
 
-  const handleAddMcpServer = (e: React.FormEvent) => {
+  const handleAddMcpServer = async (e: React.FormEvent) => {
     e.preventDefault();
     setMcpFormError(null);
     const name = mcpName.trim();
@@ -256,25 +374,43 @@ export function ExtensionsMcpModal({
       setMcpFormError('Informe o nome e a URL do servidor MCP.');
       return;
     }
-    const urlErr = validateMcpUrl(url, mcpTransport);
+    const urlErr = validateMcpUrl(url, 'http');
     if (urlErr) {
       setMcpFormError(urlErr);
       return;
     }
-    const created = mcpManager.addServer({
-      name,
-      transport: mcpTransport,
-      url,
-      token: mcpToken.trim() || undefined,
-      enabled: true,
-      autoConnect: false,
-      permissions: Array.from(new Set<McpPermission>(['network:external', ...DEFAULT_MCP_PERMISSIONS])),
-    });
-    setAddingMcp(false);
-    setMcpName('');
-    setMcpUrl('');
-    setMcpToken('');
-    openAuthPrompt(created);
+    setMcpFormBusy(true);
+    try {
+      const created = await createExternalMcpServer({
+        name,
+        transport: 'http',
+        url,
+        permissions: Array.from(new Set<McpPermission>(['network:external', ...DEFAULT_MCP_PERMISSIONS])),
+      });
+      setExternalServers((prev) => [created, ...prev]);
+      setAddingMcp(false);
+      setMcpName('');
+      setMcpUrl('');
+      openAuthPrompt(created);
+    } catch (err) {
+      setMcpFormError(
+        err instanceof Error ? err.message : 'Não foi possível adicionar o servidor MCP externo.',
+      );
+    } finally {
+      setMcpFormBusy(false);
+    }
+  };
+
+  const handleClearAllLogs = async () => {
+    setClearingLogs(true);
+    try {
+      mcpManager.clearLogs();
+      extensionManager.clearLogs();
+      await clearOfficialMcpAuditLogs().catch(() => undefined);
+      setServerLogs([]);
+    } finally {
+      setClearingLogs(false);
+    }
   };
 
   const toggleExtPerm = (perm: ExtensionPermission) => {
@@ -287,9 +423,10 @@ export function ExtensionsMcpModal({
     setAuthSelectedPerms((prev) => (prev.includes(perm) ? prev.filter((p) => p !== perm) : [...prev, perm]));
   };
 
+  const mcpCount = inboundCount + externalServers.length;
   const navTabs: Array<{ id: HubTab; label: string; Icon: typeof Puzzle; count?: number }> = [
     { id: 'extensions', label: 'Extensões', Icon: Puzzle, count: extensions.length || undefined },
-    { id: 'mcp', label: 'Servidores MCP', Icon: Plug, count: servers.length || undefined },
+    { id: 'mcp', label: 'Servidores MCP', Icon: Plug, count: mcpCount || undefined },
     { id: 'logs', label: 'Registro', Icon: ScrollText, count: combinedLogs.length || undefined },
   ];
 
@@ -615,55 +752,56 @@ export function ExtensionsMcpModal({
             </>
           )}
 
-          {/* ── 2. SERVIDORES MCP (Real JSON-RPC + Mandatory Auth Gate) ── */}
+          {/* ── 2. SERVIDORES MCP (Real per-connection endpoints + server-side external proxy) ── */}
           {tab === 'mcp' && (
             <>
               <div className="oxm-stage-head">
                 <div>
                   <h3 className="oxm-stage-title">Servidores MCP</h3>
                   <p className="oxm-stage-desc">
-                    Conexões JSON-RPC 2.0 reais com confirmação obrigatória de permissões antes de conectar.
+                    Conexão direta por link com comunicação JSON-RPC 2.0 real via servidor.
                   </p>
                 </div>
                 <div className="oxm-actions">
                   <button
                     type="button"
                     className="btn ghost"
-                    disabled={probing}
-                    onClick={async () => {
-                      setProbing(true);
-                      const res = await mcpManager.pingLocalHost();
-                      setProbing(false);
-                      setProbeMsg(
-                        res.ok
-                          ? `Host local respondeu em ${res.latencyMs}ms · ${res.toolCount} ferramentas disponíveis.`
-                          : 'Canal local indisponível neste navegador.',
-                      );
+                    disabled={extServersLoading}
+                    onClick={() => void loadExternalServers()}
+                  >
+                    <RefreshCw size={13} className={extServersLoading ? 'net-spin' : ''} />
+                    <span>Atualizar</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => {
+                      setMcpFormError(null);
+                      setAddingMcp((v) => !v);
                     }}
                   >
-                    <RefreshCw size={13} />
-                    <span>{probing ? 'Testando…' : 'Testar host local'}</span>
-                  </button>
-                  <button type="button" className="btn primary" onClick={() => setAddingMcp((v) => !v)}>
                     {addingMcp ? <X size={14} /> : <Plus size={14} />}
-                    <span>{addingMcp ? 'Fechar' : 'Adicionar servidor'}</span>
+                    <span>{addingMcp ? 'Fechar' : 'Adicionar servidor externo'}</span>
                   </button>
                 </div>
               </div>
 
               <div className="oxm-scroll">
-                <OfficialMcpEndpointSection onLogsChange={setServerLogs} />
+                <OfficialMcpEndpointSection
+                  onLogsChange={setServerLogs}
+                  onCountChange={setInboundCount}
+                />
 
                 <div className="oxm-section-divider">
-                  <span>Servidores MCP externos (saída)</span>
+                  <span>Servidores MCP externos (saída via proxy seguro)</span>
                 </div>
 
-                {probeMsg && <div className="oxm-notice">{probeMsg}</div>}
+                {extServersError && <div className="oxm-notice is-error">{extServersError}</div>}
 
                 {addingMcp && (
-                  <form className="oxm-panel" onSubmit={handleAddMcpServer}>
+                  <form className="oxm-panel" onSubmit={(e) => void handleAddMcpServer(e)}>
                     <div className="oxm-step-bar">
-                      <span className="is-current">1. Endpoint e credenciais</span>
+                      <span className="is-current">1. Link do servidor</span>
                       <span className="oxm-sep" aria-hidden="true">/</span>
                       <span>2. Autorização explícita</span>
                     </div>
@@ -671,139 +809,125 @@ export function ExtensionsMcpModal({
                     {mcpFormError && <div className="oxm-notice is-error">{mcpFormError}</div>}
 
                     <div className="oxm-form-stack">
-                      <div className="oxm-form-grid">
-                        <div className="oxm-field">
-                          <label htmlFor="oxm-mcp-name">Nome</label>
-                          <input
-                            id="oxm-mcp-name"
-                            className="oxm-input"
-                            value={mcpName}
-                            onChange={(e) => setMcpName(e.target.value)}
-                            placeholder="Ex.: Servidor MCP do estúdio"
-                            autoFocus
-                          />
-                        </div>
-                        <div className="oxm-field">
-                          <label>Transporte</label>
-                          <div className="oxm-segmented" role="radiogroup" aria-label="Transporte MCP">
-                            <button
-                              type="button"
-                              role="radio"
-                              aria-checked={mcpTransport === 'http'}
-                              className={`oxm-seg-btn${mcpTransport === 'http' ? ' is-active' : ''}`}
-                              onClick={() => setMcpTransport('http')}
-                            >
-                              HTTP / SSE
-                            </button>
-                            <button
-                              type="button"
-                              role="radio"
-                              aria-checked={mcpTransport === 'websocket'}
-                              className={`oxm-seg-btn${mcpTransport === 'websocket' ? ' is-active' : ''}`}
-                              onClick={() => setMcpTransport('websocket')}
-                            >
-                              WebSocket
-                            </button>
-                          </div>
-                        </div>
+                      <div className="oxm-field">
+                        <label htmlFor="oxm-mcp-name">Nome</label>
+                        <input
+                          id="oxm-mcp-name"
+                          className="oxm-input"
+                          value={mcpName}
+                          onChange={(e) => setMcpName(e.target.value)}
+                          placeholder="Ex.: Servidor MCP do estúdio"
+                          autoFocus
+                        />
                       </div>
 
-                      <div className="oxm-form-grid">
-                        <div className="oxm-field">
-                          <label htmlFor="oxm-mcp-url">URL do endpoint</label>
-                          <input
-                            id="oxm-mcp-url"
-                            className="oxm-input oxm-mono"
-                            value={mcpUrl}
-                            onChange={(e) => setMcpUrl(e.target.value)}
-                            placeholder={mcpTransport === 'websocket' ? 'wss://servidor/mcp' : 'https://servidor/mcp'}
-                          />
-                        </div>
-                        <div className="oxm-field">
-                          <label htmlFor="oxm-mcp-token">Token Bearer (opcional)</label>
-                          <input
-                            id="oxm-mcp-token"
-                            className="oxm-input oxm-mono"
-                            type="password"
-                            value={mcpToken}
-                            onChange={(e) => setMcpToken(e.target.value)}
-                            placeholder="Autenticação opcional"
-                          />
-                        </div>
+                      <div className="oxm-field">
+                        <label htmlFor="oxm-mcp-url">Link do servidor MCP (HTTP / HTTPS Streamable MCP)</label>
+                        <input
+                          id="oxm-mcp-url"
+                          className="oxm-input oxm-mono"
+                          value={mcpUrl}
+                          onChange={(e) => setMcpUrl(e.target.value)}
+                          placeholder="https://seu-servidor-mcp.com/mcp"
+                        />
                       </div>
 
                       <div className="oxm-actions is-end">
                         <button type="button" className="btn ghost" onClick={() => setAddingMcp(false)}>
                           Cancelar
                         </button>
-                        <button type="submit" className="btn primary">
+                        <button type="submit" className="btn primary" disabled={mcpFormBusy}>
                           <ShieldCheck size={14} />
-                          <span>Revisar e autorizar</span>
+                          <span>{mcpFormBusy ? 'Salvando…' : 'Revisar e autorizar'}</span>
                         </button>
                       </div>
                     </div>
                   </form>
                 )}
 
-                {servers.length === 0 ? (
+                {extServersLoading && externalServers.length === 0 ? (
+                  <div className="oxm-meta oxm-meta-empty">Carregando servidores externos…</div>
+                ) : externalServers.length === 0 ? (
                   <div className="oxm-empty">
                     <Plug size={22} className="oxm-empty-ico" />
-                    <h4>Nenhum servidor MCP configurado</h4>
+                    <h4>Nenhum servidor MCP externo configurado</h4>
                     <p>
-                      Adicione um endpoint HTTP/SSE ou WebSocket compatível com JSON-RPC 2.0. Nenhuma conexão é aberta antes da sua autorização explícita.
+                      Adicione o link HTTP/HTTPS de um servidor MCP compatível com JSON-RPC 2.0 (Streamable HTTP). A conexão é intermediada pelo servidor sem bloqueios de CORS.
                     </p>
                     {!addingMcp && (
                       <button type="button" className="btn primary" onClick={() => setAddingMcp(true)}>
                         <Plus size={14} />
-                        <span>Adicionar servidor</span>
+                        <span>Adicionar servidor externo</span>
                       </button>
                     )}
                   </div>
                 ) : (
                   <div className="oxm-list">
-                    {servers.map((srv) => {
-                      const st = mcpManager.getState(srv.id);
+                    {externalServers.map((srv) => {
                       const statusLabel =
-                        st.status === 'connected' ? 'Conectado' :
-                        st.status === 'connecting' ? 'Conectando…' :
-                        st.status === 'pending_auth' ? 'Aguardando autorização' :
-                        st.status === 'error' ? 'Falha na conexão' : 'Desconectado';
+                        srv.lastStatus === 'connected'
+                          ? 'Conectado'
+                          : srv.lastStatus === 'error'
+                            ? 'Falha na conexão'
+                            : 'Desconectado';
+                      const runnerOpen = runnerServerId === srv.id;
+
                       return (
                         <article key={srv.id} className="oxm-row">
                           <div className="oxm-row-main">
                             <div className="oxm-row-head">
                               <span className="oxm-row-name">{srv.name}</span>
-                              <span className={`oxm-meta oxm-status-text is-${st.status}`}>
-                                {statusLabel} · {srv.transport.toUpperCase()}
-                                {st.tools.length > 0 ? ` · ${st.tools.length} ferramenta(s)` : ''}
+                              <span className={`oxm-meta oxm-status-text is-${srv.lastStatus}`}>
+                                {statusLabel} · HTTP
+                                {srv.tools.length > 0 ? ` · ${srv.tools.length} ferramenta(s)` : ''}
+                                {srv.serverInfo?.name ? ` · ${srv.serverInfo.name}` : ''}
                               </span>
                             </div>
                             <div className="oxm-meta oxm-mono">{srv.url}</div>
-                            {srv.authorizedAt && srv.permissions?.length ? (
+                            {srv.authorizedAt && (
                               <div className="oxm-meta oxm-meta-perms">
                                 Autorizado em {new Date(srv.authorizedAt).toLocaleTimeString('pt-BR', { hour12: false })}
-                                {' · '}
-                                {srv.permissions.map((p) => MCP_PERMISSION_INFO[p]?.label ?? p).join(' · ')}
-                              </div>
-                            ) : (
-                              <div className="oxm-meta oxm-meta-perms">
-                                Aguardando confirmação de permissões para conectar.
                               </div>
                             )}
                           </div>
 
                           <div className="oxm-actions">
-                            {st.status === 'connected' ? (
+                            {srv.lastStatus === 'connected' ? (
                               <>
-                                <button type="button" className="btn oxm-btn-sm" onClick={() => mcpManager.disconnect(srv.id)}>
+                                {srv.tools.length > 0 && (
+                                  <button
+                                    type="button"
+                                    className="btn ghost oxm-btn-sm"
+                                    onClick={() => {
+                                      if (runnerOpen) {
+                                        setRunnerServerId(null);
+                                      } else {
+                                        setRunnerServerId(srv.id);
+                                        setRunnerToolName(srv.tools[0]?.name ?? '');
+                                        setRunnerArgsText('{}');
+                                        setRunnerResult(null);
+                                        setRunnerError(null);
+                                      }
+                                    }}
+                                  >
+                                    {runnerOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                    <span>Ferramentas</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  className="btn oxm-btn-sm"
+                                  onClick={() => void handleDisconnectExternal(srv.id)}
+                                >
                                   Desconectar
-                                </button>
-                                <button type="button" className="btn danger oxm-btn-sm" onClick={() => mcpManager.revokePermissions(srv.id)}>
-                                  Revogar
                                 </button>
                               </>
                             ) : (
-                              <button type="button" className="btn primary oxm-btn-sm" onClick={() => openAuthPrompt(srv)}>
+                              <button
+                                type="button"
+                                className="btn primary oxm-btn-sm"
+                                onClick={() => openAuthPrompt(srv)}
+                              >
                                 <ShieldCheck size={12} />
                                 <span>Conectar</span>
                               </button>
@@ -812,13 +936,65 @@ export function ExtensionsMcpModal({
                               type="button"
                               className="btn danger oxm-btn-sm"
                               aria-label="Remover servidor"
-                              onClick={() => mcpManager.removeServer(srv.id)}
+                              onClick={() => void handleDeleteExternal(srv.id)}
                             >
                               <Trash2 size={12} />
                             </button>
                           </div>
 
-                          {st.error && <div className="oxm-notice is-error oxm-row-expand">{st.error}</div>}
+                          {srv.lastError && (
+                            <div className="oxm-notice is-error oxm-row-expand">{srv.lastError}</div>
+                          )}
+
+                          {runnerOpen && srv.tools.length > 0 && (
+                            <div className="oxm-row-expand oxm-token-form">
+                              <div className="oxm-form-grid">
+                                <div className="oxm-field">
+                                  <label htmlFor={`oxm-tool-${srv.id}`}>Ferramenta real descoberta</label>
+                                  <select
+                                    id={`oxm-tool-${srv.id}`}
+                                    className="oxm-select oxm-mono"
+                                    value={runnerToolName}
+                                    onChange={(e) => {
+                                      setRunnerToolName(e.target.value);
+                                      setRunnerResult(null);
+                                      setRunnerError(null);
+                                    }}
+                                  >
+                                    {srv.tools.map((t) => (
+                                      <option key={t.name} value={t.name}>
+                                        {t.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div className="oxm-field" style={{ justifyContent: 'flex-end' }}>
+                                  <button
+                                    type="button"
+                                    className="btn primary"
+                                    disabled={runnerBusy || !runnerToolName}
+                                    onClick={() => void handleRunExternalTool(srv)}
+                                  >
+                                    <Play size={12} />
+                                    <span>{runnerBusy ? 'Executando…' : 'Executar tools/call'}</span>
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="oxm-field">
+                                <label htmlFor={`oxm-args-${srv.id}`}>Argumentos (JSON)</label>
+                                <textarea
+                                  id={`oxm-args-${srv.id}`}
+                                  className="oxm-textarea"
+                                  value={runnerArgsText}
+                                  onChange={(e) => setRunnerArgsText(e.target.value)}
+                                />
+                              </div>
+
+                              {runnerError && <div className="oxm-notice is-error">{runnerError}</div>}
+                              {runnerResult && <pre className="oxm-pre">{runnerResult}</pre>}
+                            </div>
+                          )}
                         </article>
                       );
                     })}
@@ -841,13 +1017,10 @@ export function ExtensionsMcpModal({
                 <button
                   type="button"
                   className="btn ghost"
-                  disabled={combinedLogs.length === 0}
-                  onClick={() => {
-                    mcpManager.clearLogs();
-                    extensionManager.clearLogs();
-                  }}
+                  disabled={combinedLogs.length === 0 || clearingLogs}
+                  onClick={() => void handleClearAllLogs()}
                 >
-                  Limpar
+                  {clearingLogs ? 'Limpando…' : 'Limpar'}
                 </button>
               </div>
               <div className="oxm-scroll">
@@ -876,16 +1049,16 @@ export function ExtensionsMcpModal({
           )}
         </main>
 
-        {/* Mandatory MCP Server Authorization Confirmation Overlay */}
+        {/* Mandatory External MCP Server Authorization Confirmation Overlay */}
         {authServer && (
           <div className="oxm-auth-overlay" onClick={cancelAuthPrompt}>
             <div className="oxm-auth-dialog" onClick={(e) => e.stopPropagation()}>
               <div className="oxm-auth-head">
                 <ShieldAlert size={20} className="oxm-auth-ico" />
                 <div>
-                  <h4>Autorizar conexão MCP</h4>
+                  <h4>Autorizar conexão MCP externa</h4>
                   <p>
-                    O servidor <strong>{authServer.name}</strong> solicita permissão para conectar-se à ORVIA ENGINE. Revise os acessos abaixo antes de confirmar.
+                    O servidor <strong>{authServer.name}</strong> será contatado via handshake JSON-RPC 2.0 real. Revise os acessos abaixo antes de confirmar.
                   </p>
                 </div>
               </div>
@@ -893,8 +1066,10 @@ export function ExtensionsMcpModal({
               <div className="oxm-auth-meta">
                 <div><span>Origem</span><strong className="oxm-mono">{safeOrigin(authServer.url)}</strong></div>
                 <div><span>Endpoint</span><strong className="oxm-mono">{authServer.url}</strong></div>
-                <div><span>Transporte</span><strong className="oxm-mono">{authServer.transport.toUpperCase()}</strong></div>
+                <div><span>Transporte</span><strong className="oxm-mono">HTTP / SSE (Proxy)</strong></div>
               </div>
+
+              {authError && <div className="oxm-notice is-error">{authError}</div>}
 
               <div className="oxm-perm-list is-compact">
                 {ALL_MCP_PERMISSIONS.map((perm) => {
@@ -919,12 +1094,17 @@ export function ExtensionsMcpModal({
               </div>
 
               <div className="oxm-actions is-end">
-                <button type="button" className="btn ghost" onClick={cancelAuthPrompt}>
+                <button type="button" className="btn ghost" onClick={cancelAuthPrompt} disabled={authBusy}>
                   Recusar
                 </button>
-                <button type="button" className="btn primary" onClick={() => void confirmAuthAndConnect()}>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={authBusy}
+                  onClick={() => void confirmAuthAndConnect()}
+                >
                   <ShieldCheck size={14} />
-                  <span>Autorizar e conectar</span>
+                  <span>{authBusy ? 'Conectando…' : 'Autorizar e conectar'}</span>
                 </button>
               </div>
             </div>

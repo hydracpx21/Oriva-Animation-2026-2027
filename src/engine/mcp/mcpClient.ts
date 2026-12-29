@@ -530,34 +530,419 @@ export function getToolPermission(toolName: string): McpPermission {
   return ORVIA_MCP_TOOLS.find((t) => t.name === toolName)?.permission ?? 'scene:write';
 }
 
-export function loadMcpServers(): McpServerConfig[] {
+// Clear any legacy plaintext MCP server tokens previously saved in localStorage.
+try {
+  if (typeof localStorage !== 'undefined') {
+    localStorage.removeItem(STORAGE_KEY);
+  }
+} catch { /* ignore storage restrictions */ }
+
+export interface OfficialMcpConnectionMeta {
+  id: string;
+  label: string;
+  prefix: string;
+  connectionUrl: string | null;
+  linkAvailable: boolean;
+  permissions: McpPermission[];
+  enabled: boolean;
+  expired: boolean;
+  createdAt: number;
+  expiresAt: number | null;
+  lastUsedAt: number | null;
+  requestCount: number;
+}
+
+export interface OfficialMcpAuditEntry {
+  id: string;
+  time: number;
+  connectionId?: string;
+  tokenLabel: string;
+  method: string;
+  tool?: string;
+  status: 'ok' | 'denied' | 'error';
+  detail: string;
+}
+
+export interface OfficialMcpConfig {
+  protocolVersion: string;
+  supportedVersions: string[];
+  serverInfo: { name: string; version: string };
+  bridgeConnected: boolean;
+  bridgeConnections: number;
+  activeSessions: number;
+  connections: OfficialMcpConnectionMeta[];
+  logs: OfficialMcpAuditEntry[];
+  tools: Array<{ name: string; description: string; permission: McpPermission; liveOnly: boolean }>;
+}
+
+export interface OfficialMcpVerifyResult {
+  ok: boolean;
+  httpStatus?: number;
+  protocolVersion?: string;
+  serverInfo?: { name?: string; version?: string };
+  toolCount?: number;
+  tools?: string[];
+  latencyMs?: number;
+  error?: string;
+}
+
+export interface ExternalMcpServerMeta {
+  id: string;
+  name: string;
+  url: string;
+  transport: 'http' | 'websocket';
+  permissions: McpPermission[];
+  hasToken: boolean;
+  tokenPrefix: string | null;
+  tokenLoaded: boolean;
+  authorizedAt: number | null;
+  lastStatus: 'disconnected' | 'connected' | 'error';
+  lastError: string | null;
+  lastConnectedAt: number | null;
+  serverInfo: { name?: string; version?: string } | null;
+  tools: McpToolInfo[];
+  createdAt: number;
+}
+
+function mcpAuthHeaders(json = false): HeadersInit {
+  const headers: Record<string, string> = { 'X-Requested-With': 'Orvia' };
+  if (json) headers['Content-Type'] = 'application/json';
+  const token = useAuthStore.getState().token;
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function readApiError(res: Response, fallback: string): Promise<string> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    const body = (await res.json()) as { error?: string | { message?: string } };
+    if (typeof body.error === 'string' && body.error.trim()) return body.error;
+    if (body.error && typeof body.error === 'object' && typeof body.error.message === 'string') {
+      return body.error.message;
+    }
+    return fallback;
   } catch {
-    return [];
+    return fallback;
   }
 }
 
-export function saveMcpServers(servers: McpServerConfig[]) {
+function parseSseResponses(text: string): JsonRpcResponse[] {
+  const responses: JsonRpcResponse[] = [];
+  const normalized = text.replace(/\r\n/g, '\n');
+  for (const block of normalized.split('\n\n')) {
+    const dataLines = block
+      .split('\n')
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).trimStart());
+    if (!dataLines.length) continue;
+    const joined = dataLines.join('\n').trim();
+    if (!joined || joined === '[DONE]') continue;
+    try {
+      const parsed = JSON.parse(joined);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item === 'object') responses.push(item as JsonRpcResponse);
+        }
+      } else if (parsed && typeof parsed === 'object') {
+        responses.push(parsed as JsonRpcResponse);
+      }
+    } catch { /* ignore SSE control lines */ }
+  }
+  return responses;
+}
+
+function sameOriginPath(urlStr: string): string {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(servers));
-  } catch { /* ignore quota */ }
+    const u = new URL(urlStr);
+    if (typeof window !== 'undefined' && u.origin === window.location.origin) {
+      return `${u.pathname}${u.search}`;
+    }
+    return urlStr;
+  } catch {
+    return urlStr;
+  }
+}
+
+export async function fetchOfficialMcpConfig(): Promise<OfficialMcpConfig> {
+  const res = await fetch('/api/mcp/config', {
+    method: 'GET',
+    credentials: 'include',
+    headers: mcpAuthHeaders(false),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível carregar o painel MCP.'));
+  return (await res.json()) as OfficialMcpConfig;
+}
+
+export async function createOfficialMcpConnection(input: {
+  label: string;
+  permissions: McpPermission[];
+  expiresInDays?: number | null;
+}): Promise<{ connectionUrl: string; connection: OfficialMcpConnectionMeta }> {
+  const res = await fetch('/api/mcp/connections', {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível criar o link MCP.'));
+  return (await res.json()) as { connectionUrl: string; connection: OfficialMcpConnectionMeta };
+}
+
+export async function updateOfficialMcpConnection(
+  id: string,
+  patch: { label?: string; enabled?: boolean; permissions?: McpPermission[]; expiresInDays?: number | null },
+): Promise<OfficialMcpConnectionMeta> {
+  const res = await fetch(`/api/mcp/connections/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível atualizar a conexão MCP.'));
+  const data = (await res.json()) as { connection: OfficialMcpConnectionMeta };
+  return data.connection;
+}
+
+export async function rotateOfficialMcpConnectionLink(
+  id: string,
+  expiresInDays?: number | null,
+): Promise<{ connectionUrl: string; connection: OfficialMcpConnectionMeta }> {
+  const res = await fetch(`/api/mcp/connections/${encodeURIComponent(id)}/rotate`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(expiresInDays !== undefined ? { expiresInDays } : {}),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível gerar um novo link MCP.'));
+  return (await res.json()) as { connectionUrl: string; connection: OfficialMcpConnectionMeta };
+}
+
+export async function revokeOfficialMcpConnection(id: string): Promise<void> {
+  const res = await fetch(`/api/mcp/connections/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: mcpAuthHeaders(false),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível excluir a conexão MCP.'));
+}
+
+export async function clearOfficialMcpAuditLogs(): Promise<void> {
+  const res = await fetch('/api/mcp/logs', {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: mcpAuthHeaders(false),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível limpar os logs MCP.'));
+}
+
+/**
+ * Performs a REAL end-to-end HTTP Streamable MCP handshake (initialize -> notifications/initialized
+ * -> tools/list -> DELETE session) directly against the connection link (no separate Bearer token).
+ */
+export async function verifyOfficialMcpConnection(
+  connectionUrl: string,
+): Promise<OfficialMcpVerifyResult> {
+  const cleanUrl = connectionUrl.trim();
+  if (!cleanUrl) {
+    return { ok: false, error: 'Link de conexão MCP inválido.' };
+  }
+  const target = sameOriginPath(cleanUrl);
+  const started = performance.now();
+  let sessionId: string | null = null;
+  const baseHeaders: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json, text/event-stream',
+  };
+
+  try {
+    const initRes = await fetch(target, {
+      method: 'POST',
+      headers: baseHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          capabilities: {},
+          clientInfo: { name: 'ORVIA ENGINE Verifier', version: '1.0.0' },
+        },
+      }),
+    });
+
+    sessionId = initRes.headers.get('mcp-session-id');
+    if (!initRes.ok) {
+      const msg = await readApiError(initRes, `Servidor respondeu HTTP ${initRes.status}`);
+      return { ok: false, httpStatus: initRes.status, error: msg };
+    }
+
+    const initCt = (initRes.headers.get('content-type') || '').toLowerCase();
+    const initText = await initRes.text();
+    const initJson = initCt.includes('text/event-stream')
+      ? parseSseResponses(initText)[0]
+      : (JSON.parse(initText) as JsonRpcResponse);
+    if (initJson?.error) {
+      return { ok: false, httpStatus: initRes.status, error: initJson.error.message };
+    }
+
+    const sessHeaders = sessionId ? { ...baseHeaders, 'Mcp-Session-Id': sessionId } : baseHeaders;
+    await fetch(target, {
+      method: 'POST',
+      headers: sessHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    }).catch(() => undefined);
+
+    const listRes = await fetch(target, {
+      method: 'POST',
+      headers: sessHeaders,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+    });
+    if (!listRes.ok) {
+      const msg = await readApiError(listRes, `tools/list falhou (HTTP ${listRes.status})`);
+      return { ok: false, httpStatus: listRes.status, error: msg };
+    }
+    const listCt = (listRes.headers.get('content-type') || '').toLowerCase();
+    const listText = await listRes.text();
+    const listJson = listCt.includes('text/event-stream')
+      ? parseSseResponses(listText)[0]
+      : (JSON.parse(listText) as JsonRpcResponse);
+    if (listJson?.error) {
+      return { ok: false, httpStatus: listRes.status, error: listJson.error.message };
+    }
+
+    const toolsArr = Array.isArray(listJson?.result?.tools)
+      ? (listJson.result.tools as Array<{ name?: string }>).map((t) => String(t.name ?? '')).filter(Boolean)
+      : [];
+
+    if (sessionId) {
+      await fetch(target, {
+        method: 'DELETE',
+        headers: sessHeaders,
+      }).catch(() => undefined);
+    }
+
+    return {
+      ok: true,
+      httpStatus: listRes.status,
+      protocolVersion: String(initJson?.result?.protocolVersion ?? '2025-03-26'),
+      serverInfo: initJson?.result?.serverInfo,
+      toolCount: toolsArr.length,
+      tools: toolsArr,
+      latencyMs: Math.max(1, Math.round(performance.now() - started)),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Falha na comunicação HTTP com o endpoint MCP.',
+    };
+  }
+}
+
+// ── External MCP Server API (server-side proxy: real JSON-RPC, CORS-free, SSRF-safe) ──
+export async function fetchExternalMcpServers(): Promise<{ servers: ExternalMcpServerMeta[]; encryptionConfigured: boolean }> {
+  const res = await fetch('/api/mcp/external', {
+    method: 'GET',
+    credentials: 'include',
+    headers: mcpAuthHeaders(false),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível carregar servidores MCP externos.'));
+  return (await res.json()) as { servers: ExternalMcpServerMeta[]; encryptionConfigured: boolean };
+}
+
+export async function createExternalMcpServer(input: {
+  name: string;
+  url: string;
+  transport: McpServerConfig['transport'];
+  token?: string;
+  permissions?: McpPermission[];
+}): Promise<ExternalMcpServerMeta> {
+  const res = await fetch('/api/mcp/external', {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível adicionar o servidor MCP externo.'));
+  const data = (await res.json()) as { server: ExternalMcpServerMeta };
+  return data.server;
+}
+
+export async function updateExternalMcpServer(
+  id: string,
+  patch: { name?: string; url?: string; transport?: McpServerConfig['transport']; token?: string; permissions?: McpPermission[] },
+): Promise<ExternalMcpServerMeta> {
+  const res = await fetch(`/api/mcp/external/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(patch),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível atualizar o servidor MCP externo.'));
+  const data = (await res.json()) as { server: ExternalMcpServerMeta };
+  return data.server;
+}
+
+export async function connectExternalMcpServer(
+  id: string,
+  input: { permissions: McpPermission[]; token?: string },
+): Promise<{ ok: boolean; latencyMs?: number; protocolVersion?: string; server: ExternalMcpServerMeta; error?: string }> {
+  const res = await fetch(`/api/mcp/external/${encodeURIComponent(id)}/connect`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify(input),
+  });
+  const data = (await res.json()) as { ok: boolean; latencyMs?: number; protocolVersion?: string; server: ExternalMcpServerMeta; error?: string };
+  if (!res.ok && !data.server) {
+    throw new Error(data.error || 'Falha ao conectar ao servidor MCP externo.');
+  }
+  return data;
+}
+
+export async function disconnectExternalMcpServer(id: string): Promise<ExternalMcpServerMeta> {
+  const res = await fetch(`/api/mcp/external/${encodeURIComponent(id)}/disconnect`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Falha ao desconectar servidor externo.'));
+  const data = (await res.json()) as { server: ExternalMcpServerMeta };
+  return data.server;
+}
+
+export async function callExternalMcpTool(
+  id: string,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const res = await fetch(`/api/mcp/external/${encodeURIComponent(id)}/call`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: mcpAuthHeaders(true),
+    body: JSON.stringify({ tool, arguments: args }),
+  });
+  const data = (await res.json()) as { ok?: boolean; result?: unknown; error?: string };
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || 'Erro ao executar ferramenta no servidor MCP externo.');
+  }
+  return data.result ?? {};
+}
+
+export async function deleteExternalMcpServer(id: string): Promise<void> {
+  const res = await fetch(`/api/mcp/external/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    credentials: 'include',
+    headers: mcpAuthHeaders(false),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, 'Falha ao remover servidor MCP externo.'));
 }
 
 class McpClientManager {
-  private servers: McpServerConfig[] = loadMcpServers();
-  private states = new Map<string, McpConnectionState>();
-  private sockets = new Map<string, WebSocket>();
-  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: number }>();
-  private sessions = new Map<string, string>();
   private logs: McpLogEntry[] = [];
-  private rpcId = 1;
   private listeners = new Set<() => void>();
-  private channel: BroadcastChannel | null = null;
-  private bridgeBound = false;
+  private bridgeAbort: AbortController | null = null;
+  private bridgeRetryTimer: number | null = null;
+  private bridgeConnected = false;
 
   subscribe = (fn: () => void) => {
     this.listeners.add(fn);
@@ -573,14 +958,10 @@ class McpClientManager {
     this.logs = [
       { id: uid('ml_'), time: nowTime(), server, direction, method, payload: text.slice(0, 1200) },
       ...this.logs,
-    ].slice(0, 80);
+    ].slice(0, 100);
     this.emit();
   }
 
-  getServers() { return this.servers; }
-  getState(id: string): McpConnectionState {
-    return this.states.get(id) ?? { status: 'disconnected', tools: [] };
-  }
   getLogs() { return this.logs; }
 
   clearLogs() {
@@ -588,310 +969,8 @@ class McpClientManager {
     this.emit();
   }
 
-  addServer(input: Omit<McpServerConfig, 'id'>): McpServerConfig {
-    const server: McpServerConfig = { ...input, id: uid('mcp_') };
-    this.servers = [...this.servers, server];
-    saveMcpServers(this.servers);
-    this.emit();
-    return server;
-  }
-
-  updateServer(id: string, patch: Partial<McpServerConfig>) {
-    this.servers = this.servers.map((s) => (s.id === id ? { ...s, ...patch } : s));
-    saveMcpServers(this.servers);
-    this.emit();
-  }
-
-  removeServer(id: string) {
-    this.disconnect(id);
-    this.servers = this.servers.filter((s) => s.id !== id);
-    this.states.delete(id);
-    saveMcpServers(this.servers);
-    this.emit();
-  }
-
-  private parseSseResponses(text: string): JsonRpcResponse[] {
-    const responses: JsonRpcResponse[] = [];
-    const normalized = text.replace(/\r\n/g, '\n');
-    const blocks = normalized.split('\n\n');
-    for (const block of blocks) {
-      const dataLines = block
-        .split('\n')
-        .filter((l) => l.startsWith('data:'))
-        .map((l) => l.slice(5).trimStart());
-      if (!dataLines.length) continue;
-      const joined = dataLines.join('\n').trim();
-      if (!joined) continue;
-      try {
-        const parsed = JSON.parse(joined);
-        if (Array.isArray(parsed)) {
-          for (const item of parsed) {
-            if (item && typeof item === 'object') responses.push(item as JsonRpcResponse);
-          }
-        } else if (parsed && typeof parsed === 'object') {
-          responses.push(parsed as JsonRpcResponse);
-        }
-      } catch {
-        // Ignore non-JSON SSE control/endpoint lines
-      }
-    }
-    return responses;
-  }
-
-  private async sendHttp(server: McpServerConfig, body: JsonRpcRequest | { jsonrpc: '2.0'; method: string; params?: Record<string, any> }, expectReply = true): Promise<JsonRpcResponse> {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Accept: 'application/json, text/event-stream',
-    };
-    if (server.token?.trim()) headers.Authorization = `Bearer ${server.token.trim()}`;
-    const sid = this.sessions.get(server.id);
-    if (sid) headers['Mcp-Session-Id'] = sid;
-
-    const res = await fetch(server.url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-    });
-    const newSid = res.headers.get('Mcp-Session-Id');
-    if (newSid) this.sessions.set(server.id, newSid);
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-    }
-    if (!expectReply || res.status === 202 || res.status === 204) {
-      return { jsonrpc: '2.0', result: {} };
-    }
-    const ct = res.headers.get('content-type') || '';
-    if (ct.includes('text/event-stream')) {
-      const text = await res.text();
-      const responses = this.parseSseResponses(text);
-      const reqId = 'id' in body ? body.id : undefined;
-      const exact = reqId !== undefined ? responses.find((r) => r.id === reqId) : undefined;
-      const picked = exact ?? responses.find((r) => r.result !== undefined || r.error !== undefined) ?? responses[0];
-      if (!picked) throw new Error('Resposta SSE sem dados JSON-RPC válidos.');
-      return picked;
-    }
-    const text = await res.text();
-    if (!text.trim()) return { jsonrpc: '2.0', result: {} };
-    return JSON.parse(text) as JsonRpcResponse;
-  }
-
-  private sendWs(server: McpServerConfig, body: JsonRpcRequest): Promise<JsonRpcResponse> {
-    const ws = this.sockets.get(server.id);
-    if (!ws || ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new Error('WebSocket não conectado.'));
-    }
-    return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        this.pending.delete(body.id);
-        reject(new Error('Tempo limite excedido na chamada MCP.'));
-      }, 15000);
-      this.pending.set(body.id, { resolve, reject, timer });
-      ws.send(JSON.stringify(body));
-    });
-  }
-
-  private async notifyServer(server: McpServerConfig, method: string, params?: Record<string, any>): Promise<void> {
-    const payload = { jsonrpc: '2.0' as const, method, params };
-    if (server.transport === 'websocket') {
-      const ws = this.sockets.get(server.id);
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
-      return;
-    }
-    try {
-      await this.sendHttp(server, payload, false);
-    } catch {
-      // Optional notification
-    }
-  }
-
-  private async rpc(server: McpServerConfig, method: string, params?: Record<string, any>): Promise<any> {
-    const req: JsonRpcRequest = { jsonrpc: '2.0', id: this.rpcId++, method, params };
-    this.pushLog(server.name, 'out', method, params ?? {});
-    const res = server.transport === 'websocket'
-      ? await this.sendWs(server, req)
-      : await this.sendHttp(server, req, true);
-    if (res.error) {
-      this.pushLog(server.name, 'err', method, res.error);
-      throw new Error(res.error.message || `Erro MCP (${res.error.code})`);
-    }
-    this.pushLog(server.name, 'in', method, res.result ?? {});
-    return res.result;
-  }
-
-  requestConnection(id: string, requestedPermissions?: McpPermission[]) {
-    const server = this.servers.find((s) => s.id === id);
-    if (!server) return;
-    const urlErr = validateMcpUrl(server.url, server.transport);
-    if (urlErr) {
-      this.states.set(id, { status: 'error', tools: [], error: urlErr });
-      this.emit();
-      return;
-    }
-    const requested = Array.from(new Set<McpPermission>([
-      'network:external',
-      ...(requestedPermissions?.length
-        ? requestedPermissions
-        : server.permissions?.length
-        ? server.permissions
-        : DEFAULT_MCP_PERMISSIONS),
-    ]));
-    this.states.set(id, {
-      status: 'pending_auth',
-      tools: [],
-      requestedPermissions: requested,
-    });
-    this.pushLog(server.name, 'auth', 'auth/request', {
-      origin: (() => { try { return new URL(server.url).origin; } catch { return server.url; } })(),
-      permissions: requested,
-    });
-    this.emit();
-  }
-
-  async authorizeAndConnect(id: string, grantedPermissions: McpPermission[]): Promise<void> {
-    const server = this.servers.find((s) => s.id === id);
-    if (!server) return;
-    const unique = Array.from(new Set(grantedPermissions));
-    if (!unique.includes('network:external')) {
-      const msg = 'Permissão de conexão externa (network:external) é obrigatória para conectar.';
-      this.pushLog(server.name, 'auth', 'auth/blocked', msg);
-      this.states.set(id, { status: 'error', tools: [], error: msg });
-      this.emit();
-      return;
-    }
-    const origin = (() => { try { return new URL(server.url).origin; } catch { return server.url; } })();
-    const authorizedAt = Date.now();
-    this.servers = this.servers.map((s) =>
-      s.id === id ? { ...s, permissions: unique, authorizedAt, authorizedOrigin: origin } : s,
-    );
-    saveMcpServers(this.servers);
-    this.pushLog(server.name, 'auth', 'auth/granted', { origin, permissions: unique });
-    await this.connect(id);
-  }
-
-  denyConnection(id: string) {
-    const server = this.servers.find((s) => s.id === id);
-    if (server) {
-      this.pushLog(server.name, 'auth', 'auth/denied', 'Usuário recusou a autorização de conexão.');
-    }
-    this.states.set(id, { status: 'disconnected', tools: [] });
-    this.emit();
-  }
-
-  revokePermissions(id: string) {
-    const server = this.servers.find((s) => s.id === id);
-    this.disconnect(id);
-    this.servers = this.servers.map((s) =>
-      s.id === id ? { ...s, permissions: [], authorizedAt: undefined, authorizedOrigin: undefined } : s,
-    );
-    saveMcpServers(this.servers);
-    if (server) {
-      this.pushLog(server.name, 'auth', 'auth/revoked', 'Autorização e permissões revogadas pelo usuário.');
-    }
-    this.emit();
-  }
-
-  async connect(id: string): Promise<void> {
-    const server = this.servers.find((s) => s.id === id);
-    if (!server) return;
-    if (!server.authorizedAt || !server.permissions?.includes('network:external')) {
-      this.requestConnection(id, server.permissions);
-      return;
-    }
-    const err = validateMcpUrl(server.url, server.transport);
-    if (err) {
-      this.states.set(id, { status: 'error', tools: [], error: err });
-      this.emit();
-      return;
-    }
-    this.disconnect(id);
-    this.states.set(id, { status: 'connecting', tools: [] });
-    this.emit();
-
-    try {
-      if (server.transport === 'websocket') {
-        await new Promise<void>((resolve, reject) => {
-          let settled = false;
-          const ws = new WebSocket(server.url);
-          const timeout = window.setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            ws.close();
-            reject(new Error('Tempo limite ao conectar WebSocket.'));
-          }, 10000);
-          ws.onopen = () => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timeout);
-            this.sockets.set(id, ws);
-            resolve();
-          };
-          ws.onerror = () => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timeout);
-            reject(new Error('Falha ao conectar via WebSocket.'));
-          };
-          ws.onmessage = (ev) => {
-            try {
-              const msg = JSON.parse(String(ev.data)) as JsonRpcResponse;
-              if (msg.id && this.pending.has(msg.id)) {
-                const entry = this.pending.get(msg.id)!;
-                window.clearTimeout(entry.timer);
-                this.pending.delete(msg.id);
-                entry.resolve(msg);
-              }
-            } catch { /* ignore malformed frame */ }
-          };
-          ws.onclose = () => {
-            this.sockets.delete(id);
-            if (!settled) {
-              settled = true;
-              window.clearTimeout(timeout);
-              reject(new Error('Conexão WebSocket encerrada durante o handshake.'));
-              return;
-            }
-            const cur = this.states.get(id);
-            if (cur?.status === 'connected') {
-              this.states.set(id, { status: 'disconnected', tools: [] });
-              this.emit();
-            }
-          };
-        });
-      }
-
-      const initRes = await this.rpc(server, 'initialize', {
-        protocolVersion: '2024-11-05',
-        capabilities: { tools: {} },
-        clientInfo: { name: 'Orvia Animation', version: '1.0.0' },
-      });
-      await this.notifyServer(server, 'notifications/initialized');
-      const listRes = await this.rpc(server, 'tools/list', {});
-      const tools = Array.isArray(listRes?.tools) ? (listRes.tools as McpToolInfo[]) : [];
-
-      this.states.set(id, {
-        status: 'connected',
-        serverInfo: initRes?.serverInfo,
-        tools,
-      });
-      this.emit();
-    } catch (e: any) {
-      const msg = e?.message || 'Erro ao conectar ao servidor MCP (verifique CORS ou URL).';
-      this.pushLog(server.name, 'err', 'connect', msg);
-      this.states.set(id, { status: 'error', tools: [], error: msg });
-      this.emit();
-    }
-  }
-
-  disconnect(id: string) {
-    const ws = this.sockets.get(id);
-    if (ws) {
-      try { ws.close(); } catch { /* ignore */ }
-      this.sockets.delete(id);
-    }
-    this.sessions.delete(id);
-    this.states.set(id, { status: 'disconnected', tools: [] });
-    this.emit();
+  isServerBridgeConnected() {
+    return this.bridgeConnected;
   }
 
   async callTool(
@@ -902,143 +981,33 @@ class McpClientManager {
   ): Promise<any> {
     if (serverId === 'orvia-local') {
       const tool = ORVIA_MCP_TOOLS.find((t) => t.name === toolName);
-      if (!tool) throw new Error(`Ferramenta local "${toolName}" não encontrada.`);
-      if (opts?.grantedPermissions && !opts.grantedPermissions.includes(tool.permission)) {
+      if (!tool) throw new Error(`Ferramenta "${toolName}" não encontrada.`);
+      if (!opts?.grantedPermissions || !opts.grantedPermissions.includes(tool.permission)) {
         const msg = `Permissão "${tool.permission}" negada para executar ${toolName}.`;
-        this.pushLog('Orvia Host', 'auth', 'perm/denied', msg);
+        this.pushLog('ORVIA MCP', 'auth', 'perm/denied', msg);
         throw new Error(msg);
       }
-      this.pushLog('Orvia Host', 'out', `tools/call:${toolName}`, args);
+      this.pushLog('ORVIA MCP', 'out', `tools/call:${toolName}`, args);
       const res = tool.run(args);
-      this.pushLog('Orvia Host', 'in', `tools/call:${toolName}`, res);
+      this.pushLog('ORVIA MCP', 'in', `tools/call:${toolName}`, res);
       return res;
     }
-    const server = this.servers.find((s) => s.id === serverId);
-    if (!server) throw new Error('Servidor MCP não encontrado.');
-    if (!server.authorizedAt || !server.permissions?.includes('network:external')) {
-      throw new Error('Servidor MCP não autorizado. Solicite e aprove as permissões antes de chamar ferramentas.');
-    }
-    return this.rpc(server, 'tools/call', { name: toolName, arguments: args });
-  }
 
-  exportManifest() {
-    const act = activeAction(useStudio.getState().project);
-    return {
-      protocol: 'mcp',
-      protocolVersion: '2024-11-05',
-      serverInfo: { name: 'Orvia Animation', version: '1.0.0' },
-      transport: { type: 'broadcast-channel', channel: 'orvia-mcp' },
-      capabilities: { tools: {} },
-      activeAction: act?.name ?? null,
-      tools: ORVIA_MCP_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-    };
-  }
-
-  /**
-   * Starts the local BroadcastChannel('orvia-mcp') host so companion tabs/tools
-   * can send real JSON-RPC 2.0 MCP requests to Orvia Animation.
-   */
-  bindLocalHost() {
-    if (this.bridgeBound) return;
-    this.bridgeBound = true;
+    this.pushLog('MCP Externo', 'out', `tools/call:${toolName}`, args);
     try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        this.channel = new BroadcastChannel('orvia-mcp');
-        this.channel.onmessage = (ev) => {
-          const msg = ev.data as JsonRpcRequest;
-          if (!msg || msg.jsonrpc !== '2.0' || !msg.method) return;
-          const reply = (response: JsonRpcResponse) => this.channel?.postMessage(response);
-          if (msg.method === 'initialize') {
-            reply({
-              jsonrpc: '2.0',
-              id: msg.id,
-              result: {
-                protocolVersion: '2024-11-05',
-                capabilities: { tools: {} },
-                serverInfo: { name: 'Orvia Animation', version: '1.0.0' },
-              },
-            });
-          } else if (msg.method === 'tools/list') {
-            reply({
-              jsonrpc: '2.0',
-              id: msg.id,
-              result: {
-                tools: ORVIA_MCP_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
-              },
-            });
-          } else if (msg.method === 'tools/call') {
-            const name = String(msg.params?.name || '');
-            const args = (msg.params?.arguments ?? {}) as Record<string, any>;
-            try {
-              const res = this.callTool('orvia-local', name, args);
-              void Promise.resolve(res).then((data) => {
-                reply({
-                  jsonrpc: '2.0',
-                  id: msg.id,
-                  result: { content: [{ type: 'text', text: JSON.stringify(data) }] },
-                });
-              });
-            } catch (e: any) {
-              reply({
-                jsonrpc: '2.0',
-                id: msg.id,
-                error: { code: -32000, message: e?.message ?? 'Erro ao executar ferramenta.' },
-              });
-            }
-          }
-        };
-      }
-    } catch { /* ignore unsupported env */ }
+      const res = await callExternalMcpTool(serverId, toolName, args);
+      this.pushLog('MCP Externo', 'in', `tools/call:${toolName}`, res);
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erro ao chamar servidor externo.';
+      this.pushLog('MCP Externo', 'err', `tools/call:${toolName}`, msg);
+      throw err;
+    }
   }
 
   /**
-   * Sends a real JSON-RPC 2.0 initialize + tools/list round-trip over
-   * BroadcastChannel('orvia-mcp') to verify the local host responds.
-   */
-  pingLocalHost(): Promise<{ ok: boolean; latencyMs: number; toolCount: number; serverInfo?: any }> {
-    this.bindLocalHost();
-    const start = performance.now();
-    return new Promise((resolve) => {
-      if (typeof BroadcastChannel === 'undefined') {
-        resolve({ ok: false, latencyMs: 0, toolCount: 0 });
-        return;
-      }
-      const probe = new BroadcastChannel('orvia-mcp');
-      const id = this.rpcId++;
-      const timer = window.setTimeout(() => {
-        probe.close();
-        resolve({ ok: false, latencyMs: Math.round(performance.now() - start), toolCount: 0 });
-      }, 1500);
-      probe.onmessage = (ev) => {
-        const res = ev.data as JsonRpcResponse;
-        if (res && res.id === id) {
-          window.clearTimeout(timer);
-          probe.close();
-          const toolCount = Array.isArray(res.result?.tools) ? res.result.tools.length : 0;
-          this.pushLog('BroadcastChannel', 'in', 'tools/list', { toolCount });
-          resolve({
-            ok: true,
-            latencyMs: Math.max(1, Math.round(performance.now() - start)),
-            toolCount,
-            serverInfo: res.result,
-          });
-        }
-      };
-      this.pushLog('BroadcastChannel', 'out', 'tools/list', { channel: 'orvia-mcp' });
-      probe.postMessage({ jsonrpc: '2.0', id, method: 'tools/list' });
-    });
-  }
-  private bridgeAbort: AbortController | null = null;
-  private bridgeRetryTimer: number | null = null;
-  private bridgeConnected = false;
-
-  isServerBridgeConnected() {
-    return this.bridgeConnected;
-  }
-
-  /**
-   * Connects the open Studio editor to /api/mcp/events via authenticated fetch SSE
-   * so external MCP clients (Claude, Cursor, etc.) can invoke real live scene tools.
+   * Connects the authenticated Studio editor to /api/mcp/events via SSE so real external MCP
+   * requests (authenticated via per-connection Bearer tokens) can execute permitted live scene tools.
    */
   startServerBridge() {
     if (this.bridgeAbort) return;
@@ -1099,9 +1068,15 @@ class McpClientManager {
                   callId?: string;
                   tool?: string;
                   args?: Record<string, any>;
+                  permissions?: McpPermission[];
                 };
                 if (payload.callId && payload.tool) {
-                  void this.handleServerBridgeCall(payload.callId, payload.tool, payload.args ?? {});
+                  void this.handleServerBridgeCall(
+                    payload.callId,
+                    payload.tool,
+                    payload.args ?? {},
+                    Array.isArray(payload.permissions) ? payload.permissions : [],
+                  );
                 }
               } catch { /* ignore malformed SSE event */ }
             }
@@ -1142,11 +1117,16 @@ class McpClientManager {
     }
   }
 
-  private async handleServerBridgeCall(callId: string, toolName: string, args: Record<string, any>) {
+  private async handleServerBridgeCall(
+    callId: string,
+    toolName: string,
+    args: Record<string, any>,
+    grantedPermissions: McpPermission[],
+  ) {
     let result: any = null;
     let error: string | undefined;
     try {
-      result = await this.callTool('orvia-local', toolName, args);
+      result = await this.callTool('orvia-local', toolName, args, { grantedPermissions });
     } catch (e: any) {
       error = e?.message || 'Erro ao executar ferramenta no editor.';
     }
@@ -1169,125 +1149,4 @@ class McpClientManager {
 
 export const mcpManager = new McpClientManager();
 
-export interface OfficialMcpTokenMeta {
-  id: string;
-  label: string;
-  prefix: string;
-  permissions: McpPermission[];
-  enabled: boolean;
-  createdAt: number;
-  lastUsedAt: number | null;
-  requestCount: number;
-}
-
-export interface OfficialMcpAuditEntry {
-  id: string;
-  time: number;
-  tokenLabel: string;
-  method: string;
-  tool?: string;
-  status: 'ok' | 'denied' | 'error';
-  detail: string;
-}
-
-export interface OfficialMcpConfig {
-  endpointUrl: string;
-  protocolVersion: string;
-  supportedVersions: string[];
-  serverInfo: { name: string; version: string };
-  bridgeConnected: boolean;
-  bridgeConnections: number;
-  activeSessions: number;
-  tokens: OfficialMcpTokenMeta[];
-  logs: OfficialMcpAuditEntry[];
-  tools: Array<{ name: string; description: string; permission: McpPermission; liveOnly: boolean }>;
-}
-
-export interface OfficialMcpTestResult {
-  ok: boolean;
-  endpointUrl?: string;
-  protocolVersion?: string;
-  serverInfo?: { name: string; version: string };
-  toolCount?: number;
-  projectCount?: number;
-  bridgeConnected?: boolean;
-  latencyMs?: number;
-  error?: string;
-}
-
-function mcpAuthHeaders(json = false): HeadersInit {
-  const headers: Record<string, string> = { 'X-Requested-With': 'Orvia' };
-  if (json) headers['Content-Type'] = 'application/json';
-  const token = useAuthStore.getState().token;
-  if (token) headers.Authorization = `Bearer ${token}`;
-  return headers;
-}
-
-async function readApiError(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: string };
-    return body.error || fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-export async function fetchOfficialMcpConfig(): Promise<OfficialMcpConfig> {
-  const res = await fetch('/api/mcp/config', {
-    method: 'GET',
-    credentials: 'include',
-    headers: mcpAuthHeaders(false),
-  });
-  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível carregar o endpoint MCP oficial.'));
-  return (await res.json()) as OfficialMcpConfig;
-}
-
-export async function createOfficialMcpToken(
-  label: string,
-  permissions: McpPermission[],
-): Promise<{ token: string; meta: OfficialMcpTokenMeta; endpointUrl: string }> {
-  const res = await fetch('/api/mcp/tokens', {
-    method: 'POST',
-    credentials: 'include',
-    headers: mcpAuthHeaders(true),
-    body: JSON.stringify({ label, permissions }),
-  });
-  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível gerar o token MCP.'));
-  return (await res.json()) as { token: string; meta: OfficialMcpTokenMeta; endpointUrl: string };
-}
-
-export async function updateOfficialMcpToken(
-  id: string,
-  patch: { label?: string; enabled?: boolean; permissions?: McpPermission[] },
-): Promise<OfficialMcpTokenMeta> {
-  const res = await fetch(`/api/mcp/tokens/${encodeURIComponent(id)}`, {
-    method: 'PATCH',
-    credentials: 'include',
-    headers: mcpAuthHeaders(true),
-    body: JSON.stringify(patch),
-  });
-  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível atualizar o token MCP.'));
-  const data = (await res.json()) as { meta: OfficialMcpTokenMeta };
-  return data.meta;
-}
-
-export async function revokeOfficialMcpToken(id: string): Promise<void> {
-  const res = await fetch(`/api/mcp/tokens/${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-    credentials: 'include',
-    headers: mcpAuthHeaders(false),
-  });
-  if (!res.ok) throw new Error(await readApiError(res, 'Não foi possível revogar o token MCP.'));
-}
-
-export async function testOfficialMcpEndpoint(): Promise<OfficialMcpTestResult> {
-  const res = await fetch('/api/mcp/test', {
-    method: 'POST',
-    credentials: 'include',
-    headers: mcpAuthHeaders(true),
-    body: JSON.stringify({}),
-  });
-  if (!res.ok) throw new Error(await readApiError(res, 'Falha ao testar o endpoint MCP oficial.'));
-  return (await res.json()) as OfficialMcpTestResult;
-}
 

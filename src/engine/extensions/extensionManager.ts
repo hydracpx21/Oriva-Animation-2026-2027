@@ -317,9 +317,19 @@ class ExtensionManager {
       case 'getDialogues':
         requirePerm('audio:read');
         return p?.dialogues ?? [];
-      case 'callMcp':
+      case 'callMcp': {
         requirePerm('mcp:call');
-        return mcpManager.callTool(String(args[0] || 'orvia-local'), String(args[1]), args[2] ?? {});
+        const targetServer = String(args[0] || 'orvia-local');
+        const granted = ext.manifest.permissions.filter((p) =>
+          p === 'scene:read' || p === 'scene:write' || p === 'timeline:control' || p === 'audio:read',
+        );
+        return mcpManager.callTool(
+          targetServer,
+          String(args[1]),
+          args[2] ?? {},
+          targetServer === 'orvia-local' ? { grantedPermissions: granted } : undefined,
+        );
+      }
       case 'notify':
         requirePerm('ui:notify');
         this.log(ext.manifest.name, String(args[0] ?? ''), 'info', true);

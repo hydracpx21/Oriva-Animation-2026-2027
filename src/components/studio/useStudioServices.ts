@@ -7,6 +7,7 @@ import { mcpManager } from '../../engine/mcp/mcpClient';
 import { renderFarm } from '../../engine/render/renderFarm';
 import { getViewportRenderer } from '../../engine/render/bridge';
 import { hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
+import { useAuthStore } from '../../store/authStore';
 
 export function useStudioServices(options: {
   onSave: () => Promise<void>;
@@ -14,6 +15,7 @@ export function useStudioServices(options: {
   onNotify: (msg: string) => void;
 }) {
   const project = useStudio((s) => s.project);
+  const authUserId = useAuthStore((s) => s.user?.id ?? null);
   const { frame, fps } = useClock();
   const playStatus = usePlayMode((s) => s.status);
   const playSpeed = usePlayMode((s) => s.speed);
@@ -170,8 +172,17 @@ export function useStudioServices(options: {
   }, []);
 
   useEffect(() => {
-    mcpManager.bindLocalHost();
+    if (!authUserId) {
+      mcpManager.stopServerBridge();
+      return;
+    }
     mcpManager.startServerBridge();
+    return () => {
+      mcpManager.stopServerBridge();
+    };
+  }, [authUserId]);
+
+  useEffect(() => {
     renderFarm.setLocalRenderer(async (w, h, f) => {
       const r = getViewportRenderer();
       if (!r) throw new Error('Viewport indisponível para renderizar frame.');
@@ -179,7 +190,6 @@ export function useStudioServices(options: {
     });
     renderFarm.bindWorker();
     return () => {
-      mcpManager.stopServerBridge();
       renderFarm.unbindWorker();
       renderFarm.setLocalRenderer(null);
       usePlayMode.getState().stop();
