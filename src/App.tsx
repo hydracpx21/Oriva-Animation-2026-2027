@@ -17,6 +17,7 @@ import { ToastHost } from './components/ui/controls';
 import { UpdateModal } from './components/updater/UpdateModal';
 import { AboutLegalModal } from './components/studio/AboutLegalModal';
 import { initAutoUpdateCheck } from './updater/updateService';
+import { initAutoFullscreen } from './lib/fullscreen';
 import type { Project } from './types';
 
 type Phase = 'intro' | 'login' | 'ready';
@@ -63,7 +64,9 @@ export default function App() {
 
   useEffect(() => {
     initAutoUpdateCheck();
+    const cleanupFullscreen = initAutoFullscreen();
     return () => {
+      cleanupFullscreen();
       timers.current.forEach((id) => window.clearTimeout(id));
     };
   }, []);

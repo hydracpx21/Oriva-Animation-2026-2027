@@ -29,12 +29,28 @@ interface SessionStoreFile {
   sessions: StoredSession[];
 }
 
+interface StoredPasswordReset {
+  email: string;
+  userId: string;
+  codeHash: string;
+  createdAt: number;
+  expiresAt: number;
+  attempts: number;
+}
+
+interface PasswordResetStoreFile {
+  resets: StoredPasswordReset[];
+}
+
 const COOKIE_NAME = 'orvia_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const SESSION_REFRESH_WINDOW_MS = 1000 * 60 * 60 * 24 * 15; // refresh cookie when < 15 days left
+const RESET_TTL_MS = 1000 * 60 * 15; // 15 minutes
+const RESET_MAX_ATTEMPTS = 5;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const USERS_FILE = path.resolve(DATA_DIR, 'auth-users.json');
 const SESSIONS_FILE = path.resolve(DATA_DIR, 'auth-sessions.json');
+const RESETS_FILE = path.resolve(DATA_DIR, 'auth-resets.json');
 
 const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
@@ -104,6 +120,35 @@ function writeSessions(sessions: StoredSession[]): void {
   const now = Date.now();
   const active = sessions.filter((s) => s.expiresAt > now);
   writeJsonAtomic(SESSIONS_FILE, 'auth-sessions', { sessions: active });
+}
+
+function readResets(): StoredPasswordReset[] {
+  const now = Date.now();
+  const parsed = readJsonAtomic<Partial<PasswordResetStoreFile>>(RESETS_FILE, {});
+  if (!Array.isArray(parsed.resets)) return [];
+  return parsed.resets.filter(
+    (r) =>
+      r &&
+      typeof r.email === 'string' &&
+      typeof r.userId === 'string' &&
+      typeof r.codeHash === 'string' &&
+      typeof r.expiresAt === 'number' &&
+      r.expiresAt > now,
+  );
+}
+
+function writeResets(resets: StoredPasswordReset[]): void {
+  const now = Date.now();
+  const active = resets.filter((r) => r.expiresAt > now && r.attempts < RESET_MAX_ATTEMPTS);
+  writeJsonAtomic(RESETS_FILE, 'auth-resets', { resets: active });
+}
+
+function revokeUserSessions(userId: string): void {
+  const sessions = readSessions();
+  const next = sessions.filter((s) => s.userId !== userId);
+  if (next.length !== sessions.length) {
+    writeSessions(next);
+  }
 }
 
 function hashToken(token: string): string {
@@ -407,6 +452,129 @@ export function createAuthRouter(): Router {
     const token = createSession(user.id);
     setSessionCookie(req, res, token);
     res.json({ user: toPublicUser(user), token });
+  });
+
+  router.post('/forgot-password', (req: Request, res: Response) => {
+    if (!isValidCsrfOrigin(req)) {
+      res.status(403).json({ error: 'Origem da requisição inválida.' });
+      return;
+    }
+    const clientKey = `forgot:${req.ip || 'local'}`;
+    if (!checkRateLimit(clientKey, 12, 60_000)) {
+      res.status(429).json({ error: 'Muitas tentativas. Aguarde um instante e tente novamente.' });
+      return;
+    }
+
+    const email = normalizeEmail(req.body?.email);
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Informe um endereço de e-mail válido.' });
+      return;
+    }
+
+    const users = readUsers();
+    const user = users.find((u) => u.email === email);
+    if (!user) {
+      res.status(404).json({
+        error: 'Nenhuma conta encontrada com este e-mail.',
+        code: 'ACCOUNT_NOT_FOUND',
+      });
+      return;
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const now = Date.now();
+    const resets = readResets().filter((r) => r.email !== email);
+    resets.push({
+      email,
+      userId: user.id,
+      codeHash: hashToken(`${email}:${code}`),
+      createdAt: now,
+      expiresAt: now + RESET_TTL_MS,
+      attempts: 0,
+    });
+    writeResets(resets);
+
+    const hasSmtp = Boolean(process.env['SMTP_HOST']);
+    res.json({
+      ok: true,
+      expiresInMinutes: Math.round(RESET_TTL_MS / 60_000),
+      delivery: hasSmtp ? 'email' : 'device',
+      ...(hasSmtp ? {} : { verificationCode: code }),
+    });
+  });
+
+  router.post('/reset-password', (req: Request, res: Response) => {
+    if (!isValidCsrfOrigin(req)) {
+      res.status(403).json({ error: 'Origem da requisição inválida.' });
+      return;
+    }
+    const clientKey = `reset:${req.ip || 'local'}`;
+    if (!checkRateLimit(clientKey, 15, 60_000)) {
+      res.status(429).json({ error: 'Muitas tentativas. Aguarde um instante e tente novamente.' });
+      return;
+    }
+
+    const email = normalizeEmail(req.body?.email);
+    const code = typeof req.body?.code === 'string' ? req.body.code.replace(/\D/g, '') : '';
+    const newPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword : '';
+
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Informe um endereço de e-mail válido.' });
+      return;
+    }
+    if (code.length !== 6) {
+      res.status(400).json({ error: 'Digite o código de verificação de 6 dígitos.' });
+      return;
+    }
+    if (newPassword.length < 6 || newPassword.length > 128) {
+      res.status(400).json({ error: 'A nova senha deve ter pelo menos 6 caracteres.' });
+      return;
+    }
+
+    const resets = readResets();
+    const idx = resets.findIndex((r) => r.email === email);
+    if (idx === -1) {
+      res.status(400).json({ error: 'Código expirado ou inválido. Solicite um novo código.' });
+      return;
+    }
+
+    const record = resets[idx];
+    const expectedHash = hashToken(`${email}:${code}`);
+    if (!timingSafeHexEqual(record.codeHash, expectedHash)) {
+      const nextAttempts = record.attempts + 1;
+      if (nextAttempts >= RESET_MAX_ATTEMPTS) {
+        resets.splice(idx, 1);
+        writeResets(resets);
+        res.status(429).json({ error: 'Limite de tentativas excedido. Solicite um novo código.' });
+        return;
+      }
+      resets[idx] = { ...record, attempts: nextAttempts };
+      writeResets(resets);
+      res.status(400).json({ error: 'Código de verificação incorreto.' });
+      return;
+    }
+
+    const users = readUsers();
+    const userIdx = users.findIndex((u) => u.id === record.userId && u.email === email);
+    if (userIdx === -1) {
+      resets.splice(idx, 1);
+      writeResets(resets);
+      res.status(404).json({ error: 'Conta não encontrada.' });
+      return;
+    }
+
+    users[userIdx] = {
+      ...users[userIdx],
+      passwordHash: hashPassword(newPassword),
+    };
+    writeUsers(users);
+
+    resets.splice(idx, 1);
+    writeResets(resets);
+    revokeUserSessions(users[userIdx].id);
+    clearSessionCookie(req, res);
+
+    res.json({ ok: true, user: toPublicUser(users[userIdx]) });
   });
 
   router.post('/logout', (req: Request, res: Response) => {

@@ -10,10 +10,13 @@ import type { AuthUser } from '../store/authStore';
 
 const ACCOUNTS_KEY = 'orvia.localAccounts.v1';
 const SESSION_KEY = 'orvia.localSession.v1';
+const RESETS_KEY = 'orvia.localResets.v1';
 const IDB_NAME = 'orvia-auth-v1';
 const IDB_STORE = 'accounts';
 const PBKDF2_ITERATIONS = 210_000;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
+const RESET_TTL_MS = 1000 * 60 * 15;
+const RESET_MAX_ATTEMPTS = 5;
 const MAX_ACCOUNTS = 50;
 
 interface LocalAccount extends AuthUser {
@@ -359,4 +362,146 @@ export async function loginLocalAccount(
     throw new LocalAuthError('Senha incorreta para esta conta.');
   }
   return { user: toPublicUser(account), token: createSession(account.id) };
+}
+
+interface LocalResetRecord {
+  email: string;
+  codeHash: string;
+  expiresAt: number;
+  attempts: number;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return bytesToHex(new Uint8Array(buf));
+}
+
+function generateSixDigitCode(): string {
+  const buf = new Uint32Array(1);
+  crypto.getRandomValues(buf);
+  return String(100000 + (buf[0] % 900000));
+}
+
+function readLocalResets(): LocalResetRecord[] {
+  const now = Date.now();
+  const parsed = readJson<unknown[]>(RESETS_KEY, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (r): r is LocalResetRecord =>
+      Boolean(r) &&
+      typeof (r as LocalResetRecord).email === 'string' &&
+      typeof (r as LocalResetRecord).codeHash === 'string' &&
+      typeof (r as LocalResetRecord).expiresAt === 'number' &&
+      (r as LocalResetRecord).expiresAt > now,
+  );
+}
+
+export async function requestLocalPasswordReset(
+  email: string,
+): Promise<{ verificationCode: string; expiresInMinutes: number }> {
+  if (!isLocalAuthSupported()) {
+    throw new LocalAuthError('Este dispositivo não oferece armazenamento seguro para contas.');
+  }
+  const cleanEmail = normalizeEmail(email);
+  if (!isValidEmail(cleanEmail)) {
+    throw new LocalAuthError('Informe um endereço de e-mail válido.');
+  }
+  const accounts = await readAllAccounts();
+  const exists = accounts.some((a) => normalizeEmail(a.email) === cleanEmail);
+  if (!exists) {
+    throw new LocalAuthError('Nenhuma conta encontrada com este e-mail neste dispositivo.');
+  }
+  const code = generateSixDigitCode();
+  const codeHash = await sha256Hex(`${cleanEmail}:${code}`);
+  const resets = readLocalResets().filter((r) => r.email !== cleanEmail);
+  resets.push({
+    email: cleanEmail,
+    codeHash,
+    expiresAt: Date.now() + RESET_TTL_MS,
+    attempts: 0,
+  });
+  writeJson(RESETS_KEY, resets);
+  return { verificationCode: code, expiresInMinutes: Math.round(RESET_TTL_MS / 60_000) };
+}
+
+export async function resetLocalPassword(
+  email: string,
+  code: string,
+  newPassword: string,
+): Promise<AuthUser> {
+  if (!isLocalAuthSupported()) {
+    throw new LocalAuthError('Este dispositivo não oferece armazenamento seguro para contas.');
+  }
+  const cleanEmail = normalizeEmail(email);
+  const cleanCode = code.replace(/\D/g, '');
+  if (!isValidEmail(cleanEmail)) {
+    throw new LocalAuthError('Informe um endereço de e-mail válido.');
+  }
+  if (cleanCode.length !== 6) {
+    throw new LocalAuthError('Digite o código de verificação de 6 dígitos.');
+  }
+  if (newPassword.length < 6 || newPassword.length > 128) {
+    throw new LocalAuthError('A nova senha deve ter pelo menos 6 caracteres.');
+  }
+
+  const resets = readLocalResets();
+  const idx = resets.findIndex((r) => r.email === cleanEmail);
+  if (idx === -1) {
+    throw new LocalAuthError('Código expirado ou inválido. Solicite um novo código.');
+  }
+
+  const candidateHash = await sha256Hex(`${cleanEmail}:${cleanCode}`);
+  if (!constantTimeEqualHex(resets[idx].codeHash, candidateHash)) {
+    const nextAttempts = resets[idx].attempts + 1;
+    if (nextAttempts >= RESET_MAX_ATTEMPTS) {
+      resets.splice(idx, 1);
+      writeJson(RESETS_KEY, resets);
+      throw new LocalAuthError('Limite de tentativas excedido. Solicite um novo código.');
+    }
+    resets[idx] = { ...resets[idx], attempts: nextAttempts };
+    writeJson(RESETS_KEY, resets);
+    throw new LocalAuthError('Código de verificação incorreto.');
+  }
+
+  const accounts = await readAllAccounts();
+  const account = accounts.find((a) => normalizeEmail(a.email) === cleanEmail);
+  if (!account) {
+    resets.splice(idx, 1);
+    writeJson(RESETS_KEY, resets);
+    throw new LocalAuthError('Conta não encontrada neste dispositivo.');
+  }
+
+  const salt = randomHex(16);
+  const passwordHash = await derivePasswordHash(newPassword, salt, PBKDF2_ITERATIONS);
+  const updated: LocalAccount = {
+    ...account,
+    salt,
+    passwordHash,
+    iterations: PBKDF2_ITERATIONS,
+  };
+  await saveAccount(updated);
+  resets.splice(idx, 1);
+  writeJson(RESETS_KEY, resets);
+  clearLocalSession();
+  return toPublicUser(updated);
+}
+
+export async function updateLocalPassword(email: string, newPassword: string): Promise<void> {
+  if (!isLocalAuthSupported() || !newPassword) return;
+  try {
+    const cleanEmail = normalizeEmail(email);
+    const accounts = await readAllAccounts();
+    const account = accounts.find((a) => normalizeEmail(a.email) === cleanEmail);
+    if (!account) return;
+    const salt = randomHex(16);
+    const passwordHash = await derivePasswordHash(newPassword, salt, PBKDF2_ITERATIONS);
+    await saveAccount({
+      ...account,
+      salt,
+      passwordHash,
+      iterations: PBKDF2_ITERATIONS,
+    });
+  } catch {
+    // Non-fatal mirror sync
+  }
 }

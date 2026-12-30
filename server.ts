@@ -7,6 +7,7 @@ import { createProjectsFsRouter, createSettingsRouter } from './server/projectsF
 import { createAiRouter } from './server/aiRouter';
 import { createUpdaterRouter } from './server/updaterRouter';
 import { createMcpRouter } from './server/mcpRouter';
+import { createMultiplayerRouter } from './server/multiplayerRouter';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -31,6 +32,7 @@ app.use('/api/settings', createSettingsRouter());
 app.use('/api/ai', createAiRouter());
 app.use('/api/app', createUpdaterRouter());
 app.use('/api/mcp', createMcpRouter());
+app.use('/api/mp', createMultiplayerRouter());
 
 // Prevent SPA HTML fallback on OAuth/OIDC discovery probes from ChatGPT/external MCP clients
 app.get(/^\/\.well-known\/(?:oauth-protected-resource|oauth-authorization-server|openid-configuration)(?:\/.*)?$/, (_req: Request, res: Response) => {

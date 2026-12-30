@@ -10,7 +10,7 @@ import {
   ASPECT_OPTIONS, GUIDE_OPTIONS, aspectValue, effectiveRenderSize, fitAspect, focalToFov,
   fovToFocal, objectWorldCenter, resolveCamera, shutterLabel, type CameraMoveKind,
 } from '../../engine/camera/cinematic';
-import { Field, NumberField, Section, SelectField, SliderField, ToggleRow } from '../ui/controls';
+import { Field, NumberField, Section, SelectField, SliderField, ToggleRow, Vec3Field } from '../ui/controls';
 
 const SHUTTERS = [1 / 24, 1 / 30, 1 / 48, 1 / 50, 1 / 60, 1 / 100, 1 / 125, 1 / 250, 1 / 500, 1 / 1000, 1 / 2000];
 
@@ -36,6 +36,7 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
   onRenderVideo: () => void;
 }) {
   const updateObject = useStudio((s) => s.updateObject);
+  const setTransform = useStudio((s) => s.setTransform);
   const setActiveCamera = useStudio((s) => s.setActiveCamera);
   const setCameraView = useStudio((s) => s.setCameraView);
   const cameraView = useStudio((s) => s.cameraView);
@@ -44,6 +45,9 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
   const aimCameraAt = useStudio((s) => s.aimCameraAt);
   const updateRender = useStudio((s) => s.updateRender);
   const [duration, setDuration] = useState(48);
+
+  const deg = (r: number) => (r * 180) / Math.PI;
+  const rad = (d: number) => (d * Math.PI) / 180;
 
   const cam = useMemo(() => resolveCamera(obj.camera), [obj.camera]);
   const isActive = project.activeCameraId === obj.id;
@@ -103,17 +107,43 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
         <button className="btn small" onClick={onRenderVideo}><Film size={12} /> Animação</button>
       </div>
 
+      <Section title="Transformação">
+        <Field label="Posição (m)">
+          <Vec3Field
+            value={obj.transform.position}
+            step={0.1}
+            precision={2}
+            onChange={(v) => setTransform(obj.id, { ...obj.transform, position: v }, true)}
+          />
+        </Field>
+        <Field label="Rotação (°)">
+          <Vec3Field
+            value={[
+              deg(obj.transform.rotation[0]),
+              deg(obj.transform.rotation[1]),
+              deg(obj.transform.rotation[2]),
+            ]}
+            step={1}
+            precision={1}
+            onChange={(v) => setTransform(obj.id, { ...obj.transform, rotation: [rad(v[0]), rad(v[1]), rad(v[2])] }, true)}
+          />
+        </Field>
+      </Section>
+
       <Section title="Lente e projeção">
         <Field label="Projeção">
           <SelectField value={cam.projection} onChange={(v) => updateCamera({ projection: v as any })}
-            options={[{ value: 'perspective', label: 'Perspectiva' }, { value: 'orthographic', label: 'Ortográfica' }]} />
+            options={[
+              { value: 'perspective', label: 'Perspective (Perspectiva)' },
+              { value: 'orthographic', label: 'Orthogonal (Ortográfica)' },
+            ]} />
         </Field>
         {cam.projection === 'perspective' ? (
           <>
+            <SliderField label="FOV (Campo de visão)" value={cam.fov} min={5} max={120} step={0.5}
+              format={(v) => `${v.toFixed(1)}°`} onChange={setFov} />
             <SliderField label="Distância focal" value={cam.focalLength ?? 50} min={8} max={300} step={1}
               format={(v) => `${v.toFixed(0)} mm`} onChange={setFocal} />
-            <SliderField label="Campo de visão" value={cam.fov} min={5} max={120} step={0.5}
-              format={(v) => `${v.toFixed(1)}°`} onChange={setFov} />
             <Field label="Sensor">
               <SelectField value={String(cam.sensorWidth ?? 36)}
                 onChange={(v) => updateCamera({ sensorWidth: Number(v), fov: focalToFov(cam.focalLength ?? 50) })}
@@ -126,14 +156,14 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
             </Field>
           </>
         ) : (
-          <SliderField label="Tamanho ortográfico" value={cam.orthoSize} min={0.2} max={40} step={0.1}
+          <SliderField label="Tamanho ortográfico" value={cam.orthoSize} min={0.2} max={120} step={0.1}
             onChange={(v) => updateCamera({ orthoSize: v })} />
         )}
-        <Field label="Clipping">
-          <div className="vec2">
-            <NumberField value={cam.near} step={0.01} min={0.001} precision={3} onChange={(v) => updateCamera({ near: Math.max(0.001, v) })} />
-            <NumberField value={cam.far} step={10} min={1} precision={0} onChange={(v) => updateCamera({ far: Math.max(1, v) })} />
-          </div>
+        <Field label="Near Clipping">
+          <NumberField value={cam.near} step={0.01} min={0.001} precision={3} onChange={(v) => updateCamera({ near: Math.max(0.001, v) })} />
+        </Field>
+        <Field label="Far Clipping">
+          <NumberField value={cam.far} step={10} min={1} precision={0} onChange={(v) => updateCamera({ far: Math.max(1, v) })} />
         </Field>
         <ToggleRow
           label="Modo Estéreo XR (XRCamera3D)"

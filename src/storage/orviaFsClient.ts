@@ -573,6 +573,80 @@ export async function syncProjectToDisk(
   }
 }
 
+export interface PreservedFsFile {
+  path: string;
+  kind: 'text' | 'image';
+  text?: string;
+  dataUrl?: string;
+}
+
+/**
+ * Batch-persists imported external project files at their exact relative `res://` paths
+ * in the PRISM ENGINE virtual filesystem (IndexedDB + best-effort server disk sync).
+ */
+export async function preserveImportedProjectFiles(
+  projectId: string,
+  project: Project,
+  files: PreservedFsFile[],
+): Promise<OrviaFsEntry[]> {
+  await syncProjectToDisk(project);
+  const rec = await ensureLocalRecord(projectId);
+  const foldersSet = new Set<string>(rec.folders);
+  const now = Date.now();
+
+  const cleanList: Array<{ rel: string; file: PreservedFsFile }> = [];
+  for (const file of files) {
+    const rel = normalizeRelPath(file.path);
+    if (!rel || rel === 'Projeto.orvia') continue;
+    ensureParentFolders(foldersSet, rel);
+    if (file.kind === 'image' && file.dataUrl) {
+      rec.files[rel] = {
+        content: file.dataUrl,
+        binary: true,
+        size: Math.floor(file.dataUrl.length * 0.75),
+        mtimeMs: now,
+      };
+      cleanList.push({ rel, file });
+    } else if (file.kind === 'text' && typeof file.text === 'string') {
+      rec.files[rel] = {
+        content: file.text,
+        binary: false,
+        size: file.text.length,
+        mtimeMs: now,
+      };
+      cleanList.push({ rel, file });
+    }
+  }
+
+  rec.folders = Array.from(foldersSet);
+  rec.manifest.updatedAt = now;
+  await putLocalFsRecord(rec);
+  const entries = buildLocalTree(rec);
+  emitTree(projectId, entries);
+
+  if (!isStandaloneApp() && cleanList.length > 0 && cleanList.length <= 200) {
+    const concurrency = 6;
+    for (let i = 0; i < cleanList.length; i += concurrency) {
+      const batch = cleanList.slice(i, i + concurrency);
+      await Promise.allSettled(
+        batch.map(async ({ rel, file }) => {
+          if (file.kind === 'image' && file.dataUrl) {
+            const slash = rel.lastIndexOf('/');
+            const folder = slash === -1 ? 'Textures' : rel.slice(0, slash);
+            const name = slash === -1 ? rel : rel.slice(slash + 1);
+            await uploadDiskImage(projectId, name, file.dataUrl, folder);
+          } else if (file.kind === 'text' && typeof file.text === 'string') {
+            await writeDiskFile(projectId, rel, file.text);
+          }
+        }),
+      );
+    }
+  }
+
+  return entries;
+}
+
+
 export interface OrviaProjectListItem extends OrviaProjectManifest {
   objectCount?: number;
   thumbnail?: string;

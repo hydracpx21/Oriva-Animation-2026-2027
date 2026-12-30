@@ -7,7 +7,10 @@ import {
   isLocalAuthSupported,
   loginLocalAccount,
   registerLocalAccount,
+  requestLocalPasswordReset,
+  resetLocalPassword,
   syncLocalAccountCredentials,
+  updateLocalPassword,
   verifyLocalAccount,
 } from '../auth/localAuth';
 
@@ -20,6 +23,13 @@ export interface AuthUser {
 
 export type AuthMode = 'server' | 'local';
 
+export interface PasswordResetRequestResult {
+  ok: boolean;
+  expiresInMinutes?: number;
+  delivery?: 'email' | 'device';
+  verificationCode?: string;
+}
+
 interface AuthState {
   user: AuthUser | null;
   token: string | null;
@@ -30,6 +40,8 @@ interface AuthState {
   fetchMe: () => Promise<AuthUser | null>;
   login: (email: string, password: string) => Promise<boolean>;
   register: (name: string, email: string, password: string) => Promise<boolean>;
+  requestPasswordReset: (email: string) => Promise<PasswordResetRequestResult>;
+  resetPassword: (email: string, code: string, newPassword: string) => Promise<boolean>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -240,6 +252,144 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     } catch {
       set({ loading: false, error: 'Falha de conexão com o servidor de autenticação.' });
       return false;
+    }
+  },
+
+  requestPasswordReset: async (email) => {
+    set({ loading: true, error: null });
+
+    if (get().mode === 'local') {
+      try {
+        const res = await requestLocalPasswordReset(email);
+        set({ loading: false, error: null });
+        return {
+          ok: true,
+          expiresInMinutes: res.expiresInMinutes,
+          delivery: 'device',
+          verificationCode: res.verificationCode,
+        };
+      } catch (err) {
+        set({
+          loading: false,
+          error: err instanceof LocalAuthError ? err.message : 'Não foi possível iniciar a recuperação de senha.',
+        });
+        return { ok: false };
+      }
+    }
+
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(null, true),
+        body: JSON.stringify({ email }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        expiresInMinutes?: number;
+        delivery?: 'email' | 'device';
+        verificationCode?: string;
+        code?: string;
+        error?: string;
+      };
+      if (res.ok && data.ok) {
+        set({ loading: false, error: null });
+        return {
+          ok: true,
+          expiresInMinutes: data.expiresInMinutes,
+          delivery: data.delivery ?? 'device',
+          verificationCode: data.verificationCode,
+        };
+      }
+
+      if (data.code === 'ACCOUNT_NOT_FOUND' || res.status === 404) {
+        try {
+          const localRes = await requestLocalPasswordReset(email);
+          set({ loading: false, error: null });
+          return {
+            ok: true,
+            expiresInMinutes: localRes.expiresInMinutes,
+            delivery: 'device',
+            verificationCode: localRes.verificationCode,
+          };
+        } catch {
+          // Fall through to server error message
+        }
+      }
+
+      set({ loading: false, error: data.error || 'Não foi possível gerar o código de recuperação.' });
+      return { ok: false };
+    } catch {
+      try {
+        const localRes = await requestLocalPasswordReset(email);
+        set({ loading: false, error: null });
+        return {
+          ok: true,
+          expiresInMinutes: localRes.expiresInMinutes,
+          delivery: 'device',
+          verificationCode: localRes.verificationCode,
+        };
+      } catch {
+        set({ loading: false, error: 'Falha de conexão com o servidor de autenticação.' });
+        return { ok: false };
+      }
+    }
+  },
+
+  resetPassword: async (email, code, newPassword) => {
+    set({ loading: true, error: null });
+
+    if (get().mode === 'local') {
+      try {
+        await resetLocalPassword(email, code, newPassword);
+        set({ loading: false, error: null });
+        return true;
+      } catch (err) {
+        set({
+          loading: false,
+          error: err instanceof LocalAuthError ? err.message : 'Não foi possível redefinir a senha.',
+        });
+        return false;
+      }
+    }
+
+    try {
+      const res = await fetch('/api/auth/reset-password', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildHeaders(null, true),
+        body: JSON.stringify({ email, code, newPassword }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (res.ok && data.ok) {
+        await updateLocalPassword(email, newPassword);
+        set({ loading: false, error: null });
+        return true;
+      }
+
+      // If reset was initiated locally (e.g. account mirrored only on device), try local reset
+      try {
+        await resetLocalPassword(email, code, newPassword);
+        set({ loading: false, error: null });
+        return true;
+      } catch {
+        // Prefer server message below
+      }
+
+      set({ loading: false, error: data.error || 'Não foi possível redefinir a senha.' });
+      return false;
+    } catch {
+      try {
+        await resetLocalPassword(email, code, newPassword);
+        set({ loading: false, error: null });
+        return true;
+      } catch (err) {
+        set({
+          loading: false,
+          error: err instanceof LocalAuthError ? err.message : 'Falha de conexão com o servidor de autenticação.',
+        });
+        return false;
+      }
     }
   },
 

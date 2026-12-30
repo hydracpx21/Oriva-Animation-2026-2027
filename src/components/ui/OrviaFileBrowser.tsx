@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   ArrowLeft, ArrowUp, Box, ChevronRight, Copy, Download, FileCode, FileImage,
-  FileJson, FileText, FolderPlus, Grid2x2, Layers,
+  FileJson, FileText, Folder, FolderOpen, FolderPlus, Grid2x2, HardDrive, Layers,
   List, Package, Search, Trash2, Upload, X,
 } from 'lucide-react';
 import type { AssetLibraryItem, Project, ProjectMeta } from '../../types';
@@ -9,10 +9,17 @@ import { formatTime } from '../../lib/utils';
 import {
   chooseStorageFolder, clearFallbackStorageFolder, deleteProject, duplicateProject, exportProjectFile,
   getFallbackStorageFolder, getStorageFolder, importProjectFile, listProjects, loadProject,
-  placeholderThumbnail, saveFallbackStorageFolder, supportsFolderPicker, syncFolderProjects,
+  placeholderThumbnail, saveFallbackStorageFolder, saveProject, supportsFolderPicker, syncFolderProjects,
   type FallbackFolderData, type FallbackFolderFile,
 } from '../../storage/projectStorage';
+import { preserveImportedProjectFiles } from '../../storage/orviaFsClient';
 import { deleteCustomAsset, listCustomAssets } from '../../storage/assetLibraryStorage';
+import {
+  importExternalProjectFiles,
+  isExternalProjectBundle,
+  isExternalSceneOrProjectFile,
+  isZipFile,
+} from '../../engine/io/externalProjectImporter';
 
 export type BrowserSection = 'projects' | 'folder' | 'library' | 'import';
 
@@ -126,6 +133,8 @@ export function OrviaFileBrowser({
   const [loading, setLoading] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importStatus, setImportStatus] = useState<string | null>(null);
 
   const osFileRef = useRef<HTMLInputElement>(null);
   const osFolderRef = useRef<HTMLInputElement>(null);
@@ -332,6 +341,54 @@ export function OrviaFileBrowser({
   const importFilesList = async (files: FileList | File[], keepInFolder = false) => {
     const list = Array.from(files);
     if (!list.length) return 0;
+
+    const hasZip = list.some((f) => isZipFile(f));
+    const hasBundle = isExternalProjectBundle(list);
+    const hasSceneOrRes = list.some((f) => isExternalSceneOrProjectFile(f));
+    const isExternalImport = hasZip || hasBundle || (hasSceneOrRes && !list.some((f) => f.name.toLowerCase().endsWith('.over.json')));
+
+    if (isExternalImport) {
+      setImporting(true);
+      setImportStatus('Preparando importação do projeto…');
+      try {
+        const result = await importExternalProjectFiles(list, {
+          onProgress: (msg) => setImportStatus(msg),
+        });
+        setImportStatus('Salvando cenas e recursos no projeto…');
+        const thumb = placeholderThumbnail(result.project.name, result.project.engineMode);
+        await saveProject(result.project, thumb);
+        await preserveImportedProjectFiles(result.project.id, result.project, result.preservedFiles);
+        await loadProjectsData();
+        onProjectsChanged();
+
+        const { stats } = result;
+        const parts = [
+          `${stats.scenesParsed} cena(s)`,
+          `${stats.objectsImported} objeto(s)`,
+        ];
+        if (stats.modelsImported > 0) parts.push(`${stats.modelsImported} modelo(s) 3D`);
+        if (stats.texturesImported > 0) parts.push(`${stats.texturesImported} textura(s)`);
+        if (stats.filesPreserved > 0) parts.push(`${stats.filesPreserved} arquivo(s) preservado(s)`);
+        onNotify?.(`Projeto "${stats.projectName}" importado: ${parts.join(', ')}.`);
+
+        if (!keepInFolder) {
+          if (mode === 'browse') {
+            onOpenProject(result.project);
+            onClose();
+          } else {
+            setSection('projects');
+          }
+        }
+        return 1;
+      } catch (err: any) {
+        onNotify?.(err?.message || 'Não foi possível importar o pacote ou pasta do projeto.');
+        return 0;
+      } finally {
+        setImporting(false);
+        setImportStatus(null);
+      }
+    }
+
     let imported = 0;
     let lastOpened: Project | null = null;
     for (const file of list) {
@@ -358,7 +415,7 @@ export function OrviaFileBrowser({
         }
       }
     } else if (!keepInFolder) {
-      onNotify?.('Nenhum arquivo de projeto (.over.json ou .json) válido encontrado.');
+      onNotify?.('Nenhum arquivo de projeto (.over.json, .json, .zip ou cena compatível) válido encontrado.');
     }
     return imported;
   };
@@ -476,6 +533,12 @@ export function OrviaFileBrowser({
     const rel = (first.webkitRelativePath || '').replace(/\\/g, '/');
     const pickedFolder = rel.includes('/') ? rel.split('/')[0] : 'Pasta Local';
 
+    if (isExternalProjectBundle(list)) {
+      await importFilesList(list, false);
+      if (osFolderRef.current) osFolderRef.current.value = '';
+      return;
+    }
+
     const saved = await storeFilesIntoFallbackFolder(pickedFolder, list, false);
     const imported = await importFilesList(list, true);
     if (imported === 0) {
@@ -570,7 +633,7 @@ export function OrviaFileBrowser({
       if (section === 'projects') return `${visibleProjects.length} projeto(s)`;
       if (section === 'folder') return activeFolderName ? `${visibleEntries.length} item(ns) em ${activeFolderName}` : 'Nenhuma pasta conectada';
       if (section === 'library') return `${visibleAssets.length} modelo(s) salvo(s)`;
-      return 'Arraste um arquivo .over.json para importar';
+      return 'Arraste um projeto (.over.json, .zip ou pasta) para importar';
     }
     if (section === 'projects') return projects.find((p) => p.id === selectedId)?.name ?? '';
     if (section === 'folder') return selectedId;
@@ -594,7 +657,7 @@ export function OrviaFileBrowser({
       className="ov-fb-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Navegador de Arquivos Orvia"
+      aria-label="Armazenamento PRISM ENGINE"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -610,7 +673,7 @@ export function OrviaFileBrowser({
         <input
           ref={osFileRef}
           type="file"
-          accept=".json,.over.json,application/json"
+          accept=".json,.over.json,.zip,.tscn,.tres,.godot,application/json,application/zip"
           multiple
           hidden
           onChange={(e) => {
@@ -638,8 +701,8 @@ export function OrviaFileBrowser({
         {/* Top Chrome */}
         <header className="ov-fb-head">
           <div className="ov-fb-title">
-            <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
-            <span>Navegador Orvia</span>
+            <HardDrive size={15} aria-hidden="true" />
+            <span>Armazenamento PRISM</span>
           </div>
 
           <div className="ov-fb-nav-actions">
@@ -666,7 +729,7 @@ export function OrviaFileBrowser({
           </div>
 
           <div className="ov-fb-breadcrumb" aria-label="Caminho atual">
-            <span className="ov-fb-crumb-root">Orvia</span>
+            <span className="ov-fb-crumb-root">PRISM</span>
             <ChevronRight size={12} />
             {section === 'projects' && <span className="ov-fb-crumb active">Projetos Salvos</span>}
             {section === 'library' && <span className="ov-fb-crumb active">Biblioteca 3D</span>}
@@ -746,7 +809,7 @@ export function OrviaFileBrowser({
                 className={section === 'folder' ? 'active' : ''}
                 onClick={() => switchSection('folder')}
               >
-                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
+                <FolderOpen size={14} aria-hidden="true" />
                 <span>{connectedRootName || 'Pasta Local'}</span>
               </button>
               <button
@@ -770,7 +833,7 @@ export function OrviaFileBrowser({
 
             <div className="ov-fb-side-foot">
               <button type="button" className="btn small" onClick={() => void connectFolder()}>
-                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
+                <FolderOpen size={13} aria-hidden="true" />
                 <span>{hasConnectedFolder ? 'Trocar pasta' : 'Conectar pasta'}</span>
               </button>
               {fallbackRoot && (
@@ -794,7 +857,7 @@ export function OrviaFileBrowser({
             ) : section === 'projects' ? (
               visibleProjects.length === 0 ? (
                 <div className="ov-fb-empty">
-                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
+                  <FolderOpen size={28} strokeWidth={1.4} aria-hidden="true" />
                   <b>Nenhum projeto encontrado</b>
                   <span>Crie um novo projeto ou importe um arquivo .over.json.</span>
                 </div>
@@ -914,12 +977,12 @@ export function OrviaFileBrowser({
             ) : section === 'folder' ? (
               !hasConnectedFolder ? (
                 <div className="ov-fb-empty">
-                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
+                  <FolderOpen size={28} strokeWidth={1.4} aria-hidden="true" />
                   <b>Nenhuma pasta local conectada</b>
-                  <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local Orvia para organizar e abrir seus projetos.</span>
+                  <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local da PRISM ENGINE para organizar e abrir seus projetos.</span>
                   <div className="ov-fb-empty-actions">
                     <button type="button" className="btn primary small" onClick={() => void connectFolder()}>
-                      <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Conectar pasta
+                      <FolderOpen size={13} aria-hidden="true" /> Conectar pasta
                     </button>
                     <button type="button" className="btn small" onClick={() => setShowCreateLocal((v) => !v)}>
                       <FolderPlus size={13} /> Criar pasta local
@@ -949,7 +1012,7 @@ export function OrviaFileBrowser({
                 </div>
               ) : dirError ? (
                 <div className="ov-fb-empty">
-                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
+                  <FolderOpen size={28} strokeWidth={1.4} aria-hidden="true" />
                   <b>Acesso pendente</b>
                   <span>{dirError}</span>
                   <div className="ov-fb-empty-actions">
@@ -966,7 +1029,7 @@ export function OrviaFileBrowser({
                   {fallbackRoot && (
                     <div className="ov-fb-folder-bar">
                       <span className="ov-fb-folder-bar-label">
-                        <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> {activeFolderName}
+                        <FolderOpen size={13} aria-hidden="true" /> {activeFolderName}
                       </span>
                       <div className="ov-fb-folder-bar-actions">
                         <button type="button" className="btn tiny" onClick={() => setShowCreateLocal((v) => !v)}>
@@ -1000,7 +1063,7 @@ export function OrviaFileBrowser({
                   )}
                   {visibleEntries.length === 0 ? (
                     <div className="ov-fb-empty">
-                      <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
+                      <Folder size={28} strokeWidth={1.4} aria-hidden="true" />
                       <b>Pasta vazia</b>
                       <span>Adicione arquivos .over.json, modelos 3D ou imagens nesta pasta local.</span>
                       {fallbackRoot && (
@@ -1024,7 +1087,7 @@ export function OrviaFileBrowser({
                           >
                             <div className="ov-fb-entry-icon">
                               {entry.kind === 'directory' ? (
-                                <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
+                                <Folder size={28} strokeWidth={1.5} aria-hidden="true" />
                               ) : (
                                 <Icon size={28} strokeWidth={1.5} />
                               )}
@@ -1056,7 +1119,7 @@ export function OrviaFileBrowser({
                           >
                             <span className="ov-fb-row-name">
                               {entry.kind === 'directory' ? (
-                                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
+                                <Folder size={14} aria-hidden="true" />
                               ) : (
                                 <Icon size={14} />
                               )}
@@ -1119,16 +1182,24 @@ export function OrviaFileBrowser({
             ) : (
               <div className="ov-fb-dropzone">
                 <Upload size={30} strokeWidth={1.4} />
-                <b>Arraste arquivos de projeto aqui</b>
-                <span>Suporta arquivos .over.json e .json exportados pelo Orvia Animation.</span>
-                <div className="ov-fb-empty-actions">
-                  <button type="button" className="btn primary small" onClick={() => osFileRef.current?.click()}>
-                    <Upload size={13} /> Selecionar arquivo do dispositivo
-                  </button>
-                  <button type="button" className="btn small" onClick={() => osFolderRef.current?.click()}>
-                    <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Ler pasta do dispositivo
-                  </button>
-                </div>
+                <b>{importing ? 'Importando projeto…' : 'Arraste arquivos ou pacotes de projeto aqui'}</b>
+                <span>
+                  {importing
+                    ? (importStatus || 'Processando cenas, modelos e recursos…')
+                    : 'Suporta projetos .over.json, .json, pacotes .zip ou pastas com cenas e recursos compatíveis.'}
+                </span>
+                {importing ? (
+                  <div className="loading-bar" style={{ maxWidth: 260, marginTop: 8 }} />
+                ) : (
+                  <div className="ov-fb-empty-actions">
+                    <button type="button" className="btn primary small" onClick={() => osFileRef.current?.click()}>
+                      <Upload size={13} /> Selecionar arquivo ou .zip
+                    </button>
+                    <button type="button" className="btn small" onClick={() => osFolderRef.current?.click()}>
+                      <FolderOpen size={13} aria-hidden="true" /> Importar pasta do projeto
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 

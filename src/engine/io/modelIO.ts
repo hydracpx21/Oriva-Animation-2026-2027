@@ -9,6 +9,7 @@ import { PLYLoader } from 'three/examples/jsm/loaders/PLYLoader.js';
 import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type {
   ActionData, BoneData, ID, Keyframe, MaterialData, MeshData, Project,
   SceneObject, SkyboxData, TextureAsset, Track, Transform, Vec3,
@@ -1579,9 +1580,23 @@ async function buildImportedModel(
         scale: [s.x, s.y, s.z],
       };
       effectiveParentId = skinnedTarget.armObj.id;
-    } else if (!boneAttach && directUnderArmInfo && (hasMesh || !isSkippedArmAncestor)) {
-      // Non-skinned child directly under a skipped armature ancestor: compute exact relative matrix
-      // against armObj so root scale (e.g. 0.01 or 100) is never multiplied twice.
+    } else if (!boneAttach && directUnderArmInfo && isSkippedArmAncestor && hasMesh) {
+      // Non-skinned mesh that itself was an armature ancestor node: compute exact relative matrix
+      const rel = directUnderArmInfo.invWorld.clone().multiply(node.matrixWorld);
+      const p = new THREE.Vector3();
+      const q = new THREE.Quaternion();
+      const s = new THREE.Vector3();
+      rel.decompose(p, q, s);
+      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
+      transform = {
+        position: [p.x, p.y, p.z],
+        rotation: [e.x, e.y, e.z],
+        scale: [s.x, s.y, s.z],
+      };
+      effectiveParentId = directUnderArmInfo.armObj.id;
+    } else if (!boneAttach && directUnderArmInfo && node.parent && armAncestorNodes.has(node.parent) && !isSkippedArmAncestor) {
+      // Direct child of a skipped armature ancestor: keep exact world placement relative to armObj
+      // so root scale (e.g. 0.01 or 100) is never multiplied twice.
       const rel = directUnderArmInfo.invWorld.clone().multiply(node.matrixWorld);
       const p = new THREE.Vector3();
       const q = new THREE.Quaternion();
@@ -1600,11 +1615,32 @@ async function buildImportedModel(
     let passDirectArmInfo: { armObj: SceneObject; invWorld: THREE.Matrix4 } | null = null;
 
     if (hasMesh) {
+      // Align SkinnedMesh geometry to mesh.matrixWorld when bindMatrix diverges (prevents exploded rest poses).
+      let sourceGeo = mesh.geometry;
+      let disposeTempGeo = false;
+      if (isSkinned && sm.bindMatrix && sm.matrixWorld) {
+        const mwDet = sm.matrixWorld.determinant();
+        if (Math.abs(mwDet) > 1e-10) {
+          const bindDelta = sm.matrixWorld.clone().invert().multiply(sm.bindMatrix);
+          const be = bindDelta.elements;
+          const isIdent =
+            Math.abs(be[0] - 1) < 1e-4 && Math.abs(be[5] - 1) < 1e-4 && Math.abs(be[10] - 1) < 1e-4 &&
+            Math.abs(be[12]) < 1e-4 && Math.abs(be[13]) < 1e-4 && Math.abs(be[14]) < 1e-4 &&
+            Math.abs(be[1]) < 1e-4 && Math.abs(be[2]) < 1e-4 && Math.abs(be[4]) < 1e-4 &&
+            Math.abs(be[6]) < 1e-4 && Math.abs(be[8]) < 1e-4 && Math.abs(be[9]) < 1e-4;
+          if (!isIdent) {
+            sourceGeo = mesh.geometry.clone();
+            sourceGeo.applyMatrix4(bindDelta);
+            disposeTempGeo = true;
+          }
+        }
+      }
       const parts = meshParts(
-        mesh.geometry,
+        sourceGeo,
         isSkinned ? sm.skeleton : undefined,
         isSkinned ? boneIdByBone : undefined,
       );
+      if (disposeTempGeo) sourceGeo.dispose();
       if (parts.length) {
         const sources = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         if (parts.length === 1) {
@@ -1674,7 +1710,14 @@ async function buildImportedModel(
     }
   };
 
-  await walk(rootNode, primaryArmature?.id ?? null, true, undefined, primaryArmInfo);
+  const rootIsArmAncestor = armAncestorNodes.has(rootNode);
+  await walk(
+    rootNode,
+    rootIsArmAncestor ? (primaryArmature?.id ?? null) : null,
+    true,
+    undefined,
+    rootIsArmAncestor ? primaryArmInfo : null,
+  );
 
   if (!objects.some((o) => o.kind === 'mesh')) throw new Error('Nenhuma malha encontrada no arquivo.');
   const actions = animations.length
@@ -2058,8 +2101,8 @@ export async function importParsedModel(
   animations: THREE.AnimationClip[] = [],
   options?: ModelImportOptions,
 ): Promise<{ objects: SceneObject[]; materials: MaterialData[]; textures: TextureAsset[]; actions: ActionData[] }> {
-  // Clone the scene hierarchy so preview Three.js objects remain intact when re-importing
-  const cloned = scene.clone(true);
+  // Use SkeletonUtils.clone so SkinnedMesh skeletons remain bound to cloned bones
+  const cloned = SkeletonUtils.clone(scene);
   const res = await buildImportedModel(cloned, fileName, collectionId, animations);
   const ext = fileName.split('.').pop() ?? '';
   applyImportOptions(res.objects, options, ext, fileName, res.actions, res.materials.map((m) => m.name));

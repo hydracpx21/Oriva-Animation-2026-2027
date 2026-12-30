@@ -68,13 +68,13 @@ const STORAGE_KEY = 'orvia:institutional-docs:v1';
 const DEFAULT_DOCS: OrviaInstitutionalDocs = {
   lastUpdated: '2026-12-28',
   identity: {
-    appName: 'ORVIA ENGINE',
+    appName: 'PRISM ENGINE',
     engineVersion: '2026.1.0-lts',
     packageVersion: '1.1.3',
     primaryTech: 'React + Three.js + Luau',
-    developer: 'ORVIA',
-    owner: 'ORVIA ENGINE',
-    supportName: 'ORVIA Support',
+    developer: 'PRISM',
+    owner: 'PRISM ENGINE',
+    supportName: 'PRISM Support',
     copyrightYear: '2026',
     contactEmail: '',
     privacyEmail: '',
@@ -84,23 +84,23 @@ const DEFAULT_DOCS: OrviaInstitutionalDocs = {
   about: {
     tagline: 'Criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.',
     description:
-      'A ORVIA ENGINE é um ambiente integrado para modelagem, animação, materiais em nós, scripting visual e Luau, áudio, física e exportação de projetos 2D e 3D diretamente no navegador.',
+      'A PRISM ENGINE é um ambiente integrado para modelagem, animação, materiais em nós, scripting visual e Luau, áudio, física e exportação de projetos 2D e 3D diretamente no navegador.',
     highlights: [
       'Editor 2D e 3D em tempo real com renderização WebGL via Three.js.',
       'Sistema de animação com timeline, editor de curvas, rigging e lip sync.',
       'Scripting visual (Blueprints) e suporte a scripts Luau via luau-web.',
       'Gerenciamento de projetos .orvia com estrutura organizada de cenas e ativos.',
     ],
-    copyrightNotice: '© 2026 ORVIA ENGINE. Todos os direitos reservados.',
+    copyrightNotice: '© 2026 PRISM ENGINE. Todos os direitos reservados.',
   },
   credits: {
     intro:
-      'A ORVIA ENGINE é construída com tecnologias abertas amplamente consolidadas para gráficos, áudio, interface e empacotamento.',
+      'A PRISM ENGINE é construída com tecnologias abertas amplamente consolidadas para gráficos, áudio, interface e empacotamento.',
     team: [
       {
         id: 'orvia-core',
         role: 'Direção & Desenvolvimento',
-        name: 'ORVIA ENGINE',
+        name: 'PRISM ENGINE',
         detail: 'Arquitetura do editor, pipeline 2D/3D, sistema de projetos e interface.',
       },
     ],
@@ -208,7 +208,7 @@ const DEFAULT_DOCS: OrviaInstitutionalDocs = {
       {
         id: 't_1',
         title: '1. Uso do Software',
-        body: 'A ORVIA ENGINE é disponibilizada para criação, edição, animação e desenvolvimento de projetos 2D e 3D. Você permanece titular dos projetos e conteúdos originais criados na ferramenta.',
+        body: 'A PRISM ENGINE é disponibilizada para criação, edição, animação e desenvolvimento de projetos 2D e 3D. Você permanece titular dos projetos e conteúdos originais criados na ferramenta.',
       },
       {
         id: 't_2',

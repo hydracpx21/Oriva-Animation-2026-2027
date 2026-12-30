@@ -290,7 +290,7 @@ export function OfficialMcpEndpointSection({
         <div className="oxm-official-title-wrap">
           <div className="oxm-official-title-row">
             <Link2 size={14} className="oxm-accent-ico" />
-            <h4>Link MCP da ORVIA ENGINE (entrada)</h4>
+            <h4>Link MCP da PRISM ENGINE (entrada)</h4>
             {config && (
               <span className={`oxm-live-dot${config.bridgeConnected ? ' is-online' : ''}`}>
                 {config.bridgeConnected ? 'Editor conectado' : 'Editor aguardando'}

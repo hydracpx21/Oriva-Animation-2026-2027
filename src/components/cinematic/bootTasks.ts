@@ -3,8 +3,8 @@ import { cinematicAudio } from '../../audio/cinematicAudio';
 import { useAuthStore } from '../../store/authStore';
 
 const OFFICIAL_ASSETS = [
-  '/assets/orvia-logo.png',
-  '/assets/orvia-crest.png',
+  '/assets/prism-logo.png',
+  '/assets/prism-icon.png',
 ];
 
 function decodeImage(src: string): Promise<void> {

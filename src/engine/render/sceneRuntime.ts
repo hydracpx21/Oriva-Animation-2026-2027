@@ -39,6 +39,7 @@ import { isMobileControlsAllowed, isMobileDevice } from '../../lib/uiMode';
 import { detectSoftwareGl } from './PostPipeline';
 import { initKtx2Support } from '../io/gltfHelpers';
 import { isPartOfRiggedCharacter } from '../physics/autoPhysics';
+import { bakeEditorSkyEnvironment, createEditorSkyDome, EDITOR_SUN_DIR } from './editorSkybox';
 
 function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -405,6 +406,22 @@ export class SceneRuntime {
   private skyboxEnvTex: THREE.Texture | null = null;
   private skyboxSeq = 0;
   private skyboxPromise: Promise<void> | null = null;
+  private editorSkyDome: THREE.Mesh;
+  private editorSkyEnvTex: THREE.Texture | null = null;
+  private editorSkyBaked = false;
+  private editorSkyActive = false;
+  private editorSkySuppressed = false;
+  private editorShadowCatcher: THREE.Mesh;
+  private _savedGameBg: THREE.Color | THREE.Texture | null = null;
+  private _savedGameBgIntensity = 1;
+  private _lastStudioActive = true;
+  private _editorShadowTarget = new THREE.Vector3();
+  private _editorShadowExtent = 20;
+  private _editorShadowRight = new THREE.Vector3();
+  private _editorShadowUp = new THREE.Vector3();
+  private _editorShadowPos = new THREE.Vector3();
+  private _editorDomePrevPos = new THREE.Vector3();
+  private _editorDomePrevScale = new THREE.Vector3(1, 1, 1);
   readonly weather: DynamicWeatherSystem;
   private weatherBaseExposure = 1.05;
   private weatherBaseEnvMult = 0.75;
@@ -470,8 +487,27 @@ export class SceneRuntime {
     this.skyboxGroup.visible = false;
     this.skyboxGroup.renderOrder = -1000;
     scene.add(this.skyboxGroup);
+    this.editorSkyDome = createEditorSkyDome();
+    scene.add(this.editorSkyDome);
     this.helperGroup.name = 'helpers';
     scene.add(this.helperGroup);
+    const shadowCatcherGeo = new THREE.PlaneGeometry(240, 240);
+    shadowCatcherGeo.rotateX(-Math.PI / 2);
+    const shadowCatcherMat = new THREE.ShadowMaterial({
+      color: '#0d1522',
+      opacity: 0.36,
+      transparent: true,
+      depthWrite: false,
+    });
+    this.editorShadowCatcher = new THREE.Mesh(shadowCatcherGeo, shadowCatcherMat);
+    this.editorShadowCatcher.name = 'orvia-editor-shadow-catcher';
+    this.editorShadowCatcher.position.y = -0.002;
+    this.editorShadowCatcher.receiveShadow = true;
+    this.editorShadowCatcher.castShadow = false;
+    this.editorShadowCatcher.renderOrder = 0;
+    this.editorShadowCatcher.userData.helper = true;
+    this.editorShadowCatcher.visible = false;
+    this.helperGroup.add(this.editorShadowCatcher);
     this.weather = new DynamicWeatherSystem(scene);
     if (typeof window !== 'undefined') {
       this.weatherUnsub = this.weather.onSnapshot((snap) => {
@@ -598,25 +634,27 @@ export class SceneRuntime {
     this.axes.userData.helper = true;
     this.helperGroup.add(this.axes);
 
-    this.ambient = new THREE.AmbientLight('#f0f2f5', 0.72);
-    this.hemi = new THREE.HemisphereLight('#f5f6f8', '#3d414a', 0.65);
-    this.keyLight = new THREE.DirectionalLight('#fffdf9', 1.55);
-    this.keyLight.position.set(5, 9, 6);
+    this.ambient = new THREE.AmbientLight('#dce8fa', 0.28);
+    this.hemi = new THREE.HemisphereLight('#90bef8', '#525a66', 0.85);
+    this.keyLight = new THREE.DirectionalLight('#fff7e6', 2.25);
+    this.keyLight.position.copy(EDITOR_SUN_DIR).multiplyScalar(36);
     this.keyLight.castShadow = !this.isSoftwareGl;
     const keyShadowSize = this.isSoftwareGl ? 512 : this.isMobile ? 1024 : 2048;
     this.keyLight.shadow.mapSize.set(keyShadowSize, keyShadowSize);
-    this.keyLight.shadow.normalBias = 0.035;
-    this.keyLight.shadow.bias = -0.0005;
-    this.keyLight.shadow.radius = 3.5;
-    this.keyLight.shadow.camera.left = -14;
-    this.keyLight.shadow.camera.right = 14;
-    this.keyLight.shadow.camera.top = 14;
-    this.keyLight.shadow.camera.bottom = -14;
-    this.keyLight.shadow.camera.far = 45;
-    this.fillLight = new THREE.DirectionalLight('#dfe4ec', 0.55);
-    this.fillLight.position.set(-6, 4, -5);
+    this.keyLight.shadow.normalBias = 0.025;
+    this.keyLight.shadow.bias = -0.00035;
+    this.keyLight.shadow.radius = 2.8;
+    this.keyLight.shadow.camera.near = 0.5;
+    this.keyLight.shadow.camera.far = 90;
+    this.keyLight.shadow.camera.left = -20;
+    this.keyLight.shadow.camera.right = 20;
+    this.keyLight.shadow.camera.top = 20;
+    this.keyLight.shadow.camera.bottom = -20;
+    this.keyLight.shadow.camera.updateProjectionMatrix();
+    this.fillLight = new THREE.DirectionalLight('#bdd9ff', 0.42);
+    this.fillLight.position.set(-6, 4.5, -5);
     scene.add(this.ambient, this.hemi, this.keyLight, this.fillLight);
-    this.keyLight.target.position.set(0, 0.8, 0);
+    this.keyLight.target.position.set(0, 0, 0);
     scene.add(this.keyLight.target);
   }
 
@@ -742,6 +780,7 @@ export class SceneRuntime {
   setHelpersVisible(visible: boolean) {
     this.helperGroup.visible = visible;
     this.grid.visible = visible && this.gridEnabled && (this.project?.environment.gridVisible ?? true);
+    this.editorShadowCatcher.visible = visible && this.editorSkyActive;
     for (const rt of this.runtimes.values()) {
       const objVis = this.isVisibleInHierarchy(rt.group);
       if (rt.lightHelper) rt.lightHelper.visible = visible && objVis;
@@ -895,13 +934,171 @@ export class SceneRuntime {
     this.rendererRef = renderer;
     this.defaultEnvTex = defaultEnv;
     initKtx2Support(renderer);
+    if (this.project) {
+      this.syncEditorSkyAndLighting();
+    }
   }
 
   waitForAssets(): Promise<void> {
     return this.skyboxPromise ?? Promise.resolve();
   }
 
+  private hasUserSkybox(): boolean {
+    if (!this.project) return false;
+    const env = this.project.environment;
+    return env.background === 'skybox' && Boolean(env.skybox?.dataUrl || env.skybox?.bakedDataUrl);
+  }
+
+  private shouldShowEditorSky(): boolean {
+    if (!this.project) return false;
+    if (this.is2dMode || this.playHelpersHidden || this.renderingOutput || this.editorSkySuppressed) return false;
+    if (this.weatherActive) return false;
+    return !this.hasUserSkybox();
+  }
+
+  setEditorSkySuppressed(suppressed: boolean) {
+    if (this.editorSkySuppressed === suppressed) return;
+    this.editorSkySuppressed = suppressed;
+    this.syncEditorSkyAndLighting(false);
+  }
+
+  private syncEditorSkyAndLighting(markReflections = true) {
+    if (!this.project) return;
+    const env = this.project.environment;
+    const show = this.shouldShowEditorSky();
+    const changed = show !== this.editorSkyActive;
+    this.editorSkyActive = show;
+    this.editorSkyDome.visible = show;
+    this.editorShadowCatcher.visible = show && this.helperGroup.visible;
+
+    if (show) {
+      if (!this.editorSkyBaked && this.rendererRef) {
+        this.editorSkyBaked = true;
+        this.editorSkyEnvTex = bakeEditorSkyEnvironment(this.rendererRef);
+      }
+      this.scene.background = null;
+      this.scene.backgroundIntensity = 1;
+      this.scene.backgroundBlurriness = 0;
+      this.scene.backgroundRotation.set(0, 0, 0);
+
+      if (this._lastStudioActive) {
+        this.keyLight.color.set('#fff7e6');
+        this.keyLight.intensity = 2.25;
+        this.keyLight.castShadow = this.shadowsEnabled && !this.isSoftwareGl;
+        const sunDist = Math.max(36, this._editorShadowExtent * 1.9);
+        this.keyLight.position.copy(this._editorShadowTarget).addScaledVector(EDITOR_SUN_DIR, sunDist);
+        this.keyLight.target.position.copy(this._editorShadowTarget);
+        this.keyLight.target.updateMatrixWorld();
+        this.fillLight.color.set('#bdd9ff');
+        this.fillLight.intensity = 0.42;
+        this.fillLight.position.set(-6, 4.5, -5);
+        this.hemi.color.set('#90bef8');
+        this.hemi.groundColor.set('#525a66');
+        this.hemi.intensity = 0.85;
+        this.ambient.color.set('#dce8fa');
+        this.ambient.intensity = 0.26;
+      }
+
+      if (this.editorSkyEnvTex && (!this.envRealtimeReflections || this.scene.environment !== this.realtimeEnvTex)) {
+        this.scene.environment = this.editorSkyEnvTex;
+        this.scene.environmentIntensity = Math.min(2, Math.max(0.55, this.envReflectionIntensity * 0.92));
+      }
+
+      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#434c59');
+      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#647082');
+      if (markReflections && changed) {
+        this.reflectionDirty = true;
+      }
+      return;
+    }
+
+    // Restore the project's exact game background, lighting, environment, and grid
+    const is2d = this.is2dMode;
+    if (this._savedGameBg) {
+      this.scene.background = this._savedGameBg;
+    }
+    if (!this.weatherActive) {
+      this.scene.backgroundIntensity = this._savedGameBgIntensity;
+      this.keyLight.position.set(5, 9, 6);
+      this.keyLight.target.position.set(0, 0.8, 0);
+      this.keyLight.color.set('#fffdf9');
+      this.keyLight.intensity = is2d ? 0 : (this._lastStudioActive ? 1.55 : 0);
+      this.keyLight.castShadow = !is2d && this._lastStudioActive && this.shadowsEnabled;
+      this.fillLight.color.set('#dfe4ec');
+      this.fillLight.intensity = is2d ? 0 : (this._lastStudioActive ? 0.55 : 0);
+      this.fillLight.position.set(-6, 4, -5);
+      this.ambient.color.set(env.ambientColor);
+      this.ambient.intensity = is2d ? Math.max(1.1, env.ambientIntensity) : env.ambientIntensity;
+      const giOn = !is2d && (env.giEnabled ?? true);
+      this.hemi.color.set(env.ambientColor);
+      this.hemi.groundColor.set(env.giGroundColor ?? '#3d414a');
+      this.hemi.intensity = giOn ? (env.giIntensity ?? 0.65) : 0;
+      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#61656d');
+      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#818691');
+    }
+
+    const baseEnv = this.skyboxEnvTex ?? this.defaultEnvTex;
+    if (this.scene.environment === this.editorSkyEnvTex || (!this.envRealtimeReflections && this.scene.environment === this.realtimeEnvTex)) {
+      this.scene.environment = baseEnv;
+    }
+    const envMult = this.hasUserSkybox() && env.skybox ? (env.skybox.intensity ?? 1) : 1;
+    this.scene.environmentIntensity = is2d ? 0.35 : Math.min(3, this.envReflectionIntensity * envMult);
+    if (markReflections && changed) {
+      this.reflectionDirty = true;
+    }
+  }
+
+  /**
+   * Aligns the editor's directional sun shadow frustum around the viewport focus point
+   * with texel snapping to keep real-time shadows crisp, grounded, and shimmer-free.
+   */
+  updateEditorShadows(focusCenter: THREE.Vector3, cameraPos?: THREE.Vector3) {
+    if (!this.editorSkyActive || !this._lastStudioActive || !this.shadowsEnabled || this.isSoftwareGl) return;
+    const dist = cameraPos ? cameraPos.distanceTo(focusCenter) : 22;
+    const nextExtent = Math.max(18, Math.min(48, dist * 0.85));
+    const shadowMapSize = Math.max(256, this.keyLight.shadow.mapSize.x || 1024);
+    const texelSize = (nextExtent * 2) / shadowMapSize;
+
+    // Build stable orthonormal basis perpendicular to the sun direction for texel snapping
+    const worldUp = Math.abs(EDITOR_SUN_DIR.y) > 0.95 ? this._boundsVecA.set(0, 0, 1) : this._boundsVecA.set(0, 1, 0);
+    this._editorShadowRight.crossVectors(worldUp, EDITOR_SUN_DIR).normalize();
+    this._editorShadowUp.crossVectors(EDITOR_SUN_DIR, this._editorShadowRight).normalize();
+
+    const tx = Math.round(focusCenter.dot(this._editorShadowRight) / texelSize) * texelSize;
+    const ty = Math.round(focusCenter.dot(this._editorShadowUp) / texelSize) * texelSize;
+    const tz = focusCenter.dot(EDITOR_SUN_DIR);
+
+    this._editorShadowTarget
+      .set(0, 0, 0)
+      .addScaledVector(this._editorShadowRight, tx)
+      .addScaledVector(this._editorShadowUp, ty)
+      .addScaledVector(EDITOR_SUN_DIR, tz);
+
+    const sunDist = Math.max(36, nextExtent * 1.9);
+    this._editorShadowPos.copy(this._editorShadowTarget).addScaledVector(EDITOR_SUN_DIR, sunDist);
+
+    this.keyLight.position.copy(this._editorShadowPos);
+    this.keyLight.target.position.copy(this._editorShadowTarget);
+    this.keyLight.target.updateMatrixWorld();
+
+    if (Math.abs(nextExtent - this._editorShadowExtent) > 0.5) {
+      this._editorShadowExtent = nextExtent;
+      const cam = this.keyLight.shadow.camera;
+      cam.left = -nextExtent;
+      cam.right = nextExtent;
+      cam.top = nextExtent;
+      cam.bottom = -nextExtent;
+      cam.near = 0.5;
+      cam.far = sunDist + nextExtent * 2.2;
+      cam.updateProjectionMatrix();
+    }
+  }
+
   syncSkyboxCamera(cameraPos: THREE.Vector3, cameraFar = 500) {
+    if (this.editorSkyDome.visible) {
+      this.editorSkyDome.position.copy(cameraPos);
+      this.editorSkyDome.scale.setScalar(Math.max(60, cameraFar * 0.85));
+    }
     if (!this.skyboxGroup.visible) return;
     this.skyboxGroup.position.copy(cameraPos);
     const holder = this.skyboxGroup.children[0];
@@ -938,8 +1135,9 @@ export class SceneRuntime {
   private clearSkyboxTextures() {
     if (this.skyboxTex) { this.skyboxTex.dispose(); this.skyboxTex = null; }
     if (this.skyboxEnvTex) { this.skyboxEnvTex.dispose(); this.skyboxEnvTex = null; }
-    if (this.defaultEnvTex) {
-      this.scene.environment = this.defaultEnvTex;
+    const fallbackEnv = (this.editorSkyActive && this.editorSkyEnvTex) ? this.editorSkyEnvTex : this.defaultEnvTex;
+    if (fallbackEnv) {
+      this.scene.environment = fallbackEnv;
       this.scene.environmentIntensity = 0.5;
     }
     this.scene.backgroundBlurriness = 0;
@@ -1033,6 +1231,8 @@ export class SceneRuntime {
         this.clearSkyboxTextures();
         const applyEquirectangular = (texture: THREE.Texture) => {
           this.skyboxTex = texture;
+          this._savedGameBg = texture;
+          this._savedGameBgIntensity = sb.intensity ?? 1;
           this.scene.background = texture;
           this.scene.backgroundIntensity = sb.intensity ?? 1;
           this.scene.backgroundBlurriness = sb.blur ?? 0;
@@ -1045,6 +1245,7 @@ export class SceneRuntime {
             this.scene.environmentIntensity = Math.min(2.5, (sb.intensity ?? 1) * 0.85);
             pmrem.dispose();
           }
+          this.syncEditorSkyAndLighting();
         };
         this.skyboxPromise = loadSkyboxAsset(sb).then(async ({ texture, model }) => {
           if (seq !== this.skyboxSeq) {
@@ -1099,8 +1300,12 @@ export class SceneRuntime {
             this.skyboxGroup.add(holder);
             this.skyboxGroup.rotation.set(0, THREE.MathUtils.degToRad(sb.rotation || 0), 0);
             this.skyboxGroup.visible = true;
-            this.scene.background = new THREE.Color(env.colorB || '#20242c');
+            const fallbackBg = new THREE.Color(env.colorB || '#20242c');
+            this._savedGameBg = fallbackBg;
+            this._savedGameBgIntensity = sb.intensity ?? 1;
+            this.scene.background = fallbackBg;
             this.buildEnvFromSkyboxModel(holder, sb.intensity ?? 1);
+            this.syncEditorSkyAndLighting();
           }
         }).catch(() => {
           // keep fallback background cleanly
@@ -1146,7 +1351,10 @@ export class SceneRuntime {
         if (this.backgroundTex) this.backgroundTex.dispose();
         this.backgroundTex = null;
         if (env.background === 'solid') {
-          this.scene.background = new THREE.Color(env.colorB);
+          const solidBg = new THREE.Color(env.colorB);
+          this._savedGameBg = solidBg;
+          this._savedGameBgIntensity = 1;
+          this.scene.background = solidBg;
         } else {
           const c = document.createElement('canvas');
           c.width = 8; c.height = 256;
@@ -1159,6 +1367,8 @@ export class SceneRuntime {
           const tex = new THREE.CanvasTexture(c);
           tex.colorSpace = THREE.SRGBColorSpace;
           this.backgroundTex = tex;
+          this._savedGameBg = tex;
+          this._savedGameBgIntensity = 1;
           this.scene.background = tex;
         }
       }
@@ -1170,6 +1380,7 @@ export class SceneRuntime {
     );
     const studioMode = env.studioLightMode ?? 'auto';
     const studioActive = studioMode === 'on' || (studioMode === 'auto' && !hasUserLights);
+    this._lastStudioActive = studioActive;
     this.shadowsEnabled = !is2d && (env.shadowsEnabled ?? true);
     this.globalExposure = Math.max(0.1, Math.min(4, env.exposure ?? 1.05));
     this.envReflectionIntensity = Math.max(0, Math.min(3, env.reflectionIntensity ?? 0.75));
@@ -1187,6 +1398,7 @@ export class SceneRuntime {
     this.hemi.intensity = giOn ? (env.giIntensity ?? 0.65) : 0;
 
     const envMult = isSkybox && env.skybox ? (env.skybox.intensity ?? 1) : 1;
+    this._savedGameBgIntensity = envMult;
     this.weatherBaseExposure = this.globalExposure;
     this.weatherBaseEnvMult = this.envReflectionIntensity * envMult;
     this.weatherBaseBgMult = envMult;
@@ -1222,6 +1434,8 @@ export class SceneRuntime {
     this.gridMaterial.uniforms.uIs2d.value = is2d ? 1 : 0;
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
     this.grid.visible = !this.playHelpersHidden && gridOn;
+
+    this.syncEditorSkyAndLighting();
   }
 
   markReflectionsDirty() {
@@ -1346,7 +1560,9 @@ export class SceneRuntime {
   updateRealtimeReflections(force = false, extraHidden: THREE.Object3D[] = []) {
     if (!this.rendererRef || !this.project) return;
     if (this.isSoftwareGl || !this.envRealtimeReflections || this.shading === 'solid' || this.shading === 'wireframe') {
-      const baseEnv = this.skyboxEnvTex ?? this.defaultEnvTex;
+      const baseEnv = (this.editorSkyActive && this.editorSkyEnvTex)
+        ? this.editorSkyEnvTex
+        : (this.skyboxEnvTex ?? this.defaultEnvTex);
       if (baseEnv && this.scene.environment !== baseEnv) {
         this.scene.environment = baseEnv;
       }
@@ -1394,12 +1610,20 @@ export class SceneRuntime {
 
       const prevEnv = this.scene.environment;
       const prevEnvIntensity = this.scene.environmentIntensity;
-      this.scene.environment = this.skyboxEnvTex ?? this.defaultEnvTex;
+      this.scene.environment = (this.editorSkyActive && this.editorSkyEnvTex)
+        ? this.editorSkyEnvTex
+        : (this.skyboxEnvTex ?? this.defaultEnvTex);
       this.scene.environmentIntensity = this.weatherActive
         ? Math.min(1.5, this.lastWeatherEnvIntensity * 0.65)
         : Math.min(1.5, this.envReflectionIntensity * 0.65);
 
       this.cubeCamera!.position.set(0, 1.35, 0);
+      if (this.editorSkyDome.visible) {
+        this._editorDomePrevPos.copy(this.editorSkyDome.position);
+        this._editorDomePrevScale.copy(this.editorSkyDome.scale);
+        this.editorSkyDome.position.copy(this.cubeCamera!.position);
+        this.editorSkyDome.scale.setScalar(200);
+      }
       if (this.skyboxGroup.visible) {
         this.syncSkyboxCamera(this.cubeCamera!.position, 260);
       }
@@ -1409,6 +1633,10 @@ export class SceneRuntime {
         this.weather.setDomeCenter(this.cubeCamera!.position);
       }
       this.cubeCamera!.update(this.rendererRef, this.scene);
+      if (this.editorSkyDome.visible) {
+        this.editorSkyDome.position.copy(this._editorDomePrevPos);
+        this.editorSkyDome.scale.copy(this._editorDomePrevScale);
+      }
       if (this.weatherActive && weatherDome) {
         this.weather.setDomeCenter(this._weatherDomeTmp);
       }
@@ -1822,6 +2050,33 @@ export class SceneRuntime {
       lightIntensity = chosen.intensity;
     }
 
+    // Gather active Outline3D / Outline2D scene resource nodes
+    type OutlineCfg = { color: string; width: number; opacity: number; jitter: number };
+    let globalNodeOutline: OutlineCfg | null = null;
+    const matNodeOutlines = new Map<string, OutlineCfg>();
+    const objNodeOutlines = new Map<string, OutlineCfg>();
+    for (const o of this.project.objects) {
+      if (!o.visible) continue;
+      const cls = o.godotNode?.className;
+      if (cls !== 'Outline3D' && cls !== 'Outline2D') continue;
+      const props = o.godotNode?.properties;
+      if (!props || props.enabled === false) continue;
+      const cfg: OutlineCfg = {
+        color: typeof props.color === 'string' && props.color ? props.color : '#0b0c12',
+        width: typeof props.width === 'number' && Number.isFinite(props.width) ? Math.max(0, props.width) : 0.024,
+        opacity: typeof props.opacity === 'number' && Number.isFinite(props.opacity) ? Math.max(0, Math.min(1, props.opacity)) : 1,
+        jitter: typeof props.jitter === 'number' && Number.isFinite(props.jitter) ? Math.max(0, props.jitter) : 0,
+      };
+      const scope = typeof props.targetScope === 'string' ? props.targetScope : 'global';
+      if (scope === 'object' && typeof props.targetObjectId === 'string' && props.targetObjectId) {
+        objNodeOutlines.set(props.targetObjectId, cfg);
+      } else if (scope === 'material' && typeof props.targetMaterialId === 'string' && props.targetMaterialId) {
+        matNodeOutlines.set(props.targetMaterialId, cfg);
+      } else {
+        globalNodeOutline = cfg;
+      }
+    }
+
     for (const rt of this.runtimes.values()) {
       if (rt.kind !== 'mesh' || !rt.mesh) continue;
       const obj = this.project.objects.find((o) => o.id === rt.id);
@@ -1880,18 +2135,37 @@ export class SceneRuntime {
       }
 
       if (rt.outlineMesh && rt.outlineMat) {
-        const useMatOutline = matStyle.outlineEnabled;
-        const useProjOutline = projStyle.outlineEnabled;
-        const showOutline =
-          (this.shading === 'material' || this.shading === 'rendered') &&
-          (useMatOutline || useProjOutline);
+        const objNodeCfg = objNodeOutlines.get(obj.id) ?? null;
+        const matNodeCfg = obj.mesh?.materialId ? (matNodeOutlines.get(obj.mesh.materialId) ?? null) : null;
+        const resolvedOutline: OutlineCfg | null =
+          objNodeCfg
+          ?? matNodeCfg
+          ?? (matStyle.outlineEnabled
+            ? {
+                color: matStyle.outlineColor,
+                width: matStyle.outlineWidth,
+                opacity: matStyle.outlineOpacity,
+                jitter: matStyle.outlineJitter,
+              }
+            : null)
+          ?? globalNodeOutline
+          ?? (projStyle.outlineEnabled
+            ? {
+                color: projStyle.outlineColor,
+                width: projStyle.outlineWidth,
+                opacity: projStyle.outlineOpacity,
+                jitter: projStyle.outlineJitter,
+              }
+            : null);
+
+        const showOutline = this.shading !== 'wireframe' && resolvedOutline !== null && resolvedOutline.width > 0.0001 && resolvedOutline.opacity > 0.001;
         rt.outlineMesh.visible = showOutline;
-        if (showOutline) {
+        if (showOutline && resolvedOutline) {
           const u = rt.outlineMat.uniforms;
-          u.uColor.value.set(useMatOutline ? matStyle.outlineColor : projStyle.outlineColor);
-          u.uWidth.value = useMatOutline ? matStyle.outlineWidth : projStyle.outlineWidth;
-          u.uOpacity.value = useMatOutline ? matStyle.outlineOpacity : projStyle.outlineOpacity;
-          u.uJitter.value = useMatOutline ? matStyle.outlineJitter : projStyle.outlineJitter;
+          u.uColor.value.set(resolvedOutline.color);
+          u.uWidth.value = resolvedOutline.width;
+          u.uOpacity.value = resolvedOutline.opacity;
+          u.uJitter.value = resolvedOutline.jitter;
           u.uBoilSeed.value = boilSeed;
           u.uSmearAmount.value = ms.smearAmount;
           const rad = (ms.smearAngle * Math.PI) / 180;
@@ -4154,6 +4428,7 @@ export class SceneRuntime {
         }
       }
     }
+    this.syncEditorSkyAndLighting();
     this.syncSelectionOutlines();
   }
 
@@ -4195,6 +4470,7 @@ export class SceneRuntime {
     this.renderingOutput = true;
     this.helperGroup.visible = false;
     this.grid.visible = false;
+    this.syncEditorSkyAndLighting();
     for (const rt of this.runtimes.values()) {
       if (rt.lightHelper) rt.lightHelper.visible = false;
       if (rt.cameraIcon) rt.cameraIcon.visible = false;
@@ -4215,6 +4491,7 @@ export class SceneRuntime {
     this.helperGroup.visible = true;
     this.grid.visible = this.gridEnabled && (this.project?.environment.gridVisible ?? true);
     this.setHelpersVisible(true);
+    this.syncEditorSkyAndLighting();
     for (const rt of this.runtimes.values()) {
       if (rt.armature) {
         rt.armature.lines.visible = true;
@@ -4319,6 +4596,12 @@ export class SceneRuntime {
     this.wireMaterial.dispose();
     this.selectionOutlineMat.dispose();
     this.backgroundTex?.dispose();
+    this.editorSkyDome.geometry.dispose();
+    (this.editorSkyDome.material as THREE.Material).dispose();
+    this.editorSkyEnvTex?.dispose();
+    this.editorSkyEnvTex = null;
+    this.editorShadowCatcher.geometry.dispose();
+    (this.editorShadowCatcher.material as THREE.Material).dispose();
     this.grid.geometry.dispose();
     this.gridMaterial.dispose();
     this.weatherUnsub?.();

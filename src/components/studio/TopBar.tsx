@@ -136,6 +136,7 @@ export function TopBar({
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
   const addUi2D = useStudio((s) => s.addUi2D);
+  const addGodotNode = useStudio((s) => s.addGodotNode);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
@@ -312,11 +313,10 @@ export function TopBar({
             {!is2d && (
               <>
                 <Row label="Biblioteca de Recursos 3D" icon={Package} onClick={() => run(() => setModelBrowserOpen(true))} />
-                <Row label="Import model" icon={Upload} onClick={() => run(onImportModel)} />
-                <Row label="Import skybox" icon={Sun} onClick={() => run(onImportSkybox)} />
+                <Row label="Importar modelo 3D" icon={Upload} onClick={() => run(onImportModel)} />
+                <Row label="Importar skybox" icon={Sun} onClick={() => run(onImportSkybox)} />
               </>
             )}
-            <Row label="Importar Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
             <div className="menu-sep" />
             <Row label="Exportar projeto" icon={Package} onClick={() => run(() => onOpenExportDialog?.())} />
             <Row label={t('settings')} icon={Settings} onClick={() => run(() => setSettingsOpen(true))} />
@@ -384,6 +384,7 @@ export function TopBar({
                 <div className="menu-title">Elementos 2D</div>
                 <Row label="Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
                 <Row label="Camera 2D" icon={Camera} onClick={() => run(addCamera)} />
+                <Row label="Outline2D (Contorno)" icon={SquareDashed} onClick={() => run(() => addGodotNode('2d:Outline2D'))} />
                 <Row label="Empty 2D" icon={Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Iluminação</div>
@@ -419,6 +420,7 @@ export function TopBar({
                 <Row label="Particles" icon={Wind} onClick={() => run(addParticles)} />
                 <Row label="Cloth" icon={Layers} onClick={() => run(addCloth)} />
                 <Row label="Hair" icon={Wind} onClick={() => run(addHair)} />
+                <Row label="Outline3D (Contorno)" icon={SquareDashed} onClick={() => run(() => addGodotNode('3d:Outline3D'))} />
                 <div className="menu-sep" />
                 <div className="menu-title">2D &amp; Interface UI</div>
                 <Row label="Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
@@ -571,7 +573,7 @@ export function TopBar({
           <>
             <Row label="Atalhos de teclado" icon={Keyboard} onClick={() => run(() => setHelpModal('shortcuts'))} />
             <div className="menu-sep" />
-            <Row label="Sobre a ORVIA ENGINE" icon={Info} onClick={() => run(() => openAboutLegal('about'))} />
+            <Row label="Sobre a PRISM ENGINE" icon={Info} onClick={() => run(() => openAboutLegal('about'))} />
             <Row label="Créditos e Licenças" icon={Award} onClick={() => run(() => openAboutLegal('credits'))} />
             <div className="menu-sep" />
             <Row label="Termos de Uso" icon={FileText} onClick={() => run(() => openAboutLegal('terms'))} />
@@ -583,11 +585,11 @@ export function TopBar({
 
   return (
     <header className="topbar topbar-two-row" ref={barRef}>
-      {/* Row 1: ORVIA Brand + Menu Categories | Models + Settings */}
+      {/* Row 1: PRISM Brand + Menu Categories | Models + Settings */}
       <div className="topbar-strip">
         <Brand compact />
 
-        <div className="menubar" role="menubar" aria-label="Menus do Orvia Engine">
+        <div className="menubar" role="menubar" aria-label="Menus do Prism Engine">
           {visibleMenuCategories.map((c) => (
             <div className="menu-item" key={c.id}>
               <button
@@ -665,25 +667,6 @@ export function TopBar({
               <span>3D</span>
             </button>
           </div>
-
-          <nav className="workspace-tabs" aria-label="Áreas de trabalho">
-            {visibleWorkspaces.map((w) => {
-              const Icon = w.icon;
-              const wsLabel = t(w.labelKey);
-              return (
-                <button
-                  key={w.id}
-                  type="button"
-                  className={`ws-tab${workspace === w.id ? ' active' : ''}`}
-                  title={wsLabel}
-                  onClick={() => setWorkspace(w.id)}
-                >
-                  <Icon size={12} />
-                  <span>{wsLabel}</span>
-                </button>
-              );
-            })}
-          </nav>
         </div>
 
         <div className="topbar-right">

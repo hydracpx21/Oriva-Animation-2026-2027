@@ -175,13 +175,12 @@
 
 .ci-logo {
   display: block;
-  width: clamp(210px, 27vw, 350px);
-  max-width: 72vw;
-  max-height: 22vh;
+  width: clamp(230px, 32vw, 420px);
+  max-width: 78vw;
+  max-height: 26vh;
   height: auto;
   object-fit: contain;
   user-select: none;
-  filter: drop-shadow(0 18px 36px rgba(0, 0, 0, 0.72));
 }
 
 .ci-logo-text {
@@ -377,18 +376,19 @@
 
 .app-closed-mark {
   position: relative;
-  width: 58px;
-  height: 58px;
+  width: 60px;
+  height: 60px;
   display: grid;
   place-items: center;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.04);
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
 }
 
 .app-closed-mark img {
-  width: 34px;
-  height: 34px;
+  width: 58px;
+  height: 58px;
   object-fit: contain;
 }
 

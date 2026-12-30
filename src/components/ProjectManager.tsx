@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Copy, Cpu, Download, GitBranch, Globe, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Smartphone, Trash2, Upload, X,
+  Copy, Cpu, Download, FolderOpen, GitBranch, Globe, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Smartphone, Trash2, Upload, X,
   AlertTriangle, Box, Check, Heart, Layers,
 } from 'lucide-react';
-import type { Project, ProjectMeta, RenderSettings } from '../types';
-import { createEmptyProject, formatTime, safeFileName } from '../lib/utils';
+import type { GameStyleId, Project, ProjectMeta, RenderSettings } from '../types';
+import { formatTime, safeFileName } from '../lib/utils';
+import { GAME_STYLE_CATALOG, createGameProject } from '../engine/scene/gameTemplates';
 import {
   deleteProject, duplicateProject, exportProjectFile, getStorageFolderName,
   listProjects, loadProject, placeholderThumbnail, processHdProjectImage, saveProject,
@@ -53,6 +54,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
   const [name, setName] = useState('');
   const [rendererQuality, setRendererQuality] = useState<RenderSettings['quality']>('boa');
   const [projectMode, setProjectMode] = useState<'3d' | '2d'>('3d');
+  const [gameStyle, setGameStyle] = useState<GameStyleId>('empty');
   const [createFolderToggle, setCreateFolderToggle] = useState(true);
   const [vcs, setVcs] = useState<'git' | 'none'>('git');
   const [creating, setCreating] = useState(false);
@@ -94,6 +96,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       setName('Novo Projeto');
       setRendererQuality('boa');
       setProjectMode('3d');
+      setGameStyle('empty');
       setCreateFolderToggle(true);
       setVcs('git');
       setFolderMsg(null);
@@ -125,10 +128,13 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       const slug = safeFileName(trimmed);
       const basePath = folder || localFallbackLabel || 'Documentos';
       const resolvedPath = createFolderToggle ? `${basePath}/${slug}` : basePath;
-      const project = createEmptyProject(trimmed, { quality: rendererQuality }, projectMode, {
-        vcs,
-        projectPath: resolvedPath,
-      });
+      const project = createGameProject(
+        projectMode === '2d' ? 'empty' : gameStyle,
+        trimmed,
+        { quality: rendererQuality },
+        projectMode,
+        { vcs, projectPath: resolvedPath },
+      );
       await saveProject(project, placeholderThumbnail(project.name, projectMode));
       setShowNew(false);
       const origin = document.querySelector<HTMLElement>('.pm-new')?.getBoundingClientRect() ?? null;
@@ -225,9 +231,8 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         <Brand />
         <span className="spacer" style={{ flex: 1 }} />
         <div className="pm-storage">
-          <span aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span>
           {folder || localFallbackLabel ? <span>{t('storage')}: <b>{folder || localFallbackLabel}</b></span> : <span>{t('storage')}: <b>{t('local')}</b></span>}
-          <button className="btn tiny" onClick={() => openBrowser('folder')} title="Abrir navegador de arquivos Orvia">
+          <button className="btn tiny" onClick={() => openBrowser('folder')} title="Abrir armazenamento da PRISM ENGINE">
             {folder || localFallbackLabel ? t('change') : 'Arquivos Locais'}
           </button>
         </div>
@@ -440,16 +445,16 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             title={resolvedPath}
                             onClick={chooseFolder}
                           />
-                          <span className="np-path-icon" aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span>
+                          <FolderOpen size={14} className="np-path-icon" aria-hidden="true" />
                         </div>
                         <button
                           type="button"
                           className="btn"
                           style={{ height: 38, flex: 'none' }}
                           onClick={chooseFolder}
-                          title="Abrir navegador de pastas"
+                          title="Selecionar pasta de destino"
                         >
-                          <span aria-hidden="true" style={{ fontSize: 13, lineHeight: 1 }}>📁</span>
+                          <FolderOpen size={14} aria-hidden="true" />
                           <span>Escolher</span>
                         </button>
                       </div>
@@ -554,6 +559,38 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                     </div>
                   </div>
                 </div>
+
+                {projectMode === '3d' && (
+                  <div className="np-styles-wrap">
+                    <span className="np-label">Estilo de jogo (modelo real com cena, câmera, física e Luau)</span>
+                    <div className="np-styles-grid" role="radiogroup" aria-label="Estilo de jogo">
+                      {GAME_STYLE_CATALOG.map((item) => {
+                        const active = gameStyle === item.id;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            className={`np-style-card${active ? ' active' : ''}`}
+                            onClick={() => setGameStyle(item.id)}
+                          >
+                            <span className="np-style-head">
+                              <span
+                                className="np-style-dot"
+                                style={{ background: item.accent }}
+                                aria-hidden="true"
+                              />
+                              <b>{item.label}</b>
+                              <span className="np-style-tag">{item.tag}</span>
+                            </span>
+                            <span className="np-style-desc">{item.shortDesc}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 <div className="np-footer">
                   <span className="np-footer-path" title={resolvedPath}>{resolvedPath}</span>

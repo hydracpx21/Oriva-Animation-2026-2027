@@ -116,8 +116,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const addObjectCollider = useStudio((s) => s.addObjectCollider);
   const updateObjectCollider = useStudio((s) => s.updateObjectCollider);
   const removeObjectCollider = useStudio((s) => s.removeObjectCollider);
-  const autoFitObjectCollider = useStudio((s) => s.autoFitObjectCollider);
-  const autoSetupProjectPhysics = useStudio((s) => s.autoSetupProjectPhysics);
   const showColliders = useStudio((s) => s.showColliders);
   const setShowColliders = useStudio((s) => s.setShowColliders);
   const selectedCollider = useStudio((s) => s.selectedCollider);
@@ -1032,17 +1030,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       </div>
 
                       {cols.length === 0 && (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                          <div className="inspector-subtle-note">
-                            Nenhum colisor explícito. Gere um colisor ajustado à geometria ou adicione manualmente acima.
-                          </div>
-                          <button
-                            type="button"
-                            className="btn tiny"
-                            onClick={() => autoFitObjectCollider(obj.id)}
-                          >
-                            <Sparkles size={10} /> Gerar colisor automático
-                          </button>
+                        <div className="inspector-subtle-note">
+                          Nenhum colisor configurado. Adicione um colisor manualmente acima.
                         </div>
                       )}
 
@@ -1073,23 +1062,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               <span style={{ fontSize: 10, fontWeight: 600, color: '#14d8b4' }}>
                                 Colisores das partes ({childColliders.length})
                               </span>
-                              <button
-                                type="button"
-                                className="btn tiny"
-                                title="Reajustar todos os colisores filhos à geometria atual"
-                                onClick={() => {
-                                  for (const sub of childColliders) {
-                                    const subCols = sub.physics?.colliders?.length
-                                      ? sub.physics.colliders
-                                      : (sub.physics?.collider ? [sub.physics.collider] : []);
-                                    for (let ci = 0; ci < subCols.length; ci++) {
-                                      autoFitObjectCollider(sub.id, subCols[ci].id ?? ci);
-                                    }
-                                  }
-                                }}
-                              >
-                                <Sparkles size={10} /> Auto-Ajustar partes
-                              </button>
                             </div>
                             {childColliders.map((sub) => {
                               const subCol = sub.physics?.colliders?.[0] ?? sub.physics?.collider;
@@ -1181,14 +1153,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               >
                                 {col.name || `${compKind} #${idx + 1}`}
                               </span>
-                              <button
-                                type="button"
-                                className="btn tiny"
-                                title="Ajustar automaticamente à geometria real do objeto"
-                                onClick={() => autoFitObjectCollider(obj.id, colKey)}
-                              >
-                                <Sparkles size={10} /> Auto-Ajustar
-                              </button>
                               <button
                                 type="button"
                                 className={`mini${!colEnabled ? ' is-off' : ''}`}
@@ -1995,16 +1959,81 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               );
             })()}
 
-            {obj.kind === 'camera' && obj.camera && (
-              <Section title="Câmera cinematográfica">
-                <button className="btn small" style={{ width: '100%' }} onClick={() => setTab('camera')}>
-                  <Camera size={12} /> Abrir lente, foco, exposição e movimento
-                </button>
-                <div className="inspector-subtle-note">
-                  A câmera ativa é usada no preview e na renderização. Ajuste a proporção e os guias na aba Câmera.
-                </div>
-              </Section>
-            )}
+            {obj.kind === 'camera' && obj.camera && (() => {
+              const c = obj.camera!;
+              const patchCam = (patch: Partial<typeof c>) =>
+                updateObject(obj.id, { camera: { ...c, ...patch } }, true);
+              return (
+                <Section title="Câmera 3D" defaultOpen>
+                  <Field label="Projeção">
+                    <SelectField
+                      value={c.projection}
+                      onChange={(v) => patchCam({ projection: v as 'perspective' | 'orthographic' })}
+                      options={[
+                        { value: 'perspective', label: 'Perspective (Perspectiva)' },
+                        { value: 'orthographic', label: 'Orthogonal (Ortográfica)' },
+                      ]}
+                    />
+                  </Field>
+                  {c.projection === 'perspective' ? (
+                    <SliderField
+                      label="FOV"
+                      value={c.fov}
+                      min={5}
+                      max={120}
+                      step={0.5}
+                      format={(v) => `${v.toFixed(1)}°`}
+                      onChange={(v) => patchCam({ fov: v })}
+                    />
+                  ) : (
+                    <SliderField
+                      label="Tamanho ortográfico"
+                      value={c.orthoSize}
+                      min={0.2}
+                      max={120}
+                      step={0.1}
+                      onChange={(v) => patchCam({ orthoSize: v })}
+                    />
+                  )}
+                  <Field label="Near Clipping">
+                    <NumberField
+                      value={c.near}
+                      step={0.01}
+                      min={0.001}
+                      precision={3}
+                      onChange={(v) => patchCam({ near: Math.max(0.001, v) })}
+                    />
+                  </Field>
+                  <Field label="Far Clipping">
+                    <NumberField
+                      value={c.far}
+                      step={10}
+                      min={1}
+                      precision={0}
+                      onChange={(v) => patchCam({ far: Math.max(1, v) })}
+                    />
+                  </Field>
+                  <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                    <button
+                      type="button"
+                      className="btn small"
+                      style={{ flex: 1 }}
+                      onClick={() => useStudio.getState().setActiveCamera(obj.id)}
+                    >
+                      {project.activeCameraId === obj.id ? 'Câmera Ativa' : 'Ativar'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn small"
+                      style={{ flex: 1 }}
+                      onClick={() => setTab('camera')}
+                    >
+                      <Camera size={12} /> Avançado
+                    </button>
+                  </div>
+                </Section>
+              );
+            })()}
 
             {obj.kind === 'armature' && armature && (
               <>
@@ -2673,7 +2702,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                         </Section>
                       )}
 
-                      <Section title="Contorno Próprio" defaultOpen={false}>
+                      <Section title="Contorno Próprio (Outline)" defaultOpen>
                         <ToggleRow
                           label="Ativar contorno"
                           on={matStyle.outlineEnabled}
@@ -3368,22 +3397,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 on={showColliders}
                 onChange={setShowColliders}
               />
-              <button
-                type="button"
-                className="btn tiny"
-                style={{ marginTop: 4, alignSelf: 'flex-start' }}
-                onClick={() => {
-                  const n = autoSetupProjectPhysics();
-                  notify(
-                    n > 0
-                      ? `Colisores automáticos aplicados em ${n} objeto(s) da cena.`
-                      : 'Todos os objetos elegíveis já possuem colisores configurados.',
-                    { title: 'Física automática', variant: n > 0 ? 'success' : 'info' },
-                  );
-                }}
-              >
-                <Sparkles size={11} /> Gerar física automática na cena
-              </button>
               <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com plataformas, colisores ou terreno da cena.</div>
             </Section>
 

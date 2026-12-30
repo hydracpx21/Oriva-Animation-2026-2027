@@ -41,7 +41,6 @@ import {
   type TerrainBrushMode,
 } from '../engine/terrain/TerrainSystem';
 import {
-  applyAutoPhysicsToObjects,
   buildAutoPhysicsForObject,
   buildFittedColliderForObject,
   repairMisalignedColliders,
@@ -194,8 +193,6 @@ interface StudioState {
   addObjectCollider: (id: ID, componentKind?: ColliderComponentKind, shape?: ColliderShape) => void;
   updateObjectCollider: (id: ID, colliderId: ID | number, patch: Partial<ColliderData>, coalesce?: boolean) => void;
   removeObjectCollider: (id: ID, colliderId: ID | number) => void;
-  autoFitObjectCollider: (id: ID, colliderId?: ID | number, shapeOverride?: ColliderShape) => void;
-  autoSetupProjectPhysics: () => number;
   setObjectAI: (id: ID, patch: Partial<AIAgentData>, coalesce?: boolean) => void;
 
   setObjectOrigin: (id: ID, mode: 'geometryCenter' | 'boundsCenter' | 'bottom' | 'cursor' | 'world') => void;
@@ -1625,61 +1622,6 @@ export const useStudio = create<StudioState>((set, get) => ({
     };
   }),
 
-  autoFitObjectCollider: (id, colliderId, shapeOverride) => get().mutate('Auto-ajustar colisor', (p) => {
-    const obj = p.objects.find((o) => o.id === id);
-    if (!obj) return;
-    const prevPhys = obj.physics ?? buildAutoPhysicsForObject(obj, p.objects) ?? {
-      enabled: true,
-      bodyType: 'dynamic' as const,
-      isStatic: false,
-      mass: 1,
-      gravity: true,
-      gravityScale: 1,
-    };
-    const existingList = prevPhys.colliders?.length
-      ? prevPhys.colliders.map((c) => ({ ...c }))
-      : prevPhys.collider
-        ? [{ ...prevPhys.collider }]
-        : [];
-    if (colliderId !== undefined && existingList.length > 0) {
-      const targetIdx = typeof colliderId === 'number'
-        ? colliderId
-        : existingList.findIndex((c, i) => (c.id ?? String(i)) === colliderId);
-      if (targetIdx >= 0 && targetIdx < existingList.length) {
-        const cur = existingList[targetIdx];
-        existingList[targetIdx] = buildFittedColliderForObject(
-          obj,
-          shapeOverride ?? cur.shape,
-          p.objects,
-          cur,
-        );
-        obj.physics = {
-          ...prevPhys,
-          enabled: true,
-          collider: existingList[0],
-          colliders: existingList,
-        };
-        return;
-      }
-    }
-    const created = buildFittedColliderForObject(obj, shapeOverride, p.objects);
-    const nextList = existingList.length ? [...existingList, created] : [created];
-    obj.physics = {
-      ...prevPhys,
-      enabled: true,
-      collider: nextList[0],
-      colliders: nextList,
-    };
-  }),
-
-  autoSetupProjectPhysics: () => {
-    let count = 0;
-    get().mutate('Configurar física automática da cena', (p) => {
-      count = applyAutoPhysicsToObjects(p.objects, false);
-    });
-    return count;
-  },
-
   setObjectAI: (id, patch, coalesce = false) => get().mutate('Configurar Agente IA', (p) => {
     const obj = p.objects.find((o) => o.id === id);
     if (!obj) return;
@@ -2676,11 +2618,6 @@ export const useStudio = create<StudioState>((set, get) => ({
           o.boneAttachment = { armatureId: targetObj.id, boneId: options.boneId };
         }
       }
-    }
-    // Automatically attach geometry-fitted Unity-like colliders & static/dynamic bodies
-    // to imported cubes, walls, buildings, maps, props, and armatures (skip bone-attached gear).
-    if (mode !== 'bone') {
-      applyAutoPhysicsToObjects(objects, false);
     }
     p.materials.push(...materials);
     p.textures.push(...textures);

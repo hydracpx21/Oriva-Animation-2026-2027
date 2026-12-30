@@ -249,11 +249,15 @@ html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .to
 html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip .brand .mark {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: 0;
+  background: transparent;
+  border: none;
+  overflow: visible;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip .brand .mark img {
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-strip .brand .word b {
   font-size: 11.5px;
@@ -283,9 +287,9 @@ html[data-mobile-device="true"] .studio.studio-mobile .topbar-lib-btn svg {
   }
 }
 
-/* Top Bar — Row 2 (Tools, Workspaces, Play Cluster, Save) */
+/* Top Bar — Row 2 (Tools, Play Cluster, Save) */
 html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-main {
-  height: 40px;
+  height: 38px;
   padding: 0 8px;
   gap: 8px;
 }
@@ -310,27 +314,6 @@ html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb
 html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .tb-dim-switch button svg {
   width: 13px;
   height: 13px;
-}
-html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .workspace-tabs {
-  padding: 2px;
-  gap: 2px;
-  border-radius: 8px;
-}
-html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .ws-tab {
-  height: 30px;
-  padding: 0 9px;
-  font-size: 12px;
-  gap: 5px;
-  border-radius: 6px;
-}
-html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .ws-tab svg {
-  width: 16px;
-  height: 16px;
-}
-@media (min-width: 960px) {
-  html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .ws-tab span {
-    display: inline;
-  }
 }
 html[data-mobile-device="true"] .studio.studio-mobile .topbar.topbar-two-row .topbar-play-cluster {
   padding: 2px 4px;

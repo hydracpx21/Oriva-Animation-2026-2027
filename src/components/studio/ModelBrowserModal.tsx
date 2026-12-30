@@ -185,7 +185,10 @@ export function ModelBrowserModal({
 
   const resolveImportOptions = (): ModelImportOptions => {
     const isAutoHumanoid = Boolean(inspectInfo?.isHumanoid);
-    const numeric = isAutoHumanoid ? 1 : Math.max(0.0001, Number(unitScale) || 1);
+    const parsedUnit = Number(unitScale);
+    const numeric = isAutoHumanoid
+      ? 1
+      : (Number.isFinite(parsedUnit) && parsedUnit > 0 ? parsedUnit : (inspectInfo?.recommendedScale || 1));
     return {
       unitScale: numeric,
       autoNormalizeScale: isAutoHumanoid,
@@ -452,9 +455,10 @@ export function ModelBrowserModal({
                 {inspectInfo && (
                   <>
                     {(() => {
+                      const parsedUnit = Number(unitScale);
                       const effFactor = inspectInfo.isHumanoid
                         ? (inspectInfo.recommendedScale || 1)
-                        : Math.max(0.0001, Number(unitScale) || 1);
+                        : (Number.isFinite(parsedUnit) && parsedUnit > 0 ? parsedUnit : (inspectInfo.recommendedScale || 1));
                       const finalDims: [number, number, number] = [
                         inspectInfo.boundsSize[0] * effFactor,
                         inspectInfo.boundsSize[1] * effFactor,

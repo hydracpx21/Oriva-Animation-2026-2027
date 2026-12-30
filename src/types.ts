@@ -829,10 +829,31 @@ export interface SceneEntry {
   environment: EnvironmentData;
 }
 
+export type GameStyleId =
+  | 'empty'
+  | 'fps'
+  | 'tps'
+  | 'rpg'
+  | 'horror'
+  | 'battle_royale'
+  | 'simulator'
+  | 'open_world'
+  | 'survival'
+  | 'racing'
+  | 'multiplayer';
+
+export interface ProjectMultiplayerConfig {
+  enabled: boolean;
+  maxPlayers: number;
+  roomCode?: string;
+}
+
 export interface Project {
   id: ID;
   name: string;
   engineMode?: '2d' | '3d';
+  gameStyle?: GameStyleId;
+  multiplayer?: ProjectMultiplayerConfig;
   createdAt: number;
   updatedAt: number;
   objects: SceneObject[];

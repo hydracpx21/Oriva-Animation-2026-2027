@@ -464,7 +464,7 @@ export function SettingsMenu({
                   <section className="settings-section">
                     <div className="settings-section-head">
                       <h3>Institucional &amp; Legal</h3>
-                      <p>DMC Studio LTD. · ORVIA ENGINE · Licenças de código aberto e documentos editáveis.</p>
+                      <p>DMC Studio LTD. · PRISM ENGINE · Licenças de código aberto e documentos editáveis.</p>
                     </div>
                     <div className="settings-actions">
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('about'); }}>

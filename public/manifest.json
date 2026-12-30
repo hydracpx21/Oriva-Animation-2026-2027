@@ -1,0 +1,26 @@
+{
+  "name": "PRISM ENGINE",
+  "short_name": "PRISM",
+  "description": "Criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#040507",
+  "theme_color": "#040507",
+  "icons": [
+    {
+      "src": "/assets/prism-favicon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/assets/prism-favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -48,19 +48,19 @@ function computeMobileDockSizes(viewportWidth: number, mobileDev = isMobileDevic
     };
   }
 
-  // ItsMagic-inspired balanced proportions on mobile landscape:
-  // ~24.5% Hierarchy/Files | ~47% 3D View | ~28.5% Inspector
-  const minCenter = Math.max(220, Math.round(safeW * 0.42));
+  // Balanced proportions matching reference layout:
+  // ~22.5% Hierarchy/Files | ~52.5% 3D View | ~25% Inspector
+  const minCenter = Math.max(250, Math.round(safeW * 0.48));
   const maxSideBudget = Math.max(280, safeW - minCenter);
-  const desiredLeft = Math.round(Math.max(166, Math.min(268, safeW * 0.245)));
-  const desiredRight = Math.round(Math.max(188, Math.min(304, safeW * 0.285)));
+  const desiredLeft = Math.round(Math.max(156, Math.min(242, safeW * 0.225)));
+  const desiredRight = Math.round(Math.max(176, Math.min(272, safeW * 0.25)));
   if (desiredLeft + desiredRight <= maxSideBudget) {
     return { left: desiredLeft, right: desiredRight };
   }
   const scale = maxSideBudget / Math.max(1, desiredLeft + desiredRight);
   return {
-    left: Math.max(148, Math.floor(desiredLeft * scale)),
-    right: Math.max(168, Math.floor(desiredRight * scale)),
+    left: Math.max(144, Math.floor(desiredLeft * scale)),
+    right: Math.max(162, Math.floor(desiredRight * scale)),
   };
 }
 
@@ -180,12 +180,15 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     }
   };
 
-  const importModel = async (file: File | null) => {
-    if (!file) return;
-    const p = useStudio.getState().project;
+  const importModel = async (fileList: FileList | File[] | null) => {
+    const files = fileList ? Array.from(fileList) : [];
+    if (!files.length) return;
+    const st = useStudio.getState();
+    const p = st.project;
     if (!p) return;
+    const targetColId = st.activeCollectionId ?? p.collections[0].id;
     try {
-      const res = await importModelFiles([file], p.collections[0].id, {
+      const res = await importModelFiles(files, targetColId, {
         unitScale: 1,
         autoNormalizeScale: true,
         centerOrigin: true,
@@ -193,8 +196,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       });
       useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
       const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
-      show(`${res.objects.length} objeto(s) importado(s)${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
-      useStudio.getState().log(`Modelo importado: ${file.name}`);
+      show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
+      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}`);
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
@@ -386,7 +389,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
           <div className="mobile-landscape-card">
             <RotateCw size={28} />
             <b>Modo Horizontal Obrigatório</b>
-            <p>Gire seu celular para a posição horizontal para utilizar a ORVIA ENGINE com o layout completo.</p>
+            <p>Gire seu celular para a posição horizontal para utilizar a PRISM ENGINE com o layout completo.</p>
             <button type="button" className="btn primary" onClick={() => void enterHorizontalFullscreen()}>
               <Maximize2 size={14} /> Ativar Tela Cheia Horizontal
             </button>
@@ -394,8 +397,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
         </div>
       )}
 
-      <input ref={fileRef} type="file" accept={SUPPORTED_MODEL_ACCEPT} hidden
-        onChange={(e) => void importModel(e.target.files?.[0] ?? null)} />
+      <input ref={fileRef} type="file" multiple accept={SUPPORTED_MODEL_ACCEPT} hidden
+        onChange={(e) => void importModel(e.target.files)} />
       <input ref={skyboxRef} type="file" multiple accept={`${SUPPORTED_SKYBOX_ACCEPT},.mtl,.bin`} hidden
         onChange={(e) => void importSkybox(e.target.files)} />
       <input ref={image2dRef} type="file" accept="image/*" hidden

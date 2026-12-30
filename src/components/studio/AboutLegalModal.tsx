@@ -158,7 +158,7 @@ export function AboutLegalModal() {
       if (editing) setDraft(parsed);
       showNotice(`Importado de “${file.name}”.`);
     } catch {
-      showNotice('Arquivo JSON inválido. Use um arquivo exportado pela ORVIA ENGINE.');
+      showNotice('Arquivo JSON inválido. Use um arquivo exportado pela PRISM ENGINE.');
     } finally {
       if (importRef.current) importRef.current.value = '';
     }
@@ -334,7 +334,7 @@ export function AboutLegalModal() {
       className="orl-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Sobre, Créditos e Informações Legais da ORVIA ENGINE"
+      aria-label="Sobre, Créditos e Informações Legais da PRISM ENGINE"
       onClick={() => {
         if (!editing) setOpen(false);
       }}
@@ -343,7 +343,7 @@ export function AboutLegalModal() {
         {/* Header */}
         <header className="orl-header">
           <div className="orl-header-title">
-            <span>ORVIA ENGINE</span>
+            <span>PRISM ENGINE</span>
             <span className="orl-header-sep">/</span>
             <span className="orl-header-sub">Institucional &amp; Legal</span>
           </div>

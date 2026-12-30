@@ -39,7 +39,7 @@ export function SupportOrviaPage({ onBack }: SupportOrviaPageProps) {
 
         <header className="support-hero">
           <div className="support-brand-mark" aria-hidden="true">
-            <img src="/assets/orvia-crest.png" alt="" draggable={false} />
+            <img src="/assets/prism-icon.png" alt="" draggable={false} />
           </div>
           <div className="support-eyebrow">{t('supportEyebrow')}</div>
           <h1>{t('supportOrvia')}</h1>

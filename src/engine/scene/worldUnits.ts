@@ -53,6 +53,21 @@ const MALE_NAME_RE =
 const NON_HUMAN_RE =
   /(dragon|dragao|dragão|horse|cavalo|\bdog\b|cachorro|\bcat\b|\bgato\b|wolf|lobo|\bbear\b|urso|\bbird\b|passaro|pássaro|\bfish\b|peixe|spider|aranha|insect|inseto|\btree\b|arvore|árvore|\bcar\b|carro|truck|caminhao|caminhão|building|predio|prédio|house|casa|\bmap\b|mapa|\broom\b|sala|\bcity\b|cidade|bridge|ponte|castle|castelo|tower|torre|arena|terrain|terreno|sword|espada|\bgun\b|\barma\b|rifle|pistol|pistola|\bbow\b|\barco\b|shield|escudo|\bhat\b|chapeu|chapéu|helmet|capacete|chair|cadeira|table|mesa|\bbox\b|caixa|chest|\bbau\b|\bbaú\b|door|porta|lamp|luminaria|prop)/i;
 
+const ENVIRONMENT_RE =
+  /(\bbuilding\b|\bpredio\b|\bprédio\b|\bhouse\b|\bcasa\b|\bmap\b|\bmapa\b|\broom\b|\bsala\b|\bcity\b|\bcidade\b|\bbridge\b|\bponte\b|\bcastle\b|\bcastelo\b|\btower\b|\btorre\b|\barena\b|\bterrain\b|\bterreno\b|\bstadium\b|\bestadio\b|\bestádio\b|\bgarage\b|\bgaragem\b|\bwarehouse\b|\bgalpao\b|\bgalpão\b|\bstreet\b|\brua\b|\broad\b|\bestrada\b|\bhighway\b|\btrack\b|\bpista\b|\bcircuit\b|\bcircuito\b|\btown\b|\bvila\b|\bvillage\b|\bworld\b|\bmundo\b|\bisland\b|\bilha\b|\bmountain\b|\bmontanha\b|\bforest\b|\bfloresta\b|\bpark\b|\bparque\b|\bdungeon\b|\blevel\b|\bfase\b|\bstage\b|\bcenario\b|\bcenário\b|\benvironment\b|\binterior\b|\bhall\b|\boffice\b|\bescritorio\b|\bkitchen\b|\bcozinha\b|\bbedroom\b|\bquarto\b|\bschool\b|\bescola\b|\bchurch\b|\bigreja\b|\btemple\b|\btemplo\b|\bhangar\b|\bstation\b|\bestacao\b|\bestação\b|\bshowroom\b|\bparking\b|\bestacionamento\b)/i;
+
+const TRUCK_RE =
+  /(\btruck\b|\bcaminhao\b|\bcaminhão\b|\blorry\b|\bsemi\s*truck\b|\btractor\s*trailer\b|\bfire\s*truck\b|\bfiretruck\b|\bbombeiro\b|\bbus\b|\bonibus\b|\bônibus\b|\bdump\s*truck\b|\bmonster\s*truck\b|\btrailer\b|\bcarreta\b|\bpickup\s*truck\b|\btanker\b)/i;
+
+const VAN_RE =
+  /(\bvan\b|\bambulance\b|\bambulancia\b|\bambulância\b|\bminivan\b|\bminibus\b|\bmicroonibus\b|\bsprinter\b|\bcamper\b|\bkombi\b|\bfurgao\b|\bfurgão\b|\bdelivery\s*van\b)/i;
+
+const MOTO_RE =
+  /(\bmotorcycle\b|\bmotorbike\b|\bmotocicleta\b|\bmoto\b|\bscooter\b|\bvespa\b|\bbicycle\b|\bbike\b|\bbicicleta\b|\bharley\b|\bducati\b|\byamaha\b|\bkawasaki\b|\bsuzuki\b|\bquad\b|\batv\b|\bchopper\b)/i;
+
+const CAR_RE =
+  /(\bcar\b|\bcars\b|\bcarro\b|\bcarros\b|\bvehicle\b|\bvehicles\b|\bveiculo\b|\bveículo\b|\bautomovel\b|\bautomóvel\b|\bautomobile\b|\bsedan\b|\bsuv\b|\bcoupe\b|\bcoupé\b|\bhatchback\b|\bconvertible\b|\broadster\b|\bmuscle\s*car\b|\bsports?\s*car\b|\bsuper\s*car\b|\bhyper\s*car\b|\brace\s*car\b|\bdrift\s*car\b|\btaxi\b|\bpolice\s*car\b|\bviatura\b|\bjeep\b|\bpickup\b|\bpick\s*up\b|\bf1\b|\bformula\s*1?\b|\bkart\b|\bbuggy\b|\brover\b|\bferrari\b|\bporsche\b|\blamborghini\b|\blambo\b|\bbugatti\b|\bmclaren\b|\bbmw\b|\baudi\b|\bmercedes\b|\bamg\b|\bford\b|\bmustang\b|\bcamaro\b|\bcorvette\b|\bdodge\b|\bchallenger\b|\bcharger\b|\bchevrolet\b|\bchevy\b|\btoyota\b|\bsupra\b|\bnissan\b|\bgtr\b|\bskyline\b|\br32\b|\br33\b|\br34\b|\br35\b|\bhonda\b|\bcivic\b|\bnsx\b|\bmazda\b|\brx\s*7\b|\brx\s*8\b|\bmiata\b|\bsubaru\b|\bwrx\b|\bimpreza\b|\bmitsubishi\b|\bevo\b|\blancer\b|\bvolkswagen\b|\bvw\b|\bgolf\b|\bbeetle\b|\bfusca\b|\btesla\b|\bcybertruck\b|\bpagani\b|\bkoenigsegg\b|\baston\s*martin\b|\bbentley\b|\brolls\s*royce\b|\bjaguar\b|\bmaserati\b|\balfa\s*romeo\b|\bfiat\b|\bvolvo\b|\bhyundai\b|\bkia\b|\bpeugeot\b|\brenault\b|\bcitroen\b|\bshelby\b|\bviper\b|\bacura\b|\blexus\b|\binfiniti\b|\bcadillac\b|\bhummer\b|\bwrangler\b|\bbronco\b|\baventador\b|\bhuracan\b|\bchiron\b|\bveyron\b|\bsenna\b|\b911\b|\bgt3\b|\bgt40\b|\bopala\b|\bdelorean\b)/i;
+
 const UNIT_CANDIDATES: Array<{ factor: number; label: string }> = [
   { factor: 1, label: 'm' },
   { factor: 0.01, label: 'cm → m' },
@@ -64,6 +79,44 @@ const UNIT_CANDIDATES: Array<{ factor: number; label: string }> = [
   { factor: 100, label: '×100 → m' },
   { factor: 1000, label: '×1000 → m' },
 ];
+
+type VehicleSpec = { label: string; targetLength: number; minOk: number; maxOk: number };
+
+function detectVehicleSpec(boundsSize: Vec3, options?: DetectImportUnitOptions): VehicleSpec | null {
+  const fileText = tokenizeName(options?.fileName || '');
+  const extraText = (options?.extraNames || []).map(tokenizeName).join(' ');
+  const combined = `${fileText} ${extraText}`.trim();
+  if (!combined) return null;
+
+  // Never shrink a whole city/track/garage/environment down to a single car size.
+  if (ENVIRONMENT_RE.test(fileText)) return null;
+
+  // Reject clearly non-vehicle upright shapes (e.g. a skyscraper, wall, or gun named "M4").
+  const sx = Math.abs(boundsSize[0] || 0);
+  const sy = Math.abs(boundsSize[1] || 0);
+  const sz = Math.abs(boundsSize[2] || 0);
+  const maxHoriz = Math.max(sx, sz);
+  if (maxHoriz <= 1e-4) return null;
+  if (sy > maxHoriz * 1.35) return null;
+
+  const matchIn = (text: string): VehicleSpec | null => {
+    if (TRUCK_RE.test(text)) return { label: 'caminhão/ônibus', targetLength: 8.5, minOk: 5.2, maxOk: 15.0 };
+    if (VAN_RE.test(text)) return { label: 'van', targetLength: 5.2, minOk: 3.8, maxOk: 7.2 };
+    if (MOTO_RE.test(text)) return { label: 'moto/bicicleta', targetLength: 2.1, minOk: 1.4, maxOk: 3.0 };
+    if (CAR_RE.test(text)) return { label: 'carro', targetLength: WORLD_SCALE_REF.carLength, minOk: 3.0, maxOk: 6.2 };
+    return null;
+  };
+
+  const fromFile = matchIn(fileText);
+  if (fromFile) return fromFile;
+
+  // Only fall back to internal mesh/material names when not inside an environment file.
+  if (!ENVIRONMENT_RE.test(extraText)) {
+    const fromExtra = matchIn(extraText);
+    if (fromExtra) return fromExtra;
+  }
+  return null;
+}
 
 function tokenizeName(raw: string): string {
   return (raw || '')
@@ -187,11 +240,11 @@ export function isLikelyHumanoidCharacter(
 
 /**
  * Detects non-meter export units (cm, mm, inches, dm, feet) and automatically
- * normalizes humanoid characters to exact natural adult heights:
- * - Male / default humanoid: 1.85 m
- * - Female humanoid: 1.65 m
- * Uses a strictly uniform scale factor so geometry, proportions, and rigging stay intact.
- * Non-character assets (buildings, maps, props, vehicles) preserve real meter dimensions.
+ * normalizes imported assets to real-world metric scale (1 unit = 1 m):
+ * - Humanoid characters: 1.85 m (male/default), 1.65 m (female)
+ * - Cars & vehicles: ~4.30 m (cars), ~5.20 m (vans), ~8.50 m (trucks/buses), ~2.10 m (bikes)
+ * - Non-meter cm/mm exports across ALL 3D formats (GLB, glTF, FBX, OBJ, DAE, STL, 3MF, PLY)
+ * Always uses a strictly uniform scale factor so geometry, proportions, and rigging stay intact.
  */
 export function detectImportUnitScale(
   boundsSize: Vec3,
@@ -204,6 +257,7 @@ export function detectImportUnitScale(
   const sy = Math.abs(boundsSize[1] || 0);
   const sz = Math.abs(boundsSize[2] || 0);
   const maxDim = Math.max(sx, sy, sz);
+  const maxHoriz = Math.max(sx, sz);
   const height = sy > 1e-4 ? sy : maxDim;
   const isHumanoid = isLikelyHumanoidCharacter(boundsSize, boneCount, options);
 
@@ -241,6 +295,37 @@ export function detectImportUnitScale(
       reason: `Personagem ${genderLabel} ajustado automaticamente para ${targetStr} m (original: ${height.toFixed(2)} un.)`,
       isHumanoid: true,
       gender,
+    };
+  }
+
+  // Vehicles (cars, vans, trucks, buses, motorcycles) — always real-world metric length.
+  const vehicleSpec = detectVehicleSpec(boundsSize, options);
+  if (vehicleSpec) {
+    if (maxHoriz >= vehicleSpec.minOk && maxHoriz <= vehicleSpec.maxOk) {
+      return { scale: 1, unitLabel: 'm', reason: null, isHumanoid: false, gender: null };
+    }
+    // Prefer an exact standard unit conversion when it hits real-world vehicle range.
+    for (const u of UNIT_CANDIDATES) {
+      if (u.factor === 1) continue;
+      const len = maxHoriz * u.factor;
+      if (len >= vehicleSpec.minOk && len <= vehicleSpec.maxOk) {
+        return {
+          scale: u.factor,
+          unitLabel: u.label,
+          reason: `Escala real de ${vehicleSpec.label} (${u.label}): ${maxHoriz.toFixed(2)} → ${len.toFixed(2)} m`,
+          isHumanoid: false,
+          gender: null,
+        };
+      }
+    }
+    const factor = vehicleSpec.targetLength / maxHoriz;
+    const targetStr = vehicleSpec.targetLength.toFixed(2).replace('.', ',');
+    return {
+      scale: factor,
+      unitLabel: `auto → ${targetStr} m`,
+      reason: `Escala real de ${vehicleSpec.label} ajustada para ${targetStr} m (original: ${maxHoriz.toFixed(2)} un.)`,
+      isHumanoid: false,
+      gender: null,
     };
   }
 
@@ -285,24 +370,49 @@ export function detectImportUnitScale(
     };
   }
 
-  // FBX non-rigged assets exported in cm (common in Maya/3dsMax/Blender FBX exports)
-  // Keep normal large maps (> 5000) untouched.
-  if (fmt === 'fbx' && !hasBones && maxDim >= 250 && maxDim <= 5000) {
-    return {
-      scale: 0.01,
-      unitLabel: 'cm → m',
-      reason: `FBX detectado provavelmente em centímetros (${maxDim.toFixed(0)} → ${(maxDim * 0.01).toFixed(2)} m)`,
-      isHumanoid: false,
-      gender: null,
-    };
-  }
+  const fileText = tokenizeName(options?.fileName || '');
+  const isEnv = ENVIRONMENT_RE.test(fileText);
 
-  // Extreme non-meter millimeter exports for ordinary props/models
+  // Extreme non-meter millimeter exports (including large environments authored in mm)
   if (maxDim >= 50000) {
     return {
       scale: 0.001,
       unitLabel: 'mm → m',
       reason: `Escala extrema detectada (${maxDim.toFixed(0)} → ${(maxDim * 0.001).toFixed(1)} m)`,
+      isHumanoid: false,
+      gender: null,
+    };
+  }
+
+  // Environments explicitly named as maps/cities/buildings only downscale when absurdly oversized (cm export).
+  if (isEnv) {
+    if (maxDim >= 5000) {
+      return {
+        scale: 0.01,
+        unitLabel: 'cm → m',
+        reason: `Cenário grande detectado em centímetros (${maxDim.toFixed(0)} → ${(maxDim * 0.01).toFixed(1)} m)`,
+        isHumanoid: false,
+        gender: null,
+      };
+    }
+    return { scale: 1, unitLabel: 'm', reason: null, isHumanoid: false, gender: null };
+  }
+
+  // Generic non-environment 3D models (GLB, glTF, FBX, OBJ, DAE, PLY) exported in mm or cm
+  if (maxDim >= 2000 && maxDim < 50000) {
+    return {
+      scale: 0.001,
+      unitLabel: 'mm → m',
+      reason: `Modelo detectado em milímetros (${maxDim.toFixed(0)} mm → ${(maxDim * 0.001).toFixed(2)} m)`,
+      isHumanoid: false,
+      gender: null,
+    };
+  }
+  if (maxDim >= 60 && maxDim < 2000) {
+    return {
+      scale: 0.01,
+      unitLabel: 'cm → m',
+      reason: `Modelo detectado em centímetros (${maxDim.toFixed(0)} cm → ${(maxDim * 0.01).toFixed(2)} m)`,
       isHumanoid: false,
       gender: null,
     };

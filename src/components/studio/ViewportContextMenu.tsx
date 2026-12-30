@@ -81,6 +81,7 @@ export function ViewportContextMenu({
   const addParticles = useStudio((s) => s.addParticles);
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
+  const addGodotNode = useStudio((s) => s.addGodotNode);
   const setSelection = useStudio((s) => s.setSelection);
   const setMode = useStudio((s) => s.setMode);
   const setSelectMode = useStudio((s) => s.setSelectMode);
@@ -281,6 +282,9 @@ export function ViewportContextMenu({
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera())}>
                   <Camera size={13} /> <span>Câmera 2D</span>
                 </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addGodotNode('2d:Outline2D'))}>
+                  <Scan size={13} /> <span>Outline2D</span>
+                </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addEmpty())}>
                   <Layers size={13} /> <span>Nó Vazio 2D</span>
                 </button>
@@ -298,6 +302,9 @@ export function ViewportContextMenu({
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera('xrcamera3d'))}>
                   <Camera size={13} /> <span>XRCamera3D</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addGodotNode('3d:Outline3D'))}>
+                  <Scan size={13} /> <span>Outline3D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addArmature())}>
                   <Bone size={13} /> <span>Armadura / Rig</span>

@@ -9,7 +9,9 @@ import {
   FileCode2,
   FileJson,
   FilePlus2,
+  Folder,
   FolderInput,
+  FolderOpen,
   FolderPlus,
   Image as ImageIcon,
   Layers,
@@ -28,6 +30,9 @@ import {
 import { useStudio } from '../../store/studioStore';
 import { notify } from '../../store/toastStore';
 import { resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { clock } from '../../store/clock';
+import { importModelFiles, importSkyboxFile } from '../../engine/io/modelIO';
+import { audioEngine } from '../../engine/audio/audioEngine';
 import {
   type OrviaFsEntry,
   collectFolders,
@@ -92,8 +97,8 @@ const FILE_TEMPLATES = [
 function entryIcon(entry: OrviaFsEntry, isOpen: boolean) {
   if (entry.kind === 'folder') {
     return (
-      <span className={`ofs-ico ofs-folder-emoji ${isOpen ? 'folder-open' : 'folder'}`} aria-hidden="true">
-        📁
+      <span className={`ofs-ico ${isOpen ? 'folder-open' : 'folder'}`} aria-hidden="true">
+        {isOpen ? <FolderOpen size={13} /> : <Folder size={13} />}
       </span>
     );
   }
@@ -208,6 +213,8 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addImageTexture = useStudio((s) => s.addImageTexture);
+  const addAudioClip = useStudio((s) => s.addAudioClip);
+  const importIntoTarget = useStudio((s) => s.importIntoTarget);
 
   const [entries, setEntries] = useState<OrviaFsEntry[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
@@ -238,7 +245,8 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const [deleteEntry, setDeleteEntry] = useState<OrviaFsEntry | null>(null);
   const [busyAction, setBusyAction] = useState(false);
 
-  const imgInputRef = useRef<HTMLInputElement>(null);
+  const nativeImportRef = useRef<HTMLInputElement>(null);
+  const importTargetFolderRef = useRef<string>('');
   const reqSeqRef = useRef(0);
   const projectRef = useRef(project);
   projectRef.current = project;
@@ -653,48 +661,137 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   };
 
 
-  const handleExternalImagesDrop = async (files: FileList | File[], targetFolder?: string) => {
-    const imgs = Array.from(files).filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
-    if (!imgs.length) return;
-    const folder = targetFolder || (is2d ? 'Sprites' : 'Textures');
+  const handleNativeImport = async (files: FileList | File[], targetFolder?: string) => {
+    const allFiles = Array.from(files);
+    if (!allFiles.length) return;
+    const isModelFile = (f: File) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3mf|3ds|mtl|bin)$/i.test(f.name);
+    const isSkyboxHdr = (f: File) => /\.(hdr|exr)$/i.test(f.name);
+    const isImageFile = (f: File) => (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name)) && !isSkyboxHdr(f);
+    const isAudioFile = (f: File) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/i.test(f.name);
+    const isTextAsset = (f: File) => /\.(oscene|omat|obp|omodel|osprite|otex|oaudio|luau|lua|json|cfg|txt|md|glsl|wgsl|srt)$/i.test(f.name);
+
+    const modelFiles = allFiles.filter(isModelFile);
+    const hdrFiles = allFiles.filter(isSkyboxHdr);
+    const imageFiles = allFiles.filter(isImageFile);
+    const audioFiles = allFiles.filter(isAudioFile);
+    const textFiles = allFiles.filter((f) => !isModelFile(f) && !isSkyboxHdr(f) && !isImageFile(f) && !isAudioFile(f) && isTextAsset(f));
+
+    const summary: string[] = [];
     setBusyAction(true);
     setError(null);
-    let count = 0;
     try {
-      for (const file of imgs) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = () => reject(new Error('Falha ao ler imagem.'));
-          reader.readAsDataURL(file);
+      // 1. Native 3D model pipeline (supports multi-file glTF+bin+textures / obj+mtl)
+      if (modelFiles.length > 0 && !is2d) {
+        const st = useStudio.getState();
+        const colId = st.activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
+        const companions = allFiles.filter((f) => isImageFile(f) && modelFiles.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name)));
+        const payload = await importModelFiles([...modelFiles, ...companions], colId, {
+          unitScale: 1,
+          autoNormalizeScale: true,
+          centerOrigin: true,
+          placeOnFloor: false,
         });
-        const dims = await new Promise<{ w: number; h: number }>((resolve) => {
-          const img = new Image();
-          img.onload = () => resolve({ w: img.naturalWidth || img.width || 512, h: img.naturalHeight || img.height || 512 });
-          img.onerror = () => resolve({ w: 512, h: 512 });
-          img.src = dataUrl;
-        });
-        await uploadDiskImage(project.id, file.name, dataUrl, folder);
-        if (is2d && folder.toLowerCase().startsWith('sprite')) {
-          addImageSprite(file.name, dataUrl, dims.w, dims.h);
-        } else {
-          addImageTexture(file.name, dataUrl, dims.w, dims.h);
-        }
-        count++;
+        importIntoTarget(payload, { mode: 'root', collectionId: colId });
+        setExpanded((prev) => new Set(prev).add('Models'));
+        summary.push(`${payload.objects.length} objeto(s) 3D`);
       }
-      if (folder) setExpanded((prev) => new Set(prev).add(folder));
-      notify(`${count} imagem(ns) importada(s) em res://${folder}/`);
+
+      // 2. Native HDR / EXR Skybox pipeline
+      for (const hdr of hdrFiles) {
+        const skybox = await importSkyboxFile(hdr);
+        useStudio.getState().mutate('Definir skybox oficial', (p) => {
+          p.environment.background = 'skybox';
+          p.environment.skybox = skybox;
+        });
+        summary.push(`skybox ${skybox.name}`);
+      }
+
+      // 3. Native Image / Texture / Sprite pipeline
+      const standaloneImages = modelFiles.length > 0 && !is2d && modelFiles.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name))
+        ? []
+        : imageFiles;
+      if (standaloneImages.length > 0) {
+        const folder = targetFolder || (is2d ? 'Sprites' : 'Textures');
+        for (const file of standaloneImages) {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result));
+            reader.onerror = () => reject(new Error('Falha ao ler imagem.'));
+            reader.readAsDataURL(file);
+          });
+          const dims = await new Promise<{ w: number; h: number }>((resolve) => {
+            const img = new Image();
+            img.onload = () => resolve({ w: img.naturalWidth || img.width || 512, h: img.naturalHeight || img.height || 512 });
+            img.onerror = () => resolve({ w: 512, h: 512 });
+            img.src = dataUrl;
+          });
+          await uploadDiskImage(project.id, file.name, dataUrl, folder);
+          if (is2d && folder.toLowerCase().startsWith('sprite')) {
+            addImageSprite(file.name, dataUrl, dims.w, dims.h);
+          } else {
+            addImageTexture(file.name, dataUrl, dims.w, dims.h);
+          }
+        }
+        if (folder) setExpanded((prev) => new Set(prev).add(folder));
+        summary.push(`${standaloneImages.length} imagem(ns)`);
+      }
+
+      // 4. Native Audio pipeline
+      if (audioFiles.length > 0) {
+        const st = useStudio.getState();
+        const startFrame = Math.round(clock.frame);
+        const existingCount = st.project?.audioClips?.length ?? 0;
+        for (let i = 0; i < audioFiles.length; i++) {
+          const file = audioFiles[i];
+          const clip = await audioEngine.createClipFromFile(
+            file,
+            file.name.replace(/\.[^.]+$/, ''),
+            startFrame,
+            'sfx',
+            existingCount + i,
+          );
+          addAudioClip(clip);
+        }
+        setExpanded((prev) => new Set(prev).add('Audio'));
+        summary.push(`${audioFiles.length} áudio(s)`);
+      }
+
+      // 5. Native Engine / Script / Config files directly into res://
+      if (textFiles.length > 0) {
+        const folder = targetFolder || 'Config';
+        for (const file of textFiles) {
+          const text = await file.text();
+          const relPath = folder ? `${folder}/${file.name}` : file.name;
+          try {
+            await createDiskFile(project.id, relPath, text);
+          } catch {
+            await writeDiskFile(project.id, relPath, text);
+          }
+        }
+        if (folder) setExpanded((prev) => new Set(prev).add(folder));
+        summary.push(`${textFiles.length} arquivo(s)`);
+      }
+
+      if (summary.length > 0) {
+        notify(`Importado no projeto: ${summary.join(' · ')}`);
+      } else {
+        notify('Formato não suportado pelo importador nativo da PRISM ENGINE.');
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao importar imagem.');
+      setError(err instanceof Error ? err.message : 'Erro ao importar recurso.');
     } finally {
       setBusyAction(false);
     }
   };
 
-  const triggerAddImage = () => {
-    if (is2d && onAddImage2D) onAddImage2D();
-    else imgInputRef.current?.click();
+  const openNativeImport = (folder?: string) => {
+    importTargetFolderRef.current = folder ?? (selectedDir() || (is2d ? 'Sprites' : 'Textures'));
+    nativeImportRef.current?.click();
   };
+
+  // Preserve parent callback compatibility when invoked explicitly from context menu
+  void onImportModel;
+  void onAddImage2D;
 
   const renderNode = (entry: OrviaFsEntry, depth: number) => {
     const isFolder = entry.kind === 'folder';
@@ -758,7 +855,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             setDropTargetPath(null);
             setDraggingPath(null);
             if (e.dataTransfer.files?.length) {
-              void handleExternalImagesDrop(e.dataTransfer.files, entry.path);
+              void handleNativeImport(e.dataTransfer.files, entry.path);
               return;
             }
             const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
@@ -866,15 +963,15 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   return (
     <div className={`ofs-root${compact ? ' compact' : ''}`}>
       <input
-        ref={imgInputRef}
+        ref={nativeImportRef}
         type="file"
-        accept="image/*"
+        accept="image/*,audio/*,.hdr,.exr,.glb,.gltf,.obj,.fbx,.stl,.dae,.ply,.3mf,.3ds,.mtl,.bin,.oscene,.omat,.obp,.luau,.lua,.json,.cfg,.txt,.md,.glsl,.wgsl,.srt"
         multiple
         hidden
         onChange={(e) => {
           const files = e.target.files;
-          if (files?.length) void handleExternalImagesDrop(files, is2d ? 'Sprites' : 'Textures');
-          if (imgInputRef.current) imgInputRef.current.value = '';
+          if (files?.length) void handleNativeImport(files, importTargetFolderRef.current || undefined);
+          if (nativeImportRef.current) nativeImportRef.current.value = '';
         }}
       />
 
@@ -967,7 +1064,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           setDropTargetPath(null);
           setDraggingPath(null);
           if (e.dataTransfer.files?.length) {
-            void handleExternalImagesDrop(e.dataTransfer.files, is2d ? 'Sprites' : 'Textures');
+            void handleNativeImport(e.dataTransfer.files, is2d ? 'Sprites' : 'Textures');
             return;
           }
           if (e.target !== e.currentTarget) return;
@@ -1033,6 +1130,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
               </button>
               <button type="button" className="ofs-ctx-item" onClick={() => { startCreate('file', ctxMenu.entry.path); setCtxMenu(null); }}>
                 <FilePlus2 size={13} /> Novo arquivo aqui
+              </button>
+              <button type="button" className="ofs-ctx-item" onClick={() => { openNativeImport(ctxMenu.entry.path); setCtxMenu(null); }}>
+                <Upload size={13} /> Importar para esta pasta…
               </button>
             </>
           ) : ctxMenu.entry.protected || ctxMenu.entry.name === 'Projeto.orvia' ? (
@@ -1163,7 +1263,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   className={`ofs-folder-opt${moveDest === '' ? ' active' : ''}`}
                   onClick={() => setMoveDest('')}
                 >
-                  <span className="ofs-ico ofs-folder-emoji" aria-hidden="true">📁</span> res:// (raiz)
+                  <span className="ofs-ico folder" aria-hidden="true"><Folder size={13} /></span> res:// (raiz)
                 </button>
                 {allFolders
                   .filter((f) => f !== moveEntry.path && !f.startsWith(`${moveEntry.path}/`))
@@ -1174,7 +1274,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                       className={`ofs-folder-opt${moveDest === folder ? ' active' : ''}`}
                       onClick={() => setMoveDest(folder)}
                     >
-                      <span className="ofs-ico ofs-folder-emoji" aria-hidden="true">📁</span> res://{folder}/
+                      <span className="ofs-ico folder" aria-hidden="true"><Folder size={13} /></span> res://{folder}/
                     </button>
                   ))}
               </div>

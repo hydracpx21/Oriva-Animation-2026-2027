@@ -319,6 +319,8 @@ const STYLIZED_FRAG = /* glsl */ `
 `;
 
 const OUTLINE_VERT = /* glsl */ `
+  #include <common>
+  #include <skinning_pars_vertex>
   uniform float uWidth;
   uniform float uJitter;
   uniform float uBoilSeed;
@@ -332,12 +334,18 @@ const OUTLINE_VERT = /* glsl */ `
   }
 
   void main() {
-    vec3 norm = normalize(normal);
+    #include <beginnormal_vertex>
+    #include <skinbase_vertex>
+    #include <skinnormal_vertex>
+    #include <begin_vertex>
+    #include <skinning_vertex>
+    float nLen = length(objectNormal);
+    vec3 norm = nLen > 1e-5 ? objectNormal / nLen : vec3(0.0, 1.0, 0.0);
     float j = 0.0;
     if (uJitter > 0.0001) {
-      j = (hash31(floor(position * 14.0) + uBoilSeed * 2.3) * 2.0 - 1.0) * uJitter;
+      j = (hash31(floor(transformed * 14.0) + uBoilSeed * 2.3) * 2.0 - 1.0) * uJitter;
     }
-    vec3 pos = position + norm * (uWidth + j);
+    vec3 pos = transformed + norm * (uWidth + j);
 
     vec4 worldPos = modelMatrix * vec4(pos, 1.0);
     if (uSmearAmount > 0.0001) {

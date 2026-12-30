@@ -2294,7 +2294,9 @@ export class EditorRenderer {
       ...this.boxes.values(),
       ...this.selectionEdges.values(),
     ]);
-    this.runtime.updateGrid(view.camera, activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target);
+    const gridFocus = activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target;
+    this.runtime.updateGrid(view.camera, gridFocus);
+    this.runtime.updateEditorShadows(gridFocus, this._weatherCamWorldPos);
     const baseExposure = view.data
       ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
       : this.runtime.globalExposure;
@@ -2339,6 +2341,7 @@ export class EditorRenderer {
         const prevHelpers = this.showOverlays;
         const prevGizmo = this.gizmoHelper.visible;
         this.gizmoHelper.visible = false;
+        this.runtime.setEditorSkySuppressed(true);
         this.runtime.setSelectionOutlinesAllowed(false);
         this.runtime.setHelpersVisible(false);
         this.applyCameraLens(pipCam.camera, pipData, pipW / Math.max(1, pipH));
@@ -2350,6 +2353,7 @@ export class EditorRenderer {
         this.renderer.render(this.scene, pipCam.camera);
         this.renderer.setScissorTest(false);
         this.renderer.setViewport(0, 0, fullW, fullH);
+        this.runtime.setEditorSkySuppressed(false);
         this.runtime.setHelpersVisible(prevHelpers);
         this.runtime.setSelectionOutlinesAllowed(true);
         this.gizmoHelper.visible = prevGizmo;

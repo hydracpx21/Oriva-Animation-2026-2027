@@ -135,7 +135,7 @@ export function CinematicIntro({ mode, onComplete }: Props) {
     <div
       className={`cine-intro mode-${mode} stage-${stage}${exiting ? ' is-exiting' : ''}`}
       role="region"
-      aria-label="ORVIA ENGINE"
+      aria-label="PRISM ENGINE"
     >
       <div className="ci-backdrop" aria-hidden="true" />
       <div className="ci-grid-floor" aria-hidden="true" />
@@ -148,14 +148,14 @@ export function CinematicIntro({ mode, onComplete }: Props) {
           <div className="ci-brand-frame">
             {!logoError ? (
               <img
-                src="/assets/orvia-logo.png"
-                alt="ORVIA ENGINE"
+                src="/assets/prism-logo.png"
+                alt="PRISM ENGINE"
                 className="ci-logo"
                 draggable={false}
                 onError={() => setLogoError(true)}
               />
             ) : (
-              <span className="ci-logo-text">ORVIA ENGINE</span>
+              <span className="ci-logo-text">PRISM ENGINE</span>
             )}
             <div className="ci-sheen" aria-hidden="true" />
           </div>

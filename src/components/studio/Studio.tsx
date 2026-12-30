@@ -52,9 +52,9 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     window.addEventListener('orvia:open-dock', onOpenDock);
     return () => window.removeEventListener('orvia:open-dock', onOpenDock);
   }, []);
-  const [leftWidth, setLeftWidth] = useState(() => Math.round(Math.max(210, Math.min(300, window.innerWidth * 0.2))));
-  const [rightWidth, setRightWidth] = useState(() => Math.round(Math.max(240, Math.min(340, window.innerWidth * 0.215))));
-  const [leftSplitPct, setLeftSplitPct] = useState(48);
+  const [leftWidth, setLeftWidth] = useState(() => Math.round(Math.max(210, Math.min(284, window.innerWidth * 0.205))));
+  const [rightWidth, setRightWidth] = useState(() => Math.round(Math.max(236, Math.min(316, window.innerWidth * 0.22))));
+  const [leftSplitPct, setLeftSplitPct] = useState(50);
   const leftColRef = useRef<HTMLDivElement>(null);
   const dragSplitRef = useRef<{
     type: 'left' | 'right' | 'leftY';
