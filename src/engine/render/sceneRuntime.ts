@@ -366,6 +366,8 @@ export class SceneRuntime {
   private helperGroup = new THREE.Group();
   private grid: THREE.Mesh;
   private gridMaterial: THREE.ShaderMaterial;
+  private checkerGround: THREE.Mesh;
+  private checkerMaterial: THREE.ShaderMaterial;
   private gridEnabled = true;
   private axes: THREE.AxesHelper;
   private ambient: THREE.AmbientLight;
@@ -665,6 +667,105 @@ export class SceneRuntime {
     this.grid.userData.helper = true;
     this.helperGroup.add(this.grid);
 
+    // Editor-only Unity-inspired infinite checkerboard ground plane (never part of user scenes/projects)
+    this.checkerMaterial = new THREE.ShaderMaterial({
+      uniforms: {
+        uColorA: { value: new THREE.Color('#666666') },
+        uColorB: { value: new THREE.Color('#848484') },
+        uFogColor: { value: new THREE.Color('#97bfe8') },
+        uFogStrength: { value: 0 },
+        uOpacity: { value: 1 },
+        uTileSize: { value: 1.0 },
+        uFade: { value: 320 },
+        uCameraPos: { value: new THREE.Vector3() },
+        uViewProj: { value: new THREE.Matrix4() },
+        uInvViewProj: { value: new THREE.Matrix4() },
+      },
+      vertexShader: `
+        out vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 1.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        precision highp float;
+        in vec2 vUv;
+        out vec4 fragColor;
+        uniform vec3 uColorA;
+        uniform vec3 uColorB;
+        uniform vec3 uFogColor;
+        uniform float uFogStrength;
+        uniform float uOpacity;
+        uniform float uTileSize;
+        uniform float uFade;
+        uniform vec3 uCameraPos;
+        uniform mat4 uViewProj;
+        uniform mat4 uInvViewProj;
+
+        // Analytic anti-aliased checkerboard (works identically for +/- coords, zero moire)
+        float checkerMask(vec2 p, float tileSize) {
+          vec2 coord = p / tileSize;
+          vec2 fw = max(abs(dFdx(coord)), abs(dFdy(coord)));
+          vec2 w = fw + 0.001;
+          vec2 i = 2.0 * (abs(fract((coord - 0.5 * w) * 0.5) - 0.5) - abs(fract((coord + 0.5 * w) * 0.5) - 0.5)) / w;
+          return clamp(0.5 - 0.5 * i.x * i.y, 0.0, 1.0);
+        }
+
+        void main() {
+          if (uOpacity < 0.005) discard;
+          vec2 ndc = vUv * 2.0 - 1.0;
+          vec4 nearH = uInvViewProj * vec4(ndc, -1.0, 1.0);
+          vec4 farH = uInvViewProj * vec4(ndc, 1.0, 1.0);
+          if (abs(nearH.w) < 1e-8 || abs(farH.w) < 1e-8) discard;
+          vec3 nearP = nearH.xyz / nearH.w;
+          vec3 farP = farH.xyz / farH.w;
+          vec3 ray = farP - nearP;
+          if (length(ray) < 1e-8 || abs(ray.y) < 1e-8) discard;
+
+          // Sit slightly below y=0 (shadow catcher at -0.002, grid at 0.0) to prevent any z-fighting
+          float planeY = -0.004;
+          float t = (planeY - nearP.y) / ray.y;
+          if (t < 0.0 || t > 1e7) discard;
+          vec3 hit = nearP + ray * t;
+
+          float dist = distance(hit, uCameraPos);
+          float fade = 1.0 - smoothstep(uFade * 0.14, uFade * 0.56, dist);
+          float sideAlpha = uCameraPos.y >= planeY ? 0.9 : 0.42;
+          float alpha = sideAlpha * uOpacity * fade;
+          if (alpha < 0.006) discard;
+
+          float mask = checkerMask(hit.xz, uTileSize);
+          vec3 color = mix(uColorA, uColorB, mask);
+
+          // Subtle macro variation every 10m to reinforce spatial scale like Unity reference planes
+          float macro = checkerMask(hit.xz, uTileSize * 10.0);
+          color *= mix(0.96, 1.04, macro);
+
+          if (uFogStrength > 0.01) {
+            float fogMix = smoothstep(8.0, mix(140.0, 24.0, clamp(uFogStrength, 0.0, 1.0)), dist) * clamp(uFogStrength, 0.0, 0.96);
+            color = mix(color, uFogColor, fogMix);
+          }
+
+          vec4 clip = uViewProj * vec4(hit, 1.0);
+          if (clip.w <= 0.0) discard;
+          gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+          fragColor = vec4(color, alpha);
+        }
+      `,
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      glslVersion: THREE.GLSL3,
+    });
+    this.checkerGround = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.checkerMaterial);
+    this.checkerGround.name = 'prism-editor-checker-ground';
+    this.checkerGround.frustumCulled = false;
+    this.checkerGround.renderOrder = -1;
+    this.checkerGround.userData.helper = true;
+    this.helperGroup.add(this.checkerGround);
+
     this.axes = new THREE.AxesHelper(1.6);
     this.axes.userData.helper = true;
     this.helperGroup.add(this.axes);
@@ -815,7 +916,9 @@ export class SceneRuntime {
 
   setHelpersVisible(visible: boolean) {
     this.helperGroup.visible = visible;
-    this.grid.visible = visible && this.gridEnabled && (this.project?.environment.gridVisible ?? true);
+    const gridOn = visible && this.gridEnabled && (this.project?.environment.gridVisible ?? true);
+    this.grid.visible = gridOn;
+    this.checkerGround.visible = gridOn && !this.is2dMode && !this.playHelpersHidden && !this.renderingOutput;
     this.editorShadowCatcher.visible = visible && this.editorSkyActive;
     for (const rt of this.runtimes.values()) {
       const objVis = this.isVisibleInHierarchy(rt.group);
@@ -1044,8 +1147,10 @@ export class SceneRuntime {
         this.scene.environmentIntensity = Math.min(2, Math.max(0.55, this.envReflectionIntensity * 0.92));
       }
 
-      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#434c59');
-      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#647082');
+      (this.checkerMaterial.uniforms.uColorA.value as THREE.Color).set('#666666');
+      (this.checkerMaterial.uniforms.uColorB.value as THREE.Color).set('#848484');
+      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#434952');
+      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#2c323b');
       if (markReflections && changed) {
         this.reflectionDirty = true;
       }
@@ -1073,8 +1178,10 @@ export class SceneRuntime {
       this.hemi.color.set(env.ambientColor);
       this.hemi.groundColor.set(env.giGroundColor ?? '#3d414a');
       this.hemi.intensity = giOn ? (env.giIntensity ?? 0.65) : 0;
-      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#61656d');
-      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#818691');
+      (this.checkerMaterial.uniforms.uColorA.value as THREE.Color).set('#3a3d42');
+      (this.checkerMaterial.uniforms.uColorB.value as THREE.Color).set('#4a4e54');
+      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#6f7580');
+      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#939aa8');
     }
 
     const baseEnv = this.skyboxEnvTex ?? this.defaultEnvTex;
@@ -1468,8 +1575,11 @@ export class SceneRuntime {
       this.lastReflDayFactor = -1;
       this.lastReflCloudDark = -1;
       this.lastReflFlash = 0;
-      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#61656d');
-      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#818691');
+      (this.checkerMaterial.uniforms.uColorA.value as THREE.Color).set(this.editorSkyActive ? '#666666' : '#3a3d42');
+      (this.checkerMaterial.uniforms.uColorB.value as THREE.Color).set(this.editorSkyActive ? '#848484' : '#4a4e54');
+      this.checkerMaterial.uniforms.uFogStrength.value = 0;
+      (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set(this.editorSkyActive ? '#434952' : '#6f7580');
+      (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set(this.editorSkyActive ? '#2c323b' : '#939aa8');
       this.gridMaterial.uniforms.uFogStrength.value = 0;
       for (const rt of this.runtimes.values()) {
         if (rt.kind === 'light' && rt.light && rt.baseLightIntensity !== undefined) {
@@ -1490,7 +1600,9 @@ export class SceneRuntime {
     const gridOpacity = Math.max(0.05, Math.min(1, edSettings.themePrefs.gridOpacity ?? 0.85));
     this.gridMaterial.uniforms.uIs2d.value = is2d ? 1 : 0;
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? gridOpacity : 0;
-    this.grid.visible = !this.playHelpersHidden && gridOn;
+    this.grid.visible = !this.playHelpersHidden && !this.renderingOutput && gridOn;
+    this.checkerMaterial.uniforms.uOpacity.value = (!is2d && gridOn) ? Math.max(0.18, Math.min(1, gridOpacity)) : 0;
+    this.checkerGround.visible = !is2d && !this.playHelpersHidden && !this.renderingOutput && this.helperGroup.visible && gridOn;
 
     if (!is2d && edSettings.themePrefs.viewportBgOverride && edSettings.themePrefs.viewportBgColor && !this.playHelpersHidden) {
       this.scene.background = new THREE.Color(edSettings.themePrefs.viewportBgColor);
@@ -1580,8 +1692,14 @@ export class SceneRuntime {
 
     // Darken visual editor grid lines at night and blend into atmospheric weather fog
     const gScale = lf.groundLightScale;
-    (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#61656d').multiplyScalar(Math.max(0.14, gScale));
-    (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#818691').multiplyScalar(Math.max(0.18, gScale));
+    const baseA = this.editorSkyActive ? '#666666' : '#3a3d42';
+    const baseB = this.editorSkyActive ? '#848484' : '#4a4e54';
+    (this.checkerMaterial.uniforms.uColorA.value as THREE.Color).set(baseA).multiplyScalar(Math.max(0.14, gScale));
+    (this.checkerMaterial.uniforms.uColorB.value as THREE.Color).set(baseB).multiplyScalar(Math.max(0.14, gScale));
+    (this.checkerMaterial.uniforms.uFogColor.value as THREE.Color).copy(lf.fogColor);
+    this.checkerMaterial.uniforms.uFogStrength.value = lf.fogActive ? Math.max(lf.fogStrength, (1 - lf.dayFactor) * 0.28) : 0;
+    (this.gridMaterial.uniforms.uMinor.value as THREE.Color).set('#6f7580').multiplyScalar(Math.max(0.14, gScale));
+    (this.gridMaterial.uniforms.uMajor.value as THREE.Color).set('#939aa8').multiplyScalar(Math.max(0.18, gScale));
     (this.gridMaterial.uniforms.uFogColor.value as THREE.Color).copy(lf.fogColor);
     this.gridMaterial.uniforms.uFogStrength.value = lf.fogActive ? Math.max(lf.fogStrength, (1 - lf.dayFactor) * 0.28) : 0;
 
@@ -5222,6 +5340,8 @@ export class SceneRuntime {
       this.helperGroup.visible = false;
       this.grid.visible = false;
       this.gridMaterial.uniforms.uGridAlpha.value = 0;
+      this.checkerGround.visible = false;
+      this.checkerMaterial.uniforms.uOpacity.value = 0;
       const showDebugBones = Boolean(this.project?.debugConfig?.showPlaySkeleton ?? useSettings.getState().debug.showPlaySkeleton);
       for (const rt of this.runtimes.values()) {
         if (rt.lightHelper) rt.lightHelper.visible = false;
@@ -5246,6 +5366,8 @@ export class SceneRuntime {
       const gridOn = showGrid && (this.project?.environment.gridVisible ?? true);
       this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
       this.grid.visible = gridOn;
+      this.checkerMaterial.uniforms.uOpacity.value = (!this.is2dMode && gridOn) ? 1 : 0;
+      this.checkerGround.visible = !this.is2dMode && gridOn;
       for (const rt of this.runtimes.values()) {
         const objVis = this.isVisibleInHierarchy(rt.group);
         if (rt.lightIcon) rt.lightIcon.visible = objVis;
@@ -5294,7 +5416,9 @@ export class SceneRuntime {
     this.gridEnabled = v;
     const gridOn = v && (this.project?.environment.gridVisible ?? true);
     this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
-    this.grid.visible = !this.playHelpersHidden && gridOn;
+    this.grid.visible = !this.playHelpersHidden && !this.renderingOutput && gridOn;
+    this.checkerMaterial.uniforms.uOpacity.value = (!this.is2dMode && gridOn) ? 1 : 0;
+    this.checkerGround.visible = !this.is2dMode && !this.playHelpersHidden && !this.renderingOutput && this.helperGroup.visible && gridOn;
   }
 
   updateGrid(camera: THREE.Camera, center: THREE.Vector3) {
@@ -5307,12 +5431,18 @@ export class SceneRuntime {
     (this.gridMaterial.uniforms.uInvViewProj.value as THREE.Matrix4).copy(invViewProj);
     const fade = Math.max(320, Math.min(24000, cameraPos.distanceTo(center) * 2.4));
     this.gridMaterial.uniforms.uFade.value = fade;
+
+    (this.checkerMaterial.uniforms.uCameraPos.value as THREE.Vector3).copy(cameraPos);
+    (this.checkerMaterial.uniforms.uViewProj.value as THREE.Matrix4).copy(viewProj);
+    (this.checkerMaterial.uniforms.uInvViewProj.value as THREE.Matrix4).copy(invViewProj);
+    this.checkerMaterial.uniforms.uFade.value = fade;
   }
 
   prepareOutput() {
     this.renderingOutput = true;
     this.helperGroup.visible = false;
     this.grid.visible = false;
+    this.checkerGround.visible = false;
     this.syncEditorSkyAndLighting();
     for (const rt of this.runtimes.values()) {
       if (rt.lightHelper) rt.lightHelper.visible = false;
@@ -5332,7 +5462,9 @@ export class SceneRuntime {
   restoreOutput() {
     this.renderingOutput = false;
     this.helperGroup.visible = true;
-    this.grid.visible = this.gridEnabled && (this.project?.environment.gridVisible ?? true);
+    const gridOn = this.gridEnabled && (this.project?.environment.gridVisible ?? true);
+    this.grid.visible = gridOn;
+    this.checkerGround.visible = !this.is2dMode && gridOn;
     this.setHelpersVisible(true);
     this.syncEditorSkyAndLighting();
     for (const rt of this.runtimes.values()) {
@@ -5451,6 +5583,8 @@ export class SceneRuntime {
     (this.editorShadowCatcher.material as THREE.Material).dispose();
     this.grid.geometry.dispose();
     this.gridMaterial.dispose();
+    this.checkerGround.geometry.dispose();
+    this.checkerMaterial.dispose();
     this.weatherUnsub?.();
     this.weatherUnsub = null;
     if (typeof window !== 'undefined') {

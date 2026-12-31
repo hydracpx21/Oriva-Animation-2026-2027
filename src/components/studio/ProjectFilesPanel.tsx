@@ -3,8 +3,16 @@ import { PrismFileIcon, PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { notify } from '../../store/toastStore';
 import { resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { usePlatformInput } from '../../lib/uiMode';
 import { clock } from '../../store/clock';
 import { importModelFiles, importSkyboxFile } from '../../engine/io/modelIO';
+import {
+  buildPackageImportPlan,
+  expandPackageFiles,
+  isPrimaryModelFile,
+  persistPackagePlanToProjectFs,
+  splitModelImportGroups,
+} from '../../engine/io/packageImport';
 import { getImportOptionsFromSettings } from '../../settings/settingsStore';
 import { audioEngine } from '../../engine/audio/audioEngine';
 import {
@@ -275,6 +283,7 @@ function sortTree(entries: PrismFsEntry[], asc: boolean): PrismFsEntry[] {
 }
 
 export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D }: Props) {
+  const { showMouseCommands: showMouse } = usePlatformInput();
   const project = useStudio((s) => s.project);
   const setSelection = useStudio((s) => s.setSelection);
   const setActiveCollection = useStudio((s) => s.setActiveCollection);
@@ -920,75 +929,86 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
 
 
   const handleNativeImport = async (files: FileList | File[], targetFolder?: string) => {
-    const allFiles = Array.from(files);
-    if (!allFiles.length) return;
+    const rawFiles = Array.from(files);
+    if (!rawFiles.length) return;
     const destFolder = (targetFolder ?? '').replace(/^\/+|\/+$/g, '');
-    const isModelFile = (f: File) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3mf|3ds|mtl|bin)$/i.test(f.name);
-    const isSkyboxHdr = (f: File) => /\.(hdr|exr)$/i.test(f.name);
-    const isImageFile = (f: File) => (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name)) && !isSkyboxHdr(f);
-    const isAudioFile = (f: File) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/i.test(f.name);
-    const isTextAsset = (f: File) => /\.(pscene|pvfx|pmat|pbp|pmodel|psprite|ptex|paudio|oscene|ovfx|omat|obp|omodel|osprite|otex|oaudio|luau|lua|json|cfg|txt|md|glsl|wgsl|srt|csv|xml|yaml|yml|ini|toml|js|ts|css|html)$/i.test(f.name);
 
-    const modelFiles = allFiles.filter(isModelFile);
-    const hdrFiles = allFiles.filter(isSkyboxHdr);
-    const imageFiles = allFiles.filter(isImageFile);
-    const audioFiles = allFiles.filter(isAudioFile);
-    const textFiles = allFiles.filter((f) => !isModelFile(f) && !isSkyboxHdr(f) && !isImageFile(f) && !isAudioFile(f) && isTextAsset(f));
-    const otherFiles = allFiles.filter((f) => !isModelFile(f) && !isSkyboxHdr(f) && !isImageFile(f) && !isAudioFile(f) && !isTextAsset(f));
-
-    const summary: string[] = [];
     setBusyAction(true);
     setError(null);
     setRootExpanded(true);
     if (destFolder) setExpanded((prev) => new Set(prev).add(destFolder));
     try {
-      // 1. Native 3D model pipeline (or raw file save if user is in a 2D scene)
-      if (modelFiles.length > 0 && is2d) {
-        for (const file of modelFiles) {
-          const dataUrl = await fileToDataUrl(file);
-          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
-          await uploadDiskBinary(project.id, relPath, dataUrl);
-        }
-        summary.push(`${modelFiles.length} arquivo(s) salvo(s) na pasta`);
-      } else if (modelFiles.length > 0) {
+      const expanded = await expandPackageFiles(rawFiles);
+      const allFiles = expanded.files;
+      if (!allFiles.length) {
+        notify('Nenhum arquivo válido encontrado para importar.');
+        return;
+      }
+
+      const plan = buildPackageImportPlan(expanded.items, {
+        destFolder,
+        packageName: expanded.packageName,
+        hasZip: expanded.hasZip,
+        forcePackageFolder: expanded.hasZip || allFiles.length > 1,
+      });
+
+      const { summaryText } = await persistPackagePlanToProjectFs(project.id, plan);
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        for (const fp of plan.foldersToExpand) next.add(fp);
+        return next;
+      });
+
+      const isModelOrCompanion = (f: File) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3mf|3ds|mtl|bin)$/i.test(f.name);
+      const isSkyboxHdr = (f: File) => /\.(hdr|exr)$/i.test(f.name);
+      const isImageFile = (f: File) => (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name)) && !isSkyboxHdr(f);
+      const isAudioFile = (f: File) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/i.test(f.name);
+
+      const primaryModels = allFiles.filter((f) => isPrimaryModelFile(f.name));
+      const modelAndCompanions = allFiles.filter(isModelOrCompanion);
+      const hdrFiles = allFiles.filter(isSkyboxHdr);
+      const imageFiles = allFiles.filter(isImageFile);
+      const audioFiles = allFiles.filter(isAudioFile);
+
+      const extraSummary: string[] = [];
+
+      // 1. Load 3D model(s) into the active 3D scene with all companion textures/MTL/BIN
+      if (primaryModels.length > 0 && !is2d) {
         const st = useStudio.getState();
         const colId = st.activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
-        const companions = allFiles.filter((f) => isImageFile(f) && modelFiles.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name)));
-        const payload = await importModelFiles([...modelFiles, ...companions], colId, getImportOptionsFromSettings());
-        importIntoTarget(payload, { mode: 'root', collectionId: colId });
-        if (destFolder) {
-          for (const file of modelFiles) {
-            const dataUrl = await fileToDataUrl(file);
-            await uploadDiskBinary(project.id, `${destFolder}/${file.name}`, dataUrl);
-          }
+        const needsImages = modelAndCompanions.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name));
+        const sharedCompanions = [
+          ...modelAndCompanions.filter((f) => !isPrimaryModelFile(f.name)),
+          ...(needsImages ? imageFiles : []),
+        ];
+        const groups = splitModelImportGroups([...primaryModels, ...sharedCompanions]);
+        let importedObjs = 0;
+        for (const group of groups.slice(0, 12)) {
+          const payload = await importModelFiles(group, colId, getImportOptionsFromSettings());
+          importIntoTarget(payload, { mode: 'root', collectionId: colId });
+          importedObjs += payload.objects.length;
         }
-        setExpanded((prev) => new Set(prev).add(destFolder || 'Models'));
-        summary.push(`${payload.objects.length} objeto(s) 3D`);
+        extraSummary.push(`${importedObjs} objeto(s) 3D`);
       }
 
-      // 2. Native HDR / EXR Skybox pipeline (plus exact folder copy if targeted)
-      for (const hdr of hdrFiles) {
-        const skybox = await importSkyboxFile(hdr);
-        useStudio.getState().mutate('Definir skybox oficial', (p) => {
-          p.environment.background = 'skybox';
-          p.environment.skybox = skybox;
-        });
-        if (destFolder) {
-          const dataUrl = await fileToDataUrl(hdr);
-          await uploadDiskBinary(project.id, `${destFolder}/${hdr.name}`, dataUrl);
+      // 2. Native HDR / EXR Skybox pipeline (only when no 3D models were imported or explicitly standalone)
+      if (hdrFiles.length > 0 && primaryModels.length === 0) {
+        for (const hdr of hdrFiles) {
+          const skybox = await importSkyboxFile(hdr);
+          useStudio.getState().mutate('Definir skybox oficial', (p) => {
+            p.environment.background = 'skybox';
+            p.environment.skybox = skybox;
+          });
+          extraSummary.push(`skybox ${skybox.name}`);
         }
-        summary.push(`skybox ${skybox.name}`);
       }
 
-      // 3. Images saved to the exact target folder (root res:// or chosen subfolder)
-      const standaloneImages = modelFiles.length > 0 && !is2d && modelFiles.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name))
-        ? []
-        : imageFiles;
+      // 3. Register standalone images as project textures/sprites
+      const hasCompanionModel = primaryModels.length > 0 && !is2d && primaryModels.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name));
+      const standaloneImages = hasCompanionModel ? [] : imageFiles;
       if (standaloneImages.length > 0) {
         for (const file of standaloneImages) {
           const dataUrl = await fileToDataUrl(file);
-          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
-          await uploadDiskBinary(project.id, relPath, dataUrl);
           const dims = await new Promise<{ w: number; h: number }>((resolve) => {
             const img = new Image();
             img.onload = () => resolve({ w: img.naturalWidth || img.width || 512, h: img.naturalHeight || img.height || 512 });
@@ -1001,10 +1021,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             addImageTexture(file.name, dataUrl, dims.w, dims.h);
           }
         }
-        summary.push(`${standaloneImages.length} imagem(ns)`);
       }
 
-      // 4. Native Audio pipeline (plus exact target folder save)
+      // 4. Native Audio pipeline
       if (audioFiles.length > 0) {
         const st = useStudio.getState();
         const startFrame = Math.round(clock.frame);
@@ -1019,42 +1038,14 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             existingCount + i,
           );
           addAudioClip(clip);
-          if (destFolder) {
-            const dataUrl = await fileToDataUrl(file);
-            await uploadDiskBinary(project.id, `${destFolder}/${file.name}`, dataUrl);
-          }
         }
-        setExpanded((prev) => new Set(prev).add(destFolder || 'Audio'));
-        summary.push(`${audioFiles.length} áudio(s)`);
       }
 
-      // 5. Text / script / engine files directly into target folder
-      if (textFiles.length > 0) {
-        for (const file of textFiles) {
-          const text = await file.text();
-          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
-          try {
-            await createDiskFile(project.id, relPath, text);
-          } catch {
-            await writeDiskFile(project.id, relPath, text);
-          }
-        }
-        summary.push(`${textFiles.length} arquivo(s)`);
-      }
-
-      // 6. Any other file type — saved verbatim as binary into the exact target folder
-      if (otherFiles.length > 0) {
-        for (const file of otherFiles) {
-          const dataUrl = await fileToDataUrl(file);
-          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
-          await uploadDiskBinary(project.id, relPath, dataUrl);
-        }
-        summary.push(`${otherFiles.length} arquivo(s)`);
-      }
-
-      if (summary.length > 0) {
-        notify(`Salvo em res://${destFolder ? `${destFolder}/` : ''}: ${summary.join(' · ')}`);
-      }
+      const rootLabel = plan.rootFolder ? `res://${plan.rootFolder}/` : 'res://';
+      const detail = [summaryText, ...extraSummary].filter(Boolean).join(' · ');
+      notify(plan.isPackage
+        ? `Pacote organizado em ${rootLabel} (${detail})`
+        : `Salvo em ${rootLabel}${detail ? `: ${detail}` : ''}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao importar recurso.');
     } finally {
@@ -1451,7 +1442,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         {favsExpanded && (
           favoriteEntries.length > 0
             ? favoriteEntries.map((fav) => renderNode(fav, 1, 'fav:'))
-            : <div className="ofs-fav-empty">Segure ou clique com o botão direito em um item para favoritar.</div>
+            : <div className="ofs-fav-empty">{showMouse ? 'Segure ou clique com o botão direito em um item para favoritar.' : 'Segure em um item para favoritar.'}</div>
         )}
 
         {/* Always-visible res:// Root Folder */}
@@ -1509,7 +1500,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             e.stopPropagation();
             openContextMenuAt(e.clientX, e.clientY, ROOT_FS_ENTRY);
           }}
-          title="res:// — segure ou clique com o botão direito para criar pastas, arquivos ou importar"
+          title={showMouse
+            ? 'res:// — segure ou clique com o botão direito para criar pastas, arquivos ou importar'
+            : 'res:// — segure para criar pastas, arquivos ou importar'}
         >
           <span
             className={`ofs-chevron${rootExpanded ? ' open' : ''}`}
@@ -1556,7 +1549,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             {visibleEntries.map((entry) => renderNode(entry, 1))}
             {!loading && visibleEntries.length === 0 && (
               <div className="ofs-root-empty">
-                Pasta vazia. Segure ou clique com o botão direito em res:// para criar ou importar.
+                {showMouse
+                  ? 'Pasta vazia. Segure ou clique com o botão direito em res:// para criar ou importar.'
+                  : 'Pasta vazia. Segure em res:// para criar ou importar.'}
               </div>
             )}
           </>

@@ -22,7 +22,7 @@ import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
 import { audioEngine } from '../../engine/audio/audioEngine';
 import { openAboutLegal } from '../../data/aboutLegalDocs';
-import { isMobileDevice } from '../../lib/uiMode';
+import { isMobileDevice, usePlatformInput } from '../../lib/uiMode';
 
 const THEMES: ThemeId[] = ['dark', 'midnight', 'graphite', 'light', 'system'];
 
@@ -212,6 +212,7 @@ export function SettingsMenu({
   const interfacePrefs = useSettings((s) => s.interfacePrefs);
   const themePrefs = useSettings((s) => s.themePrefs);
   const display = useSettings((s) => s.display);
+  const { showKeyboardCommands: showKbd } = usePlatformInput();
   const scriptEditor = useSettings((s) => s.scriptEditor);
   const rendering = useSettings((s) => s.rendering);
   const physics = useSettings((s) => s.physics);
@@ -271,15 +272,16 @@ export function SettingsMenu({
   );
 
   const filteredTabs = useMemo(() => {
+    const base = showKbd ? SETTINGS_TABS : SETTINGS_TABS.filter((item) => item.id !== 'shortcuts');
     const q = search.trim().toLowerCase();
-    if (!q) return SETTINGS_TABS;
-    return SETTINGS_TABS.filter(
+    if (!q) return base;
+    return base.filter(
       (item) =>
         item.label.toLowerCase().includes(q) ||
         item.group.toLowerCase().includes(q) ||
         item.keywords.includes(q),
     );
-  }, [search]);
+  }, [search, showKbd]);
 
   const effectiveTab: SettingsTab = filteredTabs.some((item) => item.id === tab)
     ? tab
@@ -1064,7 +1066,7 @@ export function SettingsMenu({
                 </div>
               )}
 
-              {effectiveTab === 'shortcuts' && <ShortcutsTab onMarkSaved={markSaved} />}
+              {effectiveTab === 'shortcuts' && showKbd && <ShortcutsTab onMarkSaved={markSaved} />}
 
               {effectiveTab === 'inputMap' && <InputMapTab onMarkSaved={markSaved} />}
 

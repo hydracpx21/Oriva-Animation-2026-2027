@@ -1223,7 +1223,7 @@ export function LuauScriptEditor() {
                 flushDraftToStore();
                 closeLuauEditor();
               }}
-              title="Fechar editor Luau (Esc)"
+              title={showKbd ? 'Fechar editor Luau (Esc)' : 'Fechar editor Luau'}
               aria-label="Fechar editor Luau"
             >
               <PrismIcons.Xmark size={16} />

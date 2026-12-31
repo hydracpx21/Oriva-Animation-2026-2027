@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
 import type { AxisGizmoDirection, EditorRenderer } from '../../engine/render/editorRenderer';
+import { usePlatformInput } from '../../lib/uiMode';
 
 interface AxisGizmo3DProps {
   rendererRef: RefObject<EditorRenderer | null>;
@@ -131,7 +132,11 @@ export function AxisGizmo3D({
   const cameraViewRef = useRef(cameraView);
   const orbitLockedRef = useRef(orbitLocked);
   const onExitCamRef = useRef(onExitCameraView);
-  const [tooltip, setTooltip] = useState<string>('Arraste para orbitar · clique em X/Y/Z para alinhar');
+  const { showMouseCommands: showMouse } = usePlatformInput();
+  const idleTooltip = showMouse
+    ? 'Arraste para orbitar · clique em X/Y/Z para alinhar'
+    : 'Arraste para orbitar · toque em X/Y/Z para alinhar';
+  const [tooltip, setTooltip] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [hoverAxis, setHoverAxis] = useState<AxisGizmoDirection | null>(null);
 
@@ -332,7 +337,7 @@ export function AxisGizmo3D({
       const def = AXES.find((a) => a.id === next);
       setTooltip(def ? `${def.title} · arraste para orbitar` : 'Arraste para orbitar');
     } else {
-      setTooltip('Arraste para orbitar · clique em X/Y/Z para alinhar');
+      setTooltip(null);
     }
   };
 
@@ -433,7 +438,7 @@ export function AxisGizmo3D({
   return (
     <div
       className={`axis-gizmo-3d${isDragging ? ' is-dragging' : ''}${hoverAxis ? ' is-axis-hover' : ''}${orbitLocked ? ' is-locked' : ''}`}
-      title={orbitLocked ? 'Câmera travada' : tooltip}
+      title={orbitLocked ? 'Câmera travada' : (tooltip ?? idleTooltip)}
       onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onDoubleClick={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >

@@ -29,6 +29,11 @@ import {
   importModelFiles,
   importSkyboxFiles,
 } from '../../engine/io/modelIO';
+import {
+  expandPackageFiles,
+  organizeImportedFilesInProjectFs,
+  splitModelImportGroups,
+} from '../../engine/io/packageImport';
 import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 import { Modal, Toast, useToast } from '../ui/controls';
 import { tryLockLandscapeOrientation, useFullscreenEditor } from '../../hooks/useFullscreenEditor';
@@ -198,13 +203,28 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
     if (!p) return;
     const targetColId = st.activeCollectionId ?? p.collections[0].id;
     try {
-      const res = await importModelFiles(files, targetColId, getImportOptionsFromSettings());
-      useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
-      const rigCount = res.objects.filter((o) => o.kind === 'armature').length;
+      const expanded = await expandPackageFiles(files);
+      if (!expanded.files.length) throw new Error('Nenhum arquivo válido encontrado no pacote.');
+      const groups = splitModelImportGroups(expanded.files);
+      let totalObjs = 0;
+      let rigCount = 0;
+      let animCount = 0;
+      for (const group of groups.slice(0, 12)) {
+        const res = await importModelFiles(group, targetColId, getImportOptionsFromSettings());
+        useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
+        totalObjs += res.objects.length;
+        rigCount += res.objects.filter((o) => o.kind === 'armature').length;
+        animCount += res.actions?.length ?? 0;
+      }
+      let folderInfo = '';
+      if (expanded.hasZip || expanded.files.length > 1) {
+        const org = await organizeImportedFilesInProjectFs(p.id, expanded).catch(() => null);
+        if (org) folderInfo = ` · res://${org.rootFolder}/ (${org.summaryText})`;
+      }
       const rigInfo = rigCount ? ' · esqueleto detectado' : '';
-      const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
-      show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${rigInfo}${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
-      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}${rigInfo}${animInfo}`);
+      const animInfo = animCount ? ` · ${animCount} animação(ões)` : '';
+      show(`${totalObjs} objeto(s) importado(s) de “${files[0].name}”${rigInfo}${animInfo}${folderInfo}.`, { title: 'Modelo importado', variant: 'success' });
+      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}${rigInfo}${animInfo}${folderInfo}`);
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {

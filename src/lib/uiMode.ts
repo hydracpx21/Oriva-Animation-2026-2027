@@ -70,11 +70,9 @@ export function isPhysicalKeyboardEvent(e: KeyboardEvent): boolean {
 }
 
 let internalMobile = isMobileDevice();
-let internalExtKeyboard = false;
-let internalExtMouse = internalMobile ? queryFineMouseConnected() : true;
-let internalActiveMode: InputPreferenceMode = internalMobile
-  ? (internalExtMouse ? 'hardware' : 'touch')
-  : 'hardware';
+let internalExtKeyboard = !internalMobile;
+let internalExtMouse = !internalMobile;
+let internalActiveMode: InputPreferenceMode = internalMobile ? 'touch' : 'hardware';
 let listenersBound = false;
 const subscribers = new Set<() => void>();
 
@@ -97,15 +95,16 @@ function buildState(): PlatformInputState {
   const hasMouse = internalExtMouse;
   const hasAny = hasKbd || hasMouse;
   const activeMode: InputPreferenceMode = hasAny ? internalActiveMode : 'touch';
+  const hardwareActive = hasAny && activeMode === 'hardware';
   return {
     isMobile: true,
     hasExternalKeyboard: hasKbd,
     hasExternalMouse: hasMouse,
     hasAnyExternalPeripheral: hasAny,
     activeInputMode: activeMode,
-    showKeyboardCommands: hasKbd,
-    showMouseCommands: hasMouse,
-    showTouchControls: activeMode === 'touch',
+    showKeyboardCommands: hasKbd && hardwareActive,
+    showMouseCommands: hasMouse && hardwareActive,
+    showTouchControls: !hardwareActive,
   };
 }
 
@@ -128,6 +127,8 @@ function refreshAndNotify(): void {
     next.hasExternalKeyboard !== cachedState.hasExternalKeyboard ||
     next.hasExternalMouse !== cachedState.hasExternalMouse ||
     next.activeInputMode !== cachedState.activeInputMode ||
+    next.showKeyboardCommands !== cachedState.showKeyboardCommands ||
+    next.showMouseCommands !== cachedState.showMouseCommands ||
     next.showTouchControls !== cachedState.showTouchControls;
   cachedState = next;
   syncDocumentDataset(next);
@@ -163,28 +164,61 @@ function ensurePlatformListeners(): void {
   if (listenersBound || typeof window === 'undefined') return;
   listenersBound = true;
 
-  const syncMedia = () => {
-    internalMobile = isMobileDevice();
-    if (!internalMobile) {
+  let prevFineMatch = queryFineMouseConnected();
+
+  const onCoarseChange = () => {
+    const nowMobile = isMobileDevice();
+    const wasMobile = internalMobile;
+    internalMobile = nowMobile;
+    if (!nowMobile) {
       internalExtMouse = true;
       internalExtKeyboard = true;
       internalActiveMode = 'hardware';
-    } else {
-      const fine = queryFineMouseConnected();
-      internalExtMouse = fine;
-      if (!fine && !internalExtKeyboard) {
+    } else if (!wasMobile && nowMobile) {
+      // Switching into mobile mode (e.g. tablet detach / device toggle): start clean in touch mode.
+      internalExtMouse = false;
+      internalExtKeyboard = false;
+      internalActiveMode = 'touch';
+    }
+    prevFineMatch = queryFineMouseConnected();
+    refreshAndNotify();
+  };
+
+  const onFineChange = () => {
+    const fine = queryFineMouseConnected();
+    const wasFine = prevFineMatch;
+    prevFineMatch = fine;
+    const nowMobile = isMobileDevice();
+    internalMobile = nowMobile;
+    if (!nowMobile) {
+      internalExtMouse = true;
+      internalExtKeyboard = true;
+      internalActiveMode = 'hardware';
+    } else if (fine && !wasFine) {
+      internalExtMouse = true;
+      internalActiveMode = 'hardware';
+    } else if (!fine && wasFine) {
+      internalExtMouse = false;
+      if (!internalExtKeyboard) {
         internalActiveMode = 'touch';
-      } else if (fine && !internalExtKeyboard) {
-        internalActiveMode = 'hardware';
       }
     }
     refreshAndNotify();
   };
 
+  const onHidDisconnect = () => {
+    if (!isMobileDevice()) return;
+    internalExtKeyboard = false;
+    internalExtMouse = false;
+    internalActiveMode = 'touch';
+    prevFineMatch = queryFineMouseConnected();
+    refreshAndNotify();
+  };
+
   const coarseMq = window.matchMedia?.('(pointer: coarse)');
   const fineMq = window.matchMedia?.('(any-hover: hover) and (any-pointer: fine)');
-  coarseMq?.addEventListener('change', syncMedia);
-  fineMq?.addEventListener('change', syncMedia);
+  coarseMq?.addEventListener('change', onCoarseChange);
+  fineMq?.addEventListener('change', onFineChange);
 
   window.addEventListener(
     'pointerdown',
@@ -195,10 +229,17 @@ function ensurePlatformListeners(): void {
         internalActiveMode = 'hardware';
         refreshAndNotify();
       } else if (e.pointerType === 'touch') {
+        const fineNow = queryFineMouseConnected();
+        let dirty = false;
+        if (!fineNow && internalExtMouse) {
+          internalExtMouse = false;
+          dirty = true;
+        }
         if (internalActiveMode !== 'touch') {
           internalActiveMode = 'touch';
-          refreshAndNotify();
+          dirty = true;
         }
+        if (dirty) refreshAndNotify();
       }
     },
     { capture: true, passive: true },
@@ -230,12 +271,11 @@ function ensurePlatformListeners(): void {
     { capture: true },
   );
 
-  // Detect USB/Bluetooth HID keyboard/mouse plug/unplug events when supported (Chromium Android)
+  // Detect USB/Bluetooth HID keyboard/mouse unplug events when supported (Chromium Android)
   const navHid = (navigator as Navigator & {
     hid?: { addEventListener?: (t: string, cb: () => void) => void };
   }).hid;
-  navHid?.addEventListener?.('disconnect', syncMedia);
-  navHid?.addEventListener?.('connect', syncMedia);
+  navHid?.addEventListener?.('disconnect', onHidDisconnect);
 
   syncDocumentDataset(cachedState);
 }

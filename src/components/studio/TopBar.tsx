@@ -843,7 +843,7 @@ export function TopBar({
         document.body,
       )}
 
-      {helpModal === 'shortcuts' && (
+      {helpModal === 'shortcuts' && showKbd && (
         <Modal
           title="Atalhos de teclado"
           onClose={() => setHelpModal(null)}

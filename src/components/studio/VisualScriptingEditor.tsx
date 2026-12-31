@@ -1873,7 +1873,7 @@ export function VisualScriptingEditor() {
                                     data-pin-key={inPin.key}
                                     data-dir="in"
                                     style={{ color: PIN_TYPE_COLORS[inType] }}
-                                    title={showKbd ? `${inPin.label} (${PIN_TYPE_LABELS[inType]}) — Alt+clique desconecta` : `${inPin.label} (${PIN_TYPE_LABELS[inType]})`}
+                                    title={showKbd && showMouse ? `${inPin.label} (${PIN_TYPE_LABELS[inType]}) — Alt+clique desconecta` : `${inPin.label} (${PIN_TYPE_LABELS[inType]})`}
                                     onPointerDown={(e) => {
                                       e.stopPropagation();
                                       if (e.altKey) {
@@ -1913,7 +1913,7 @@ export function VisualScriptingEditor() {
                                     data-pin-key={outPin.key}
                                     data-dir="out"
                                     style={{ color: PIN_TYPE_COLORS[outType] }}
-                                    title={showKbd ? `${outPin.label} (${PIN_TYPE_LABELS[outType]}) — Alt+clique desconecta` : `${outPin.label} (${PIN_TYPE_LABELS[outType]})`}
+                                    title={showKbd && showMouse ? `${outPin.label} (${PIN_TYPE_LABELS[outType]}) — Alt+clique desconecta` : `${outPin.label} (${PIN_TYPE_LABELS[outType]})`}
                                     onPointerDown={(e) => {
                                       e.stopPropagation();
                                       if (e.altKey) {

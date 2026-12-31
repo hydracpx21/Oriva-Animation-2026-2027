@@ -170,7 +170,7 @@ function ensureGlobalInputListeners() {
     if (e.key) liveGlobalKeys.delete(e.key.toLowerCase());
   }, { passive: true });
   window.addEventListener('mousedown', (e) => {
-    if (getPlatformInputState().showKeyboardCommands) {
+    if (getPlatformInputState().showMouseCommands) {
       liveMouseButtons.add(e.button);
     }
   }, { passive: true });
@@ -178,13 +178,13 @@ function ensureGlobalInputListeners() {
     liveMouseButtons.delete(e.button);
   }, { passive: true });
   window.addEventListener('wheel', (e) => {
-    if (!getPlatformInputState().showKeyboardCommands) return;
+    if (!getPlatformInputState().showMouseCommands) return;
     const now = performance.now();
     if (e.deltaY < 0) liveMouseWheelPulse.up = now;
     else if (e.deltaY > 0) liveMouseWheelPulse.down = now;
   }, { passive: true });
   window.addEventListener('mousemove', (e) => {
-    if (!getPlatformInputState().showKeyboardCommands) return;
+    if (!getPlatformInputState().showMouseCommands) return;
     const locked = Boolean(document.pointerLockElement);
     const dragging = liveMouseButtons.has(2) || liveMouseButtons.has(1);
     if (locked || dragging) {
@@ -259,7 +259,9 @@ export function getInputActionStrength(
   const entry = inputMap.find((a) => a.name === actionName);
   if (!entry) return 0;
 
-  const allowKbdMouse = getPlatformInputState().showKeyboardCommands;
+  const platformInput = getPlatformInputState();
+  const allowKbd = platformInput.showKeyboardCommands;
+  const allowMouse = platformInput.showMouseCommands;
   const allowGamepad = opts?.allowGamepad ?? true;
   const dz = Math.max(0.02, Math.min(0.9, entry.deadzone ?? 0.15));
   const keySet = keys ?? liveGlobalKeys;
@@ -268,20 +270,20 @@ export function getInputActionStrength(
   let maxStrength = 0;
   for (const b of entry.bindings) {
     if (b.kind === 'key') {
-      if (!allowKbdMouse) continue;
+      if (!allowKbd) continue;
       if (keySet.has(b.code) || keySet.has(b.code.replace(/^Key/, '').toLowerCase())) {
         return 1;
       }
     } else if (b.kind === 'mouse') {
-      if (!allowKbdMouse) continue;
+      if (!allowMouse) continue;
       if (liveMouseButtons.has(b.button)) return 1;
     } else if (b.kind === 'mouse_wheel') {
-      if (!allowKbdMouse) continue;
+      if (!allowMouse) continue;
       const now = performance.now();
       const ts = b.dir < 0 ? liveMouseWheelPulse.up : liveMouseWheelPulse.down;
       if (ts > 0 && now - ts < 160) return 1;
     } else if (b.kind === 'mouse_axis') {
-      if (!allowKbdMouse) continue;
+      if (!allowMouse) continue;
       const now = performance.now();
       if (now - liveMouseDelta.lastAt < 80) {
         const v = b.axis === 'x' ? liveMouseDelta.x : liveMouseDelta.y;

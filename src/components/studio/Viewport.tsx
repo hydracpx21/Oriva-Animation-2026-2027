@@ -22,6 +22,11 @@ import {
 import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
 import { SUPPORTED_MODEL_ACCEPT, importModelFiles } from '../../engine/io/modelIO';
 import {
+  expandPackageFiles,
+  organizeImportedFilesInProjectFs,
+  splitModelImportGroups,
+} from '../../engine/io/packageImport';
+import {
   getAvailable2DScenes, isObjectCompatibleWithMode, resolveEngineMode,
   resolveHudScene, resolveHudSourceObjects,
 } from '../../engine/scene/modeIsolation';
@@ -400,11 +405,13 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     hitObjectId?: string | null,
     forceSceneAsset = false,
   ) => {
-    const arr = Array.from(files);
-    if (!arr.length) return;
+    const rawArr = Array.from(files);
+    if (!rawArr.length) return;
     const st = useStudio.getState();
     const p = st.project;
     if (!p) return;
+    const expanded = await expandPackageFiles(rawArr).catch(() => null);
+    const arr = expanded?.files.length ? expanded.files : rawArr;
     const imageFiles = arr.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
     const modelFiles = arr.filter((f) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3ds|mtl|bin)$/i.test(f.name));
     if (resolveEngineMode(p) === '2d') {
@@ -456,20 +463,30 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     }
     try {
       const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
-      const result = await importModelFiles(arr, colId, getImportOptionsFromSettings());
-      if (dropWorldPoint) {
-        const importedIds = new Set(result.objects.map((o) => o.id));
-        const roots = result.objects.filter((o) => !o.parentId || !importedIds.has(o.parentId));
-        for (const root of roots) {
-          root.transform.position = [
-            root.transform.position[0] + dropWorldPoint[0],
-            root.transform.position[1],
-            root.transform.position[2] + dropWorldPoint[2],
-          ];
+      const groups = splitModelImportGroups(arr);
+      let totalObjs = 0;
+      for (const group of groups.slice(0, 12)) {
+        const result = await importModelFiles(group, colId, getImportOptionsFromSettings());
+        if (dropWorldPoint) {
+          const importedIds = new Set(result.objects.map((o) => o.id));
+          const roots = result.objects.filter((o) => !o.parentId || !importedIds.has(o.parentId));
+          for (const root of roots) {
+            root.transform.position = [
+              root.transform.position[0] + dropWorldPoint[0],
+              root.transform.position[1],
+              root.transform.position[2] + dropWorldPoint[2],
+            ];
+          }
         }
+        st.importIntoTarget(result, { mode: 'root', collectionId: colId });
+        totalObjs += result.objects.length;
       }
-      st.importIntoTarget(result, { mode: 'root', collectionId: colId });
-      show(`${result.objects.length} objeto(s) adicionado(s) à cena.`, { title: 'Importação concluída', variant: 'success' });
+      let folderInfo = '';
+      if (expanded && (expanded.hasZip || expanded.files.length > 1)) {
+        const org = await organizeImportedFilesInProjectFs(p.id, expanded).catch(() => null);
+        if (org) folderInfo = ` · pasta res://${org.rootFolder}/ (${org.summaryText})`;
+      }
+      show(`${totalObjs} objeto(s) adicionado(s) à cena${folderInfo}.`, { title: 'Importação concluída', variant: 'success' });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Falha ao importar arquivo 3D.';
       show(msg, { title: 'Erro na importação', variant: 'error' });

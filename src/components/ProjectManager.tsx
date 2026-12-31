@@ -131,7 +131,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       );
       await saveProject(project, placeholderThumbnail(project.name, projectMode));
       setShowNew(false);
-      const origin = document.querySelector<HTMLElement>('.pm-new')?.getBoundingClientRect() ?? null;
+      const origin = document.querySelector<HTMLElement>('.pm-top-new')?.getBoundingClientRect() ?? null;
       onOpenProject(project, origin);
     } catch (err) {
       show(err instanceof Error ? err.message : 'Não foi possível criar e salvar o projeto.');
@@ -251,7 +251,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           <PrismIcons.Heart size={13} />
           <span>{t('supportOrvia')}</span>
         </button>
-        <button className="btn primary" onClick={() => setShowNew(true)}><PrismIcons.Plus size={14} /> {t('newProject')}</button>
+        <button className="btn primary pm-top-new" onClick={() => setShowNew(true)}><PrismIcons.Plus size={14} /> {t('newProject')}</button>
       </div>
 
       {showSupport ? (
@@ -286,7 +286,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
 
         {loading ? (
           <div className="pm-empty"><div className="loading-bar" style={{ maxWidth: 260, margin: '0 auto' }} /></div>
-        ) : (
+        ) : visible.length > 0 ? (
           <div className="pm-grid">
             {visible.map((p) => {
               const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
@@ -396,15 +396,8 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                 </article>
               );
             })}
-            <button type="button" className="pm-new" onClick={() => setShowNew(true)}>
-              <div className="plus"><PrismIcons.Plus size={18} /></div>
-              <b>{t('newProject')}</b>
-              <span>{t('emptyScene')} · 3D / 2D</span>
-            </button>
           </div>
-        )}
-
-        {!loading && visible.length === 0 && (
+        ) : (
           <div className="pm-empty">
             <h3>{projects.length ? t('noResults') : t('noProjects')}</h3>
             <p>{projects.length ? 'Tente buscar por outro nome ou limpe o filtro atual.' : t('noProjectsHint')}</p>

@@ -22,8 +22,9 @@ import { detectImportUnitScale, isLikelyHumanoidCharacter, uniformScaleForTarget
 import { detectAnimalSizeSpec } from '../scene/animalRealSizes';
 import { autoBuildHumanoidAvatar, createDefaultAnimationRigging } from '../rig/humanoidAvatar';
 import { applyAutoPhysicsToObjects } from '../physics/autoPhysics';
+import { expandPackageFiles } from './packageImport';
 
-export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf';
+export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf,.zip';
 export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gltf,.fbx,.obj,.dae,.stl,.ply,.3mf';
 
 export interface ModelImportOptions {
@@ -2614,7 +2615,9 @@ async function applyImportOptions(
 
 export async function inspectModelFiles(files: File[]): Promise<ModelInspectInfo> {
   if (!files.length) throw new Error('Nenhum arquivo selecionado.');
-  const parsed = await parseThreeObjectFromFiles(files);
+  const expanded = await expandPackageFiles(files);
+  if (!expanded.files.length) throw new Error('Nenhum arquivo válido encontrado no pacote.');
+  const parsed = await parseThreeObjectFromFiles(expanded.files);
   parsed.scene.updateMatrixWorld(true);
   let meshCount = 0;
   let objectCount = 0;
@@ -2715,9 +2718,11 @@ export async function importModelFiles(
   if (!files.length) throw new Error('Nenhum arquivo selecionado.');
   return runWithImportProgress('Importando modelo 3D', async (report) => {
     const label = files[0]?.name || 'modelo';
-    report(`Decodificando ${label}…`, 20);
+    report(`Preparando ${label}…`, 20);
     await yieldToMainThread();
-    const parsed = await parseThreeObjectFromFiles(files);
+    const expanded = await expandPackageFiles(files);
+    if (!expanded.files.length) throw new Error('Nenhum arquivo válido encontrado no pacote.');
+    const parsed = await parseThreeObjectFromFiles(expanded.files);
     report('Processando malhas, materiais e texturas…', 55);
     await yieldToMainThread();
     const res = await buildImportedModel(parsed.scene, parsed.primaryFile.name, collectionId, parsed.animations, options);

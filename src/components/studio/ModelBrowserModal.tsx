@@ -20,6 +20,10 @@ import {
   type ModelImportOptions,
   type ModelInspectInfo,
 } from '../../engine/io/modelIO';
+import {
+  expandPackageFiles,
+  organizeImportedFilesInProjectFs,
+} from '../../engine/io/packageImport';
 import { boneLabel } from '../../engine/rig/humanoid';
 import { formatDimensionsMeters } from '../../engine/scene/worldUnits';
 import { Modal, SelectField, useToast, Toast } from '../ui/controls';
@@ -164,17 +168,20 @@ export function ModelBrowserModal({
   );
 
   const stageFiles = async (fileList: FileList | File[]) => {
-    const arr = Array.from(fileList);
-    if (!arr.length) return;
-    setStagedFiles(arr);
+    const raw = Array.from(fileList);
+    if (!raw.length) return;
     setInspecting(true);
     setInspectError(null);
     setInspectInfo(null);
     try {
+      const expanded = await expandPackageFiles(raw);
+      const arr = expanded.files.length ? expanded.files : raw;
+      setStagedFiles(raw);
       const info = await inspectModelFiles(arr);
       setInspectInfo(info);
       setUnitScale(String(info.recommendedScale || 1));
     } catch (e: any) {
+      setStagedFiles(raw);
       setInspectError(e?.message ?? 'Não foi possível inspecionar este arquivo 3D.');
     } finally {
       setInspecting(false);
@@ -239,10 +246,17 @@ export function ModelBrowserModal({
         setCustomAssets(refreshed);
       }
 
+      let folderInfo = '';
+      const expanded = await expandPackageFiles(stagedFiles).catch(() => null);
+      if (expanded && (expanded.hasZip || expanded.files.length > 1)) {
+        const org = await organizeImportedFilesInProjectFs(project.id, expanded).catch(() => null);
+        if (org) folderInfo = ` · pasta res://${org.rootFolder}/ (${org.summaryText})`;
+      }
+
       show(
         targetMode === 'replace'
-          ? 'Malha do objeto substituída preservando hierarquia e rig.'
-          : `${payload.objects.length} objeto(s) importado(s) com sucesso.`,
+          ? `Malha do objeto substituída preservando hierarquia e rig${folderInfo}.`
+          : `${payload.objects.length} objeto(s) importado(s) com sucesso${folderInfo}.`,
         { title: 'Importação concluída', variant: 'success' },
       );
       setStagedFiles([]);

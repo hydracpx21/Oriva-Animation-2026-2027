@@ -608,28 +608,48 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       const hasFineMouse = window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
       return Boolean(coarse && hasTouch && !hasFineMouse);
     }
+    function queryFineMouse() {
+      return Boolean(window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches);
+    }
     let hwKeyboard = !isMobileDevice();
-    let hwMouse = !isMobileDevice() || Boolean(window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches);
-    let activeTouchInput = isMobileDevice() && !hwMouse;
+    let hwMouse = !isMobileDevice();
+    let activeTouchInput = isMobileDevice();
+    let prevFineMatch = queryFineMouse();
     function syncPlatformHint() {
       if (!touchHintEl) return;
       if (!isMobileDevice()) {
         touchHintEl.textContent = 'Arraste com mouse para girar/mover · Roda para zoom · WASD para câmera';
-      } else if (hwKeyboard && hwMouse) {
+      } else if (!activeTouchInput && hwKeyboard && hwMouse) {
         touchHintEl.textContent = 'Teclado + Mouse externos ativos · WASD e Roda do mouse';
-      } else if (hwKeyboard) {
+      } else if (!activeTouchInput && hwKeyboard) {
         touchHintEl.textContent = 'Teclado externo ativo (WASD) · Toque na tela para câmera';
-      } else if (hwMouse) {
+      } else if (!activeTouchInput && hwMouse) {
         touchHintEl.textContent = 'Mouse externo ativo · Roda para zoom';
       } else {
         touchHintEl.textContent = 'Arraste para girar/mover · Pinça para zoom';
       }
     }
     syncPlatformHint();
+    const fineMqExp = window.matchMedia ? window.matchMedia('(any-hover: hover) and (any-pointer: fine)') : null;
+    if (fineMqExp && fineMqExp.addEventListener) {
+      fineMqExp.addEventListener('change', () => {
+        const fine = queryFineMouse();
+        const wasFine = prevFineMatch;
+        prevFineMatch = fine;
+        if (!isMobileDevice()) return;
+        if (fine && !wasFine) { hwMouse = true; activeTouchInput = false; }
+        else if (!fine && wasFine) { hwMouse = false; if (!hwKeyboard) activeTouchInput = true; }
+        syncPlatformHint();
+      });
+    }
     window.addEventListener('pointerdown', (e) => {
       if (!isMobileDevice()) return;
       if (e.pointerType === 'mouse') { hwMouse = true; activeTouchInput = false; syncPlatformHint(); }
-      else if (e.pointerType === 'touch') { activeTouchInput = true; syncPlatformHint(); }
+      else if (e.pointerType === 'touch') {
+        if (!queryFineMouse()) hwMouse = false;
+        activeTouchInput = true;
+        syncPlatformHint();
+      }
     }, { capture: true, passive: true });
     window.addEventListener('pointermove', (e) => {
       if (!isMobileDevice()) return;
@@ -644,15 +664,15 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       }
     }, { capture: true });
     if (navigator.hid && navigator.hid.addEventListener) {
-      const resyncHid = () => {
+      const onHidDisconnect = () => {
         if (!isMobileDevice()) return;
-        const fine = Boolean(window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches);
-        hwMouse = fine;
-        activeTouchInput = !fine && !hwKeyboard;
+        hwKeyboard = false;
+        hwMouse = false;
+        activeTouchInput = true;
+        prevFineMatch = queryFineMouse();
         syncPlatformHint();
       };
-      navigator.hid.addEventListener('connect', resyncHid);
-      navigator.hid.addEventListener('disconnect', resyncHid);
+      navigator.hid.addEventListener('disconnect', onHidDisconnect);
     }
     function isMobileOnlyUiKind(k) {
       return k === 'mobile_joystick' || k === 'mobile_axis_pad' || k === 'mobile_vertical';
