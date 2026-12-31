@@ -58,6 +58,7 @@ import {
   Toggle, ToggleRow, Vec3Field,
 } from '../ui/controls';
 import { PrismIcons, PrismObjectIcon } from '../ui/PrismIcons';
+import { usePlatformInput } from '../../lib/uiMode';
 
 type Tab = 'object' | 'camera' | 'material' | 'style' | 'scene' | 'render';
 
@@ -116,6 +117,7 @@ function ObjectGlyph({
 
 export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () => void; onRenderVideo: () => void }) {
   const t = useT();
+  const { showKeyboardCommands: showKbd } = usePlatformInput();
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
   const workspace = useStudio((s) => s.workspace);
@@ -214,8 +216,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
       const snap = (ev as CustomEvent<WeatherLiveSnapshot>).detail;
       if (snap) setWeatherLive(snap);
     };
-    window.addEventListener('orvia:weather-live', onLive);
-    return () => window.removeEventListener('orvia:weather-live', onLive);
+    window.addEventListener('prism:weather-live', onLive);
+    return () => window.removeEventListener('prism:weather-live', onLive);
   }, []);
   const bodyRef = useRef<HTMLDivElement>(null);
   const texFileRef = useRef<HTMLInputElement>(null);
@@ -2396,7 +2398,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 />
                 {playTargetId === obj.id && (
                   <ToggleRow
-                    label="Controle integrado (WASD + Espaço)"
+                    label={showKbd ? 'Controle integrado (WASD + Espaço)' : 'Controle integrado (Joystick + Toque)'}
                     hint="Move na cena sem precisar programar"
                     on={playerMovementEnabled}
                     onChange={(v) => setPlayerMovementEnabled(v)}
@@ -3397,7 +3399,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           onChange={(v) => {
                             const next = v as WeatherType;
                             updateWeather({ currentWeather: next });
-                            window.dispatchEvent(new CustomEvent('orvia:weather-trigger', { detail: { type: next } }));
+                            window.dispatchEvent(new CustomEvent('prism:weather-trigger', { detail: { type: next } }));
                           }}
                           options={(Object.keys(WEATHER_LABELS) as WeatherType[]).map((key) => ({
                             value: key,
@@ -3432,7 +3434,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           type="button"
                           className="btn small"
                           style={{ flex: '1 1 auto' }}
-                          onClick={() => window.dispatchEvent(new CustomEvent('orvia:weather-randomize'))}
+                          onClick={() => window.dispatchEvent(new CustomEvent('prism:weather-randomize'))}
                         >
                           Sortear clima
                         </button>
@@ -3440,7 +3442,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           type="button"
                           className="btn small"
                           style={{ flex: '1 1 auto' }}
-                          onClick={() => window.dispatchEvent(new CustomEvent('orvia:weather-lightning'))}
+                          onClick={() => window.dispatchEvent(new CustomEvent('prism:weather-lightning'))}
                         >
                           Testar raio
                         </button>

@@ -25,7 +25,8 @@ interface RGB {
   b: number; // 0..255
 }
 
-const RECENT_KEY = 'orvia_recent_colors_v1';
+const RECENT_KEY = 'prism_recent_colors_v1';
+const LEGACY_RECENT_KEY = 'orvia_recent_colors_v1';
 
 const QUICK_PALETTE = [
   '#ffffff',
@@ -114,7 +115,7 @@ function hsvToRgb({ h, s, v }: HSV): RGB {
 
 function loadRecentColors(): string[] {
   try {
-    const raw = localStorage.getItem(RECENT_KEY);
+    const raw = localStorage.getItem(RECENT_KEY) ?? localStorage.getItem(LEGACY_RECENT_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];

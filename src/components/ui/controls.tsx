@@ -639,29 +639,29 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
 
   return (
     <div
-      className={`orvia-toast is-${item.variant}${exiting ? ' is-exit' : ''}${paused ? ' is-paused' : ''}`}
+      className={`prism-toast is-${item.variant}${exiting ? ' is-exit' : ''}${paused ? ' is-paused' : ''}`}
       role={item.variant === 'error' ? 'alert' : 'status'}
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
-      <div className="orvia-toast-accent" aria-hidden="true" />
-      <div className="orvia-toast-icon" aria-hidden="true">
+      <div className="prism-toast-accent" aria-hidden="true" />
+      <div className="prism-toast-icon" aria-hidden="true">
         <Icon size={16} />
       </div>
-      <div className="orvia-toast-body">
-        <div className="orvia-toast-title">{item.title}</div>
-        <div className="orvia-toast-msg">{item.message}</div>
+      <div className="prism-toast-body">
+        <div className="prism-toast-title">{item.title}</div>
+        <div className="prism-toast-msg">{item.message}</div>
       </div>
       <button
         type="button"
-        className="orvia-toast-close"
+        className="prism-toast-close"
         aria-label="Fechar notificação"
         onClick={close}
       >
         <PrismIcons.Xmark size={13} />
       </button>
       <div
-        className="orvia-toast-progress"
+        className="prism-toast-progress"
         style={{ animationDuration: `${item.duration}ms` }}
         aria-hidden="true"
       />
@@ -674,7 +674,7 @@ export function ToastHost() {
   const dismiss = useToastStore((s) => s.dismiss);
   if (!items.length) return null;
   return createPortal(
-    <div className="orvia-toast-stack" aria-live="polite">
+    <div className="prism-toast-stack" aria-live="polite">
       {items.map((item) => (
         <ToastCard key={item.id} item={item} onDismiss={dismiss} />
       ))}

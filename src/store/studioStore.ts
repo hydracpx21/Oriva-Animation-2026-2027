@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
-  ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, ID, LightData, LuauScriptAsset, LuauScriptRunContext, MaterialData,
-  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectStyleSettings,
+  ActionData, AIAgentData, AudioClip, BlueprintGraph, CharacterMovementConfig, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, ID, InputActionMapEntry, LightData, LuauScriptAsset, LuauScriptRunContext, MaterialData,
+  MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectAudioConfig, ProjectDebugConfig, ProjectStyleSettings,
   SceneEntry, SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
   Ui2DData, Ui2DKind, Vec3, VfxEffectData, Workspace,
 } from '../types';
+import { resolveCharacterConfig } from '../engine/input/inputMap';
 import { createEmptyBlueprint } from '../engine/blueprint/blueprintNodes';
 import { createDefaultVfxData } from '../engine/vfx/vfxEngine';
 import { LUAU_TEMPLATES } from '../engine/luau/luauLanguage';
@@ -325,6 +326,11 @@ interface StudioState {
 
   addObjectTag: (objectId: ID, tag: string) => void;
   removeObjectTag: (objectId: ID, tag: string) => void;
+  setObjectCharacter: (id: ID, patch: Partial<CharacterMovementConfig>, coalesce?: boolean) => void;
+  updateInputMap: (actions: InputActionMapEntry[], coalesce?: boolean) => void;
+  updateProjectAudioConfig: (patch: Partial<ProjectAudioConfig>, coalesce?: boolean) => void;
+  updateDebugConfig: (patch: Partial<ProjectDebugConfig>, coalesce?: boolean) => void;
+  pruneUnusedResources: () => { removedMaterials: number; removedTextures: number };
 }
 
 let coalesceState = { label: '', time: 0 };
@@ -1402,7 +1408,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     let data: VfxEffectData;
     try {
       const parsed = JSON.parse(rawJson);
-      const fallback = createDefaultVfxData(relPath.split('/').pop()?.replace(/\.ovfx$/i, '') || 'Efeito VFX');
+      const fallback = createDefaultVfxData(relPath.split('/').pop()?.replace(/\.(?:pvfx|ovfx)$/i, '') || 'Efeito VFX');
       data = {
         ...fallback,
         ...(parsed && typeof parsed === 'object' ? parsed : {}),
@@ -1413,7 +1419,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       };
     } catch {
       data = {
-        ...createDefaultVfxData(relPath.split('/').pop()?.replace(/\.ovfx$/i, '') || 'Efeito VFX'),
+        ...createDefaultVfxData(relPath.split('/').pop()?.replace(/\.(?:pvfx|ovfx)$/i, '') || 'Efeito VFX'),
         assetPath: relPath,
       };
     }
@@ -1429,7 +1435,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       void writeDiskFile(
         saveToDiskProjectId,
         cur.path,
-        JSON.stringify({ format: '.ovfx', version: 1, ...nextData }, null, 2),
+        JSON.stringify({ format: '.pvfx', version: 1, ...nextData }, null, 2),
       );
     }
   },
@@ -2999,13 +3005,28 @@ export const useStudio = create<StudioState>((set, get) => ({
       p.render.frameEnd = Math.max(p.render.frameEnd, actions[0].frameEnd);
       clock.setRange(actions[0].frameStart, actions[0].frameEnd);
     }
-    const primaryId = roots.find((r) => r.kind === 'armature')?.id ?? roots[0]?.id ?? objects[0]?.id;
+    const armRoot = roots.find((r) => r.kind === 'armature') ?? objects.find((o) => o.kind === 'armature');
+    if (armRoot && !armRoot.character) {
+      const pickAction = (re: RegExp) => actions.find((a) => re.test(a.name))?.id ?? null;
+      armRoot.character = resolveCharacterConfig({
+        enabled: true,
+        idleActionId: pickAction(/\b(idle|stand|breath|rest|parado)\b/i) ?? actions[0]?.id ?? null,
+        walkActionId: pickAction(/\b(walk|andar|caminhar|stroll)\b/i) ?? null,
+        runActionId: pickAction(/\b(run|sprint|correr|jog)\b/i) ?? null,
+        jumpActionId: pickAction(/\b(jump|leap|pular|salto)\b/i) ?? null,
+      });
+    }
+    const primaryId = armRoot?.id ?? roots[0]?.id ?? objects[0]?.id;
       set({
         selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
         activeMaterialId: materials[0]?.id ?? get().activeMaterialId,
         ...(get().shading === 'wireframe' ? { shading: 'material' } : {}),
+        ...(armRoot || actions.length ? { bottomTab: 'anim' } : {}),
       });
     });
+    if ((payload.actions?.length || payload.objects.some((o) => o.kind === 'armature')) && typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('prism:open-dock', { detail: { tab: 'anim' } }));
+    }
   },
   setTrackInterpolation: (trackIds, interp) => get().mutate('Interpolação', (p) => {
     const action = activeActionOf(p);
@@ -3577,6 +3598,75 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!obj || !obj.tags) return;
     obj.tags = obj.tags.filter((t) => t !== tag);
   }),
+
+  setObjectCharacter: (id, patch, coalesce = true) => get().mutate('Configurar movimento de personagem', (p) => {
+    const obj = findObjectContainer(p, id)?.obj;
+    if (!obj) return;
+    obj.character = resolveCharacterConfig({ ...(obj.character ?? {}), ...patch });
+  }, coalesce),
+
+  updateInputMap: (actions, coalesce = false) => get().mutate('Atualizar Input Map', (p) => {
+    p.inputMap = actions.map((a) => ({
+      ...a,
+      bindings: a.bindings.map((b) => ({ ...b })),
+    }));
+  }, coalesce),
+
+  updateProjectAudioConfig: (patch, coalesce = true) => get().mutate('Configurações de áudio do projeto', (p) => {
+    const prev = p.audioConfig ?? {
+      masterVolume: 1,
+      musicVolume: 0.85,
+      sfxVolume: 1,
+      dialogueVolume: 1,
+      muted: false,
+    };
+    p.audioConfig = { ...prev, ...patch };
+  }, coalesce),
+
+  updateDebugConfig: (patch, coalesce = false) => get().mutate('Configurações de depuração', (p) => {
+    const prev = p.debugConfig ?? {
+      showStats: false,
+      showPhysicsColliders: false,
+      showPlaySkeleton: false,
+      verboseLogs: false,
+    };
+    p.debugConfig = { ...prev, ...patch };
+  }, coalesce),
+
+  pruneUnusedResources: () => {
+    let removedMaterials = 0;
+    let removedTextures = 0;
+    get().mutate('Limpar recursos não utilizados', (p) => {
+      const usedMatIds = new Set<string>();
+      const usedTexIds = new Set<string>();
+      const scanObjects = (objs: SceneObject[]) => {
+        for (const o of objs) {
+          if (o.mesh?.materialId) usedMatIds.add(o.mesh.materialId);
+          if (o.ui2d?.textureId) usedTexIds.add(o.ui2d.textureId);
+        }
+      };
+      scanObjects(p.objects);
+      for (const sc of p.scenes ?? []) scanObjects(sc.objects);
+
+      const beforeMats = p.materials.length;
+      p.materials = p.materials.filter((m) => usedMatIds.has(m.id));
+      removedMaterials = beforeMats - p.materials.length;
+
+      for (const m of p.materials) {
+        if (m.textureId) usedTexIds.add(m.textureId);
+        if (m.normalTextureId) usedTexIds.add(m.normalTextureId);
+        if (m.roughnessTextureId) usedTexIds.add(m.roughnessTextureId);
+        if (m.metallicTextureId) usedTexIds.add(m.metallicTextureId);
+        if (m.emissiveTextureId) usedTexIds.add(m.emissiveTextureId);
+        if (m.aoTextureId) usedTexIds.add(m.aoTextureId);
+      }
+
+      const beforeTex = p.textures.length;
+      p.textures = p.textures.filter((t) => usedTexIds.has(t.id));
+      removedTextures = beforeTex - p.textures.length;
+    });
+    return { removedMaterials, removedTextures };
+  },
 }));
 
 export const activeAction = (p: Project | null) => (p ? activeActionOf(p) : null);

@@ -29,6 +29,7 @@ import { useStudio } from '../../store/studioStore';
 import { notify } from '../../store/toastStore';
 import { createDiskFile, writeDiskFile } from '../../storage/orviaFsClient';
 import { uid } from '../../lib/utils';
+import { usePlatformInput } from '../../lib/uiMode';
 
 type RightTab = 'props' | 'shader' | 'script';
 type LeftTab = 'layers' | 'bursts' | 'tracks';
@@ -54,6 +55,7 @@ const TRACK_PROPERTIES: Array<{ value: VfxKeyframeProperty; label: string }> = [
 ];
 
 export function VfxEditorWorkspace() {
+  const { showMouseCommands: showMouse } = usePlatformInput();
   const open = useStudio((s) => s.vfxWorkspaceOpen);
   const target = useStudio((s) => s.vfxTarget);
   const project = useStudio((s) => s.project);
@@ -709,7 +711,7 @@ export function VfxEditorWorkspace() {
           <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 rounded border border-white/10 bg-black/50 px-2 py-1 text-[10px] text-[var(--muted)] backdrop-blur-sm">
             <span>Cena VFX Isolada</span>
             <span>·</span>
-            <span>Arraste para orbitar · Scroll para zoom</span>
+            <span>{showMouse ? 'Arraste para orbitar · Scroll para zoom' : 'Arraste para orbitar · Pinça para zoom'}</span>
           </div>
           {programError && (
             <div className="absolute bottom-3 left-3 right-3 flex items-center gap-2 rounded border border-rose-500/40 bg-rose-950/90 px-3 py-1.5 text-[11px] text-rose-200">

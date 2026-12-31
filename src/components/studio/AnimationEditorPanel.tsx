@@ -89,10 +89,17 @@ export function AnimationEditorPanel() {
   const autoKey = useStudio((s) => s.autoKey);
   const setAutoKey = useStudio((s) => s.setAutoKey);
   const mutate = useStudio((s) => s.mutate);
+  const setObjectCharacter = useStudio((s) => s.setObjectCharacter);
+  const addLuauScript = useStudio((s) => s.addLuauScript);
+  const updateLuauScript = useStudio((s) => s.updateLuauScript);
+  const openLuauEditor = useStudio((s) => s.openLuauEditor);
+  const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
+  const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
 
   const { frame, playing, fps } = useClock();
   const [ppf, setPpf] = useState(11);
   const [loop, setLoop] = useState(true);
+  const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [boneFilter, setBoneFilter] = useState('');
   const [collapsedBones, setCollapsedBones] = useState<Set<string>>(() => new Set());
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(() => new Set());
@@ -117,6 +124,10 @@ export function AnimationEditorPanel() {
   useEffect(() => {
     clock.loop = loop;
   }, [loop]);
+
+  useEffect(() => {
+    clock.speed = playbackSpeed;
+  }, [playbackSpeed]);
 
   const action = activeAction(project);
   const start = action?.frameStart ?? 0;
@@ -544,6 +555,89 @@ export function AnimationEditorPanel() {
     setRenamingClip(false);
   };
 
+  const rigActions = useMemo(() => {
+    if (!project) return [];
+    if (!targetObj) return project.actions;
+    const subtreeIds = new Set(getModelSubtree(project.objects, targetObj.id).map((o) => o.id));
+    subtreeIds.add(targetObj.id);
+    const matching = project.actions.filter((a) => a.tracks.some((t) => subtreeIds.has(t.targetId)));
+    return matching.length > 0 ? matching : project.actions;
+  }, [project, targetObj]);
+
+  const charCfg = targetObj?.character;
+  const currentClipSlot = useMemo(() => {
+    if (!charCfg) return '';
+    if (charCfg.idleActionId === action.id) return 'idle';
+    if (charCfg.walkActionId === action.id) return 'walk';
+    if (charCfg.runActionId === action.id) return 'run';
+    if (charCfg.jumpActionId === action.id) return 'jump';
+    return '';
+  }, [charCfg, action.id]);
+
+  const assignClipToCharacterSlot = (slot: string) => {
+    if (!targetObj || !slot) return;
+    if (slot === 'idle') setObjectCharacter(targetObj.id, { enabled: true, autoAnimate: true, idleActionId: action.id }, false);
+    else if (slot === 'walk') setObjectCharacter(targetObj.id, { enabled: true, autoAnimate: true, walkActionId: action.id }, false);
+    else if (slot === 'run') setObjectCharacter(targetObj.id, { enabled: true, autoAnimate: true, runActionId: action.id }, false);
+    else if (slot === 'jump') setObjectCharacter(targetObj.id, { enabled: true, autoAnimate: true, jumpActionId: action.id }, false);
+  };
+
+  const programClipInLuau = () => {
+    if (!targetObj) return;
+    const clipName = action.name.replace(/"/g, '\\"');
+    const idleName = (project?.actions.find((a) => a.id === charCfg?.idleActionId)?.name ?? action.name).replace(/"/g, '\\"');
+    const walkName = (project?.actions.find((a) => a.id === charCfg?.walkActionId)?.name ?? action.name).replace(/"/g, '\\"');
+    const jumpName = (project?.actions.find((a) => a.id === charCfg?.jumpActionId)?.name ?? action.name).replace(/"/g, '\\"');
+    const scriptId = addLuauScript(
+      { kind: 'object', objectId: targetObj.id },
+      { name: `AnimController_${action.name.replace(/[^\w]+/g, '') || 'Rig'}.luau`, runContext: 'client' },
+    );
+    if (scriptId) {
+      updateLuauScript(
+        { kind: 'object', objectId: targetObj.id },
+        scriptId,
+        {
+          code: `--!strict
+-- Controlador de Animações do Personagem (${targetObj.name})
+local currentAnim: string = ""
+
+local function playState(name: string, speed: number, loop: boolean)
+  if currentAnim == name then return end
+  currentAnim = name
+  Engine.PlayAnimation(name, speed, loop)
+end
+
+function Start()
+  playState("${clipName}", ${playbackSpeed}, ${loop ? 'true' : 'false'})
+end
+
+function Update(dt: number)
+  local move = Input.GetVector("move_left", "move_right", "move_backward", "move_forward")
+  local moving = math.abs(move.x) > 0.1 or math.abs(move.y) > 0.1
+  if Input.IsActionPressed("jump") then
+    playState("${jumpName}", 1.0, false)
+  elseif moving and Input.IsActionPressed("sprint") then
+    playState("${walkName}", 1.45, true)
+  elseif moving then
+    playState("${walkName}", 1.0, true)
+  else
+    playState("${idleName}", 1.0, true)
+  end
+end
+`,
+        },
+        false,
+      );
+      openLuauEditor({ kind: 'object', objectId: targetObj.id, scriptId });
+    }
+  };
+
+  const openClipBlueprint = () => {
+    if (!targetObj) return;
+    if (!targetObj.blueprint) attachBlueprintToObject(targetObj.id);
+    openBlueprintEditor({ kind: 'object', objectId: targetObj.id });
+  };
+
   return (
     <div className="animed-root">
       {/* Top Toolbar: Roblox Studio Animation Editor style */}
@@ -766,6 +860,91 @@ export function AnimationEditorPanel() {
           </button>
         </div>
       </div>
+
+      {/* Detected Skeleton & Clips Bar */}
+      {targetObj && (
+        <div className="animed-clips-strip">
+          <div className="animed-clips-meta">
+            <span className="animed-rig-badge" title="Esqueleto / Hierarquia detectada">
+              <PrismIcons.PersonRig size={11} />
+              <span>{isArmature ? `${bones.length} ossos` : 'Objeto'}</span>
+            </span>
+            <span className="animed-clips-count">
+              {rigActions.length} {rigActions.length === 1 ? 'animação' : 'animações'}
+            </span>
+          </div>
+
+          <div className="animed-clips-list" role="tablist" aria-label="Animações detectadas no modelo">
+            {rigActions.map((clip) => {
+              const isCur = clip.id === action.id;
+              const frames = Math.max(1, (clip.frameEnd ?? 120) - (clip.frameStart ?? 0));
+              return (
+                <button
+                  key={clip.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isCur}
+                  className={`animed-clip-tab${isCur ? ' active' : ''}`}
+                  onClick={() => {
+                    setActiveAction(clip.id);
+                    clock.setFrame(clip.frameStart ?? 0);
+                  }}
+                >
+                  <span className="animed-clip-name">{clip.name}</span>
+                  <span className="animed-clip-dur">{frames}f</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="animed-clips-actions">
+            <SelectField
+              size="sm"
+              style={{ width: 64, height: 22 }}
+              value={String(playbackSpeed)}
+              title="Velocidade de reprodução"
+              onChange={(v) => setPlaybackSpeed(Number(v) || 1)}
+              options={[
+                { value: '0.25', label: '0.25×' },
+                { value: '0.5', label: '0.5×' },
+                { value: '1', label: '1×' },
+                { value: '1.5', label: '1.5×' },
+                { value: '2', label: '2×' },
+              ]}
+            />
+            <SelectField
+              size="sm"
+              style={{ width: 122, height: 22 }}
+              value={currentClipSlot}
+              placeholder="Vincular Estado…"
+              title="Vincular este clipe a um estado automático de movimento do personagem"
+              onChange={assignClipToCharacterSlot}
+              options={[
+                { value: 'idle', label: 'Estado: Parado (Idle)' },
+                { value: 'walk', label: 'Estado: Andando (Walk)' },
+                { value: 'run', label: 'Estado: Correndo (Run)' },
+                { value: 'jump', label: 'Estado: Pulo (Jump)' },
+              ]}
+            />
+            <button
+              type="button"
+              className="btn small"
+              title="Gerar e editar script Luau controlador para esta animação"
+              onClick={programClipInLuau}
+            >
+              <PrismIcons.Terminal size={11} /> Luau
+            </button>
+            <button
+              type="button"
+              className="btn small"
+              title="Programar transição visual em Blueprint"
+              onClick={openClipBlueprint}
+            >
+              <PrismIcons.Nodes size={11} /> Blueprint
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Split Workspace */}
       {!targetObj ? (

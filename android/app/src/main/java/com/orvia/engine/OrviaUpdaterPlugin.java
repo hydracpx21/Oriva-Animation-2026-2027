@@ -112,7 +112,7 @@ public class OrviaUpdaterPlugin extends Plugin {
     @PluginMethod
     public void downloadAndInstallApk(PluginCall call) {
         String rawUrl = call.getString("url", "");
-        String rawFileName = call.getString("fileName", "ORVIA-ENGINE-update.apk");
+        String rawFileName = call.getString("fileName", "PRISM-ENGINE-update.apk");
         String expectedSha256 = call.getString("sha256", "");
 
         if (rawUrl == null || !isAllowedUrl(rawUrl)) {
@@ -231,7 +231,7 @@ public class OrviaUpdaterPlugin extends Plugin {
 
     @PluginMethod
     public void installDownloadedApk(PluginCall call) {
-        String rawFileName = call.getString("fileName", "ORVIA-ENGINE-update.apk");
+        String rawFileName = call.getString("fileName", "PRISM-ENGINE-update.apk");
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     && !getContext().getPackageManager().canRequestPackageInstalls()) {
@@ -291,7 +291,7 @@ public class OrviaUpdaterPlugin extends Plugin {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
             conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setRequestProperty("User-Agent", "ORVIA-ENGINE-Android-Updater");
+            conn.setRequestProperty("User-Agent", "PRISM-ENGINE-Android-Updater");
             conn.setRequestProperty("Accept", "application/vnd.android.package-archive, application/octet-stream");
             conn.connect();
 
@@ -366,7 +366,7 @@ public class OrviaUpdaterPlugin extends Plugin {
         String base = raw == null ? "" : new File(raw).getName();
         String cleaned = base.replaceAll("[^A-Za-z0-9._-]", "_");
         if (cleaned.isEmpty() || !cleaned.toLowerCase(Locale.ROOT).endsWith(".apk")) {
-            return "ORVIA-ENGINE-update.apk";
+            return "PRISM-ENGINE-update.apk";
         }
         return cleaned;
     }

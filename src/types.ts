@@ -442,6 +442,7 @@ export interface SceneObject {
     colliders?: ColliderData[];
   };
   aiAgent?: AIAgentData;
+  character?: CharacterMovementConfig;
   motionStyle?: ObjectMotionStyle;
   blueprint?: BlueprintGraph;
   luauScripts?: LuauScriptAsset[];
@@ -449,6 +450,59 @@ export interface SceneObject {
   ui2d?: Ui2DData;
   godotNode?: GodotNodeMeta;
   tags?: string[];
+}
+
+export type CharacterControlMode = 'camera_relative' | 'tank' | 'strafe_locked';
+
+export interface CharacterMovementConfig {
+  enabled: boolean;
+  moveSpeed: number;
+  sprintMultiplier: number;
+  crouchMultiplier: number;
+  jumpForce: number;
+  gravityScale: number;
+  acceleration: number;
+  deceleration: number;
+  airControl: number;
+  rotationSpeed: number;
+  mouseSensitivity: number;
+  invertY: boolean;
+  controlMode: CharacterControlMode;
+  gamepadEnabled: boolean;
+  rotateToMovement: boolean;
+  autoAnimate: boolean;
+  idleActionId?: ID | null;
+  walkActionId?: ID | null;
+  runActionId?: ID | null;
+  jumpActionId?: ID | null;
+}
+
+export type InputBinding =
+  | { kind: 'key'; code: string }
+  | { kind: 'mouse'; button: number }
+  | { kind: 'gamepad_button'; index: number }
+  | { kind: 'gamepad_axis'; axis: number; dir: -1 | 1 };
+
+export interface InputActionMapEntry {
+  name: string;
+  label: string;
+  deadzone: number;
+  bindings: InputBinding[];
+}
+
+export interface ProjectAudioConfig {
+  masterVolume: number;
+  musicVolume: number;
+  sfxVolume: number;
+  dialogueVolume: number;
+  muted: boolean;
+}
+
+export interface ProjectDebugConfig {
+  showStats: boolean;
+  showPhysicsColliders: boolean;
+  showPlaySkeleton: boolean;
+  verboseLogs: boolean;
 }
 
 export interface GodotNodeMeta {
@@ -913,6 +967,8 @@ export interface PhysicsSettings {
   groundY: number;
   restitution: number;
   friction: number;
+  substeps?: number;
+  fixedHz?: number;
 }
 
 export interface RenderSettings {
@@ -923,6 +979,9 @@ export interface RenderSettings {
   frameEnd: number;
   transparent: boolean;
   quality: 'rascunho' | 'boa' | 'final';
+  shadows?: boolean;
+  antialias?: boolean;
+  maxDpr?: number;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1006,6 +1065,9 @@ export interface Project {
   blueprints?: BlueprintGraph[];
   luauScripts?: LuauScriptAsset[];
   exportPresets?: ExportPreset[];
+  inputMap?: InputActionMapEntry[];
+  audioConfig?: ProjectAudioConfig;
+  debugConfig?: ProjectDebugConfig;
   vcs?: 'git' | 'none';
   projectPath?: string;
   projectFolders?: string[];

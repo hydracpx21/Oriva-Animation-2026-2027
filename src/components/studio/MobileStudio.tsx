@@ -91,8 +91,8 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   } | null>(null);
   useEffect(() => {
     const onOpenDock = () => setDockMode('open');
-    window.addEventListener('orvia:open-dock', onOpenDock);
-    return () => window.removeEventListener('orvia:open-dock', onOpenDock);
+    window.addEventListener('prism:open-dock', onOpenDock);
+    return () => window.removeEventListener('prism:open-dock', onOpenDock);
   }, []);
   useEffect(() => {
     if (playStatus === 'stopped') {
@@ -261,7 +261,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   const openAddModal = () => {
     const btn = document.querySelector<HTMLElement>('[data-add-object]');
     if (btn) btn.click();
-    else window.dispatchEvent(new CustomEvent('orvia:open-add-modal'));
+    else window.dispatchEvent(new CustomEvent('prism:open-add-modal'));
   };
 
   return (

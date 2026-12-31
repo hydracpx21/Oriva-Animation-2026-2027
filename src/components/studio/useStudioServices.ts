@@ -7,6 +7,7 @@ import { renderFarm } from '../../engine/render/renderFarm';
 import { getViewportRenderer } from '../../engine/render/bridge';
 import { hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
 import { useAuthStore } from '../../store/authStore';
+import { getPlatformInputState, noteExternalKeyboardEvent } from '../../lib/uiMode';
 
 export function useStudioServices(options: {
   onSave: () => Promise<void>;
@@ -38,6 +39,7 @@ export function useStudioServices(options: {
       e.returnValue = '';
     };
     const onKey = (e: KeyboardEvent) => {
+      if (!noteExternalKeyboardEvent(e) && !getPlatformInputState().showKeyboardCommands) return;
       const target = e.target as HTMLElement | null;
       const typing = Boolean(target && (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable));
       const st = useStudio.getState();

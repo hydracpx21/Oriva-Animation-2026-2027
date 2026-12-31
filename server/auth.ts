@@ -42,7 +42,8 @@ interface PasswordResetStoreFile {
   resets: StoredPasswordReset[];
 }
 
-const COOKIE_NAME = 'orvia_session';
+const COOKIE_NAME = 'prism_session';
+const LEGACY_COOKIE_NAME = 'orvia_session';
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
 const SESSION_REFRESH_WINDOW_MS = 1000 * 60 * 60 * 24 * 15; // refresh cookie when < 15 days left
 const RESET_TTL_MS = 1000 * 60 * 15; // 15 minutes
@@ -251,7 +252,8 @@ function shouldUseCrossSiteSecureCookie(req: Request): boolean {
 }
 
 function isValidCsrfOrigin(req: Request): boolean {
-  if (req.headers['x-requested-with'] === 'Orvia') return true;
+  const reqWith = req.headers['x-requested-with'];
+  if (reqWith === 'Prism' || reqWith === 'Orvia') return true;
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
@@ -301,7 +303,7 @@ function extractToken(req: Request): string | null {
     if (bearer) return bearer;
   }
   const cookies = parseCookies(req.headers.cookie);
-  return cookies[COOKIE_NAME] ?? null;
+  return cookies[COOKIE_NAME] ?? cookies[LEGACY_COOKIE_NAME] ?? null;
 }
 
 function toPublicUser(user: StoredUser): PublicUser {

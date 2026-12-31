@@ -1,6 +1,6 @@
 {
-  "appId": "com.orvia.engine",
-  "appName": "ORVIA ENGINE",
+  "appId": "com.prism.engine",
+  "appName": "PRISM ENGINE",
   "webDir": "dist",
   "backgroundColor": "#04060b",
   "server": {

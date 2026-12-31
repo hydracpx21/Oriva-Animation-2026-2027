@@ -36,6 +36,8 @@ import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation'
 import { buildTerrainGeometry, createDefaultTerrainData, updateTerrainGeometryInPlace } from '../terrain/TerrainSystem';
 import { assetManager } from '../core/AssetManager';
 import { stepMobileControls } from '../input/mobileControlsState';
+import { getInputVector, isInputActionPressed, resolveCharacterConfig } from '../input/inputMap';
+import { useSettings } from '../../settings/settingsStore';
 import { isMobileControlsAllowed, isMobileDevice } from '../../lib/uiMode';
 import { detectSoftwareGl } from './PostPipeline';
 import { initKtx2Support } from '../io/gltfHelpers';
@@ -112,7 +114,7 @@ function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
         roughnessFactor = clamp(layerRough + (terrainNoise(vTerrainWorldPos.xz * 3.2) - 0.5) * 0.12, 0.28, 0.98);`,
       );
   };
-  mat.customProgramCacheKey = () => 'orvia-terrain-splat-v1';
+  mat.customProgramCacheKey = () => 'prism-terrain-splat-v1';
   return mat;
 }
 
@@ -474,6 +476,8 @@ export class SceneRuntime {
     rotY: number;
     grounded: boolean;
     hasOffset: boolean;
+    animTimeSec?: number;
+    lastAnimId?: string;
   }>();
   private spawnedRuntimeIds = new Set<string>();
   private playerMoveSpeed = 4.4;
@@ -504,7 +508,7 @@ export class SceneRuntime {
       depthWrite: false,
     });
     this.editorShadowCatcher = new THREE.Mesh(shadowCatcherGeo, shadowCatcherMat);
-    this.editorShadowCatcher.name = 'orvia-editor-shadow-catcher';
+    this.editorShadowCatcher.name = 'prism-editor-shadow-catcher';
     this.editorShadowCatcher.position.y = -0.002;
     this.editorShadowCatcher.receiveShadow = true;
     this.editorShadowCatcher.castShadow = false;
@@ -515,11 +519,11 @@ export class SceneRuntime {
     this.weather = new DynamicWeatherSystem(scene);
     if (typeof window !== 'undefined') {
       this.weatherUnsub = this.weather.onSnapshot((snap) => {
-        window.dispatchEvent(new CustomEvent('orvia:weather-live', { detail: snap }));
+        window.dispatchEvent(new CustomEvent('prism:weather-live', { detail: snap }));
       });
-      window.addEventListener('orvia:weather-trigger', this.onWeatherTrigger);
-      window.addEventListener('orvia:weather-randomize', this.onWeatherRandomize);
-      window.addEventListener('orvia:weather-lightning', this.onWeatherLightning);
+      window.addEventListener('prism:weather-trigger', this.onWeatherTrigger);
+      window.addEventListener('prism:weather-randomize', this.onWeatherRandomize);
+      window.addEventListener('prism:weather-lightning', this.onWeatherLightning);
     }
 
     this.gridMaterial = new THREE.ShaderMaterial({
@@ -2788,7 +2792,8 @@ export class SceneRuntime {
   }
 
   private isColliderGizmoVisible(rt: Runtime): boolean {
-    return this.showColliders && !this.renderingOutput && this.isVisibleInHierarchy(rt.group);
+    const debugShow = Boolean(this.project?.debugConfig?.showPhysicsColliders ?? useSettings.getState().debug.showPhysicsColliders);
+    return (this.showColliders || (this.playHelpersHidden && debugShow)) && !this.renderingOutput && this.isVisibleInHierarchy(rt.group);
   }
 
   setShowColliders(visible: boolean) {
@@ -4047,13 +4052,17 @@ export class SceneRuntime {
       this.rebuildStepSurfaceCache();
       this._stepSurfaceCacheActive = true;
       try {
-        this.physics.step(
-          dt,
-          this.project.physics.gravity,
-          this.project.physics.restitution,
-          this.project.physics.friction,
-          (body) => this.sampleBodySurfaceY(body),
-        );
+        const substeps = Math.max(1, Math.min(8, Math.round(this.project.physics.substeps ?? 1)));
+        const subDt = dt / substeps;
+        for (let s = 0; s < substeps; s++) {
+          this.physics.step(
+            subDt,
+            this.project.physics.gravity,
+            this.project.physics.restitution,
+            this.project.physics.friction,
+            (body) => this.sampleBodySurfaceY(body),
+          );
+        }
       } finally {
         this._stepSurfaceCacheActive = false;
       }
@@ -4275,9 +4284,19 @@ export class SceneRuntime {
     const rt = this.runtimes.get(effTargetId);
     if (!rt) return;
 
-    const down = (codes: string[]) => codes.some((c) => keys.has(c));
-    const keyFwd = (down(['KeyW', 'w', 'ArrowUp']) ? 1 : 0) - (down(['KeyS', 's', 'ArrowDown']) ? 1 : 0);
-    const keyStrafe = (down(['KeyD', 'd', 'ArrowRight']) ? 1 : 0) - (down(['KeyA', 'a', 'ArrowLeft']) ? 1 : 0);
+    const charObj = this.objById.get(effTargetId) ?? this.project?.objects.find((o) => o.id === effTargetId);
+    if (charObj?.character && !charObj.character.enabled) return;
+    const charCfg = resolveCharacterConfig(charObj?.character);
+
+    const inputMap = this.project?.inputMap?.length
+      ? this.project.inputMap
+      : useSettings.getState().defaultInputMap;
+    const allowGp = charCfg.gamepadEnabled;
+    const inputVec = getInputVector('move_left', 'move_right', 'move_backward', 'move_forward', inputMap, keys, { allowGamepad: allowGp });
+    const isSprinting = isInputActionPressed('sprint', inputMap, keys, { allowGamepad: allowGp });
+    const isCrouching = isInputActionPressed('crouch', inputMap, keys, { allowGamepad: allowGp });
+    const wantsJump = isInputActionPressed('jump', inputMap, keys, { allowGamepad: allowGp }) || Boolean(mobile?.jumpRequested);
+
     const joyX = mobile ? mobile.joyX : 0;
     const joyY = mobile ? mobile.joyY : 0;
     const axisX = mobile ? mobile.axisX : 0;
@@ -4286,15 +4305,18 @@ export class SceneRuntime {
     const vertMobile = mobile ? mobile.vertical : 0;
     const speedScale = mobile?.active ? Math.max(0.2, mobile.speedScale) : 1;
 
-    const fwd = Math.max(-1, Math.min(1, keyFwd + joyY));
-    const strafe = Math.max(-1, Math.min(1, keyStrafe + joyX));
+    const fwd = Math.max(-1, Math.min(1, inputVec.y + joyY));
+    const strafe = Math.max(-1, Math.min(1, inputVec.x + joyX));
     const verticalInput = Math.max(-1, Math.min(1, vertMobile + axisY));
-    const wantsJump = down(['Space', ' ']) || Boolean(mobile?.jumpRequested);
 
     const ps = this.ensurePlayState(effTargetId);
     const body = this.physics.getBody(effTargetId);
     const is2d = this.project?.engineMode === '2d';
-    const moveSpeed = this.playerMoveSpeed * speedScale;
+
+    const baseSpeed = charObj?.character ? charCfg.moveSpeed : this.playerMoveSpeed;
+    const speedMult = isCrouching ? charCfg.crouchMultiplier : isSprinting ? charCfg.sprintMultiplier : 1;
+    const moveSpeed = Math.max(0.1, baseSpeed * speedMult * speedScale);
+    const jumpForce = charObj?.character ? charCfg.jumpForce : this.playerJumpForce;
 
     if (is2d) {
       const total2dX = Math.max(-1, Math.min(1, strafe + axisX));
@@ -4304,7 +4326,7 @@ export class SceneRuntime {
         if (body.useGravity && !hasExplicitVert) {
           const dx = total2dX * moveSpeed * dt;
           if ((wantsJump || fwd > 0.35) && body.grounded) {
-            this.physics.applyImpulse(effTargetId, 0, this.playerJumpForce, 0, 0, 0);
+            this.physics.applyImpulse(effTargetId, 0, jumpForce, 0, 0, 0);
           }
           if (Math.abs(dx) > 1e-5) {
             this.physics.moveAndCollide(effTargetId, dx, 0, 0, true);
@@ -4337,52 +4359,77 @@ export class SceneRuntime {
     }
 
     // Compute camera-relative planar basis
-    const camFwd = new THREE.Vector3();
+    const camFwd = this.playForward;
     camera.getWorldDirection(camFwd);
     camFwd.y = 0;
     if (camFwd.lengthSq() < 1e-6) camFwd.set(0, 0, -1);
     camFwd.normalize();
-    const camRight = new THREE.Vector3().crossVectors(camFwd, new THREE.Vector3(0, 1, 0)).normalize();
+    const camRight = this.playRight.crossVectors(camFwd, new THREE.Vector3(0, 1, 0)).normalize();
 
-    // Joystick & keyboard planar movement preserving Godot 4 analog magnitude [0..1]
-    const joyVec = new THREE.Vector3()
-      .addScaledVector(camFwd, fwd)
-      .addScaledVector(camRight, strafe);
-    const joyLen = joyVec.length();
-    if (joyLen > 1) joyVec.multiplyScalar(1 / joyLen);
+    const desiredPlanar = this.playMove.set(0, 0, 0);
+    if (charCfg.controlMode === 'tank') {
+      if (Math.abs(strafe) > 1e-4) {
+        rt.group.rotation.y -= strafe * Math.max(1, charCfg.rotationSpeed) * 0.25 * dt;
+      }
+      const forwardDirX = Math.sin(rt.group.rotation.y);
+      const forwardDirZ = Math.cos(rt.group.rotation.y);
+      desiredPlanar.set(forwardDirX * fwd, 0, forwardDirZ * fwd);
+    } else {
+      desiredPlanar.addScaledVector(camFwd, fwd).addScaledVector(camRight, strafe);
+    }
+    const joyLen = desiredPlanar.length();
+    if (joyLen > 1) desiredPlanar.multiplyScalar(1 / joyLen);
 
     // Axis XYZ control horizontal vector (world-space XYZ or camera-space)
-    const axisVec = new THREE.Vector3();
     if (Math.abs(axisX) > 1e-4 || Math.abs(axisZ) > 1e-4) {
       if (mobile?.axisSpace === 'camera') {
-        axisVec.addScaledVector(camRight, axisX).addScaledVector(camFwd, axisZ);
+        desiredPlanar.addScaledVector(camRight, axisX).addScaledVector(camFwd, axisZ);
       } else {
-        axisVec.set(axisX, 0, axisZ);
+        desiredPlanar.x += axisX;
+        desiredPlanar.z += axisZ;
       }
-      if (axisVec.length() > 1) axisVec.normalize();
+      if (desiredPlanar.length() > 1) desiredPlanar.normalize();
     }
 
-    const combined = joyVec.clone().add(axisVec);
-    if (combined.length() > 1) combined.normalize();
-    const dx = combined.x * moveSpeed * dt;
-    const dz = combined.z * moveSpeed * dt;
+    const isGroundedNow = body ? body.grounded : ps.grounded;
+    const accelRate = (desiredPlanar.lengthSq() > 1e-4 ? charCfg.acceleration : charCfg.deceleration)
+      * (isGroundedNow ? 1 : Math.max(0.05, charCfg.airControl));
+    const targetVx = desiredPlanar.x * moveSpeed;
+    const targetVz = desiredPlanar.z * moveSpeed;
+    const blend = Math.min(1, Math.max(0.05, accelRate * dt));
+    ps.velX += (targetVx - ps.velX) * blend;
+    ps.velZ += (targetVz - ps.velZ) * blend;
+    if (desiredPlanar.lengthSq() < 1e-4 && Math.hypot(ps.velX, ps.velZ) < 0.02) {
+      ps.velX = 0;
+      ps.velZ = 0;
+    }
+
+    const dx = ps.velX * dt;
+    const dz = ps.velZ * dt;
     const dy = verticalInput * moveSpeed * dt;
     const hasVerticalControl = Math.abs(verticalInput) > 1e-4;
 
-    const shouldRotate =
-      (joyVec.lengthSq() > 1e-4 || (mobile?.rotateToMovement ?? false)) &&
-      (Math.abs(dx) > 1e-5 || Math.abs(dz) > 1e-5);
-    if (shouldRotate) {
+    if (charCfg.controlMode === 'strafe_locked') {
+      const targetYaw = Math.atan2(camFwd.x, camFwd.z);
+      let diff = targetYaw - rt.group.rotation.y;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      rt.group.rotation.y += diff * Math.min(1, dt * Math.max(1, charCfg.rotationSpeed));
+    } else if (
+      charCfg.controlMode !== 'tank' &&
+      (charCfg.rotateToMovement || (mobile?.rotateToMovement ?? false)) &&
+      (Math.abs(dx) > 1e-5 || Math.abs(dz) > 1e-5)
+    ) {
       const targetYaw = Math.atan2(dx, dz);
       let diff = targetYaw - rt.group.rotation.y;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      rt.group.rotation.y += diff * Math.min(1, dt * 12);
+      rt.group.rotation.y += diff * Math.min(1, dt * Math.max(1, charCfg.rotationSpeed));
     }
 
     if (body && !body.isStatic) {
       if (wantsJump && body.grounded && !hasVerticalControl) {
-        this.physics.applyImpulse(effTargetId, 0, this.playerJumpForce, 0, 0, 0);
+        this.physics.applyImpulse(effTargetId, 0, jumpForce, 0, 0, 0);
       }
       if (hasVerticalControl && body.useGravity) {
         body.suspendGravity = true;
@@ -4397,7 +4444,7 @@ export class SceneRuntime {
     } else {
       rt.group.position.x += dx;
       rt.group.position.z += dz;
-      const obj = this.project?.objects.find((o) => o.id === effTargetId);
+      const obj = charObj;
       const gravityEnabled = Boolean(
         this.project?.physics.enabled &&
         obj?.physics?.enabled &&
@@ -4413,10 +4460,10 @@ export class SceneRuntime {
         const curBottom = rt.group.position.y - bounds.bottomOffset;
         const supportY = this.sampleSupportY(rt.group.position.x, curBottom, rt.group.position.z, effTargetId, 0.15);
         if (wantsJump && ps.grounded) {
-          ps.velY = this.playerJumpForce;
+          ps.velY = jumpForce;
           ps.grounded = false;
         }
-        ps.velY -= (this.project?.physics.gravity ?? 9.81) * dt;
+        ps.velY -= (this.project?.physics.gravity ?? 9.81) * Math.max(0, charCfg.gravityScale) * dt;
         rt.group.position.y += ps.velY * dt;
         const nextBottom = rt.group.position.y - bounds.bottomOffset;
         if (supportY !== null && nextBottom <= supportY + 0.005) {
@@ -4431,6 +4478,40 @@ export class SceneRuntime {
         ps.grounded = false;
       }
     }
+
+    // Automatic Character State Animation Playback (Idle / Walk / Run / Jump)
+    if (charCfg.autoAnimate && this.project?.actions.length) {
+      const horizSpeed = Math.hypot(ps.velX, ps.velZ);
+      const groundedAfter = body ? body.grounded : ps.grounded;
+      let chosenId: string | null | undefined = charCfg.idleActionId;
+      if (!groundedAfter && charCfg.jumpActionId) {
+        chosenId = charCfg.jumpActionId;
+      } else if (horizSpeed > 0.25) {
+        if (isSprinting && charCfg.runActionId) chosenId = charCfg.runActionId;
+        else chosenId = charCfg.walkActionId ?? charCfg.runActionId ?? charCfg.idleActionId;
+      }
+      if (chosenId) {
+        const act = this.project.actions.find((a) => a.id === chosenId);
+        if (act) {
+          if (ps.lastAnimId !== act.id) {
+            ps.lastAnimId = act.id;
+            ps.animTimeSec = 0;
+          } else {
+            ps.animTimeSec = (ps.animTimeSec ?? 0) + dt;
+          }
+          const fps = Math.max(1, this.project.render.fps || 30);
+          const start = act.frameStart ?? 0;
+          const end = Math.max(start + 1, act.frameEnd ?? 120);
+          const span = Math.max(1, end - start);
+          const speedRate = horizSpeed > 0.25 && isSprinting && !charCfg.runActionId ? charCfg.sprintMultiplier : 1;
+          const animFrame = act.loop
+            ? start + (((ps.animTimeSec ?? 0) * fps * speedRate) % span)
+            : Math.min(end, start + (ps.animTimeSec ?? 0) * fps * speedRate);
+          this.applyAnimation(act, animFrame);
+        }
+      }
+    }
+
     this.reflectionDirty = true;
   }
 
@@ -4462,6 +4543,7 @@ export class SceneRuntime {
       this.helperGroup.visible = false;
       this.grid.visible = false;
       this.gridMaterial.uniforms.uGridAlpha.value = 0;
+      const showDebugBones = Boolean(this.project?.debugConfig?.showPlaySkeleton ?? useSettings.getState().debug.showPlaySkeleton);
       for (const rt of this.runtimes.values()) {
         if (rt.lightHelper) rt.lightHelper.visible = false;
         if (rt.cameraIcon) rt.cameraIcon.visible = false;
@@ -4470,8 +4552,8 @@ export class SceneRuntime {
         if (rt.lightGizmo) rt.lightGizmo.visible = false;
         if (rt.colliderHelpers) rt.colliderHelpers.visible = this.isColliderGizmoVisible(rt);
         if (rt.armature) {
-          rt.armature.lines.visible = false;
-          rt.armature.joints.visible = false;
+          rt.armature.lines.visible = showDebugBones;
+          rt.armature.joints.visible = showDebugBones;
           rt.armature.selectedLine.visible = false;
         }
         for (const child of rt.group.children) {
@@ -4693,9 +4775,9 @@ export class SceneRuntime {
     this.weatherUnsub?.();
     this.weatherUnsub = null;
     if (typeof window !== 'undefined') {
-      window.removeEventListener('orvia:weather-trigger', this.onWeatherTrigger);
-      window.removeEventListener('orvia:weather-randomize', this.onWeatherRandomize);
-      window.removeEventListener('orvia:weather-lightning', this.onWeatherLightning);
+      window.removeEventListener('prism:weather-trigger', this.onWeatherTrigger);
+      window.removeEventListener('prism:weather-randomize', this.onWeatherRandomize);
+      window.removeEventListener('prism:weather-lightning', this.onWeatherLightning);
     }
     this.weather.dispose();
   }

@@ -8,7 +8,7 @@ import { AxisGizmo3D } from './AxisGizmo3D';
 import { NativeMobileHud } from './NativeMobileHud';
 import { Ui2DOverlay } from './Ui2DOverlay';
 import { ViewportZoomBar } from './ViewportZoomBar';
-import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
+import { PRISM_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
 import { CollabViewportOverlay } from './CollabViewportOverlay';
 import { useStudio } from '../../store/studioStore';
 import { useCollab } from '../../store/collabStore';
@@ -26,7 +26,12 @@ import {
   resolveHudScene, resolveHudSourceObjects,
 } from '../../engine/scene/modeIsolation';
 import { resolveValidPlayCamera } from '../../engine/camera/cinematic';
-import { isMobileControlsAllowed, useIsMobileDevice } from '../../lib/uiMode';
+import {
+  getPlatformInputState,
+  noteExternalKeyboardEvent,
+  setMobileTouchOverride,
+  usePlatformInput,
+} from '../../lib/uiMode';
 import { clearAllMobileControls } from '../../engine/input/mobileControlsState';
 import { ColorField, Field, NumberField, Toast, useToast } from '../ui/controls';
 
@@ -68,6 +73,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const playTargetId = usePlayMode((s) => s.targetId);
   const playUseActiveCam = usePlayMode((s) => s.useActiveCamera);
   const playClean = usePlayMode((s) => s.cleanViewport);
+  const playerMovementEnabled = usePlayMode((s) => s.playerMovementEnabled);
   const showGrid = useStudio((s) => s.showGrid);
   const showColliders = useStudio((s) => s.showColliders);
   const selectedCollider = useStudio((s) => s.selectedCollider);
@@ -105,8 +111,11 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const hudPopRef = useRef<HTMLDivElement>(null);
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
-  const isMobileDev = useIsMobileDevice();
-  const showMobileHud = isMobileStudio || isMobileDev;
+  const platformInput = usePlatformInput();
+  const showKbd = platformInput.showKeyboardCommands;
+  const showMouse = platformInput.showMouseCommands;
+  const showTouchHud = platformInput.showTouchControls;
+  const showPeripheralIndicator = platformInput.isMobile && platformInput.hasAnyExternalPeripheral;
 
   const selectedObj = useMemo(
     () => project?.objects.find((o) => o.id === selection.objectIds[0] && isObjectCompatibleWithMode(o, engineMode, project.objects)) ?? null,
@@ -333,9 +342,10 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     return () => setViewportContextMenuOpener(null);
   }, []);
 
-  // Shift+A opens Blender-style Add/Context menu at viewport center
+  // Shift+A opens Blender-style Add/Context menu at viewport center (only when physical keyboard is active)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!noteExternalKeyboardEvent(e) && !getPlatformInputState().showKeyboardCommands) return;
       if (usePlayMode.getState().status !== 'stopped') return;
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
@@ -923,7 +933,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       onDragOver={(e) => {
         if (
           e.dataTransfer.types.includes('Files')
-          || (!is2d && e.dataTransfer.types.includes(ORVIA_DRAG_PRIMITIVE_MIME))
+          || (!is2d && e.dataTransfer.types.includes(PRISM_DRAG_PRIMITIVE_MIME))
         ) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
@@ -942,7 +952,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
         if (!r) return;
         const hit = r.raycastScene(e.clientX, e.clientY);
         const worldPoint = r.pickGroundOrSurface(e.clientX, e.clientY);
-        const primitive = e.dataTransfer.getData(ORVIA_DRAG_PRIMITIVE_MIME);
+        const primitive = e.dataTransfer.getData(PRISM_DRAG_PRIMITIVE_MIME);
         if (primitive) {
           if (is2d) {
             show('Objetos 3D não são permitidos em cenas 2D. Alterne ou crie uma cena 3D.', {
@@ -993,8 +1003,14 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
         (playStatus === 'stopped' && (is2d || (hudHasNodes && (hudEnabled || hudNodeSelected))))
         || (playStatus !== 'stopped' && (is2d || Boolean(validPlayCamera)))
       ) && <Ui2DOverlay />}
-      {project && playStatus === 'stopped' && !is2d && showMobileHud && (
-        <NativeMobileHud active={!isMobileStudio ? isMobileControlsAllowed() : true} />
+      {project && showTouchHud && (
+        (playStatus === 'stopped' && !is2d)
+        || (playStatus !== 'stopped' && playerMovementEnabled)
+      ) && (
+        <NativeMobileHud
+          active={showTouchHud}
+          mode={playStatus === 'stopped' ? 'editor' : 'play'}
+        />
       )}
       {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
       {dragOverScene && (
@@ -1009,39 +1025,63 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       {playStatus === 'stopped' && <CollabViewportOverlay rendererRef={rendererRef} />}
       <div className="viewport-overlay">
 
-        {playStatus === 'stopped' && mode === 'object' && !is2d && (
+        {playStatus === 'stopped' && (
           <div className="vp-top-left-row">
-            <button
-              type="button"
-              className="vp-persp-pill"
-              title="Alternar projeção Perspectiva / Ortográfica (5)"
-              onClick={() => setOrthographic(!orthographic)}
-            >
-              <PrismIcons.Cube size={11} />
-              <span>{orthographic ? 'Ortográfica' : 'Perspectiva'}</span>
-            </button>
-            {sceneCameras.length > 0 && activeCameraId && (
+            {mode === 'object' && !is2d && (
+              <>
+                <button
+                  type="button"
+                  className="vp-persp-pill"
+                  title={showKbd ? 'Alternar projeção Perspectiva / Ortográfica (5)' : 'Alternar projeção Perspectiva / Ortográfica'}
+                  onClick={() => setOrthographic(!orthographic)}
+                >
+                  <PrismIcons.Cube size={11} />
+                  <span>{orthographic ? 'Ortográfica' : 'Perspectiva'}</span>
+                </button>
+                {sceneCameras.length > 0 && activeCameraId && (
+                  <button
+                    type="button"
+                    className={`vp-persp-pill vp-preview-pill${cameraView ? ' is-active' : ''}`}
+                    aria-pressed={cameraView}
+                    title={cameraView ? 'Desativar pré-visualização e voltar à câmera do editor' : 'Pré-visualizar câmera da cena na View 3D'}
+                    onClick={() => {
+                      const store = useStudio.getState();
+                      if (!cameraView) {
+                        store.setActiveCamera(activeCameraId);
+                        rendererRef.current?.setCameraPipEnabled(false);
+                        store.setCameraView(true);
+                      } else {
+                        store.setCameraView(false);
+                      }
+                    }}
+                  >
+                    <PrismIcons.Camera size={11} />
+                    <span>Pré-visualizar</span>
+                  </button>
+                )}
+              </>
+            )}
+            {showPeripheralIndicator && (
               <button
                 type="button"
-                className={`vp-persp-pill vp-preview-pill${cameraView ? ' is-active' : ''}`}
-                aria-pressed={cameraView}
-                title={cameraView ? 'Desativar pré-visualização e voltar à câmera do editor' : 'Pré-visualizar câmera da cena na View 3D'}
-                onClick={() => {
-                  const store = useStudio.getState();
-                  if (!cameraView) {
-                    store.setActiveCamera(activeCameraId);
-                    rendererRef.current?.setCameraPipEnabled(false);
-                    store.setCameraView(true);
-                  } else {
-                    store.setCameraView(false);
-                  }
-                }}
+                className="vp-persp-pill vp-hw-pill"
+                title={
+                  platformInput.activeInputMode === 'hardware'
+                    ? 'Periférico externo conectado (toque para alternar ao joystick touch)'
+                    : 'Periférico externo detectado (use teclado ou mouse para ativar comandos)'
+                }
+                onClick={() => setMobileTouchOverride()}
               >
-                <PrismIcons.Camera size={11} />
-                <span>Pré-visualizar</span>
+                <PrismIcons.Keyboard size={11} />
+                <span>
+                  {[
+                    platformInput.hasExternalKeyboard ? 'Teclado' : '',
+                    platformInput.hasExternalMouse ? 'Mouse' : '',
+                  ].filter(Boolean).join(' + ')}
+                </span>
               </button>
             )}
-            {(hudHasNodes || hudScene) && (
+            {mode === 'object' && !is2d && (hudHasNodes || hudScene) && (
               <div className="vp-hud-wrap" ref={hudPopRef}>
                 <button
                   type="button"
@@ -1157,18 +1197,18 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               <button className={selectMode === 'face' ? 'active' : ''} onClick={() => setSelectMode('face')}>Face</button>
             </div>
             <div className="row" style={{ marginBottom: 7, flexWrap: 'wrap' }}>
-              <button className="btn small" title="Selecionar toda a parte conectada (L)" onClick={() => selectLinkedGeometry()}>Ilha (L)</button>
-              <button className="btn small" title="Selecionar tudo visível (A)" onClick={() => selectAllGeometry()}>Tudo</button>
+              <button className="btn small" title={showKbd ? 'Selecionar toda a parte conectada (L)' : 'Selecionar toda a parte conectada'} onClick={() => selectLinkedGeometry()}>{showKbd ? 'Ilha (L)' : 'Ilha'}</button>
+              <button className="btn small" title={showKbd ? 'Selecionar tudo visível (A)' : 'Selecionar tudo visível'} onClick={() => selectAllGeometry()}>Tudo</button>
               <button className="btn small" onClick={() => setEditSel({ vertices: [], edges: [], faces: [] })}>Limpar</button>
               <span className="muted" style={{ marginLeft: 'auto' }}>{selection.faces.length}F · {selection.edges.length}A · {selection.vertices.length}V</span>
             </div>
             <div className="row" style={{ marginBottom: 7, flexWrap: 'wrap' }}>
-              <button className="btn small" title="Ocultar seleção (H)" onClick={() => hideSelected()}>Ocultar (H)</button>
-              <button className="btn small" title="Ocultar restante (Shift+H)" onClick={() => hideUnselected()}>Isolar</button>
-              <button className="btn small" title="Mostrar ocultos (Alt+H)" onClick={() => revealHidden()}>Mostrar</button>
-              <button className="btn small" title="Separar seleção como novo objeto (P)" onClick={() => separateSelectedGeometry('selection')}>Separar (P)</button>
+              <button className="btn small" title={showKbd ? 'Ocultar seleção (H)' : 'Ocultar seleção'} onClick={() => hideSelected()}>{showKbd ? 'Ocultar (H)' : 'Ocultar'}</button>
+              <button className="btn small" title={showKbd ? 'Ocultar restante (Shift+H)' : 'Ocultar restante'} onClick={() => hideUnselected()}>Isolar</button>
+              <button className="btn small" title={showKbd ? 'Mostrar ocultos (Alt+H)' : 'Mostrar ocultos'} onClick={() => revealHidden()}>Mostrar</button>
+              <button className="btn small" title={showKbd ? 'Separar seleção como novo objeto (P)' : 'Separar seleção como novo objeto'} onClick={() => separateSelectedGeometry('selection')}>{showKbd ? 'Separar (P)' : 'Separar'}</button>
               <button className="btn small" title="Separar todas as partes soltas em objetos" onClick={() => separateSelectedGeometry('loose')}>Soltas</button>
-              <button className="btn small" title="Excluir vértices, arestas ou faces selecionados (Del)" onClick={() => deleteGeometrySelection()} style={{ color: 'var(--danger)' }}>Excluir</button>
+              <button className="btn small" title={showKbd ? 'Excluir vértices, arestas ou faces selecionados (Del)' : 'Excluir vértices, arestas ou faces selecionados'} onClick={() => deleteGeometrySelection()} style={{ color: 'var(--danger)' }}>Excluir</button>
             </div>
             {['extrude', 'inset', 'bevel'].includes(tool) && (
               <div className="slider-row" style={{ marginBottom: 7 }}>
@@ -1192,7 +1232,11 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
                   : tool === 'merge' ? 'mescla' : tool === 'fill' ? 'preenchimento'
                     : tool === 'flip' ? 'inversão' : 'chanfro'}
             </button>
-            <div className="hint">1/2/3 vértice/aresta/face · L ilha · H oculta · P separa · Del apaga · G/R/S gizmo.</div>
+            <div className="hint">
+              {showKbd
+                ? '1/2/3 vértice/aresta/face · L ilha · H oculta · P separa · Del apaga · G/R/S gizmo.'
+                : 'Toque nos vértices, arestas ou faces para editar · segure na tela para opções.'}
+            </div>
           </div>
         )}
 
@@ -1230,7 +1274,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               <input type="checkbox" checked={sculpt.symmetryX} onChange={(e) => setSculpt({ symmetryX: e.target.checked })} />
               Simetria no eixo X
             </label>
-            <div className="hint">O cursor indica o raio do pincel.</div>
+            <div className="hint">{showMouse ? 'O cursor indica o raio do pincel.' : 'Toque e arraste na malha para esculpir.'}</div>
           </div>
         )}
 
@@ -1359,7 +1403,11 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               >
                 Aplainar Tudo (Zerar)
               </button>
-              <div className="hint">Clique e arraste no terreno para esculpir ou pintar camadas PBR. Meio orbita.</div>
+              <div className="hint">
+                {showMouse
+                  ? 'Clique e arraste no terreno para esculpir ou pintar camadas PBR. Meio orbita.'
+                  : 'Toque e arraste no terreno para esculpir ou pintar camadas PBR.'}
+              </div>
             </div>
           );
         })()}
@@ -1368,7 +1416,9 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
           <div className="tool-options">
             <h4>Pose</h4>
             <div className="hint">
-              {selection.boneId ? 'Osso selecionado. Arraste no viewport para girar.' : 'Clique sobre um osso para selecioná-lo.'}
+              {selection.boneId
+                ? (showMouse ? 'Osso selecionado. Arraste no viewport para girar.' : 'Osso selecionado. Toque e arraste para girar.')
+                : (showMouse ? 'Clique sobre um osso para selecioná-lo.' : 'Toque em um osso para selecioná-lo.')}
             </div>
             <div className="muted" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
               {selectedObj?.kind === 'armature' ? selectedObj.name : selectedObj?.skin ? 'Armadura vinculada' : 'Nenhuma armadura selecionada'}
@@ -1381,7 +1431,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
             <button
               type="button"
               className="play-exit-btn"
-              title="Sair do Modo Tela (Esc)"
+              title={showKbd ? 'Sair do Modo Tela (Esc)' : 'Sair do Modo Tela'}
               onClick={() => setScreenMode(false)}
             >
               <PrismIcons.Minimize size={11} />

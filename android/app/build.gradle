@@ -4,11 +4,11 @@ android {
     namespace "com.orvia.engine"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.orvia.engine"
+        applicationId "com.prism.engine"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (System.getenv("ORVIA_VERSION_CODE")?.isInteger() ? System.getenv("ORVIA_VERSION_CODE").toInteger() : 10103)
-        versionName (System.getenv("ORVIA_VERSION_NAME") ?: "1.1.3")
+        versionCode ((System.getenv("PRISM_VERSION_CODE") ?: System.getenv("ORVIA_VERSION_CODE"))?.isInteger() ? (System.getenv("PRISM_VERSION_CODE") ?: System.getenv("ORVIA_VERSION_CODE")).toInteger() : 10103)
+        versionName (System.getenv("PRISM_VERSION_NAME") ?: System.getenv("ORVIA_VERSION_NAME") ?: "1.1.3")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -18,18 +18,18 @@ android {
     }
     signingConfigs {
         release {
-            def ksPath = System.getenv("ORVIA_KEYSTORE_PATH")
+            def ksPath = System.getenv("PRISM_KEYSTORE_PATH") ?: System.getenv("ORVIA_KEYSTORE_PATH")
             if (ksPath) {
                 storeFile file(ksPath)
-                storePassword System.getenv("ORVIA_KEYSTORE_PASSWORD")
-                keyAlias System.getenv("ORVIA_KEY_ALIAS")
-                keyPassword System.getenv("ORVIA_KEY_PASSWORD")
+                storePassword (System.getenv("PRISM_KEYSTORE_PASSWORD") ?: System.getenv("ORVIA_KEYSTORE_PASSWORD"))
+                keyAlias (System.getenv("PRISM_KEY_ALIAS") ?: System.getenv("ORVIA_KEY_ALIAS"))
+                keyPassword (System.getenv("PRISM_KEY_PASSWORD") ?: System.getenv("ORVIA_KEY_PASSWORD"))
             }
         }
     }
     buildTypes {
         release {
-            if (System.getenv("ORVIA_KEYSTORE_PATH")) {
+            if (System.getenv("PRISM_KEYSTORE_PATH") ?: System.getenv("ORVIA_KEYSTORE_PATH")) {
                 signingConfig signingConfigs.release
             }
             minifyEnabled false

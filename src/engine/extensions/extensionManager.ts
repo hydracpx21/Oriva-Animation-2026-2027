@@ -8,7 +8,8 @@ import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { notify } from '../../store/toastStore';
 
-const STORAGE_KEY = 'orvia_extensions_v2';
+const STORAGE_KEY = 'prism_extensions_v2';
+const LEGACY_STORAGE_KEY = 'orvia_extensions_v2';
 
 export const PERMISSION_LABELS: Record<ExtensionPermission, string> = {
   'scene:read': 'Ler cena e objetos',
@@ -66,7 +67,7 @@ export function validateExtensionManifest(raw: any): { ok: true; manifest: Exten
 
 function loadInstalled(): InstalledExtension[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -345,7 +346,7 @@ class ExtensionManager {
             waiting.set(id, { resolve, reject });
             self.postMessage({ type: 'rpc', id, method, args });
           });
-          const orvia = {
+          const prism = {
             getSceneSummary: () => call('getSceneSummary'),
             listObjects: () => call('listObjects'),
             getSelection: () => call('getSelection'),
@@ -368,9 +369,10 @@ class ExtensionManager {
             getDialogues: () => call('getDialogues'),
             notify: (message) => call('notify', message),
           };
+          const orvia = prism;
           try {
-            const fn = new Function('orvia', 'config', 'commandId', 'return (async () => { ' + msg.code + ' })();');
-            const out = await fn(orvia, msg.config, msg.commandId);
+            const fn = new Function('prism', 'orvia', 'config', 'commandId', 'return (async () => { ' + msg.code + ' })();');
+            const out = await fn(prism, orvia, msg.config, msg.commandId);
             self.postMessage({ type: 'done', out: out === undefined ? null : out });
           } catch (err) {
             self.postMessage({ type: 'error', error: err && err.message ? err.message : String(err) });
@@ -432,7 +434,7 @@ class ExtensionManager {
     }
     const p = useStudio.getState().project;
     const payload: Record<string, any> = {
-      source: 'orvia-animation',
+      source: 'prism-engine',
       event: eventName,
       timestamp: new Date().toISOString(),
       project: p ? { id: p.id, name: p.name, frame: Math.round(clock.frame), fps: p.render.fps, objectCount: p.objects.length } : null,

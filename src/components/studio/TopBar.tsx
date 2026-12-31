@@ -14,6 +14,7 @@ import { Modal } from '../ui/controls';
 import { openAboutLegal } from '../../data/aboutLegalDocs';
 import { useCollab } from '../../store/collabStore';
 import { CollabAvatar } from './CollabPanel';
+import { usePlatformInput } from '../../lib/uiMode';
 import type { ToolId, Workspace } from '../../types';
 
 const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
@@ -82,6 +83,7 @@ export function TopBar({
   isEditorFullscreen, onToggleFullscreen,
 }: Props) {
   const t = useT();
+  const { showKeyboardCommands: showKbd } = usePlatformInput();
   const setSettingsOpen = useSettings((s) => s.setOpen);
   const collabTeam = useCollab((s) => s.team);
   const collabStatus = useCollab((s) => s.status);
@@ -298,7 +300,7 @@ export function TopBar({
     >
       {Icon ? <Icon size={13} /> : <span style={{ width: 13 }} />}
       <span>{label}</span>
-      {kbd && <span className="kbd">{kbd}</span>}
+      {kbd && showKbd && <span className="kbd">{kbd}</span>}
     </button>
   );
 
@@ -490,11 +492,11 @@ export function TopBar({
             <Row label="Stop & restore" kbd="Esc" icon={PrismIcons.Square} disabled={playStatus === 'stopped'} onClick={() => run(stopPlay)} />
             <Row label="Restart" icon={PrismIcons.Undo} onClick={() => run(restartPlay)} />
             <div className="menu-sep" />
-            <Row label="Saída" icon={PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Depurador" icon={PrismIcons.Bug} onClick={() => run(() => { setBottomTab('profiler'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Áudio" icon={PrismIcons.Volume} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Animação" icon={PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Editor de Shader" icon={PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Saída" icon={PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Depurador" icon={PrismIcons.Bug} onClick={() => run(() => { setBottomTab('profiler'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Áudio" icon={PrismIcons.Volume} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Animação" icon={PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Editor de Shader" icon={PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
             <div className="menu-sep" />
             <Row label="Exportar projeto" icon={PrismIcons.Box} onClick={() => run(() => onOpenExportDialog?.())} />
           </>
@@ -567,11 +569,11 @@ export function TopBar({
             <Row label="Scripts Luau (Código)" icon={PrismIcons.Code} onClick={() => run(() => openLuauEditor())} />
             <div className="menu-sep" />
             <div className="menu-title">Painéis Inferiores</div>
-            <Row label="Saída" icon={bottomTab === 'console' ? PrismIcons.Check : PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Depurador" icon={bottomTab === 'profiler' ? PrismIcons.Check : PrismIcons.Bug} onClick={() => run(() => { setBottomTab('profiler'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Áudio" icon={bottomTab === 'audio' ? PrismIcons.Check : PrismIcons.Volume} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Animação" icon={bottomTab === 'anim' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Editor de Shader" icon={bottomTab === 'shader' ? PrismIcons.Check : PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Saída" icon={bottomTab === 'console' ? PrismIcons.Check : PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Depurador" icon={bottomTab === 'profiler' ? PrismIcons.Check : PrismIcons.Bug} onClick={() => run(() => { setBottomTab('profiler'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Áudio" icon={bottomTab === 'audio' ? PrismIcons.Check : PrismIcons.Volume} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Animação" icon={bottomTab === 'anim' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
+            <Row label="Editor de Shader" icon={bottomTab === 'shader' ? PrismIcons.Check : PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
             <div className="menu-sep" />
             <div className="menu-title">Integrações</div>
             <Row label="Plugins" icon={PrismIcons.Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
@@ -581,8 +583,12 @@ export function TopBar({
       case 'help':
         return (
           <>
-            <Row label="Atalhos de teclado" icon={PrismIcons.Keyboard} onClick={() => run(() => setHelpModal('shortcuts'))} />
-            <div className="menu-sep" />
+            {showKbd && (
+              <>
+                <Row label="Atalhos de teclado" icon={PrismIcons.Keyboard} onClick={() => run(() => setHelpModal('shortcuts'))} />
+                <div className="menu-sep" />
+              </>
+            )}
             <Row label="Sobre a PRISM ENGINE" icon={PrismIcons.Info} onClick={() => run(() => openAboutLegal('about'))} />
             <Row label="Créditos e Licenças" icon={PrismIcons.Medal} onClick={() => run(() => openAboutLegal('credits'))} />
             <div className="menu-sep" />
@@ -695,10 +701,10 @@ export function TopBar({
       <div className="topbar-main">
         <div className="topbar-left">
           <div className="tb-group" role="group" aria-label="Histórico">
-            <button type="button" className="iconbtn tb-btn" title="Desfazer (Ctrl+Z)" disabled={!past} onClick={undo}>
+            <button type="button" className="iconbtn tb-btn" title={showKbd ? 'Desfazer (Ctrl+Z)' : 'Desfazer'} disabled={!past} onClick={undo}>
               <PrismIcons.Undo size={13} />
             </button>
-            <button type="button" className="iconbtn tb-btn" title="Refazer (Ctrl+Shift+Z)" disabled={!future} onClick={redo}>
+            <button type="button" className="iconbtn tb-btn" title={showKbd ? 'Refazer (Ctrl+Shift+Z)' : 'Refazer'} disabled={!future} onClick={redo}>
               <PrismIcons.Redo size={13} />
             </button>
           </div>
@@ -732,7 +738,7 @@ export function TopBar({
             <button
               type="button"
               className={`topbar-play-btn${isPlaying ? ' is-active' : ''}`}
-              title={`${t('topPlay')} (Espaço)`}
+              title={showKbd ? `${t('topPlay')} (Espaço)` : t('topPlay')}
               aria-pressed={isPlaying}
               onClick={startPlay}
             >
@@ -742,7 +748,7 @@ export function TopBar({
             <button
               type="button"
               className={`topbar-pause-btn${isPaused ? ' is-active' : ''}`}
-              title={`${t('topPause')} (Espaço)`}
+              title={showKbd ? `${t('topPause')} (Espaço)` : t('topPause')}
               aria-pressed={isPaused}
               disabled={!isPlaying}
               onClick={pausePlay}
@@ -753,7 +759,7 @@ export function TopBar({
             <button
               type="button"
               className={`topbar-stop-btn${playStatus !== 'stopped' ? ' is-ready' : ''}`}
-              title={`${t('topStop')} (Esc)`}
+              title={showKbd ? `${t('topStop')} (Esc)` : t('topStop')}
               disabled={playStatus === 'stopped'}
               onClick={stopPlay}
             >
@@ -770,7 +776,7 @@ export function TopBar({
             </button>
           </div>
 
-          <button type="button" className="btn primary tb-save-btn" onClick={onSave} title={`${t('topSave')} (Ctrl+S)`}>
+          <button type="button" className="btn primary tb-save-btn" onClick={onSave} title={showKbd ? `${t('topSave')} (Ctrl+S)` : t('topSave')}>
             <PrismIcons.FileArrowDown size={12} />
             <span>{t('topSave')}</span>
           </button>

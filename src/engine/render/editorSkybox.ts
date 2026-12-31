@@ -93,7 +93,7 @@ export function createEditorSkyDome(): THREE.Mesh {
   const geo = new THREE.SphereGeometry(1, 32, 20);
   const mat = createEditorSkyMaterial();
   const dome = new THREE.Mesh(geo, mat);
-  dome.name = 'orvia-editor-skybox';
+  dome.name = 'prism-editor-skybox';
   dome.userData.helper = true;
   dome.userData.editorSkybox = true;
   dome.frustumCulled = false;

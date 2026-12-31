@@ -494,16 +494,18 @@ export function PrismFileIcon({
   size?: number;
   className?: string;
 }) {
-  if (name === 'Projeto.orvia') {
+  if (name === 'Projeto.prism' || name === 'Projeto.orvia') {
     return <PrismIcons.Boxes3 size={size} className={className} />;
   }
   const e = (ext ?? (name && name.includes('.') ? `.${name.split('.').pop()}` : '')).toLowerCase();
   switch (e) {
+    case '.pscene':
     case '.oscene':
     case '.tscn':
     case '.escn':
     case '.scn':
       return <PrismIcons.Layers3D size={size} className={className} />;
+    case '.pmodel':
     case '.omodel':
     case '.glb':
     case '.gltf':
@@ -512,16 +514,21 @@ export function PrismFileIcon({
     case '.stl':
     case '.dae':
       return <PrismIcons.Cube size={size} className={className} />;
+    case '.psprite':
     case '.osprite':
       return <PrismIcons.Picture size={size} className={className} />;
+    case '.pmat':
     case '.omat':
     case '.tres':
     case '.res':
       return <PrismIcons.Palette size={size} className={className} />;
+    case '.pvfx':
     case '.ovfx':
       return <PrismIcons.Flame size={size} className={className} />;
+    case '.pbp':
     case '.obp':
       return <PrismIcons.NodesRight size={size} className={className} />;
+    case '.ptex':
     case '.otex':
     case '.png':
     case '.jpg':
@@ -533,6 +540,7 @@ export function PrismFileIcon({
     case '.exr':
     case '.tga':
       return <PrismIcons.Picture size={size} className={className} />;
+    case '.paudio':
     case '.oaudio':
     case '.mp3':
     case '.wav':
@@ -543,6 +551,7 @@ export function PrismFileIcon({
     case '.webm':
     case '.mov':
       return <PrismIcons.Filmstrip size={size} className={className} />;
+    case '.panim':
     case '.oanim':
     case '.anim':
       return <PrismIcons.Clock size={size} className={className} />;

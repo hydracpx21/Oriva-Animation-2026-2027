@@ -156,7 +156,7 @@ export function parseMocapJSON(text: string, name = 'captura.json'): MocapClip {
   };
 }
 
-/** Matches a BVH/JSON joint name to the closest bone name in the Orvia armature. */
+/** Matches a BVH/JSON joint name to the closest bone name in the PRISM armature. */
 export function matchJointToBone(jointName: string, boneNames: Array<{ id: string; name: string }>): string | null {
   const j = jointName.toLowerCase().replace(/[^a-z0-9]/g, '');
   for (const b of boneNames) {

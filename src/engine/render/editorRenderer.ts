@@ -24,7 +24,7 @@ import { EngineCore } from '../core/EngineCore';
 import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { clearAllMobileControls, peekMobileControls, stepMobileControls } from '../input/mobileControlsState';
-import { isMobileControlsAllowed, isMobileDevice, isMobileOnlyUiKind } from '../../lib/uiMode';
+import { isMobileControlsAllowed, isMobileDevice, isMobileOnlyUiKind, isPlayKeyboardAllowed } from '../../lib/uiMode';
 
 RectAreaLightUniformsLib.init();
 
@@ -1814,10 +1814,12 @@ export class EditorRenderer {
     const activePlayerId = this.bpPlayerOverrideId ?? this.playTargetId;
     const physT = performance.now();
     this.runtime.syncPhysicsTransformsToScene();
+    const allowKeyboard = isPlayKeyboardAllowed();
+    const liveKeys = allowKeyboard ? getLiveKeys() : new Set<string>();
     this.runtime.stepPlayControls(
       simDt,
       activePlayerId,
-      getLiveKeys(),
+      liveKeys,
       camera ?? this.camera,
       usePlayMode.getState().playerMovementEnabled,
     );
@@ -1864,7 +1866,6 @@ export class EditorRenderer {
 
     // UE5-style Blueprint Visual Scripting runtime
     const bpT = performance.now();
-    const liveKeys = getLiveKeys();
     const host: BlueprintExecutionHost = {
       getPosition: (id) => this.runtime.getObjectPosition(id),
       getRotation: (id) => this.runtime.getObjectRotation(id),

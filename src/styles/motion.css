@@ -1,6 +1,6 @@
 /* ============================================================================
-   ORVIA ENGINE — Global Motion System (Smooth, Modern, Compositor-Only)
-   Respects both prefers-reduced-motion and ORVIA [data-reduce-motion="true"]
+   PRISM ENGINE — Global Motion System (Smooth, Modern, Compositor-Only)
+   Respects both prefers-reduced-motion and PRISM [data-reduce-motion="true"]
    ============================================================================ */
 
 :root {
@@ -14,12 +14,12 @@
 }
 
 /* ── Shared Compositor Keyframes ── */
-@keyframes orviaBackdropIn {
+@keyframes prismBackdropIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 
-@keyframes orviaDialogIn {
+@keyframes prismDialogIn {
   from {
     opacity: 0;
     transform: translateY(10px) scale(0.975);
@@ -30,7 +30,7 @@
   }
 }
 
-@keyframes orviaPanelIn {
+@keyframes prismPanelIn {
   from {
     opacity: 0;
     transform: translateY(6px);
@@ -41,7 +41,7 @@
   }
 }
 
-@keyframes orviaRowIn {
+@keyframes prismRowIn {
   from {
     opacity: 0;
     transform: translateY(8px) scale(0.99);
@@ -52,7 +52,7 @@
   }
 }
 
-@keyframes orviaMenuIn {
+@keyframes prismMenuIn {
   from {
     opacity: 0;
     transform: translateY(-4px) scale(0.97);
@@ -63,7 +63,7 @@
   }
 }
 
-@keyframes orviaSlideRight {
+@keyframes prismSlideRight {
   from {
     opacity: 0;
     transform: translateX(14px);
@@ -74,7 +74,7 @@
   }
 }
 
-@keyframes orviaSlideLeft {
+@keyframes prismSlideLeft {
   from {
     opacity: 0;
     transform: translateX(-14px);
@@ -85,7 +85,7 @@
   }
 }
 
-@keyframes orviaSlideUp {
+@keyframes prismSlideUp {
   from {
     opacity: 0;
     transform: translateY(12px);
@@ -107,7 +107,7 @@
 .ui2d-overlay,
 .auth-overlay,
 .support-overlay {
-  animation: orviaBackdropIn var(--dur-base) var(--ease-smooth);
+  animation: prismBackdropIn var(--dur-base) var(--ease-smooth);
 }
 
 .modal,
@@ -120,7 +120,7 @@
 .settings-modal,
 .support-card,
 .auth-card {
-  animation: orviaDialogIn var(--dur-modal) var(--ease-out-expo);
+  animation: prismDialogIn var(--dur-modal) var(--ease-out-expo);
 }
 
 /* ── 2. Dropdowns, Popovers & Context Menus ── */
@@ -131,7 +131,7 @@
 .oxp-menu,
 .ovs-add-menu,
 .os-select-menu {
-  animation: orviaMenuIn var(--dur-fast) var(--ease-out-expo);
+  animation: prismMenuIn var(--dur-fast) var(--ease-out-expo);
 }
 
 /* ── 3. Panels, Tabs, Sections & Sidebars ── */
@@ -140,16 +140,16 @@
 .pm-main,
 .login-shell,
 .support-page {
-  animation: orviaBackdropIn 260ms var(--ease-out-expo);
+  animation: prismBackdropIn 260ms var(--ease-out-expo);
 }
 
 .topbar {
-  animation: orviaBackdropIn 220ms var(--ease-out-expo);
+  animation: prismBackdropIn 220ms var(--ease-out-expo);
 }
 
 .outliner,
 .files-side-panel {
-  animation: orviaSlideLeft var(--dur-panel) var(--ease-out-expo);
+  animation: prismSlideLeft var(--dur-panel) var(--ease-out-expo);
 }
 
 .inspector,
@@ -159,14 +159,14 @@
 .oxp-form,
 .oxp-identity,
 .oxp-build {
-  animation: orviaPanelIn var(--dur-base) var(--ease-out-expo);
+  animation: prismPanelIn var(--dur-base) var(--ease-out-expo);
 }
 
 .bottom-dock,
 .timeline,
 .mobile-sheet,
 .mobile-drawer {
-  animation: orviaSlideUp var(--dur-panel) var(--ease-out-expo);
+  animation: prismSlideUp var(--dur-panel) var(--ease-out-expo);
 }
 
 .section-caret {
@@ -174,7 +174,7 @@
 }
 
 .section-body {
-  animation: orviaPanelIn 160ms var(--ease-out-expo);
+  animation: prismPanelIn 160ms var(--ease-out-expo);
   transform-origin: top center;
 }
 
@@ -229,7 +229,7 @@
 .theme-card,
 .np-method-card,
 .oxm-row {
-  animation: orviaRowIn 220ms var(--ease-out-expo) both;
+  animation: prismRowIn 220ms var(--ease-out-expo) both;
 }
 
 .pm-card:nth-child(2),
@@ -288,7 +288,7 @@
   outline-offset: 1px;
 }
 
-/* ── 6. Reduced Motion Accessibility (System + ORVIA Setting) ── */
+/* ── 6. Reduced Motion Accessibility (System + PRISM Setting) ── */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

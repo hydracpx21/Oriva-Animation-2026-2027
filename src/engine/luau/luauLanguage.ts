@@ -34,7 +34,7 @@ export const LUAU_STDLIB = [
 ] as const;
 
 export const LUAU_ENGINE_GLOBALS = [
-  'script', 'game', 'Orvia', 'Vector3', 'Input', 'Physics',
+  'script', 'game', 'Prism', 'Vector3', 'Input', 'Physics',
   'Camera', 'Audio', 'Animation', 'World', 'Time', 'UI',
 ] as const;
 
@@ -82,11 +82,11 @@ export const LUAU_COMPLETIONS: LuauCompletionItem[] = [
   { label: 'game:EmitEvent', insertText: 'game:EmitEvent("evento", nil)', kind: 'method', detail: 'Emite um evento customizado para Luau e Blueprints' },
   { label: 'game:OnEvent', insertText: 'game:OnEvent("evento", function(payload)\n\t\nend)', kind: 'method', detail: 'Escuta um evento customizado da Engine' },
   // Client-Server Remote
-  { label: 'Orvia.Remote', insertText: 'Orvia.Remote', kind: 'api', detail: 'Comunicação isolada cliente-servidor' },
-  { label: 'Orvia.Remote.FireServer', insertText: 'Orvia.Remote.FireServer("evento", {})', kind: 'method', detail: '[Client] Envia mensagem segura ao servidor' },
-  { label: 'Orvia.Remote.OnServerEvent', insertText: 'Orvia.Remote.OnServerEvent("evento", function(payload)\n\t\nend)', kind: 'method', detail: '[Server] Recebe evento vindo do cliente' },
-  { label: 'Orvia.Remote.FireClient', insertText: 'Orvia.Remote.FireClient("evento", {})', kind: 'method', detail: '[Server] Envia mensagem segura ao cliente' },
-  { label: 'Orvia.Remote.OnClientEvent', insertText: 'Orvia.Remote.OnClientEvent("evento", function(payload)\n\t\nend)', kind: 'method', detail: '[Client] Recebe evento vindo do servidor' },
+  { label: 'Prism.Remote', insertText: 'Prism.Remote', kind: 'api', detail: 'Comunicação isolada cliente-servidor' },
+  { label: 'Prism.Remote.FireServer', insertText: 'Prism.Remote.FireServer("evento", {})', kind: 'method', detail: '[Client] Envia mensagem segura ao servidor' },
+  { label: 'Prism.Remote.OnServerEvent', insertText: 'Prism.Remote.OnServerEvent("evento", function(payload)\n\t\nend)', kind: 'method', detail: '[Server] Recebe evento vindo do cliente' },
+  { label: 'Prism.Remote.FireClient', insertText: 'Prism.Remote.FireClient("evento", {})', kind: 'method', detail: '[Server] Envia mensagem segura ao cliente' },
+  { label: 'Prism.Remote.OnClientEvent', insertText: 'Prism.Remote.OnClientEvent("evento", function(payload)\n\t\nend)', kind: 'method', detail: '[Client] Recebe evento vindo do servidor' },
   // Object methods
   { label: ':GetPosition()', insertText: ':GetPosition()', kind: 'method', detail: 'Retorna {x, y, z} atual do objeto' },
   { label: ':SetPosition(x, y, z)', insertText: ':SetPosition(0, 0, 0)', kind: 'method', detail: 'Define a posição mundial do objeto' },
@@ -146,7 +146,7 @@ export const LUAU_TEMPLATES: LuauTemplate[] = [
     name: 'Script Básico',
     description: 'Ciclo Start e Update pronto para qualquer objeto.',
     runContext: 'shared',
-    source: `-- Script Luau (ORVIA ENGINE)
+    source: `-- Script Luau (PRISM ENGINE)
 local speed: number = 1.2
 
 function Start()
@@ -274,7 +274,7 @@ function Start()
 \tif script.object then
 \t\tscript.object:SetText("Pontos: 0")
 \tend
-\tOrvia.Remote.OnClientEvent("AddScore", function(payload)
+\tPrism.Remote.OnClientEvent("AddScore", function(payload)
 \t\tlocal delta = (type(payload) == "table" and payload.points) or 1
 \t\tscore += delta
 \t\tif script.object then
@@ -292,9 +292,9 @@ end
     source: `-- Script de Servidor (VM Isolada - Luau)
 function Start()
 \tprint("Servidor Luau ativo e isolado.")
-\tOrvia.Remote.OnServerEvent("Ping", function(payload)
+\tPrism.Remote.OnServerEvent("Ping", function(payload)
 \t\tprint("Ping recebido do cliente!")
-\t\tOrvia.Remote.FireClient("AddScore", { points = 10 })
+\t\tPrism.Remote.FireClient("AddScore", { points = 10 })
 \tend)
 end
 `,

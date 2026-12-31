@@ -172,7 +172,7 @@ export function getPresetOutputFiles(preset: ExportPreset): string[] {
 
 export function createDefaultPreset(platform: ExportPlatform, project: Project): ExportPreset {
   const slug = safeFileName(project.name || 'meu-jogo').replace(/[^a-z0-9]/g, '') || 'meujogo';
-  const pkgId = `com.orvia.${slug}`;
+  const pkgId = `com.prism.${slug}`;
   const is2d = project.engineMode === '2d';
   return {
     id: uid('exp_'),
@@ -181,8 +181,8 @@ export function createDefaultPreset(platform: ExportPlatform, project: Project):
     appName: project.name || 'Meu Jogo',
     versionName: '1.0.0',
     versionCode: 1,
-    description: `${project.name} — construído na Orvia Engine (${is2d ? '2D' : '3D'}).`,
-    author: 'Orvia Developer',
+    description: `${project.name} — construído na PRISM ENGINE (${is2d ? '2D' : '3D'}).`,
+    author: 'PRISM Developer',
     copyright: `© ${new Date().getFullYear()}`,
     iconDataUrl: null,
     orientation: is2d ? 'landscape' : 'any',
@@ -502,7 +502,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     ? `if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(() => {}); }`
     : '';
   const debugScript = build.debugLogs
-    ? `console.info('[Orvia Runtime]', { name: SCENE.name, mode: SCENE.engineMode, objects: SCENE.objects.length, blueprints: (SCENE.blueprints || []).length });`
+    ? `console.info('[Prism Runtime]', { name: SCENE.name, mode: SCENE.engineMode, objects: SCENE.objects.length, blueprints: (SCENE.blueprints || []).length });`
     : '';
   const canvasStyle = preset.web.scaling === 'fixed'
     ? `width:${Math.max(320, preset.web.width)}px;height:${Math.max(200, preset.web.height)}px;max-width:100vw;max-height:100vh;`
@@ -535,7 +535,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
   <div id="ui2d-layer"><div id="ui2d-stage"></div></div>
   ${build.showHud ? `<div class="hud"><strong>${title}</strong><span>· ${project.engineMode === '2d' ? '2D' : '3D'}</span></div>` : ''}
   ${preset.web.fullscreenButton ? `<button class="fs-btn" id="fs">Tela cheia</button>` : ''}
-  ${preset.web.touchControls ? `<div class="touch-hint">Arraste para girar/mover · Roda/pinça para zoom · WASD para câmera</div>` : ''}
+  ${preset.web.touchControls ? `<div class="touch-hint" id="touch-hint"></div>` : ''}
   <script>
     const SCENE = ${sceneJson};
     ${debugScript}
@@ -544,17 +544,68 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     const ctx = canvas.getContext('2d');
     const uiLayer = document.getElementById('ui2d-layer');
     const uiStage = document.getElementById('ui2d-stage');
+    const touchHintEl = document.getElementById('touch-hint');
     const uiById = new Map((SCENE.uiNodes || []).map((n) => [n.id, n]));
     const uiTexMap = new Map((SCENE.uiTextures || []).map((t) => [t.id, t.dataUrl]));
     const uiButtonEvents = [];
     let uiDirty = true;
 
     function isMobileDevice() {
+      const nav = navigator;
+      if (nav.userAgentData && nav.userAgentData.mobile === true) return true;
+      const ua = nav.userAgent || '';
+      const hasTouch = (nav.maxTouchPoints || 0) > 0;
+      const isIpad = /Macintosh/i.test(ua) && hasTouch && (nav.maxTouchPoints || 0) > 1;
+      if (isIpad || /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile|Tablet/i.test(ua)) return true;
       const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-      const hasTouch = (navigator.maxTouchPoints || 0) > 0;
       const hasFineMouse = window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches;
-      const mobileUa = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini|Mobile/i.test(navigator.userAgent || '');
-      return Boolean(coarse || mobileUa || (hasTouch && !hasFineMouse));
+      return Boolean(coarse && hasTouch && !hasFineMouse);
+    }
+    let hwKeyboard = !isMobileDevice();
+    let hwMouse = !isMobileDevice() || Boolean(window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches);
+    let activeTouchInput = isMobileDevice() && !hwMouse;
+    function syncPlatformHint() {
+      if (!touchHintEl) return;
+      if (!isMobileDevice()) {
+        touchHintEl.textContent = 'Arraste com mouse para girar/mover · Roda para zoom · WASD para câmera';
+      } else if (hwKeyboard && hwMouse) {
+        touchHintEl.textContent = 'Teclado + Mouse externos ativos · WASD e Roda do mouse';
+      } else if (hwKeyboard) {
+        touchHintEl.textContent = 'Teclado externo ativo (WASD) · Toque na tela para câmera';
+      } else if (hwMouse) {
+        touchHintEl.textContent = 'Mouse externo ativo · Roda para zoom';
+      } else {
+        touchHintEl.textContent = 'Arraste para girar/mover · Pinça para zoom';
+      }
+    }
+    syncPlatformHint();
+    window.addEventListener('pointerdown', (e) => {
+      if (!isMobileDevice()) return;
+      if (e.pointerType === 'mouse') { hwMouse = true; activeTouchInput = false; syncPlatformHint(); }
+      else if (e.pointerType === 'touch') { activeTouchInput = true; syncPlatformHint(); }
+    }, { capture: true, passive: true });
+    window.addEventListener('pointermove', (e) => {
+      if (!isMobileDevice()) return;
+      if (e.pointerType === 'mouse' && (!hwMouse || activeTouchInput)) {
+        hwMouse = true; activeTouchInput = false; syncPlatformHint();
+      }
+    }, { capture: true, passive: true });
+    window.addEventListener('keydown', (e) => {
+      if (!isMobileDevice()) return;
+      if (e.isTrusted && !e.isComposing && e.key !== 'Unidentified' && e.keyCode !== 229) {
+        hwKeyboard = true; activeTouchInput = false; syncPlatformHint();
+      }
+    }, { capture: true });
+    if (navigator.hid && navigator.hid.addEventListener) {
+      const resyncHid = () => {
+        if (!isMobileDevice()) return;
+        const fine = Boolean(window.matchMedia && window.matchMedia('(any-hover: hover) and (any-pointer: fine)').matches);
+        hwMouse = fine;
+        activeTouchInput = !fine && !hwKeyboard;
+        syncPlatformHint();
+      };
+      navigator.hid.addEventListener('connect', resyncHid);
+      navigator.hid.addEventListener('disconnect', resyncHid);
     }
     function isMobileOnlyUiKind(k) {
       return k === 'mobile_joystick' || k === 'mobile_axis_pad' || k === 'mobile_vertical';
@@ -577,7 +628,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       return Math.abs(tgt) < 1e-4 && Math.abs(next) < 0.004 ? 0 : next;
     }
     function stepMobileControls(dt) {
-      if (!isMobileDevice()) { mobileSamples.clear(); mobileInput.active = false; return mobileInput; }
+      if (!isMobileDevice() || !activeTouchInput) { mobileSamples.clear(); mobileInput.active = false; return mobileInput; }
       let tJX = 0, tJY = 0, tAX = 0, tAY = 0, tAZ = 0, tV = 0, spd = 1, sm = 0.18, spc = 'world', rot = true, tgt = null, hasAct = false;
       for (const s of mobileSamples.values()) {
         if (s.active) hasAct = true;
@@ -1638,19 +1689,19 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         ctx.fillStyle = 'rgba(203,213,225,0.65)';
         ctx.font = '13px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Cena vazia exportada da Orvia Engine', w / 2, h / 2);
+        ctx.fillText('Cena vazia exportada da PRISM ENGINE', w / 2, h / 2);
       }
       ctx.restore();
       requestAnimationFrame(draw);
     }
-    window.__ORVIA_EXPORT_KEYS__ = keys;
-    window.__ORVIA_EXPORT_SCENE__ = SCENE;
+    window.__PRISM_EXPORT_KEYS__ = keys;
+    window.__PRISM_EXPORT_SCENE__ = SCENE;
     requestAnimationFrame(draw);
   </script>
   <script type="module">
     (async () => {
-      const SCENE = window.__ORVIA_EXPORT_SCENE__;
-      const keys = window.__ORVIA_EXPORT_KEYS__;
+      const SCENE = window.__PRISM_EXPORT_SCENE__;
+      const keys = window.__PRISM_EXPORT_KEYS__;
       const scripts = (SCENE && SCENE.luauScripts) || [];
       if (!scripts.length) return;
       try {
@@ -1689,6 +1740,15 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             Time: { deltaTime: 0.016, elapsed: 0, frame: 0 },
             Input: { IsKeyDown: (k) => Boolean(keys && (keys.has(k) || keys.has(String(k).toLowerCase()))), GetMobileVector: () => ({ x: 0, y: 0, vertical: 0 }) },
             game: { GetObject: makeHandle, GetPlayer: () => SCENE.playerTargetId ? makeHandle(SCENE.playerTargetId) : null },
+            Prism: {
+              RunContext: sc.runContext,
+              Remote: {
+                FireServer: (n, p) => { if (!isSrv) toServer.push({ n, p }); },
+                OnServerEvent: (n, fn) => { if (sc.runContext !== 'client') srvHandlers.set(n, [...(srvHandlers.get(n) || []), fn]); },
+                FireClient: (n, p) => { if (sc.runContext !== 'client') toClient.push({ n, p }); },
+                OnClientEvent: (n, fn) => { if (!isSrv) cliHandlers.set(n, [...(cliHandlers.get(n) || []), fn]); },
+              },
+            },
             Orvia: {
               RunContext: sc.runContext,
               Remote: {
@@ -1725,7 +1785,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         };
         requestAnimationFrame(() => { loop().catch((e) => console.error('[Luau Export]', e)); });
       } catch (err) {
-        console.error('[Orvia Luau Export]', err);
+        console.error('[Prism Luau Export]', err);
       }
     })();
   </script>
@@ -1757,7 +1817,7 @@ function buildWebManifest(preset: ExportPreset): string {
 }
 
 function buildServiceWorker(): string {
-  return `const CACHE = 'orvia-game-v1';
+  return `const CACHE = 'prism-game-v1';
 const ASSETS = ['./', './index.html', './project.json'];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS))));
 self.addEventListener('fetch', (e) => e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request))));
@@ -1868,10 +1928,10 @@ android {
     signingConfigs {
         release {
             // Defina via variaveis de ambiente ou android/key.properties
-            storeFile file(System.getenv("ORVIA_KEYSTORE_PATH") ?: "${a.keystorePath}")
-            storePassword System.getenv("ORVIA_KEYSTORE_PASSWORD") ?: ""
-            keyAlias System.getenv("ORVIA_KEY_ALIAS") ?: "${a.keystoreAlias}"
-            keyPassword System.getenv("ORVIA_KEY_PASSWORD") ?: ""
+            storeFile file(System.getenv("PRISM_KEYSTORE_PATH") ?: "${a.keystorePath}")
+            storePassword System.getenv("PRISM_KEYSTORE_PASSWORD") ?: ""
+            keyAlias System.getenv("PRISM_KEY_ALIAS") ?: "${a.keystoreAlias}"
+            keyPassword System.getenv("PRISM_KEY_PASSWORD") ?: ""
         }
     }
 
@@ -1924,10 +1984,10 @@ Formato configurado: **${a.format === 'aab' ? 'AAB (Google Play Store)' : 'APK (
    npx cap sync android
    \`\`\`
 3. Defina as credenciais da sua Keystore via variáveis de ambiente:
-   - \`ORVIA_KEYSTORE_PATH\` (padrão: \`${a.keystorePath}\`)
-   - \`ORVIA_KEYSTORE_PASSWORD\`
-   - \`ORVIA_KEY_ALIAS\` (padrão: \`${a.keystoreAlias}\`)
-   - \`ORVIA_KEY_PASSWORD\`
+   - \`PRISM_KEYSTORE_PATH\` (padrão: \`${a.keystorePath}\`)
+   - \`PRISM_KEYSTORE_PASSWORD\`
+   - \`PRISM_KEY_ALIAS\` (padrão: \`${a.keystoreAlias}\`)
+   - \`PRISM_KEY_PASSWORD\`
 4. Gere o arquivo final:
    - **APK:** \`cd android && ./gradlew assembleRelease\`
    - **AAB (Play Store):** \`cd android && ./gradlew bundleRelease\`
@@ -2054,7 +2114,7 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
 
   const electronBuilder = isWin
     ? {
-        appId: `com.orvia.${safeFileName(preset.appName)}`,
+        appId: `com.prism.${safeFileName(preset.appName)}`,
         productName: preset.appName,
         copyright: preset.copyright,
         files: ['main.js', 'game/**/*', 'build/**/*'],
@@ -2068,7 +2128,7 @@ app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(
       }
     : isLinux
       ? {
-          appId: `com.orvia.${safeFileName(preset.appName)}`,
+          appId: `com.prism.${safeFileName(preset.appName)}`,
           productName: preset.appName,
           copyright: preset.copyright,
           files: ['main.js', 'game/**/*', 'build/**/*'],

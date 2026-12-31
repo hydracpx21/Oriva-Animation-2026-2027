@@ -37,7 +37,7 @@ interface CacheEntry {
 let cache: CacheEntry | null = null;
 
 function resolveRepo(): string {
-  const configured = (process.env.ORVIA_GITHUB_REPO ?? '').trim();
+  const configured = (process.env.PRISM_GITHUB_REPO ?? process.env.ORVIA_GITHUB_REPO ?? '').trim();
   if (configured && REPO_PATTERN.test(configured)) return configured;
   return DEFAULT_REPO;
 }
@@ -81,7 +81,7 @@ export function compareVersions(aRaw: string, bRaw: string): number {
 function buildGithubHeaders(): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': 'ORVIA-ENGINE-Updater',
+    'User-Agent': 'PRISM-ENGINE-Updater',
     'X-GitHub-Api-Version': '2022-11-28',
   };
   const token = (process.env.GITHUB_READ_TOKEN || process.env.GITHUB_WRITE_TOKEN || '').trim();
@@ -116,7 +116,7 @@ async function fetchSha256FromAsset(shaUrl: string): Promise<string | null> {
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
       const res = await fetch(shaUrl, {
-        headers: { 'User-Agent': 'ORVIA-ENGINE-Updater' },
+        headers: { 'User-Agent': 'PRISM-ENGINE-Updater' },
         redirect: 'follow',
         signal: controller.signal,
       });
@@ -175,7 +175,9 @@ async function fetchLatestOfficialRelease(repo: string, force: boolean): Promise
   });
 
   const chosenApk =
-    apkAssets.find((a) => (a.name ?? '').toLowerCase().includes('orvia')) ?? apkAssets[0];
+    apkAssets.find((a) => (a.name ?? '').toLowerCase().includes('prism'))
+    ?? apkAssets.find((a) => (a.name ?? '').toLowerCase().includes('orvia'))
+    ?? apkAssets[0];
 
   if (!chosenApk?.name || !chosenApk.browser_download_url) {
     cache = { fetchedAt: now, repo, release: null };
@@ -203,7 +205,7 @@ async function fetchLatestOfficialRelease(repo: string, force: boolean): Promise
   const info: LatestReleaseInfo = {
     version: normalizeVersion(data.tag_name),
     tagName: data.tag_name.trim(),
-    name: (data.name ?? `ORVIA ENGINE ${data.tag_name}`).trim().slice(0, 120),
+    name: (data.name ?? `PRISM ENGINE ${data.tag_name}`).trim().slice(0, 120),
     notes: typeof data.body === 'string' ? data.body.trim().slice(0, 2000) : '',
     publishedAt: typeof data.published_at === 'string' ? data.published_at : '',
     htmlUrl,

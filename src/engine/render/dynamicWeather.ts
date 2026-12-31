@@ -360,7 +360,7 @@ export class DynamicWeatherSystem {
   private tmpToneB = new THREE.Color();
 
   constructor(scene: THREE.Scene) {
-    this.group.name = 'orvia-dynamic-weather';
+    this.group.name = 'prism-dynamic-weather';
     this.group.visible = false;
 
     // 1. Atmospheric Sky Dome Shader (Sun, Moon, Stars, Aurora, Sandstorm, Drifting FBM Clouds, Horizon Fog, Lightning, Night Darkness)

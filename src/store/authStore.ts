@@ -48,7 +48,7 @@ interface AuthState {
 
 function buildHeaders(token: string | null, includeJson = false): HeadersInit {
   const headers: Record<string, string> = {
-    'X-Requested-With': 'Orvia',
+    'X-Requested-With': 'Prism',
   };
   if (includeJson) headers['Content-Type'] = 'application/json';
   if (token) headers['Authorization'] = `Bearer ${token}`;

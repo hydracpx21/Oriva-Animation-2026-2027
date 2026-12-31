@@ -219,7 +219,7 @@ function jsonEqual(a: unknown, b: unknown): boolean {
 
 async function collabFetch<T>(url: string, token: string | null, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
-    'X-Requested-With': 'Orvia',
+    'X-Requested-With': 'Prism',
     ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
   };
   if (token) headers['Authorization'] = `Bearer ${token}`;

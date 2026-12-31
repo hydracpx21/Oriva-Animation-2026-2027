@@ -11,7 +11,7 @@ import {
 import { runTransitionTasks } from './components/cinematic/bootTasks';
 import { useStudio } from './store/studioStore';
 import { useAuthStore } from './store/authStore';
-import { detectUiMode, useIsMobileDevice, type UiMode } from './lib/uiMode';
+import { useIsMobileDevice } from './lib/uiMode';
 import { cinematicAudio } from './audio/cinematicAudio';
 import { ToastHost } from './components/ui/controls';
 import { ImportProgressOverlay } from './components/ui/ImportProgressOverlay';
@@ -36,9 +36,9 @@ const TRANSITION_MIN_MS = 9000;
 
 export default function App() {
   const project = useStudio((s) => s.project);
-  useIsMobileDevice();
+  const isMobileDev = useIsMobileDevice();
+  const mode = isMobileDev ? 'mobile' : 'desktop';
   const [phase, setPhase] = useState<Phase>('intro');
-  const [mode, setMode] = useState<UiMode>(detectUiMode);
   const [transition, setTransition] = useState<TransitionState | null>(null);
   const [closed, setClosed] = useState(false);
   const timers = useRef<number[]>([]);
@@ -51,17 +51,6 @@ export default function App() {
     revealed: boolean;
     controller: AbortController;
   } | null>(null);
-
-  useEffect(() => {
-    const coarse = window.matchMedia('(pointer: coarse)');
-    const onChange = () => setMode(detectUiMode());
-    coarse.addEventListener('change', onChange);
-    window.addEventListener('resize', onChange);
-    return () => {
-      coarse.removeEventListener('change', onChange);
-      window.removeEventListener('resize', onChange);
-    };
-  }, []);
 
   useEffect(() => {
     initAutoUpdateCheck();

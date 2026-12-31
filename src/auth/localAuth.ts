@@ -8,10 +8,12 @@ import type { AuthUser } from '../store/authStore';
  * restarting the server never loses registered accounts on this device.
  */
 
-const ACCOUNTS_KEY = 'orvia.localAccounts.v1';
-const SESSION_KEY = 'orvia.localSession.v1';
-const RESETS_KEY = 'orvia.localResets.v1';
-const IDB_NAME = 'orvia-auth-v1';
+const ACCOUNTS_KEY = 'prism.localAccounts.v1';
+const LEGACY_ACCOUNTS_KEY = 'orvia.localAccounts.v1';
+const SESSION_KEY = 'prism.localSession.v1';
+const LEGACY_SESSION_KEY = 'orvia.localSession.v1';
+const RESETS_KEY = 'prism.localResets.v1';
+const IDB_NAME = 'prism-auth-v1';
 const IDB_STORE = 'accounts';
 const PBKDF2_ITERATIONS = 210_000;
 const SESSION_TTL_MS = 1000 * 60 * 60 * 24 * 30;
@@ -64,7 +66,10 @@ function isValidLocalAccount(item: unknown): item is LocalAccount {
 
 function readLocalStorageAccounts(): LocalAccount[] {
   const parsed = readJson<unknown[]>(ACCOUNTS_KEY, []);
-  return Array.isArray(parsed) ? parsed.filter(isValidLocalAccount) : [];
+  const current = Array.isArray(parsed) ? parsed.filter(isValidLocalAccount) : [];
+  if (current.length > 0) return current;
+  const legacyParsed = readJson<unknown[]>(LEGACY_ACCOUNTS_KEY, []);
+  return Array.isArray(legacyParsed) ? legacyParsed.filter(isValidLocalAccount) : [];
 }
 
 function openAuthIdb(): Promise<IDBDatabase | null> {
@@ -220,7 +225,8 @@ function createSession(userId: string): string {
 }
 
 function readSession(): LocalSession | null {
-  const session = readJson<LocalSession | null>(SESSION_KEY, null);
+  const session = readJson<LocalSession | null>(SESSION_KEY, null)
+    ?? readJson<LocalSession | null>(LEGACY_SESSION_KEY, null);
   if (!session || typeof session.token !== 'string' || typeof session.userId !== 'string') return null;
   if (typeof session.expiresAt !== 'number' || session.expiresAt <= Date.now()) {
     clearLocalSession();
@@ -242,7 +248,10 @@ export function getLocalSession(): { user: AuthUser; token: string } | null {
 }
 
 export function clearLocalSession(): void {
-  try { localStorage.removeItem(SESSION_KEY); } catch { /* ignore */ }
+  try {
+    localStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(LEGACY_SESSION_KEY);
+  } catch { /* ignore */ }
 }
 
 /**

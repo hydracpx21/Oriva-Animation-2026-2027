@@ -1,5 +1,5 @@
 /* ============================================================================
-   ORVIA ENGINE — Mobile-Only Proportional Editor UI Scaling
+   PRISM ENGINE — Mobile-Only Proportional Editor UI Scaling
    Inspired by ItsMagic mobile layout ergonomics: comfortable touch targets,
    crisp readable typography, and balanced Hierarchy / 3D View / Inspector.
    Strictly scoped to html[data-mobile-device="true"] so PC remains 100% unchanged.
@@ -200,15 +200,15 @@ html[data-mobile-device="true"] .modal-body {
 html[data-mobile-device="true"] .modal-foot {
   padding: 10px 14px;
 }
-html[data-mobile-device="true"] .orvia-godot-node-row {
+html[data-mobile-device="true"] .prism-godot-node-row {
   height: auto;
   min-height: 34px;
   padding: 5px 8px;
 }
-html[data-mobile-device="true"] .orvia-godot-name {
+html[data-mobile-device="true"] .prism-godot-name {
   font-size: 13px;
 }
-html[data-mobile-device="true"] .orvia-godot-desc {
+html[data-mobile-device="true"] .prism-godot-desc {
   font-size: 12px;
 }
 html[data-mobile-device="true"] .mobile-landscape-card {

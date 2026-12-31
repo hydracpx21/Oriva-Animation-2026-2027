@@ -11,7 +11,7 @@ import {
   saveInstitutionalDocs,
   type AboutLegalTab,
   type LegalSection,
-  type OrviaInstitutionalDocs,
+  type PrismInstitutionalDocs,
 } from '../../data/aboutLegalDocs';
 
 function downloadTextFile(filename: string, content: string, mime: string) {
@@ -29,8 +29,8 @@ function downloadTextFile(filename: string, content: string, mime: string) {
 export function AboutLegalModal() {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<AboutLegalTab>('about');
-  const [docs, setDocs] = useState<OrviaInstitutionalDocs>(() => loadInstitutionalDocs());
-  const [draft, setDraft] = useState<OrviaInstitutionalDocs | null>(null);
+  const [docs, setDocs] = useState<PrismInstitutionalDocs>(() => loadInstitutionalDocs());
+  const [draft, setDraft] = useState<PrismInstitutionalDocs | null>(null);
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [licQuery, setLicQuery] = useState('');
@@ -55,8 +55,8 @@ export function AboutLegalModal() {
       setNotice(null);
       setOpen(true);
     };
-    window.addEventListener('orvia:open-about', onOpen);
-    return () => window.removeEventListener('orvia:open-about', onOpen);
+    window.addEventListener('prism:open-about', onOpen);
+    return () => window.removeEventListener('prism:open-about', onOpen);
   }, []);
 
   useEffect(() => {
@@ -96,7 +96,7 @@ export function AboutLegalModal() {
   };
 
   const startEdit = () => {
-    setDraft(JSON.parse(JSON.stringify(docs)) as OrviaInstitutionalDocs);
+    setDraft(JSON.parse(JSON.stringify(docs)) as PrismInstitutionalDocs);
     setEditing(true);
     setNotice(null);
   };
@@ -109,7 +109,7 @@ export function AboutLegalModal() {
   const saveEdit = () => {
     if (!draft) return;
     const today = new Date().toISOString().slice(0, 10);
-    const updated: OrviaInstitutionalDocs = {
+    const updated: PrismInstitutionalDocs = {
       ...draft,
       lastUpdated: today,
     };
@@ -123,7 +123,7 @@ export function AboutLegalModal() {
   const handleReset = () => {
     const fresh = resetInstitutionalDocs();
     setDocs(fresh);
-    if (editing) setDraft(JSON.parse(JSON.stringify(fresh)) as OrviaInstitutionalDocs);
+    if (editing) setDraft(JSON.parse(JSON.stringify(fresh)) as PrismInstitutionalDocs);
     showNotice('Documentos padrão restaurados.');
   };
 
@@ -131,7 +131,7 @@ export function AboutLegalModal() {
     if (!file) return;
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text) as OrviaInstitutionalDocs;
+      const parsed = JSON.parse(text) as PrismInstitutionalDocs;
       if (!parsed.identity || !parsed.about || !parsed.credits || !parsed.terms || !parsed.privacy) {
         throw new Error('Formato inválido.');
       }
@@ -347,7 +347,7 @@ export function AboutLegalModal() {
                   className="btn small ghost"
                   onClick={() =>
                     downloadTextFile(
-                      'orvia-engine-documentos.md',
+                      'prism-engine-documentos.md',
                       exportDocsAsMarkdown(docs),
                       'text/markdown;charset=utf-8',
                     )
@@ -361,7 +361,7 @@ export function AboutLegalModal() {
                   className="btn small ghost"
                   onClick={() =>
                     downloadTextFile(
-                      'orvia-engine-documentos.json',
+                      'prism-engine-documentos.json',
                       exportDocsAsJson(docs),
                       'application/json;charset=utf-8',
                     )

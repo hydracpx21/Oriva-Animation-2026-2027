@@ -1,6 +1,6 @@
 /* ============================================================================
-   ORVIA ENGINE — Real .orvia Project Filesystem Explorer
-   Inspired by Godot's FileSystem dock, unified with Orvia architectural tokens.
+   PRISM ENGINE — Real .prism Project Filesystem Explorer
+   Inspired by Godot's FileSystem dock, unified with PRISM architectural tokens.
    ============================================================================ */
 
 .ofs-root {
@@ -44,7 +44,7 @@
   color: var(--text);
 }
 
-.ofs-badge-orvia {
+.ofs-badge-prism {
   display: inline-flex;
   align-items: center;
   padding: 1px 5px;

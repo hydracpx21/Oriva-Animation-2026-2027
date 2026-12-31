@@ -30,6 +30,7 @@ import type { BlueprintDebugSnapshot } from '../../engine/blueprint/BlueprintRun
 import { engineEvents } from '../../engine/core/EventBus';
 import { getViewportRenderer } from '../../engine/render/bridge';
 import { uid } from '../../lib/utils';
+import { usePlatformInput } from '../../lib/uiMode';
 import type {
   BlueprintGraph,
   BlueprintNode,
@@ -43,7 +44,7 @@ const HEADER_H = 32; // 3px accent + 29px header
 const BODY_PAD_TOP = 7;
 const PIN_ROW_H = 24;
 const PIN_ROW_GAP = 4;
-const DND_MIME = 'application/x-orvia-vs-node';
+const DND_MIME = 'application/x-prism-vs-node';
 
 const KEY_OPTIONS = [
   { value: 'KeyW', label: 'W' },
@@ -189,6 +190,7 @@ function resolveNodeTitle(graph: BlueprintGraph, node: BlueprintNode): string {
 }
 
 export function VisualScriptingEditor() {
+  const { showKeyboardCommands: showKbd, showMouseCommands: showMouse } = usePlatformInput();
   const open = useStudio((s) => s.blueprintWorkspaceOpen);
   const project = useStudio((s) => s.project);
   const target = useStudio((s) => s.blueprintTarget);
@@ -1655,15 +1657,15 @@ export function VisualScriptingEditor() {
                   style={{ flex: 1 }}
                   disabled={saving}
                   onClick={() => void handleSave()}
-                  title="Salvar projeto e Blueprints (Ctrl+S)"
+                  title={showKbd ? 'Salvar projeto e Blueprints (Ctrl+S)' : 'Salvar projeto e Blueprints'}
                 >
                   {dirty && <span className="ovs-save-dot" />}
                   <PrismIcons.Save size={12} /> {saving ? 'Salvando…' : 'Salvar'}
                 </button>
-                <button type="button" className="ovs-btn icon sm ghost" disabled={!canUndo} onClick={undo} title="Desfazer (Ctrl+Z)">
+                <button type="button" className="ovs-btn icon sm ghost" disabled={!canUndo} onClick={undo} title={showKbd ? 'Desfazer (Ctrl+Z)' : 'Desfazer'}>
                   <PrismIcons.Undo size={13} />
                 </button>
-                <button type="button" className="ovs-btn icon sm ghost" disabled={!canRedo} onClick={redo} title="Refazer (Ctrl+Y)">
+                <button type="button" className="ovs-btn icon sm ghost" disabled={!canRedo} onClick={redo} title={showKbd ? 'Refazer (Ctrl+Y)' : 'Refazer'}>
                   <PrismIcons.Redo size={13} />
                 </button>
               </div>
@@ -1871,7 +1873,7 @@ export function VisualScriptingEditor() {
                                     data-pin-key={inPin.key}
                                     data-dir="in"
                                     style={{ color: PIN_TYPE_COLORS[inType] }}
-                                    title={`${inPin.label} (${PIN_TYPE_LABELS[inType]}) — Alt+clique desconecta`}
+                                    title={showKbd ? `${inPin.label} (${PIN_TYPE_LABELS[inType]}) — Alt+clique desconecta` : `${inPin.label} (${PIN_TYPE_LABELS[inType]})`}
                                     onPointerDown={(e) => {
                                       e.stopPropagation();
                                       if (e.altKey) {
@@ -1911,7 +1913,7 @@ export function VisualScriptingEditor() {
                                     data-pin-key={outPin.key}
                                     data-dir="out"
                                     style={{ color: PIN_TYPE_COLORS[outType] }}
-                                    title={`${outPin.label} (${PIN_TYPE_LABELS[outType]}) — Alt+clique desconecta`}
+                                    title={showKbd ? `${outPin.label} (${PIN_TYPE_LABELS[outType]}) — Alt+clique desconecta` : `${outPin.label} (${PIN_TYPE_LABELS[outType]})`}
                                     onPointerDown={(e) => {
                                       e.stopPropagation();
                                       if (e.altKey) {
@@ -1966,7 +1968,13 @@ export function VisualScriptingEditor() {
                     <PrismIcons.NodesRight size={24} style={{ color: 'var(--accent-2)' }} />
                     <div className="ovs-empty-title">Gráfico vazio</div>
                     <div className="ovs-empty-desc">
-                      Clique com o botão direito ou pressione <strong>Shift+A</strong> para adicionar nós.
+                      {showMouse && showKbd ? (
+                        <>Clique com o botão direito ou pressione <strong>Shift+A</strong> para adicionar nós.</>
+                      ) : showMouse ? (
+                        <>Clique com o botão direito para adicionar nós.</>
+                      ) : (
+                        <>Segure no painel ou toque em <strong>+ Nó</strong> para adicionar nós.</>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -2013,7 +2021,7 @@ export function VisualScriptingEditor() {
                     setPaletteQuery('');
                     setPalette({ screenX: cx, screenY: cy, worldX: w.x, worldY: w.y });
                   }}
-                  title="Adicionar nó (Shift+A)"
+                  title={showKbd ? 'Adicionar nó (Shift+A)' : 'Adicionar nó'}
                 >
                   <PrismIcons.Plus size={12} /> Nó
                 </button>
@@ -2039,7 +2047,7 @@ export function VisualScriptingEditor() {
                   type="button"
                   className="ovs-btn icon xs ghost"
                   onClick={fitView}
-                  title="Enquadrar gráfico (F)"
+                  title={showKbd ? 'Enquadrar gráfico (F)' : 'Enquadrar gráfico'}
                 >
                   <PrismIcons.Maximize size={13} />
                 </button>

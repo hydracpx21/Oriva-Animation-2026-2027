@@ -10,18 +10,20 @@ const NATIVE_JOYSTICK_ID = '__native_mobile_joystick__';
 const NATIVE_VERTICAL_ID = '__native_mobile_vertical__';
 
 interface NativeMobileHudProps {
-  /** True when the Editor viewport accepts touch navigation. */
+  /** True when the mobile touch HUD is active. */
   active: boolean;
+  /** 'editor' moves the 3D scene camera; 'play' drives the active player & jump impulse. */
+  mode?: 'editor' | 'play';
 }
 
 /**
  * Native Engine mobile touch HUD:
  * - Bottom-left: Analog 360° virtual joystick with top/bottom white arrows.
- * - Bottom-right: Circular Up (Subir, +Y) and Down (Descer, -Y) buttons.
+ * - Bottom-right: Circular Up (Subir/Pular, +Y) and Down (Descer, -Y) buttons.
  *
- * Strictly mounted in Editor mode on mobile devices only — never during Play, never on PC, and never part of the scene graph.
+ * Strictly mounted on mobile/tablet devices only — never on PC, and hides automatically when external mouse/keyboard hardware is active.
  */
-export function NativeMobileHud({ active }: NativeMobileHudProps) {
+export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProps) {
   const joyRef = useRef<HTMLDivElement>(null);
   const joyPointerRef = useRef<number | null>(null);
   const upPointerRef = useRef<number | null>(null);
@@ -71,8 +73,8 @@ export function NativeMobileHud({ active }: NativeMobileHudProps) {
       axisY: 0,
       axisZ: 0,
       vertical: nextDir,
-      verticalMode: 'move',
-      speedScale: 0.9,
+      verticalMode: mode === 'play' ? 'jump' : 'move',
+      speedScale: mode === 'play' ? 1 : 0.9,
       smoothing: 0.58,
       targetObjectId: null,
       active: true,

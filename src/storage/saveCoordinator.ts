@@ -51,7 +51,7 @@ async function runSave(includeAll: boolean): Promise<SaveRunResult> {
       }
     }
 
-    // 2. Save active project + snapshot + thumbnail to IndexedDB, disk (.orvia/.oscene/.omodel/.omat/.obp/.cfg), and folder handle
+    // 2. Save active project + snapshot + thumbnail to IndexedDB, disk (.prism/.pscene/.pmodel/.pmat/.pbp/.cfg), and folder handle
     const latestState = useStudio.getState();
     const targetProject = latestState.project;
     if (targetProject) {

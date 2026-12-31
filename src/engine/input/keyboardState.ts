@@ -1,23 +1,35 @@
+import { noteExternalKeyboardEvent } from '../../lib/uiMode';
+
 /**
  * Global live keyboard state tracker used by Engine Play Mode and Visual Scripting Blueprints.
+ * Filters out Android/iOS soft-keyboard IME virtual events (keyCode 229 / Unidentified).
  */
 
 const liveKeys = new Set<string>();
 let initialized = false;
 
+function isSoftVirtualKey(e: KeyboardEvent): boolean {
+  return !e.isTrusted || e.isComposing || e.key === 'Unidentified' || e.keyCode === 229 || e.which === 229;
+}
+
 function ensureKeyboardListeners() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
   window.addEventListener('keydown', (e) => {
-    liveKeys.add(e.code);
-    liveKeys.add(e.key.toLowerCase());
+    if (isSoftVirtualKey(e)) return;
+    if (!noteExternalKeyboardEvent(e)) return;
+    if (e.code) liveKeys.add(e.code);
+    if (e.key) liveKeys.add(e.key.toLowerCase());
   });
   window.addEventListener('keyup', (e) => {
-    liveKeys.delete(e.code);
-    liveKeys.delete(e.key.toLowerCase());
+    if (e.code) liveKeys.delete(e.code);
+    if (e.key) liveKeys.delete(e.key.toLowerCase());
   });
   window.addEventListener('blur', () => {
     liveKeys.clear();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) liveKeys.clear();
   });
 }
 

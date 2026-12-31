@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { getViewportRenderer, openViewportContextMenu } from '../../engine/render/bridge';
+import { usePlatformInput } from '../../lib/uiMode';
 import type { PivotMode } from '../../types';
 
 const VIEW_OPTIONS = [
@@ -43,6 +44,7 @@ export function ViewportHeaderBar({
   screenMode: screenModeProp,
   onToggleScreenMode,
 }: Props) {
+  const { showKeyboardCommands: showKbd } = usePlatformInput();
   const storeScreenMode = useStudio((s) => s.screenMode);
   const storeToggleScreenMode = useStudio((s) => s.toggleScreenMode);
   const screenMode = screenModeProp ?? storeScreenMode;
@@ -228,7 +230,7 @@ export function ViewportHeaderBar({
             <button
               type="button"
               className={`vp-it-btn${tool === 'move' ? ' active' : ''}`}
-              title="Mover (G)"
+              title={showKbd ? 'Mover (G)' : 'Mover'}
               onClick={() => setTool('move')}
             >
               <PrismIcons.Move size={13} />
@@ -236,7 +238,7 @@ export function ViewportHeaderBar({
             <button
               type="button"
               className={`vp-it-btn${tool === 'rotate' ? ' active' : ''}`}
-              title="Girar (R)"
+              title={showKbd ? 'Girar (R)' : 'Girar'}
               onClick={() => setTool('rotate')}
             >
               <PrismIcons.Refresh size={13} />
@@ -244,7 +246,7 @@ export function ViewportHeaderBar({
             <button
               type="button"
               className={`vp-it-btn${tool === 'scale' ? ' active' : ''}`}
-              title="Escalar (S)"
+              title={showKbd ? 'Escalar (S)' : 'Escalar'}
               onClick={() => setTool('scale')}
             >
               <PrismIcons.Expand size={13} />
@@ -329,7 +331,7 @@ export function ViewportHeaderBar({
             <button
               type="button"
               className="vp-it-btn"
-              title="Focar seleção (F)"
+              title={showKbd ? 'Focar seleção (F)' : 'Focar seleção'}
               onClick={() => getViewportRenderer()?.focusSelection()}
             >
               <PrismIcons.Target size={12} />
@@ -345,7 +347,7 @@ export function ViewportHeaderBar({
             <button
               type="button"
               className="vp-it-btn"
-              title="Menu rápido da cena (Shift+A)"
+              title={showKbd ? 'Menu rápido da cena (Shift+A)' : 'Menu rápido da cena'}
               onClick={(e) => {
                 const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
                 openViewportContextMenu(rect.left - 120, rect.bottom + 4);
@@ -368,7 +370,7 @@ export function ViewportHeaderBar({
           <button type="button" className="menu-row" onClick={() => selectModeTarget('object')}>
             {mode === 'object' ? <PrismIcons.Check size={13} /> : <PrismIcons.Compass size={13} />}
             <span>Modo Objeto</span>
-            <span className="kbd">Tab</span>
+            {showKbd && <span className="kbd">Tab</span>}
           </button>
           {!is2d && (
             <>
@@ -484,7 +486,7 @@ export function ViewportHeaderBar({
             <button type="button" className="menu-row" onClick={() => { setOrthographic(!orthographic); setPopOpen(null); }}>
               {orthographic ? <PrismIcons.Check size={13} /> : <PrismIcons.Square size={13} />}
               <span>Projeção ortográfica</span>
-              <span className="kbd">5</span>
+              {showKbd && <span className="kbd">5</span>}
             </button>
           )}
         </div>,

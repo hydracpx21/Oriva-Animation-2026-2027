@@ -10,7 +10,7 @@ import {
   isObjectCompatibleWithMode,
   resolveEngineMode,
 } from '../../engine/scene/modeIsolation';
-import { fetchProjectTree, subscribeProjectFs, type OrviaFsEntry } from '../../storage/orviaFsClient';
+import { fetchProjectTree, subscribeProjectFs, type PrismFsEntry } from '../../storage/orviaFsClient';
 import {
   renderDiskModelFileThumbnail,
   renderImageThumbnail,
@@ -143,7 +143,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const [search, setSearch] = useState('');
   const [importSearch, setImportSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
-  const [diskFiles, setDiskFiles] = useState<OrviaFsEntry[]>([]);
+  const [diskFiles, setDiskFiles] = useState<PrismFsEntry[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [editingCol, setEditingCol] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
@@ -154,7 +154,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const img2dRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const flatten = (entries: OrviaFsEntry[], out: OrviaFsEntry[] = []): OrviaFsEntry[] => {
+    const flatten = (entries: PrismFsEntry[], out: PrismFsEntry[] = []): PrismFsEntry[] => {
       for (const e of entries) {
         if (e.kind === 'file') out.push(e);
         if (e.children?.length) flatten(e.children, out);
@@ -179,8 +179,8 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
     const onOpenAdd = () => {
       setShowAdd(true);
     };
-    window.addEventListener('orvia:open-add-modal', onOpenAdd);
-    return () => window.removeEventListener('orvia:open-add-modal', onOpenAdd);
+    window.addEventListener('prism:open-add-modal', onOpenAdd);
+    return () => window.removeEventListener('prism:open-add-modal', onOpenAdd);
   }, []);
 
   const engineMode = resolveEngineMode(project);
@@ -278,7 +278,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         thumbLoader: null,
         onClick: () => {
           useStudio.getState().setBottomTab('audio');
-          window.dispatchEvent(new CustomEvent('orvia:open-dock'));
+          window.dispatchEvent(new CustomEvent('prism:open-dock'));
         },
       });
     }
@@ -297,8 +297,8 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
       const kind = /\.(glb|gltf|obj|fbx|dae|stl|ply)$/.test(ext) ? 'model'
         : /\.(png|jpe?g|webp|gif|svg)$/.test(ext) ? 'texture'
           : /\.(mp3|wav|ogg|m4a|flac)$/.test(ext) ? 'audio'
-            : ext === '.ovfx' ? 'vfx'
-              : /\.(luau|lua|ts|js|json|oscript)$/.test(ext) ? 'script'
+            : ext === '.pvfx' || ext === '.ovfx' ? 'vfx'
+              : /\.(luau|lua|ts|js|json|pscript|oscript)$/.test(ext) ? 'script'
                 : 'file';
       if (is2d && kind === 'model') continue;
       const diskKey = kind === 'texture'

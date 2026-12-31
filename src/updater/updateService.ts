@@ -55,7 +55,8 @@ interface OrviaUpdaterPlugin {
 const OrviaUpdater = registerPlugin<OrviaUpdaterPlugin>('OrviaUpdater');
 
 const FALLBACK_VERSION = '1.1.3';
-const DISMISSED_KEY = 'orvia.updater.dismissedVersion';
+const DISMISSED_KEY = 'prism.updater.dismissedVersion';
+const LEGACY_DISMISSED_KEY = 'orvia.updater.dismissedVersion';
 const ALLOWED_HOSTS = new Set([
   'github.com',
   'objects.githubusercontent.com',
@@ -84,7 +85,7 @@ export function formatBytes(bytes: number): string {
 
 function readDismissedVersion(): string | null {
   try {
-    return localStorage.getItem(DISMISSED_KEY);
+    return localStorage.getItem(DISMISSED_KEY) ?? localStorage.getItem(LEGACY_DISMISSED_KEY);
   } catch {
     return null;
   }
@@ -93,7 +94,10 @@ function readDismissedVersion(): string | null {
 function writeDismissedVersion(version: string | null) {
   try {
     if (version) localStorage.setItem(DISMISSED_KEY, version);
-    else localStorage.removeItem(DISMISSED_KEY);
+    else {
+      localStorage.removeItem(DISMISSED_KEY);
+      localStorage.removeItem(LEGACY_DISMISSED_KEY);
+    }
   } catch { /* ignore */ }
 }
 
@@ -294,7 +298,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
             const res = await fetch(`/api/app/update?${qs.toString()}`, {
               method: 'GET',
               cache: 'no-store',
-              headers: { 'X-Requested-With': 'Orvia' },
+              headers: { 'X-Requested-With': 'Prism' },
             });
             const payload = (await res.json().catch(() => null)) as UpdateCheckApiResponse | null;
             if (!res.ok || !payload) {

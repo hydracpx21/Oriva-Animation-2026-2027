@@ -56,7 +56,7 @@ export function ExtensionsMcpModal({
   const [extName, setExtName] = useState('');
   const [extDesc, setExtDesc] = useState('');
   const [extWebhookUrl, setExtWebhookUrl] = useState('');
-  const [extScript, setExtScript] = useState('const scene = await orvia.getSceneSummary();\nreturn scene;');
+  const [extScript, setExtScript] = useState('const scene = await prism.getSceneSummary();\nreturn scene;');
   const [extPerms, setExtPerms] = useState<ExtensionPermission[]>(['scene:read', 'ui:notify']);
   const [extError, setExtError] = useState<string | null>(null);
   const [editingScriptId, setEditingScriptId] = useState<string | null>(null);
@@ -110,7 +110,7 @@ export function ExtensionsMcpModal({
     setExtName('');
     setExtDesc('');
     setExtWebhookUrl('');
-    setExtScript('const scene = await orvia.getSceneSummary();\nreturn scene;');
+    setExtScript('const scene = await prism.getSceneSummary();\nreturn scene;');
     setExtPerms(['scene:read', 'ui:notify']);
     setExtError(null);
   };
@@ -144,7 +144,7 @@ export function ExtensionsMcpModal({
     setExtError(null);
     const slug = extName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'plugin';
     const manifest = {
-      id: `orvia.user.${slug}.${Date.now().toString(36)}`,
+      id: `prism.user.${slug}.${Date.now().toString(36)}`,
       name: extName.trim(),
       version: '1.0.0',
       author: 'Usuário',

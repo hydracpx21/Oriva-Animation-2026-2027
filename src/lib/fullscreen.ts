@@ -7,7 +7,7 @@ type FullscreenEl = HTMLElement & {
   webkitRequestFullscreen?: () => Promise<void> | void;
 };
 
-const USER_EXITED_KEY = 'orvia:fs_user_exited';
+const USER_EXITED_KEY = 'prism:fs_user_exited';
 
 export function isAppFullscreen(): boolean {
   if (typeof document === 'undefined') return false;
@@ -20,8 +20,8 @@ function syncViewportVars(): void {
   const vv = window.visualViewport;
   const h = Math.round(vv?.height ?? window.innerHeight);
   const w = Math.round(vv?.width ?? window.innerWidth);
-  if (h > 0) document.documentElement.style.setProperty('--orvia-vh', `${h}px`);
-  if (w > 0) document.documentElement.style.setProperty('--orvia-vw', `${w}px`);
+  if (h > 0) document.documentElement.style.setProperty('--prism-vh', `${h}px`);
+  if (w > 0) document.documentElement.style.setProperty('--prism-vw', `${w}px`);
   document.documentElement.dataset.fullscreen = isAppFullscreen() ? 'true' : 'false';
 }
 
@@ -101,7 +101,7 @@ function isStandaloneMode(): boolean {
  * Automatically enables fullscreen on app launch:
  * - Attempts native fullscreen immediately (hiding Android system bars via navigationUI: 'hide').
  * - If the browser requires a user gesture, triggers fullscreen on the very first interaction.
- * - Tracks fullscreen state and viewport CSS variables (--orvia-vh / --orvia-vw) for Android and PC.
+ * - Tracks fullscreen state and viewport CSS variables (--prism-vh / --prism-vw) for Android and PC.
  */
 export function initAutoFullscreen(): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {

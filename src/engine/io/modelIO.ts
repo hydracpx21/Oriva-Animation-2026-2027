@@ -29,6 +29,9 @@ export interface ModelImportOptions {
   targetHeightMeters?: number;
   centerOrigin?: boolean;
   placeOnFloor?: boolean;
+  importAnimations?: boolean;
+  doubleSidedMaterials?: boolean;
+  animSamplingFps?: number;
 }
 
 export interface ModelInspectInfo {
@@ -1481,6 +1484,32 @@ function buildActionsFromClips(
           if (keys.length) tracks.push({ id: uid('trk_'), targetId: boneMatch.armatureId, path: trackPath, keys });
           continue;
         }
+
+        if (prop === 'rotation' && vals.length >= 3) {
+          const trackPath = `bone.${boneMatch.boneId}.rotation`;
+          const tk = `${boneMatch.armatureId}:${trackPath}`;
+          if (seenTrackKey.has(tk)) continue;
+          seenTrackKey.add(tk);
+          const baseRest = boneMatch.directParent ? boneMatch.restQuat : boneMatch.rawLocalQuat;
+          const invRest = baseRest.clone().invert();
+          const keys: Keyframe[] = [];
+          const q = new THREE.Quaternion();
+          const e = new THREE.Euler();
+          let lastFrame = -1;
+          for (const i of idxs) {
+            const frame = Math.max(0, Math.round(times[i] * fps));
+            if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
+            lastFrame = frame;
+            if (frame > maxFrame) maxFrame = frame;
+            e.set(vals[i * 3], vals[i * 3 + 1], vals[i * 3 + 2], 'XYZ');
+            q.setFromEuler(e);
+            const deltaQ = invRest.clone().multiply(q);
+            e.setFromQuaternion(deltaQ, 'XYZ');
+            keys.push({ id: uid('key_'), frame, value: [e.x, e.y, e.z], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
+          }
+          if (keys.length) tracks.push({ id: uid('trk_'), targetId: boneMatch.armatureId, path: trackPath, keys });
+          continue;
+        }
       }
 
       const objId = resolveLookup(nodeNameToObjectId, rawNode);
@@ -1572,6 +1601,7 @@ async function buildImportedModel(
   fileName: string,
   collectionId: string,
   animations: THREE.AnimationClip[] = [],
+  options?: ModelImportOptions,
 ): Promise<{ objects: SceneObject[]; materials: MaterialData[]; textures: TextureAsset[]; actions: ActionData[] }> {
   const name = fileName.replace(/\.[^.]+$/, '');
   const materials: MaterialData[] = [];
@@ -1964,8 +1994,13 @@ async function buildImportedModel(
   );
 
   if (!objects.some((o) => o.kind === 'mesh')) throw new Error('Nenhuma malha encontrada no arquivo.');
-  const actions = animations.length
-    ? buildActionsFromClips(animations, nodeNameToObjectId, boneNameLookup)
+  if (options?.doubleSidedMaterials) {
+    for (const mat of materials) mat.doubleSided = true;
+  }
+  const importAnims = options?.importAnimations !== false;
+  const samplingFps = Math.max(12, Math.min(120, Math.round(options?.animSamplingFps ?? 30)));
+  const actions = importAnims && animations.length
+    ? buildActionsFromClips(animations, nodeNameToObjectId, boneNameLookup, samplingFps)
     : [];
   return { objects, materials, textures, actions };
 }
@@ -2362,7 +2397,7 @@ export async function importParsedModel(
   // Use SkeletonUtils.clone so SkinnedMesh skeletons remain bound to cloned bones
   await yieldToMainThread();
   const cloned = SkeletonUtils.clone(scene);
-  const res = await buildImportedModel(cloned, fileName, collectionId, animations);
+  const res = await buildImportedModel(cloned, fileName, collectionId, animations, options);
   const ext = fileName.split('.').pop() ?? '';
   await applyImportOptions(res.objects, options, ext, fileName, res.actions, res.materials.map((m) => m.name));
   return res;
@@ -2381,7 +2416,7 @@ export async function importModelFiles(
     const parsed = await parseThreeObjectFromFiles(files);
     report('Processando malhas, materiais e texturas…', 55);
     await yieldToMainThread();
-    const res = await buildImportedModel(parsed.scene, parsed.primaryFile.name, collectionId, parsed.animations);
+    const res = await buildImportedModel(parsed.scene, parsed.primaryFile.name, collectionId, parsed.animations, options);
     report('Ajustando escala e hierarquia…', 85);
     const ext = parsed.primaryFile.name.split('.').pop() ?? '';
     await applyImportOptions(res.objects, options, ext, parsed.primaryFile.name, res.actions, res.materials.map((m) => m.name));

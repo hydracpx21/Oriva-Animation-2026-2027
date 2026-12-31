@@ -3,21 +3,23 @@ import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
 import { getAuthenticatedUser } from './auth';
 
-export interface OrviaFsEntry {
+export interface PrismFsEntry {
   name: string;
-  path: string; // relative POSIX path inside project root (e.g. "Scenes/Principal.oscene")
+  path: string; // relative POSIX path inside project root (e.g. "Scenes/Principal.pscene")
   kind: 'file' | 'folder';
   size: number;
   mtimeMs: number;
   ext: string;
   protected: boolean;
-  children?: OrviaFsEntry[];
+  children?: PrismFsEntry[];
 }
 
-export interface OrviaProjectManifest {
-  format: '.orvia';
+export type OrviaFsEntry = PrismFsEntry;
+
+export interface PrismProjectManifest {
+  format: '.prism' | '.orvia';
   version: 1;
-  engine: 'ORVIA ENGINE';
+  engine: 'PRISM ENGINE' | 'ORVIA ENGINE';
   id: string;
   name: string;
   engineMode: '2d' | '3d';
@@ -31,20 +33,29 @@ export interface OrviaProjectManifest {
   folders: string[];
 }
 
-export interface OrviaProjectListItem extends OrviaProjectManifest {
+export type OrviaProjectManifest = PrismProjectManifest;
+
+export interface PrismProjectListItem extends PrismProjectManifest {
   thumbnail?: string;
   icon?: string;
 }
 
+export type OrviaProjectListItem = PrismProjectListItem;
+
 const DATA_ROOT = path.resolve(process.cwd(), 'data');
 const PROJECTS_ROOT = path.resolve(DATA_ROOT, 'projects');
 const SETTINGS_FILE = path.resolve(DATA_ROOT, 'settings.json');
-const PROJECT_FULL_CACHE_REL = '.orvia-cache/project.full.json';
+const PROJECT_CACHE_DIR = '.prism-cache';
+const LEGACY_CACHE_DIR = '.orvia-cache';
+const PROJECT_FULL_CACHE_REL = `${PROJECT_CACHE_DIR}/project.full.json`;
+const LEGACY_FULL_CACHE_REL = `${LEGACY_CACHE_DIR}/project.full.json`;
+const MANIFEST_FILE_NAME = 'Projeto.prism';
+const LEGACY_MANIFEST_FILE_NAME = 'Projeto.orvia';
 
 const LEGACY_SCAFFOLD_REMOVED = true;
 void LEGACY_SCAFFOLD_REMOVED;
 
-const PROTECTED_ROOT_FILES = new Set(['Projeto.orvia']);
+const PROTECTED_ROOT_FILES = new Set([MANIFEST_FILE_NAME, LEGACY_MANIFEST_FILE_NAME]);
 
 // Legacy lowercase aliases from older virtual storage — never duplicate them alongside canonical folders.
 const LEGACY_FOLDER_MAP: Record<string, string> = {
@@ -118,7 +129,8 @@ function stripLargeDataUrls(input: unknown): Record<string, unknown> {
 }
 
 function isValidCsrfOrigin(req: Request): boolean {
-  if (req.headers['x-requested-with'] === 'Orvia') return true;
+  const reqWith = req.headers['x-requested-with'];
+  if (reqWith === 'Prism' || reqWith === 'Orvia') return true;
   const origin = req.headers.origin;
   if (!origin) return true;
   try {
@@ -246,10 +258,15 @@ function writeBinaryDataUrl(targetPath: string, dataUrl: string): boolean {
 function readCachedImageDataUrl(projectDir: string, kind: 'cover' | 'icon'): string | undefined {
   const candidates = kind === 'cover'
     ? [
-        { rel: '.orvia-cache/cover.png', mime: 'image/png' },
-        { rel: '.orvia-cache/cover.jpg', mime: 'image/jpeg' },
+        { rel: `${PROJECT_CACHE_DIR}/cover.png`, mime: 'image/png' },
+        { rel: `${PROJECT_CACHE_DIR}/cover.jpg`, mime: 'image/jpeg' },
+        { rel: `${LEGACY_CACHE_DIR}/cover.png`, mime: 'image/png' },
+        { rel: `${LEGACY_CACHE_DIR}/cover.jpg`, mime: 'image/jpeg' },
       ]
-    : [{ rel: '.orvia-cache/icon.png', mime: 'image/png' }];
+    : [
+        { rel: `${PROJECT_CACHE_DIR}/icon.png`, mime: 'image/png' },
+        { rel: `${LEGACY_CACHE_DIR}/icon.png`, mime: 'image/png' },
+      ];
   let best: { dataUrl: string; mtimeMs: number } | undefined;
   for (const c of candidates) {
     const full = resolveInsideProject(projectDir, c.rel);
@@ -265,25 +282,41 @@ function readCachedImageDataUrl(projectDir: string, kind: 'cover' | 'icon'): str
   return best?.dataUrl;
 }
 
+function findManifestPath(projectDir: string): string | null {
+  const prismPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
+  if (fs.existsSync(prismPath)) return prismPath;
+  const legacyPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
+  if (fs.existsSync(legacyPath)) return legacyPath;
+  return null;
+}
+
+function findFullCachePath(projectDir: string): string | null {
+  const prismPath = resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL);
+  if (fs.existsSync(prismPath)) return prismPath;
+  const legacyPath = resolveInsideProject(projectDir, LEGACY_FULL_CACHE_REL);
+  if (fs.existsSync(legacyPath)) return legacyPath;
+  return null;
+}
+
 function touchManifestUpdatedAt(projectDir: string): void {
   try {
-    const manifestPath = resolveInsideProject(projectDir, 'Projeto.orvia');
-    if (!fs.existsSync(manifestPath)) return;
-    const prev = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest;
+    const manifestPath = findManifestPath(projectDir);
+    if (!manifestPath) return;
+    const prev = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest;
     prev.updatedAt = Date.now();
     writeFileAtomic(manifestPath, JSON.stringify(prev, null, 2));
   } catch { /* ignore */ }
 }
 
-function scanTree(projectDir: string, currentDir: string): OrviaFsEntry[] {
+function scanTree(projectDir: string, currentDir: string): PrismFsEntry[] {
   if (!fs.existsSync(currentDir)) return [];
   const dirents = fs.readdirSync(currentDir, { withFileTypes: true });
-  const entries: OrviaFsEntry[] = [];
-  const seenFolders = new Map<string, OrviaFsEntry>();
+  const entries: PrismFsEntry[] = [];
+  const seenFolders = new Map<string, PrismFsEntry>();
   const seenFiles = new Set<string>();
 
   for (const d of dirents) {
-    if (d.name === '.orvia-cache') continue;
+    if (d.name === PROJECT_CACHE_DIR || d.name === LEGACY_CACHE_DIR) continue;
     const full = path.resolve(currentDir, d.name);
     if (!full.startsWith(projectDir + path.sep)) continue;
     let stat: fs.Stats;
@@ -310,7 +343,7 @@ function scanTree(projectDir: string, currentDir: string): OrviaFsEntry[] {
         }
         continue;
       }
-      const folderEntry: OrviaFsEntry = {
+      const folderEntry: PrismFsEntry = {
         name: d.name,
         path: rel,
         kind: 'folder',
@@ -340,8 +373,8 @@ function scanTree(projectDir: string, currentDir: string): OrviaFsEntry[] {
 
   entries.sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-    if (a.name === 'Projeto.orvia') return -1;
-    if (b.name === 'Projeto.orvia') return 1;
+    if (a.name === MANIFEST_FILE_NAME || a.name === LEGACY_MANIFEST_FILE_NAME) return -1;
+    if (b.name === MANIFEST_FILE_NAME || b.name === LEGACY_MANIFEST_FILE_NAME) return 1;
     return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
   });
   return entries;
@@ -351,7 +384,7 @@ function materializeProject(
   projectDir: string,
   project: Record<string, unknown>,
   options: { thumbnail?: string; icon?: string; ownerId?: string | null },
-): OrviaProjectManifest {
+): PrismProjectManifest {
   const engineMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
   const preserveOriginal = Boolean(project.preserveOriginalFolders);
 
@@ -391,15 +424,15 @@ function materializeProject(
   if (!preserveOriginal && hasRealContent) {
     pruneEmptyLegacyFolders(projectDir);
 
-    // 1. Write scene files (.oscene) when scene has objects or multiple collections
+    // 1. Write scene files (.pscene) when scene has objects or multiple collections
     for (const col of collections) {
       const colId = String(col.id ?? '');
       const colName = sanitizeSlug(String(col.name ?? 'Principal'), 'Principal');
       const sceneObjects = objects.filter((o) => o.collectionId === colId);
       if (sceneObjects.length === 0 && collections.length <= 1) continue;
-      const rel = `Scenes/${colName}.oscene`;
+      const rel = `Scenes/${colName}.pscene`;
       const payload = {
-        format: '.oscene',
+        format: '.pscene',
         version: 1,
         id: colId,
         name: col.name ?? colName,
@@ -421,17 +454,17 @@ function materializeProject(
     for (const obj of objects) {
       const objName = sanitizeSlug(String(obj.name ?? obj.id ?? 'Objeto'), 'Objeto');
       if (obj.kind === 'vfx' && obj.vfx) {
-        const rel = `VFX/${objName}.ovfx`;
+        const rel = `VFX/${objName}.pvfx`;
         ensureFileWritten(
           resolveInsideProject(projectDir, rel),
-          JSON.stringify({ format: '.ovfx', version: 1, ...(obj.vfx as Record<string, unknown>) }, null, 2),
+          JSON.stringify({ format: '.pvfx', version: 1, ...(obj.vfx as Record<string, unknown>) }, null, 2),
         );
       } else if (obj.isSprite2d) {
-        const rel = `Sprites/${objName}.osprite`;
+        const rel = `Sprites/${objName}.psprite`;
         ensureFileWritten(
           resolveInsideProject(projectDir, rel),
           JSON.stringify({
-            format: '.osprite',
+            format: '.psprite',
             version: 1,
             id: obj.id,
             name: obj.name,
@@ -445,11 +478,11 @@ function materializeProject(
           }, null, 2),
         );
       } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
-        const rel = `Models/${objName}.omodel`;
+        const rel = `Models/${objName}.pmodel`;
         ensureFileWritten(
           resolveInsideProject(projectDir, rel),
           JSON.stringify({
-            format: '.omodel',
+            format: '.pmodel',
             version: 1,
             id: obj.id,
             name: obj.name,
@@ -473,31 +506,31 @@ function materializeProject(
       if (obj.blueprint && typeof obj.blueprint === 'object') {
         const bp = obj.blueprint as Record<string, unknown>;
         const bpName = sanitizeSlug(String(bp.name ?? `BP_${objName}`), 'Blueprint');
-        const rel = `Blueprints/${bpName}.obp`;
+        const rel = `Blueprints/${bpName}.pbp`;
         ensureFileWritten(
           resolveInsideProject(projectDir, rel),
-          JSON.stringify({ format: '.obp', version: 1, scope: 'object', objectId: obj.id, ...bp }, null, 2),
+          JSON.stringify({ format: '.pbp', version: 1, scope: 'object', objectId: obj.id, ...bp }, null, 2),
         );
       }
     }
 
-    // 3. Write real material files (.omat)
+    // 3. Write real material files (.pmat)
     for (const mat of materials) {
       const matName = sanitizeSlug(String(mat.name ?? mat.id ?? 'Material'), 'Material');
-      const rel = `Materials/${matName}.omat`;
+      const rel = `Materials/${matName}.pmat`;
       ensureFileWritten(
         resolveInsideProject(projectDir, rel),
-        JSON.stringify({ format: '.omat', version: 1, ...mat }, null, 2),
+        JSON.stringify({ format: '.pmat', version: 1, ...mat }, null, 2),
       );
     }
 
-    // 4. Write real visual scripting Blueprint files (.obp)
+    // 4. Write real visual scripting Blueprint files (.pbp)
     for (const bp of blueprints) {
       const bpName = sanitizeSlug(String(bp.name ?? bp.id ?? 'Blueprint'), 'Blueprint');
-      const rel = `Blueprints/${bpName}.obp`;
+      const rel = `Blueprints/${bpName}.pbp`;
       ensureFileWritten(
         resolveInsideProject(projectDir, rel),
-        JSON.stringify({ format: '.obp', version: 1, scope: 'project', ...bp }, null, 2),
+        JSON.stringify({ format: '.pbp', version: 1, scope: 'project', ...bp }, null, 2),
       );
     }
 
@@ -512,8 +545,8 @@ function materializeProject(
         writeBinaryDataUrl(resolveInsideProject(projectDir, `Textures/${base}.${ext}`), dataUrl);
       } else {
         ensureFileWritten(
-          resolveInsideProject(projectDir, `Textures/${texName}.otex`),
-          JSON.stringify({ format: '.otex', version: 1, id: tex.id, name: tex.name, width: tex.width, height: tex.height }, null, 2),
+          resolveInsideProject(projectDir, `Textures/${texName}.ptex`),
+          JSON.stringify({ format: '.ptex', version: 1, id: tex.id, name: tex.name, width: tex.width, height: tex.height }, null, 2),
         );
       }
     }
@@ -522,9 +555,9 @@ function materializeProject(
     for (const clip of audioClips) {
       const clipName = sanitizeSlug(String(clip.name ?? clip.id ?? 'Audio'), 'Audio');
       ensureFileWritten(
-        resolveInsideProject(projectDir, `Audio/${clipName}.oaudio`),
+        resolveInsideProject(projectDir, `Audio/${clipName}.paudio`),
         JSON.stringify({
-          format: '.oaudio',
+          format: '.paudio',
           version: 1,
           id: clip.id,
           name: clip.name,
@@ -535,7 +568,7 @@ function materializeProject(
     }
   }
 
-  // 7. Cache full authoritative project snapshot + cover / icon images inside .orvia-cache (hidden from user file tree)
+  // 7. Cache full authoritative project snapshot + cover / icon images inside .prism-cache (hidden from user file tree)
   const updatedAt = typeof project.updatedAt === 'number' && Number.isFinite(project.updatedAt)
     ? project.updatedAt
     : Date.now();
@@ -547,38 +580,45 @@ function materializeProject(
   if (typeof options.thumbnail === 'string' && options.thumbnail.startsWith('data:image/')) {
     const ext = options.thumbnail.startsWith('data:image/png') ? 'png' : 'jpg';
     const other = ext === 'png' ? 'jpg' : 'png';
-    const otherPath = resolveInsideProject(projectDir, `.orvia-cache/cover.${other}`);
+    const otherPath = resolveInsideProject(projectDir, `${PROJECT_CACHE_DIR}/cover.${other}`);
     if (fs.existsSync(otherPath)) {
       try { fs.unlinkSync(otherPath); } catch { /* ignore */ }
     }
-    writeBinaryDataUrl(resolveInsideProject(projectDir, `.orvia-cache/cover.${ext}`), options.thumbnail);
+    writeBinaryDataUrl(resolveInsideProject(projectDir, `${PROJECT_CACHE_DIR}/cover.${ext}`), options.thumbnail);
   }
   if (typeof options.icon === 'string' && options.icon.startsWith('data:image/')) {
-    writeBinaryDataUrl(resolveInsideProject(projectDir, '.orvia-cache/icon.png'), options.icon);
+    writeBinaryDataUrl(resolveInsideProject(projectDir, `${PROJECT_CACHE_DIR}/icon.png`), options.icon);
   }
 
-  // 8. Preserve ownerId if manifest already exists
-  const manifestPath = resolveInsideProject(projectDir, 'Projeto.orvia');
+  // 8. Preserve ownerId if manifest already exists (including legacy Projeto.orvia)
+  const manifestPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
+  const prevManifestPath = findManifestPath(projectDir);
   let existingOwner: string | null | undefined = options.ownerId;
-  if (fs.existsSync(manifestPath)) {
+  if (prevManifestPath && fs.existsSync(prevManifestPath)) {
     try {
-      const prev = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as Partial<OrviaProjectManifest>;
+      const prev = JSON.parse(fs.readFileSync(prevManifestPath, 'utf8')) as Partial<PrismProjectManifest>;
       if (prev.ownerId) existingOwner = prev.ownerId;
     } catch { /* overwrite malformed */ }
+  }
+
+  // Remove stale legacy Projeto.orvia once Projeto.prism is written
+  const legacyManifestPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
+  if (fs.existsSync(legacyManifestPath)) {
+    try { fs.unlinkSync(legacyManifestPath); } catch { /* ignore */ }
   }
 
   const persistedFolders = scanTree(projectDir, projectDir)
     .filter((e) => e.kind === 'folder')
     .map((e) => e.path);
 
-  const manifest: OrviaProjectManifest = {
-    format: '.orvia',
+  const manifest: PrismProjectManifest = {
+    format: '.prism',
     version: 1,
-    engine: 'ORVIA ENGINE',
+    engine: 'PRISM ENGINE',
     id: String(project.id),
     name: String(project.name ?? 'Novo Projeto'),
     engineMode,
-    mainScene: writtenScenes[0] ?? 'res://Projeto.orvia',
+    mainScene: writtenScenes[0] ?? `res://${MANIFEST_FILE_NAME}`,
     createdAt: typeof project.createdAt === 'number' ? project.createdAt : updatedAt,
     updatedAt,
     ownerId: existingOwner ?? null,
@@ -599,23 +639,26 @@ export function createProjectsFsRouter(): Router {
     next();
   });
 
-  // List real .orvia projects physically stored on disk (including cached cover/icon)
+  // List real .prism (and legacy .orvia) projects physically stored on disk (including cached cover/icon)
   router.get('/', (_req: Request, res: Response) => {
     try {
       if (!fs.existsSync(PROJECTS_ROOT)) {
         res.json({ projects: [] });
         return;
       }
-      const list: OrviaProjectListItem[] = [];
+      const list: PrismProjectListItem[] = [];
       for (const entry of fs.readdirSync(PROJECTS_ROOT, { withFileTypes: true })) {
         if (!entry.isDirectory() || !isValidProjectId(entry.name)) continue;
         const projectDir = path.resolve(PROJECTS_ROOT, entry.name);
-        const manifestPath = path.resolve(projectDir, 'Projeto.orvia');
-        if (!manifestPath.startsWith(PROJECTS_ROOT + path.sep) || !fs.existsSync(manifestPath)) continue;
+        if (!projectDir.startsWith(PROJECTS_ROOT + path.sep)) continue;
+        const manifestPath = findManifestPath(projectDir);
+        if (!manifestPath || !fs.existsSync(manifestPath)) continue;
         try {
-          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest;
+          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest;
           list.push({
             ...manifest,
+            format: '.prism',
+            engine: 'PRISM ENGINE',
             thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
             icon: readCachedImageDataUrl(projectDir, 'icon'),
           });
@@ -637,13 +680,13 @@ export function createProjectsFsRouter(): Router {
         res.status(404).json({ error: 'Projeto não encontrado no disco.' });
         return;
       }
-      const manifestPath = resolveInsideProject(projectDir, 'Projeto.orvia');
-      const fullPath = resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL);
-      let manifest: OrviaProjectManifest | null = null;
-      if (fs.existsSync(manifestPath)) {
-        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest; } catch { /* ignore */ }
+      const manifestPath = findManifestPath(projectDir);
+      const fullPath = findFullCachePath(projectDir);
+      let manifest: PrismProjectManifest | null = null;
+      if (manifestPath && fs.existsSync(manifestPath)) {
+        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest; } catch { /* ignore */ }
       }
-      if (!fs.existsSync(fullPath)) {
+      if (!fullPath || !fs.existsSync(fullPath)) {
         res.status(404).json({ error: 'Snapshot completo do projeto não encontrado.' });
         return;
       }
@@ -659,7 +702,7 @@ export function createProjectsFsRouter(): Router {
     }
   });
 
-  // Synchronize & scaffold real .orvia directory tree + Projeto.orvia + assets on disk
+  // Synchronize & scaffold real .prism directory tree + Projeto.prism + assets on disk
   router.post('/:id/sync', (req: Request, res: Response) => {
     if (!isValidCsrfOrigin(req)) {
       res.status(403).json({ error: 'Origem inválida.' });
@@ -697,10 +740,10 @@ export function createProjectsFsRouter(): Router {
       }
       pruneEmptyLegacyFolders(projectDir);
       const entries = scanTree(projectDir, projectDir);
-      let manifest: OrviaProjectManifest | null = null;
-      const manifestPath = resolveInsideProject(projectDir, 'Projeto.orvia');
-      if (fs.existsSync(manifestPath)) {
-        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as OrviaProjectManifest; } catch { /* ignore */ }
+      let manifest: PrismProjectManifest | null = null;
+      const manifestPath = findManifestPath(projectDir);
+      if (manifestPath && fs.existsSync(manifestPath)) {
+        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest; } catch { /* ignore */ }
       }
       res.json({ exists: true, projectId, manifest, entries });
     } catch (err) {
@@ -879,7 +922,7 @@ export function createProjectsFsRouter(): Router {
       const rawPath = String(req.query.path ?? '');
       const target = resolveInsideProject(projectDir, rawPath);
       if (isProtectedPath(projectDir, target)) {
-        res.status(403).json({ error: 'Projeto.orvia está bloqueado pelo sistema e não pode ser aberto ou editado manualmente.' });
+        res.status(403).json({ error: 'Projeto.prism está bloqueado pelo sistema e não pode ser aberto ou editado manualmente.' });
         return;
       }
       if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
@@ -930,7 +973,7 @@ export function createProjectsFsRouter(): Router {
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
       const target = resolveInsideProject(projectDir, rawPath);
       if (isProtectedPath(projectDir, target)) {
-        res.status(403).json({ error: 'Projeto.orvia está bloqueado pelo sistema e não pode ser editado manualmente.' });
+        res.status(403).json({ error: 'Projeto.prism está bloqueado pelo sistema e não pode ser editado manualmente.' });
         return;
       }
       ensureFileWritten(target, content);
@@ -1028,7 +1071,7 @@ export function createProjectsFsRouter(): Router {
       const projectDir = getProjectDir(String(req.params.id ?? ''));
       const target = resolveInsideProject(projectDir, String(req.query.path ?? ''));
       if (isProtectedPath(projectDir, target)) {
-        res.status(403).json({ error: 'Projeto.orvia não pode ser excluído.' });
+        res.status(403).json({ error: 'Projeto.prism não pode ser excluído.' });
         return;
       }
       if (!fs.existsSync(target)) {

@@ -55,7 +55,8 @@ function fileIcon(name: string) {
   };
 }
 
-const FOLDER_META_MARKER = '.orvia-folder';
+const FOLDER_META_MARKER = '.prism-folder';
+const LEGACY_FOLDER_META_MARKER = '.orvia-folder';
 
 function readFallbackDirectoryEntries(fb: FallbackFolderData, pathParts: string[]): FolderEntry[] {
   const prefix = pathParts.length ? `${pathParts.join('/')}/` : '';
@@ -72,7 +73,7 @@ function readFallbackDirectoryEntries(fb: FallbackFolderData, pathParts: string[
     if (slash >= 0) {
       const folderName = rest.slice(0, slash);
       if (folderName) dirNames.add(folderName);
-    } else if (rest !== FOLDER_META_MARKER) {
+    } else if (rest !== FOLDER_META_MARKER && rest !== LEGACY_FOLDER_META_MARKER) {
       fileEntries.push({
         name: rest,
         kind: 'file',
@@ -99,7 +100,7 @@ function readFallbackDirectoryEntries(fb: FallbackFolderData, pathParts: string[
 }
 
 function isReadableTextFile(name: string): boolean {
-  return /\.(json|over\.json|txt|md|oscene|omodel|osprite|omat|obp|otex|cfg|glsl|wgsl)$/i.test(name);
+  return /\.(json|over\.json|txt|md|pscene|pmodel|psprite|pmat|pbp|ptex|pvfx|oscene|omodel|osprite|omat|obp|otex|ovfx|cfg|glsl|wgsl)$/i.test(name);
 }
 
 export function OrviaFileBrowser({
@@ -625,7 +626,7 @@ export function OrviaFileBrowser({
   };
 
   const createVirtualLocalFolder = async () => {
-    const clean = newLocalFolderName.trim() || 'ProjetosOrvia';
+    const clean = newLocalFolderName.trim() || 'ProjetosPrism';
     if (fallbackRoot && section === 'folder') {
       const subPrefix = fallbackPath.length ? `${fallbackPath.join('/')}/` : '';
       const markerPath = `${subPrefix}${clean}/${FOLDER_META_MARKER}`;
@@ -1067,7 +1068,7 @@ export function OrviaFileBrowser({
                       <input
                         autoFocus
                         type="text"
-                        placeholder="Nome da pasta (ex: ProjetosOrvia)"
+                        placeholder="Nome da pasta (ex: ProjetosPrism)"
                         value={newLocalFolderName}
                         onChange={(e) => setNewLocalFolderName(e.target.value)}
                       />

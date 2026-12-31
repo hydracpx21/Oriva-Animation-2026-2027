@@ -15,7 +15,7 @@ on:
       release_name:
         description: 'Título da release no GitHub'
         required: true
-        default: 'ORVIA ENGINE v1.1.3 (Android)'
+        default: 'PRISM ENGINE v1.1.3 (Android)'
 
 permissions:
   contents: write
@@ -114,12 +114,12 @@ jobs:
 
       - name: Configure online server URL
         env:
-          ORVIA_SERVER_URL: ${{ vars.ORVIA_SERVER_URL }}
+          PRISM_SERVER_URL: ${{ vars.PRISM_SERVER_URL || vars.ORVIA_SERVER_URL }}
         run: |
-          if [ -n "$ORVIA_SERVER_URL" ]; then
+          if [ -n "$PRISM_SERVER_URL" ]; then
             node -e '
               const fs = require("fs");
-              const url = process.env.ORVIA_SERVER_URL.replace(/\/+$/, "");
+              const url = process.env.PRISM_SERVER_URL.replace(/\/+$/, "");
               const host = new URL(url).hostname;
               const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
               cfg.server = { ...(cfg.server || {}), url, cleartext: false, androidScheme: "https", allowNavigation: [host] };
@@ -138,30 +138,30 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/orvia-release.jks"
-            echo "ORVIA_KEYSTORE_PATH=$RUNNER_TEMP/orvia-release.jks" >> "$GITHUB_ENV"
-            echo "ORVIA_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "ORVIA_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
-            echo "ORVIA_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/prism-release.jks"
+            echo "PRISM_KEYSTORE_PATH=$RUNNER_TEMP/prism-release.jks" >> "$GITHUB_ENV"
+            echo "PRISM_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "PRISM_KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "PRISM_KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 não configurado; gerando keystore de release para assinar o APK."
             PASS=$(openssl rand -hex 16)
             keytool -genkeypair \
-              -keystore "$RUNNER_TEMP/orvia-release.jks" \
-              -alias orvia \
+              -keystore "$RUNNER_TEMP/prism-release.jks" \
+              -alias prism \
               -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "$PASS" -keypass "$PASS" \
-              -dname "CN=ORVIA ENGINE, OU=Release, O=ORVIA, L=BR, S=SP, C=BR"
-            echo "ORVIA_KEYSTORE_PATH=$RUNNER_TEMP/orvia-release.jks" >> "$GITHUB_ENV"
-            echo "ORVIA_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
-            echo "ORVIA_KEY_ALIAS=orvia" >> "$GITHUB_ENV"
-            echo "ORVIA_KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
+              -dname "CN=PRISM ENGINE, OU=Release, O=PRISM, L=BR, S=SP, C=BR"
+            echo "PRISM_KEYSTORE_PATH=$RUNNER_TEMP/prism-release.jks" >> "$GITHUB_ENV"
+            echo "PRISM_KEYSTORE_PASSWORD=$PASS" >> "$GITHUB_ENV"
+            echo "PRISM_KEY_ALIAS=prism" >> "$GITHUB_ENV"
+            echo "PRISM_KEY_PASSWORD=$PASS" >> "$GITHUB_ENV"
           fi
 
       - name: Build signed Release APK
         env:
-          ORVIA_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
-          ORVIA_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          PRISM_VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          PRISM_VERSION_CODE: ${{ steps.meta.outputs.version_code }}
         run: |
           cd android
           chmod +x gradlew
@@ -172,7 +172,7 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag_name }}"
           APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-          APK_OUT="ORVIA-ENGINE-${TAG}.apk"
+          APK_OUT="PRISM-ENGINE-${TAG}.apk"
           cp "$APK_SRC" "$APK_OUT"
           BT_DIR="$ANDROID_HOME/build-tools/34.0.0"
           "$BT_DIR/apksigner" verify --verbose "$APK_OUT"
@@ -184,7 +184,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: orvia-engine-android-apk
+          name: prism-engine-android-apk
           path: |
             ${{ steps.pkg.outputs.apk_file }}
             ${{ steps.pkg.outputs.apk_file }}.sha256
@@ -194,7 +194,7 @@ jobs:
         with:
           tag_name: ${{ steps.pkg.outputs.tag_name }}
           target_commitish: ${{ github.sha }}
-          name: ${{ github.event.inputs.release_name || format('ORVIA ENGINE {0} (Android)', steps.pkg.outputs.tag_name) }}
+          name: ${{ github.event.inputs.release_name || format('PRISM ENGINE {0} (Android)', steps.pkg.outputs.tag_name) }}
           generate_release_notes: true
           prerelease: false
           make_latest: 'true'

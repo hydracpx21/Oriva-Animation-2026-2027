@@ -1,4 +1,4 @@
-/* Godot 4-inspired 2D UI Overlay layer for ORVIA ENGINE */
+/* Godot 4-inspired 2D UI Overlay layer for PRISM ENGINE */
 
 .ui2d-layer {
   position: absolute;
@@ -234,7 +234,7 @@
   padding: 6px;
 }
 
-/* Native mobile Editor HUD (analog joystick left + circular up/down right) */
+/* Native mobile Editor & Play HUD (analog joystick left + circular up/down right) */
 .native-mobile-hud {
   position: absolute;
   inset: 0;
@@ -243,14 +243,15 @@
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
+  container-type: size;
 }
 
 .native-mobile-joy {
   position: absolute;
-  left: max(18px, env(safe-area-inset-left, 0px));
-  bottom: max(18px, env(safe-area-inset-bottom, 0px));
-  width: clamp(92px, 24vmin, 134px);
-  height: clamp(92px, 24vmin, 134px);
+  left: max(12px, env(safe-area-inset-left, 0px));
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  width: clamp(56px, min(22vmin, 41cqh), 124px);
+  height: clamp(56px, min(22vmin, 41cqh), 124px);
   border-radius: 9999px;
   display: flex;
   align-items: center;
@@ -266,7 +267,7 @@
 
 .native-mobile-joy-ring {
   position: absolute;
-  inset: clamp(3px, 0.9vmin, 5px);
+  inset: clamp(2px, 0.8vmin, 5px);
   border-radius: 9999px;
   border: 2px solid rgba(255, 255, 255, 0.92);
   pointer-events: none;
@@ -285,17 +286,17 @@
 .native-mobile-joy-arrow.is-up {
   top: 10.5%;
   transform: translateX(-50%);
-  border-left: clamp(7px, 1.85vmin, 10px) solid transparent;
-  border-right: clamp(7px, 1.85vmin, 10px) solid transparent;
-  border-bottom: clamp(10px, 2.5vmin, 14px) solid #ffffff;
+  border-left: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
+  border-right: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
+  border-bottom: clamp(7px, min(2.2vmin, 4.4cqh), 13px) solid #ffffff;
 }
 
 .native-mobile-joy-arrow.is-down {
   bottom: 10.5%;
   transform: translateX(-50%);
-  border-left: clamp(7px, 1.85vmin, 10px) solid transparent;
-  border-right: clamp(7px, 1.85vmin, 10px) solid transparent;
-  border-top: clamp(10px, 2.5vmin, 14px) solid #ffffff;
+  border-left: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
+  border-right: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
+  border-top: clamp(7px, min(2.2vmin, 4.4cqh), 13px) solid #ffffff;
 }
 
 .native-mobile-joy-arrow.is-active {
@@ -316,12 +317,12 @@
 
 .native-mobile-vert {
   position: absolute;
-  right: max(18px, env(safe-area-inset-right, 0px));
-  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(10px, 2.6vmin, 18px);
+  gap: clamp(6px, min(2vmin, 3.4cqh), 14px);
   pointer-events: none;
   touch-action: none;
   user-select: none;
@@ -329,13 +330,13 @@
 
 .studio.compact .native-mobile-joy,
 .studio.compact .native-mobile-vert {
-  bottom: max(60px, calc(env(safe-area-inset-bottom, 0px) + 52px));
+  bottom: max(10px, env(safe-area-inset-bottom, 0px));
 }
 
 .native-mobile-vert-btn {
   position: relative;
-  width: clamp(50px, 13vmin, 70px);
-  height: clamp(50px, 13vmin, 70px);
+  width: clamp(36px, min(12vmin, 22cqh), 64px);
+  height: clamp(36px, min(12vmin, 22cqh), 64px);
   border-radius: 9999px;
   border: 2px solid rgba(18, 20, 24, 0.96);
   padding: 0;
@@ -354,7 +355,7 @@
 .native-mobile-vert-btn::after {
   content: '';
   position: absolute;
-  inset: clamp(2px, 0.75vmin, 4px);
+  inset: clamp(2px, 0.65vmin, 4px);
   border-radius: 9999px;
   border: 2px solid rgba(255, 255, 255, 0.92);
   pointer-events: none;
@@ -368,17 +369,48 @@
 .native-mobile-tri-up {
   width: 0;
   height: 0;
-  border-left: clamp(9px, 2.4vmin, 13px) solid transparent;
-  border-right: clamp(9px, 2.4vmin, 13px) solid transparent;
-  border-bottom: clamp(14px, 3.6vmin, 20px) solid #ffffff;
-  margin-bottom: clamp(2px, 0.5vmin, 4px);
+  border-left: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
+  border-right: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
+  border-bottom: clamp(9px, min(3vmin, 5.4cqh), 18px) solid #ffffff;
+  margin-bottom: clamp(1px, 0.4vmin, 3px);
 }
 
 .native-mobile-tri-down {
   width: 0;
   height: 0;
-  border-left: clamp(9px, 2.4vmin, 13px) solid transparent;
-  border-right: clamp(9px, 2.4vmin, 13px) solid transparent;
-  border-top: clamp(14px, 3.6vmin, 20px) solid #ffffff;
-  margin-top: clamp(2px, 0.5vmin, 4px);
+  border-left: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
+  border-right: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
+  border-top: clamp(9px, min(3vmin, 5.4cqh), 18px) solid #ffffff;
+  margin-top: clamp(1px, 0.4vmin, 3px);
+}
+
+@container (max-height: 210px) {
+  .native-mobile-vert {
+    flex-direction: row;
+    gap: 8px;
+  }
+  .native-mobile-joy {
+    width: clamp(52px, 38cqh, 88px);
+    height: clamp(52px, 38cqh, 88px);
+  }
+  .native-mobile-vert-btn {
+    width: clamp(38px, 26cqh, 48px);
+    height: clamp(38px, 26cqh, 48px);
+  }
+}
+
+@container (max-width: 240px) {
+  .native-mobile-joy {
+    left: 6px;
+    width: 54px;
+    height: 54px;
+  }
+  .native-mobile-vert {
+    right: 6px;
+    gap: 6px;
+  }
+  .native-mobile-vert-btn {
+    width: 36px;
+    height: 36px;
+  }
 }

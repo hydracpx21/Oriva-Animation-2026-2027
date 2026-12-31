@@ -3,8 +3,9 @@ import { PrismIcons } from '../ui/PrismIcons';
 import type { EditMode, LightData, SceneObject, SelectMode, ToolId, Vec3 } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { usePlatformInput } from '../../lib/uiMode';
 
-export const ORVIA_DRAG_PRIMITIVE_MIME = 'application/x-orvia-primitive';
+export const PRISM_DRAG_PRIMITIVE_MIME = 'application/x-prism-primitive';
 
 interface Props {
   x: number;
@@ -62,6 +63,7 @@ export function ViewportContextMenu({
   onDragPrimitiveStart,
 }: Props) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const { showKeyboardCommands: showKbd } = usePlatformInput();
   const [pos, setPos] = useState({ left: x, top: y });
   const [section, setSection] = useState<'main' | 'mesh' | 'light' | 'sim'>('main');
 
@@ -216,7 +218,7 @@ export function ViewportContextMenu({
                 className="vp-ctx-item"
                 draggable
                 onDragStart={(e) => {
-                  e.dataTransfer.setData(ORVIA_DRAG_PRIMITIVE_MIME, item.id);
+                  e.dataTransfer.setData(PRISM_DRAG_PRIMITIVE_MIME, item.id);
                   e.dataTransfer.effectAllowed = 'copy';
                   onDragPrimitiveStart?.();
                   setTimeout(onClose, 10);
@@ -365,16 +367,16 @@ export function ViewportContextMenu({
                 <button type="button" className={selectMode === 'face' ? 'active' : ''} onClick={() => setSelectMode('face')}>Face</button>
               </div>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => selectLinkedGeometry())}>
-                <PrismIcons.SquareDashed size={13} /> <span>Selecionar parte conectada</span> <kbd>L</kbd>
+                <PrismIcons.SquareDashed size={13} /> <span>Selecionar parte conectada</span> {showKbd && <kbd>L</kbd>}
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => selectAllGeometry())}>
-                <PrismIcons.Boxes3 size={13} /> <span>Selecionar toda malha</span> <kbd>A</kbd>
+                <PrismIcons.Boxes3 size={13} /> <span>Selecionar toda malha</span> {showKbd && <kbd>A</kbd>}
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => onApplyEditOp('extrude'))}>
                 <PrismIcons.Plus size={13} /> <span>Extrudar seleção</span>
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => separateSelectedGeometry('selection'))}>
-                <PrismIcons.Scissors size={13} /> <span>Separar seleção</span> <kbd>P</kbd>
+                <PrismIcons.Scissors size={13} /> <span>Separar seleção</span> {showKbd && <kbd>P</kbd>}
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => separateSelectedGeometry('loose'))}>
                 <PrismIcons.Layers size={13} /> <span>Separar todas as partes</span>
@@ -397,7 +399,7 @@ export function ViewportContextMenu({
               {primary && !is2d && (
                 <>
                   <button type="button" className="vp-ctx-item" onClick={() => run(() => { setSelection([primary.id], false); setMode('edit'); })}>
-                    <PrismIcons.SquareDashed size={13} /> <span>Editar malha por partes</span> <kbd>Tab</kbd>
+                    <PrismIcons.SquareDashed size={13} /> <span>Editar malha por partes</span> {showKbd && <kbd>Tab</kbd>}
                   </button>
                   <button type="button" className="vp-ctx-item" onClick={() => run(selectHierarchyRoot)}>
                     <PrismIcons.Layers size={13} /> <span>Selecionar conjunto completo</span>
@@ -418,7 +420,7 @@ export function ViewportContextMenu({
                     <PrismIcons.Copy size={13} /> <span>Duplicar</span>
                   </button>
                   <button type="button" className="vp-ctx-item" onClick={() => run(onFocusSelection)}>
-                    <PrismIcons.Target size={13} /> <span>Focar na câmera</span> <kbd>F</kbd>
+                    <PrismIcons.Target size={13} /> <span>Focar na câmera</span> {showKbd && <kbd>F</kbd>}
                   </button>
                   <button type="button" className="vp-ctx-item" onClick={() => run(moveSelectionToCursor)}>
                     <PrismIcons.Target size={13} /> <span>{is2d ? 'Mover para o Cursor 2D' : 'Mover para o Cursor 3D'}</span>
@@ -474,7 +476,7 @@ export function ViewportContextMenu({
             )}
             {hasSelection && mode === 'object' && (
               <button type="button" className="vp-ctx-item danger" onClick={() => run(deleteSelected)}>
-                <PrismIcons.Trash size={13} /> <span>Excluir seleção</span> <kbd>Del</kbd>
+                <PrismIcons.Trash size={13} /> <span>Excluir seleção</span> {showKbd && <kbd>Del</kbd>}
               </button>
             )}
           </div>

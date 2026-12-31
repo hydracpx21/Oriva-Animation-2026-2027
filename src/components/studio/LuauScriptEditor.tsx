@@ -18,6 +18,7 @@ import {
   type LuauToken,
 } from '../../engine/luau/luauLanguage';
 import type { ID, LuauScriptAsset, LuauScriptRunContext } from '../../types';
+import { usePlatformInput } from '../../lib/uiMode';
 
 type ScriptTarget = { kind: 'object'; objectId: ID } | { kind: 'project' };
 type OutputTab = 'output' | 'errors' | 'debug';
@@ -185,6 +186,7 @@ export function LuauScriptEditor() {
   const playStatus = usePlayMode((s) => s.status);
   const play = usePlayMode((s) => s.play);
   const stop = usePlayMode((s) => s.stop);
+  const { showKeyboardCommands: showKbd, showMouseCommands: showMouse } = usePlatformInput();
 
   // Studio layout controls (collapse Explorer by default on compact mobile screens)
   const [sidebarOpen, setSidebarOpen] = useState(() =>
@@ -1178,7 +1180,7 @@ export function LuauScriptEditor() {
               className="luau-rbs-btn"
               disabled={!activeScript || compiling}
               onClick={() => void runCompileCheck()}
-              title="Compilar script usando Luau WASM oficial (Ctrl+S)"
+              title={showKbd ? 'Compilar script usando Luau WASM oficial (Ctrl+S)' : 'Compilar script usando Luau WASM oficial'}
             >
               <PrismIcons.Bolt size={12} />
               <span>{compiling ? 'Compilando…' : 'Compilar'}</span>
@@ -1195,7 +1197,7 @@ export function LuauScriptEditor() {
                   return next;
                 });
               }}
-              title="Localizar no script (Ctrl+F)"
+              title={showKbd ? 'Localizar no script (Ctrl+F)' : 'Localizar no script'}
             >
               <PrismIcons.Search size={12} />
               <span>Localizar</span>
@@ -1615,7 +1617,7 @@ export function LuauScriptEditor() {
                         className="luau-find-btn"
                         disabled={findMatches.length === 0}
                         onClick={() => stepFindMatch(-1)}
-                        title="Ocorrência anterior (Shift+Enter)"
+                        title={showKbd ? 'Ocorrência anterior (Shift+Enter)' : 'Ocorrência anterior'}
                         aria-label="Ocorrência anterior"
                       >
                         <PrismIcons.ChevronUp size={13} />
@@ -1625,7 +1627,7 @@ export function LuauScriptEditor() {
                         className="luau-find-btn"
                         disabled={findMatches.length === 0}
                         onClick={() => stepFindMatch(1)}
-                        title="Próxima ocorrência (Enter)"
+                        title={showKbd ? 'Próxima ocorrência (Enter)' : 'Próxima ocorrência'}
                         aria-label="Próxima ocorrência"
                       >
                         <PrismIcons.ChevronDown size={13} />
@@ -1637,7 +1639,7 @@ export function LuauScriptEditor() {
                           setFindOpen(false);
                           textareaRef.current?.focus();
                         }}
-                        title="Fechar busca (Esc)"
+                        title={showKbd ? 'Fechar busca (Esc)' : 'Fechar busca'}
                         aria-label="Fechar busca"
                       >
                         <PrismIcons.Xmark size={13} />
@@ -1659,7 +1661,7 @@ export function LuauScriptEditor() {
                             type="button"
                             className={`luau-gutter-line${hasBp ? ' has-bp' : ''}${isErr ? ' is-err' : ''}${isCur ? ' is-active' : ''}`}
                             onClick={() => toggleBreakpoint(ln)}
-                            title={`Linha ${ln} — clique para ${hasBp ? 'remover' : 'adicionar'} breakpoint`}
+                            title={`Linha ${ln} — ${showMouse ? 'clique' : 'toque'} para ${hasBp ? 'remover' : 'adicionar'} breakpoint`}
                           >
                             <span className="luau-bp-dot" />
                             <span className="luau-ln">{ln}</span>
@@ -1970,7 +1972,7 @@ export function LuauScriptEditor() {
                       </div>
                       {totalBreakpoints === 0 ? (
                         <div className="luau-debug-empty">
-                          Clique nos números das linhas à esquerda do código para adicionar breakpoints.
+                          {showMouse ? 'Clique' : 'Toque'} nos números das linhas à esquerda do código para adicionar breakpoints.
                         </div>
                       ) : (
                         Object.entries(breakpoints).map(([sid, lines]) => {

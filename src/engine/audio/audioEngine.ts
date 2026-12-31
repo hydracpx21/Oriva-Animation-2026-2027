@@ -41,6 +41,16 @@ function computePeaks(buffer: AudioBuffer, bars = 180): number[] {
 class StudioAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private busGains: Record<AudioCategory, GainNode | null> = {
+    music: null,
+    sfx: null,
+    dialogue: null,
+  };
+  private busVolumes: Record<AudioCategory, number> = {
+    music: 1,
+    sfx: 1,
+    dialogue: 1,
+  };
   private analyser: AnalyserNode | null = null;
   private freqData = new Uint8Array(64);
   private buffers = new Map<string, AudioBuffer>();
@@ -64,6 +74,12 @@ class StudioAudioEngine {
       this.analyser.fftSize = 128;
       this.analyser.smoothingTimeConstant = 0.72;
       this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+      for (const cat of ['music', 'sfx', 'dialogue'] as AudioCategory[]) {
+        const g = this.ctx.createGain();
+        g.gain.value = this.busVolumes[cat];
+        g.connect(this.masterGain);
+        this.busGains[cat] = g;
+      }
       this.masterGain.connect(this.analyser);
       this.analyser.connect(this.ctx.destination);
     }
@@ -71,6 +87,11 @@ class StudioAudioEngine {
       void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  private getBusNode(category: AudioCategory): GainNode {
+    this.ensureContext();
+    return this.busGains[category] ?? this.masterGain!;
   }
 
   /** Unlock Web Audio synchronously inside a user gesture (Play/Restart). */
@@ -83,6 +104,44 @@ class StudioAudioEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.masterMuted ? 0 : this.masterVolume, this.ctx.currentTime, 0.02);
     }
+  }
+
+  getMasterVolume(): number {
+    return this.masterVolume;
+  }
+
+  setBusVolume(category: AudioCategory, vol: number) {
+    const clamped = Math.max(0, Math.min(2, vol));
+    this.busVolumes[category] = clamped;
+    const node = this.busGains[category];
+    if (node && this.ctx) {
+      node.gain.setTargetAtTime(clamped, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  getBusVolumes(): Record<AudioCategory, number> {
+    return { ...this.busVolumes };
+  }
+
+  getSampleRate(): number | null {
+    return this.ctx?.sampleRate ?? null;
+  }
+
+  playTestTone(category: AudioCategory = 'sfx') {
+    const ctx = this.ensureContext();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = category === 'music' ? 'triangle' : 'sine';
+    const baseFreq = category === 'music' ? 440 : category === 'dialogue' ? 523.25 : 659.25;
+    osc.frequency.setValueAtTime(baseFreq, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.25, ctx.currentTime + 0.14);
+    gain.gain.setValueAtTime(0.001, ctx.currentTime);
+    gain.gain.linearRampToValueAtTime(0.18, ctx.currentTime + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.connect(gain);
+    gain.connect(this.getBusNode(category));
+    osc.start();
+    osc.stop(ctx.currentTime + 0.23);
   }
 
   setMasterMuted(muted: boolean) {
@@ -258,7 +317,7 @@ class StudioAudioEngine {
       }
 
       source.connect(gain);
-      gain.connect(this.masterGain!);
+      gain.connect(this.getBusNode(clip.category || 'dialogue'));
       source.onended = () => {
         if (this.active.get(clip.id)?.source === source) {
           this.active.delete(clip.id);
@@ -288,7 +347,7 @@ class StudioAudioEngine {
     const vol = opts?.volume !== undefined ? opts.volume : clip.volume;
     gain.gain.value = Math.max(0, Math.min(2, vol));
     src.connect(gain);
-    gain.connect(this.masterGain!);
+    gain.connect(this.getBusNode(clip.category || 'dialogue'));
     src.onended = () => {
       if (this.active.get(clip.id)?.source === src) {
         this.active.delete(clip.id);

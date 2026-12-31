@@ -16,7 +16,7 @@ import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
 
 const KAIROS_PROJECT_ID = 'prj_kairos_eclipse_24m';
-const KAIROS_SEED_KEY = 'orvia:seeded_kairos_v1';
+const KAIROS_SEED_KEY = 'prism:seeded_kairos_v1';
 
 interface ProjectManagerProps {
   onOpenProject: (project: Project, origin?: DOMRect | null) => void;
@@ -77,6 +77,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         const existing = await loadProject(KAIROS_PROJECT_ID);
         if (existing) await deleteProject(KAIROS_PROJECT_ID);
         localStorage.removeItem(KAIROS_SEED_KEY);
+        localStorage.removeItem('orvia:seeded_kairos_v1');
       } catch { /* ignore storage restrictions */ }
       await refresh();
       const f = await getStorageFolderName();
@@ -289,54 +290,131 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           <div className="pm-empty"><div className="loading-bar" style={{ maxWidth: 260, margin: '0 auto' }} /></div>
         ) : (
           <div className="pm-grid">
-            {visible.map((p) => (
-              <div className="pm-card" key={p.id} onClick={(e) => open(p.id, e.currentTarget)}>
-                <div className="pm-thumb">
-                  <img src={p.thumbnail || placeholderThumbnail(p.name)} alt="" />
-                  <div className="overlay" onClick={(e) => e.stopPropagation()}>
-                    <button className="btn small primary" onClick={(e) => { e.stopPropagation(); open(p.id, e.currentTarget); }}>
-                      {busy === p.id ? '…' : t('open')}
+            {visible.map((p) => {
+              const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
+              const storageLabel = p.storage === 'folder' ? t('file') : t('local');
+              const isBusy = busy === p.id;
+              return (
+                <article className="pm-card" key={p.id}>
+                  <div
+                    className="pm-card-main"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${t('open')} ${p.name}`}
+                    onClick={(e) => { if (!isBusy) void open(p.id, e.currentTarget); }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        if (!isBusy) void open(p.id, e.currentTarget);
+                      }
+                    }}
+                  >
+                    <div className="pm-thumb">
+                      <img
+                        src={p.thumbnail || placeholderThumbnail(p.name, p.engineMode === '2d' ? '2d' : '3d')}
+                        alt=""
+                        draggable={false}
+                        referrerPolicy="no-referrer"
+                      />
+                    </div>
+                    <div className="pm-info">
+                      <div className="pm-card-head">
+                        <span className={`pm-card-icon${p.icon ? '' : ' is-fallback'}`} aria-hidden="true">
+                          {p.icon ? (
+                            <img src={p.icon} alt="" draggable={false} />
+                          ) : p.engineMode === '2d' ? (
+                            <PrismIcons.Layers size={13} />
+                          ) : (
+                            <PrismIcons.Cube size={13} />
+                          )}
+                        </span>
+                        <div className="pm-card-titles">
+                          <h3 className="name" title={p.name}>{p.name}</h3>
+                          <span className="pm-card-sub" title={p.path || storageLabel}>
+                            {p.path || `${storageLabel} · PRISM ENGINE`}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="meta">
+                        <span>{modeLabel}</span>
+                        <span className="pm-meta-sep" aria-hidden="true">·</span>
+                        <span>{p.objectCount} {t('objects')}</span>
+                        <span className="pm-meta-sep" aria-hidden="true">·</span>
+                        <span>{storageLabel}</span>
+                        <span className="pm-meta-sep" aria-hidden="true">·</span>
+                        <span>{formatTime(p.updatedAt)}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="pm-card-footer">
+                    <button
+                      type="button"
+                      className="btn small primary pm-card-open"
+                      disabled={isBusy}
+                      onClick={(e) => void open(p.id, e.currentTarget)}
+                    >
+                      {isBusy ? 'Abrindo…' : t('open')}
                     </button>
-                    <button className="btn small icon" title={t('duplicate')} onClick={() => duplicate(p)}><PrismIcons.Copy size={13} /></button>
-                    <button className="btn small icon" title="Exportar .over.json" onClick={() => doExport(p)}><PrismIcons.Download size={13} /></button>
-                    <button className="btn small icon" title="Editar nome, capa e ícone" onClick={() => openEditProject(p)}><PrismIcons.Pencil size={13} /></button>
-                    <button className="btn small icon danger" title={t('delete')} onClick={() => setConfirmDel(p)}><PrismIcons.Trash size={13} /></button>
+                    <div className="pm-card-actions">
+                      <button
+                        type="button"
+                        className="btn small icon"
+                        title={t('duplicate')}
+                        aria-label={`${t('duplicate')} ${p.name}`}
+                        disabled={isBusy}
+                        onClick={() => void duplicate(p)}
+                      >
+                        <PrismIcons.Copy size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small icon"
+                        title="Exportar .over.json"
+                        aria-label={`Exportar ${p.name}`}
+                        onClick={() => void doExport(p)}
+                      >
+                        <PrismIcons.Download size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small icon"
+                        title="Editar nome, capa e ícone"
+                        aria-label={`Editar ${p.name}`}
+                        onClick={() => openEditProject(p)}
+                      >
+                        <PrismIcons.Pencil size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small icon danger"
+                        title={t('delete')}
+                        aria-label={`${t('delete')} ${p.name}`}
+                        onClick={() => setConfirmDel(p)}
+                      >
+                        <PrismIcons.Trash size={13} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-                <div className="pm-info">
-                  <div className="pm-card-head">
-                    {p.icon && (
-                      <span className="pm-card-icon">
-                        <img src={p.icon} alt="" draggable={false} />
-                      </span>
-                    )}
-                    <div className="name">{p.name}</div>
-                  </div>
-                  <div className="meta">
-                    <span><PrismIcons.Cube size={10} /> {p.objectCount} {t('objects')}</span>
-                    <span>{formatTime(p.updatedAt)}</span>
-                  </div>
-                  <div style={{ marginTop: 7, display: 'flex', gap: 5 }}>
-                    <span className="badge">{p.engineMode === '2d' ? '2D' : '3D'}</span>
-                    <span className={`badge${p.storage === 'folder' ? ' accent' : ''}`}>
-                      {p.storage === 'folder' ? <><PrismIcons.HardDrive size={9} /> {t('file')}</> : <><PrismIcons.Layers size={9} /> {t('local')}</>}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ))}
-            <button className="pm-new" onClick={() => setShowNew(true)}>
+                </article>
+              );
+            })}
+            <button type="button" className="pm-new" onClick={() => setShowNew(true)}>
               <div className="plus"><PrismIcons.Plus size={18} /></div>
-              <b style={{ fontSize: 12, fontWeight: 600 }}>{t('newProject')}</b>
-              <span style={{ fontSize: 10.5 }}>{t('emptyScene')}</span>
+              <b>{t('newProject')}</b>
+              <span>{t('emptyScene')} · 3D / 2D</span>
             </button>
           </div>
         )}
 
-        {!loading && projects.length === 0 && (
+        {!loading && visible.length === 0 && (
           <div className="pm-empty">
             <h3>{projects.length ? t('noResults') : t('noProjects')}</h3>
-            <p>{t('noProjectsHint')}</p>
+            <p>{projects.length ? 'Tente buscar por outro nome ou limpe o filtro atual.' : t('noProjectsHint')}</p>
+            {projects.length > 0 && (
+              <button type="button" className="btn small" onClick={() => setSearch('')}>
+                Limpar busca
+              </button>
+            )}
           </div>
         )}
       </div>

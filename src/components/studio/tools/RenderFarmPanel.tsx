@@ -102,7 +102,7 @@ export function RenderFarmPanel() {
         </div>
         <button className="btn primary" onClick={addNode}><PrismIcons.Plus size={13} /> Adicionar nó</button>
         <div className="muted" style={{ fontSize: 10.5, lineHeight: 1.5 }}>
-          Você pode abrir outra aba do Orvia Animation no navegador para dividir blocos automaticamente via BroadcastChannel, ou apontar workers HTTP que aceitem <code>GET /health</code> e <code>POST /render</code>.
+          Você pode abrir outra aba da PRISM ENGINE no navegador para dividir blocos automaticamente via BroadcastChannel, ou apontar workers HTTP que aceitem <code>GET /health</code> e <code>POST /render</code>.
         </div>
       </div>
 

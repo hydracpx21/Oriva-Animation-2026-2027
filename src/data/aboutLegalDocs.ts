@@ -31,7 +31,7 @@ export interface LegalDocument {
   sections: LegalSection[];
 }
 
-export interface OrviaInstitutionalDocs {
+export interface PrismInstitutionalDocs {
   lastUpdated: string;
   identity: {
     appName: string;
@@ -63,9 +63,10 @@ export interface OrviaInstitutionalDocs {
   privacy: LegalDocument;
 }
 
-const STORAGE_KEY = 'orvia:institutional-docs:v1';
+const STORAGE_KEY = 'prism:institutional-docs:v1';
+const LEGACY_STORAGE_KEY = 'orvia:institutional-docs:v1';
 
-const DEFAULT_DOCS: OrviaInstitutionalDocs = {
+const DEFAULT_DOCS: PrismInstitutionalDocs = {
   lastUpdated: '2026-12-28',
   identity: {
     appName: 'PRISM ENGINE',
@@ -89,7 +90,7 @@ const DEFAULT_DOCS: OrviaInstitutionalDocs = {
       'Editor 2D e 3D em tempo real com renderização WebGL via Three.js.',
       'Sistema de animação com timeline, editor de curvas, rigging e lip sync.',
       'Scripting visual (Blueprints) e suporte a scripts Luau via luau-web.',
-      'Gerenciamento de projetos .orvia com estrutura organizada de cenas e ativos.',
+      'Gerenciamento de projetos .prism com estrutura organizada de cenas e ativos.',
     ],
     copyrightNotice: '© 2026 PRISM ENGINE. Todos os direitos reservados.',
   },
@@ -98,7 +99,7 @@ const DEFAULT_DOCS: OrviaInstitutionalDocs = {
       'A PRISM ENGINE é construída com tecnologias abertas amplamente consolidadas para gráficos, áudio, interface e empacotamento.',
     team: [
       {
-        id: 'orvia-core',
+        id: 'prism-core',
         role: 'Direção & Desenvolvimento',
         name: 'PRISM ENGINE',
         detail: 'Arquitetura do editor, pipeline 2D/3D, sistema de projetos e interface.',
@@ -247,25 +248,27 @@ const DEFAULT_DOCS: OrviaInstitutionalDocs = {
   },
 };
 
-function cloneDefaults(): OrviaInstitutionalDocs {
-  return JSON.parse(JSON.stringify(DEFAULT_DOCS)) as OrviaInstitutionalDocs;
+export type OrviaInstitutionalDocs = PrismInstitutionalDocs;
+
+function cloneDefaults(): PrismInstitutionalDocs {
+  return JSON.parse(JSON.stringify(DEFAULT_DOCS)) as PrismInstitutionalDocs;
 }
 
-export function loadInstitutionalDocs(): OrviaInstitutionalDocs {
+export function loadInstitutionalDocs(): PrismInstitutionalDocs {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(STORAGE_KEY) ?? window.localStorage.getItem(LEGACY_STORAGE_KEY);
     if (!raw) return cloneDefaults();
-    const parsed = JSON.parse(raw) as Partial<OrviaInstitutionalDocs>;
+    const parsed = JSON.parse(raw) as Partial<PrismInstitutionalDocs>;
     if (!parsed.identity || !parsed.about || !parsed.credits || !parsed.terms || !parsed.privacy) {
       return cloneDefaults();
     }
-    return parsed as OrviaInstitutionalDocs;
+    return parsed as PrismInstitutionalDocs;
   } catch {
     return cloneDefaults();
   }
 }
 
-export function saveInstitutionalDocs(docs: OrviaInstitutionalDocs): void {
+export function saveInstitutionalDocs(docs: PrismInstitutionalDocs): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(docs));
   } catch {
@@ -273,20 +276,21 @@ export function saveInstitutionalDocs(docs: OrviaInstitutionalDocs): void {
   }
 }
 
-export function resetInstitutionalDocs(): OrviaInstitutionalDocs {
+export function resetInstitutionalDocs(): PrismInstitutionalDocs {
   try {
     window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(LEGACY_STORAGE_KEY);
   } catch {
     // ignore
   }
   return cloneDefaults();
 }
 
-export function exportDocsAsJson(docs: OrviaInstitutionalDocs): string {
+export function exportDocsAsJson(docs: PrismInstitutionalDocs): string {
   return JSON.stringify(docs, null, 2);
 }
 
-export function exportDocsAsMarkdown(docs: OrviaInstitutionalDocs): string {
+export function exportDocsAsMarkdown(docs: PrismInstitutionalDocs): string {
   const lines: string[] = [
     `# ${docs.identity.appName}`,
     '',
@@ -333,5 +337,5 @@ export function exportDocsAsMarkdown(docs: OrviaInstitutionalDocs): string {
 }
 
 export function openAboutLegal(tab: AboutLegalTab = 'about'): void {
-  window.dispatchEvent(new CustomEvent('orvia:open-about', { detail: { tab } }));
+  window.dispatchEvent(new CustomEvent('prism:open-about', { detail: { tab } }));
 }

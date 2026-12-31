@@ -6,6 +6,7 @@ import { useClock } from '../../store/useClock';
 import { audioEngine } from '../../engine/audio/audioEngine';
 import { resolveValidPlayCamera } from '../../engine/camera/cinematic';
 import { resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { usePlatformInput } from '../../lib/uiMode';
 
 export type PlayRunnerWindowMode = 'windowed' | 'maximized';
 export type PlayRunnerAspect = 'free' | '16:9' | '9:16';
@@ -26,6 +27,7 @@ export function PlayRunnerChrome({
   compact?: boolean;
 }) {
   const project = useStudio((s) => s.project);
+  const { showKeyboardCommands: showKbd, showMouseCommands: showMouse } = usePlatformInput();
   const playStatus = usePlayMode((s) => s.status);
   const speed = usePlayMode((s) => s.speed);
   const liveFps = usePlayMode((s) => s.liveFps);
@@ -97,7 +99,7 @@ export function PlayRunnerChrome({
         <button
           type="button"
           className={`play-runner-btn${isPlaying ? ' is-active' : ''}`}
-          title={isPlaying ? 'Pausar jogo (Espaço)' : 'Retomar jogo (Espaço)'}
+          title={showKbd ? (isPlaying ? 'Pausar jogo (Espaço)' : 'Retomar jogo (Espaço)') : (isPlaying ? 'Pausar jogo' : 'Retomar jogo')}
           aria-pressed={!isPlaying}
           onClick={togglePlayPause}
         >
@@ -118,7 +120,7 @@ export function PlayRunnerChrome({
         <button
           type="button"
           className="play-runner-btn is-stop"
-          title="Encerrar execução e voltar ao editor (Esc)"
+          title={showKbd ? 'Encerrar execução e voltar ao editor (Esc)' : 'Encerrar execução e voltar ao editor'}
           onClick={stop}
         >
           <PrismIcons.Stop size={11} />
@@ -140,7 +142,7 @@ export function PlayRunnerChrome({
           <button
             type="button"
             className={`play-runner-icon-btn${useActiveCamera ? ' is-active' : ''}`}
-            title={useActiveCamera ? 'Usando câmera do jogo (clique para câmera livre)' : 'Câmera livre (clique para usar câmera da cena)'}
+            title={useActiveCamera ? `Usando câmera do jogo (${showMouse ? 'clique' : 'toque'} para câmera livre)` : `Câmera livre (${showMouse ? 'clique' : 'toque'} para usar câmera da cena)`}
             aria-pressed={useActiveCamera}
             onClick={() => setUseActiveCamera(!useActiveCamera)}
           >
@@ -182,7 +184,7 @@ export function PlayRunnerChrome({
         <button
           type="button"
           className="play-runner-close"
-          title="Fechar execução (Esc)"
+          title={showKbd ? 'Fechar execução (Esc)' : 'Fechar execução'}
           aria-label="Fechar execução"
           onClick={stop}
         >

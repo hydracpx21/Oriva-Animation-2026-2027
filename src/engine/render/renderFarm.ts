@@ -48,8 +48,8 @@ export interface FarmStateSnapshot {
   workerId: string;
 }
 
-const STORAGE_KEY = 'orvia.renderFarm.nodes.v1';
-const CHANNEL_NAME = 'orvia-render-farm';
+const STORAGE_KEY = 'prism.renderFarm.nodes.v1';
+const CHANNEL_NAME = 'prism-render-farm';
 
 type LocalRenderer = (width: number, height: number, frame: number) => Promise<string>;
 type Listener = () => void;

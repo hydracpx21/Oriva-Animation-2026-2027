@@ -3,11 +3,13 @@ import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio, activeAction } from '../../store/studioStore';
 import { useClock } from '../../store/useClock';
 import { channelLabel, evaluateTrack } from '../../engine/anim/anim';
+import { usePlatformInput } from '../../lib/uiMode';
 
 const COMP_COLORS = ['#ff6b7a', '#7dffa8', '#6aa8ff'];
 const PAD = { left: 26, top: 12, right: 16, bottom: 18 };
 
 export function GraphEditor() {
+  const { showMouseCommands: showMouse } = usePlatformInput();
   const project = useStudio((s) => s.project);
   const revision = useStudio((s) => s.revision);
   const selection = useStudio((s) => s.selection);
@@ -216,7 +218,7 @@ export function GraphEditor() {
           <span className="graph-legend-sep">|</span>
           <span className="graph-legend-play">Playhead</span>
         </div>
-        <span className="graph-hint">Arraste pontos · roda: zoom Y</span>
+        <span className="graph-hint">{showMouse ? 'Arraste pontos · roda: zoom Y' : 'Toque e arraste pontos'}</span>
         <span className="spacer" />
         <div className="graph-actions">
           <button type="button" className="btn tiny icon" title="Ajustar zoom" onClick={() => setYZoom(1)}>

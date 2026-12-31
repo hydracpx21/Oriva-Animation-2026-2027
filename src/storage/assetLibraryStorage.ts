@@ -3,7 +3,7 @@ import type { AssetLibraryItem, MaterialData, SceneObject } from '../types';
 import { toBufferGeometry } from '../engine/geometry/meshData';
 import { evaluateModifiers } from '../engine/modifiers/modifiers';
 
-const DB_NAME = 'orvia-asset-library';
+const DB_NAME = 'prism-asset-library';
 const DB_VERSION = 1;
 const STORE_ASSETS = 'assets';
 

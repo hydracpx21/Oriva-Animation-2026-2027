@@ -2,7 +2,7 @@ import type { Project } from '../types';
 import { useAuthStore } from '../store/authStore';
 import { isStandaloneApp } from '../lib/appRuntime';
 
-export interface OrviaFsEntry {
+export interface PrismFsEntry {
   name: string;
   path: string;
   kind: 'file' | 'folder';
@@ -10,13 +10,15 @@ export interface OrviaFsEntry {
   mtimeMs: number;
   ext: string;
   protected: boolean;
-  children?: OrviaFsEntry[];
+  children?: PrismFsEntry[];
 }
 
-export interface OrviaProjectManifest {
-  format: '.orvia';
+export type OrviaFsEntry = PrismFsEntry;
+
+export interface PrismProjectManifest {
+  format: '.prism' | '.orvia';
   version: 1;
-  engine: 'ORVIA ENGINE';
+  engine: 'PRISM ENGINE' | 'ORVIA ENGINE';
   id: string;
   name: string;
   engineMode: '2d' | '3d';
@@ -27,14 +29,18 @@ export interface OrviaProjectManifest {
   folders: string[];
 }
 
-export interface OrviaTreeResponse {
+export type OrviaProjectManifest = PrismProjectManifest;
+
+export interface PrismTreeResponse {
   exists: boolean;
   projectId: string;
-  manifest?: OrviaProjectManifest | null;
-  entries: OrviaFsEntry[];
+  manifest?: PrismProjectManifest | null;
+  entries: PrismFsEntry[];
 }
 
-export interface OrviaFileReadResponse {
+export type OrviaTreeResponse = PrismTreeResponse;
+
+export interface PrismFileReadResponse {
   path: string;
   name: string;
   ext: string;
@@ -43,7 +49,9 @@ export interface OrviaFileReadResponse {
   content: string;
 }
 
-type TreeListener = (projectId: string, entries: OrviaFsEntry[]) => void;
+export type OrviaFileReadResponse = PrismFileReadResponse;
+
+type TreeListener = (projectId: string, entries: PrismFsEntry[]) => void;
 const listeners = new Set<TreeListener>();
 
 export function subscribeProjectFs(fn: TreeListener): () => void {
@@ -51,7 +59,7 @@ export function subscribeProjectFs(fn: TreeListener): () => void {
   return () => { listeners.delete(fn); };
 }
 
-function emitTree(projectId: string, entries: OrviaFsEntry[]) {
+function emitTree(projectId: string, entries: PrismFsEntry[]) {
   listeners.forEach((fn) => {
     try { fn(projectId, entries); } catch { /* ignore */ }
   });
@@ -59,7 +67,7 @@ function emitTree(projectId: string, entries: OrviaFsEntry[]) {
 
 function headers(includeJson = false): HeadersInit {
   const token = useAuthStore.getState().token;
-  const h: Record<string, string> = { 'X-Requested-With': 'Orvia' };
+  const h: Record<string, string> = { 'X-Requested-With': 'Prism' };
   if (includeJson) h['Content-Type'] = 'application/json';
   if (token) h['Authorization'] = `Bearer ${token}`;
   return h;
@@ -101,12 +109,16 @@ export function collectFolders(entries: OrviaFsEntry[]): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// Local IndexedDB .orvia Virtual Filesystem (used in APK/offline or server fallback)
+// Local IndexedDB .prism Virtual Filesystem (used in APK/offline or server fallback)
 // ---------------------------------------------------------------------------
 
-const FS_DB_NAME = 'orvia-project-fs';
+const FS_DB_NAME = 'prism-project-fs';
+const LEGACY_FS_DB_NAME = 'orvia-project-fs';
 const FS_DB_VERSION = 1;
 const FS_STORE = 'trees';
+const MANIFEST_FILE = 'Projeto.prism';
+const LEGACY_MANIFEST_FILE = 'Projeto.orvia';
+const isManifestFile = (rel: string) => rel === MANIFEST_FILE || rel === LEGACY_MANIFEST_FILE;
 
 interface LocalFsFileRecord {
   content: string;
@@ -124,9 +136,9 @@ interface LocalFsProjectRecord {
 
 const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.glb', '.fbx', '.stl', '.mp3', '.wav', '.ogg', '.ttf', '.otf', '.woff', '.woff2']);
 
-function openFsDb(): Promise<IDBDatabase> {
+function openFsDb(dbName = FS_DB_NAME): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(FS_DB_NAME, FS_DB_VERSION);
+    const req = indexedDB.open(dbName, FS_DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(FS_STORE)) {
@@ -138,9 +150,9 @@ function openFsDb(): Promise<IDBDatabase> {
   });
 }
 
-async function getLocalFsRecord(projectId: string): Promise<LocalFsProjectRecord | null> {
+async function getRecordFromDb(dbName: string, projectId: string): Promise<LocalFsProjectRecord | null> {
   try {
-    const db = await openFsDb();
+    const db = await openFsDb(dbName);
     return await new Promise<LocalFsProjectRecord | null>((resolve, reject) => {
       const t = db.transaction(FS_STORE, 'readonly');
       const req = t.objectStore(FS_STORE).get(projectId);
@@ -150,6 +162,12 @@ async function getLocalFsRecord(projectId: string): Promise<LocalFsProjectRecord
   } catch {
     return null;
   }
+}
+
+async function getLocalFsRecord(projectId: string): Promise<LocalFsProjectRecord | null> {
+  const current = await getRecordFromDb(FS_DB_NAME, projectId);
+  if (current) return current;
+  return getRecordFromDb(LEGACY_FS_DB_NAME, projectId);
 }
 
 async function putLocalFsRecord(record: LocalFsProjectRecord): Promise<void> {
@@ -270,11 +288,11 @@ function buildLocalTree(record: LocalFsProjectRecord): OrviaFsEntry[] {
       size: file.size,
       mtimeMs: file.mtimeMs,
       ext: extOf(name),
-      protected: clean === 'Projeto.orvia',
+      protected: isManifestFile(clean),
     });
   }
 
-  const finalize = (node: MutableFolder): OrviaFsEntry[] => {
+  const finalize = (node: MutableFolder): PrismFsEntry[] => {
     const folders = Array.from(node.folderChildren.values()).map((child) => ({
       ...child.entry,
       children: finalize(child),
@@ -283,8 +301,8 @@ function buildLocalTree(record: LocalFsProjectRecord): OrviaFsEntry[] {
     const combined = [...folders, ...files];
     combined.sort((a, b) => {
       if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-      if (a.name === 'Projeto.orvia') return -1;
-      if (b.name === 'Projeto.orvia') return 1;
+      if (isManifestFile(a.name)) return -1;
+      if (isManifestFile(b.name)) return 1;
       return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
     });
     return combined;
@@ -333,9 +351,9 @@ function materializeLocalProject(
       const colName = sanitizeSlug(col.name || 'Principal', 'Principal');
       const sceneObjects = objects.filter((o) => o.collectionId === col.id);
       if (sceneObjects.length === 0 && collections.length <= 1) continue;
-      const rel = `Scenes/${colName}.oscene`;
+      const rel = `Scenes/${colName}.pscene`;
       putText(rel, JSON.stringify({
-        format: '.oscene',
+        format: '.pscene',
         version: 1,
         id: col.id,
         name: col.name ?? colName,
@@ -355,10 +373,10 @@ function materializeLocalProject(
     for (const obj of objects) {
       const objName = sanitizeSlug(obj.name || obj.id || 'Objeto', 'Objeto');
       if (obj.kind === 'vfx' && obj.vfx) {
-        putText(`VFX/${objName}.ovfx`, JSON.stringify({ format: '.ovfx', version: 1, ...obj.vfx }, null, 2));
+        putText(`VFX/${objName}.pvfx`, JSON.stringify({ format: '.pvfx', version: 1, ...obj.vfx }, null, 2));
       } else if (obj.isSprite2d) {
-        putText(`Sprites/${objName}.osprite`, JSON.stringify({
-          format: '.osprite',
+        putText(`Sprites/${objName}.psprite`, JSON.stringify({
+          format: '.psprite',
           version: 1,
           id: obj.id,
           name: obj.name,
@@ -368,8 +386,8 @@ function materializeLocalProject(
           visible: obj.visible !== false,
         }, null, 2));
       } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
-        putText(`Models/${objName}.omodel`, JSON.stringify({
-          format: '.omodel',
+        putText(`Models/${objName}.pmodel`, JSON.stringify({
+          format: '.pmodel',
           version: 1,
           id: obj.id,
           name: obj.name,
@@ -382,8 +400,8 @@ function materializeLocalProject(
       }
       if (obj.blueprint) {
         const bpName = sanitizeSlug(obj.blueprint.name || `BP_${objName}`, 'Blueprint');
-        putText(`Blueprints/${bpName}.obp`, JSON.stringify({
-          format: '.obp',
+        putText(`Blueprints/${bpName}.pbp`, JSON.stringify({
+          format: '.pbp',
           version: 1,
           scope: 'object',
           objectId: obj.id,
@@ -394,12 +412,12 @@ function materializeLocalProject(
 
     for (const mat of materials) {
       const matName = sanitizeSlug(mat.name || mat.id || 'Material', 'Material');
-      putText(`Materials/${matName}.omat`, JSON.stringify({ format: '.omat', version: 1, ...mat }, null, 2));
+      putText(`Materials/${matName}.pmat`, JSON.stringify({ format: '.pmat', version: 1, ...mat }, null, 2));
     }
 
     for (const bp of blueprints) {
       const bpName = sanitizeSlug(bp.name || bp.id || 'Blueprint', 'Blueprint');
-      putText(`Blueprints/${bpName}.obp`, JSON.stringify({ format: '.obp', version: 1, scope: 'project', ...bp }, null, 2));
+      putText(`Blueprints/${bpName}.pbp`, JSON.stringify({ format: '.pbp', version: 1, scope: 'project', ...bp }, null, 2));
     }
 
     for (const tex of textures) {
@@ -413,8 +431,8 @@ function materializeLocalProject(
         ensureParentFolders(foldersSet, rel);
         files[rel] = { content: dataUrl, binary: true, size: Math.floor(dataUrl.length * 0.75), mtimeMs: now };
       } else {
-        putText(`Textures/${texName}.otex`, JSON.stringify({
-          format: '.otex',
+        putText(`Textures/${texName}.ptex`, JSON.stringify({
+          format: '.ptex',
           version: 1,
           id: tex.id,
           name: tex.name,
@@ -426,8 +444,8 @@ function materializeLocalProject(
 
     for (const clip of audioClips) {
       const clipName = sanitizeSlug(clip.name || clip.id || 'Audio', 'Audio');
-      putText(`Audio/${clipName}.oaudio`, JSON.stringify({
-        format: '.oaudio',
+      putText(`Audio/${clipName}.paudio`, JSON.stringify({
+        format: '.paudio',
         version: 1,
         id: clip.id,
         name: clip.name,
@@ -437,20 +455,21 @@ function materializeLocalProject(
     }
   }
 
-  const manifest: OrviaProjectManifest = {
-    format: '.orvia',
+  delete files[LEGACY_MANIFEST_FILE];
+  const manifest: PrismProjectManifest = {
+    format: '.prism',
     version: 1,
-    engine: 'ORVIA ENGINE',
+    engine: 'PRISM ENGINE',
     id: project.id,
     name: project.name || 'Novo Projeto',
     engineMode,
-    mainScene: writtenScenes[0] ?? 'res://Projeto.orvia',
+    mainScene: writtenScenes[0] ?? `res://${MANIFEST_FILE}`,
     createdAt: project.createdAt || now,
     updatedAt: now,
     ownerId: existing?.manifest?.ownerId ?? null,
     folders: Array.from(foldersSet),
   };
-  putText('Projeto.orvia', JSON.stringify(manifest, null, 2));
+  putText(MANIFEST_FILE, JSON.stringify(manifest, null, 2));
 
   return {
     projectId: project.id,
@@ -464,14 +483,14 @@ async function ensureLocalRecord(projectId: string): Promise<LocalFsProjectRecor
   const existing = await getLocalFsRecord(projectId);
   if (existing) return existing;
   const now = Date.now();
-  const manifest: OrviaProjectManifest = {
-    format: '.orvia',
+  const manifest: PrismProjectManifest = {
+    format: '.prism',
     version: 1,
-    engine: 'ORVIA ENGINE',
+    engine: 'PRISM ENGINE',
     id: projectId,
     name: 'Projeto',
     engineMode: '3d',
-    mainScene: 'res://Projeto.orvia',
+    mainScene: `res://${MANIFEST_FILE}`,
     createdAt: now,
     updatedAt: now,
     ownerId: null,
@@ -482,7 +501,7 @@ async function ensureLocalRecord(projectId: string): Promise<LocalFsProjectRecor
     manifest,
     folders: [],
     files: {
-      'Projeto.orvia': { content: JSON.stringify(manifest, null, 2), binary: false, size: 120, mtimeMs: now },
+      [MANIFEST_FILE]: { content: JSON.stringify(manifest, null, 2), binary: false, size: 120, mtimeMs: now },
     },
   };
   await putLocalFsRecord(record);
@@ -639,7 +658,7 @@ export async function preserveImportedProjectFiles(
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const rel = normalizeRelPath(file.path);
-    if (!rel || rel === 'Projeto.orvia') continue;
+    if (!rel || isManifestFile(rel)) continue;
     ensureParentFolders(foldersSet, rel);
     if ((file.kind === 'image' || file.kind === 'binary') && file.dataUrl) {
       rec.files[rel] = {
@@ -693,18 +712,22 @@ export async function preserveImportedProjectFiles(
 }
 
 
-export interface OrviaProjectListItem extends OrviaProjectManifest {
+export interface PrismProjectListItem extends PrismProjectManifest {
   objectCount?: number;
   thumbnail?: string;
   icon?: string;
 }
 
-export interface OrviaDiskProjectResponse {
+export type OrviaProjectListItem = PrismProjectListItem;
+
+export interface PrismDiskProjectResponse {
   project: Project;
-  manifest: OrviaProjectManifest | null;
+  manifest: PrismProjectManifest | null;
   thumbnail?: string;
   icon?: string;
 }
+
+export type OrviaDiskProjectResponse = PrismDiskProjectResponse;
 
 export async function fetchDiskProjects(): Promise<OrviaProjectListItem[]> {
   if (isStandaloneApp()) return [];
@@ -859,8 +882,8 @@ export async function createDiskFile(projectId: string, filePath: string, conten
 export async function readDiskFile(projectId: string, filePath: string): Promise<OrviaFileReadResponse> {
   const localRead = async (): Promise<OrviaFileReadResponse> => {
     const clean = normalizeRelPath(filePath);
-    if (clean === 'Projeto.orvia') {
-      throw new Error('Projeto.orvia está bloqueado pelo sistema e não pode ser aberto ou editado manualmente.');
+    if (isManifestFile(clean)) {
+      throw new Error('Projeto.prism está bloqueado pelo sistema e não pode ser aberto ou editado manualmente.');
     }
     const rec = await ensureLocalRecord(projectId);
     const file = rec.files[clean];
@@ -900,7 +923,7 @@ export async function readDiskFile(projectId: string, filePath: string): Promise
 export async function writeDiskFile(projectId: string, filePath: string, content: string): Promise<OrviaFsEntry[]> {
   const localWrite = async () => {
     const clean = normalizeRelPath(filePath);
-    if (!clean || clean === 'Projeto.orvia') {
+    if (!clean || isManifestFile(clean)) {
       throw new Error('Este arquivo não pode ser editado manualmente.');
     }
     const rec = await ensureLocalRecord(projectId);
@@ -991,7 +1014,7 @@ export async function uploadDiskImage(
 export async function renameDiskEntry(projectId: string, entryPath: string, newName: string): Promise<OrviaFsEntry[]> {
   const localRename = async () => {
     const from = normalizeRelPath(entryPath);
-    if (!from || from === 'Projeto.orvia') throw new Error('Este item não pode ser renomeado.');
+    if (!from || isManifestFile(from)) throw new Error('Este item não pode ser renomeado.');
     const safeNew = newName.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim();
     if (!safeNew || safeNew === '.' || safeNew === '..') throw new Error('Nome inválido.');
     const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
@@ -1046,7 +1069,7 @@ export async function moveDiskEntry(
   const localMove = async () => {
     const from = normalizeRelPath(fromPath);
     const dest = normalizeRelPath(targetFolder);
-    if (!from || from === 'Projeto.orvia') throw new Error('Este item não pode ser movido.');
+    if (!from || isManifestFile(from)) throw new Error('Este item não pode ser movido.');
     const base = from.split('/').pop() ?? from;
     const to = dest ? `${dest}/${base}` : base;
     const rec = await ensureLocalRecord(projectId);
@@ -1097,7 +1120,7 @@ export async function moveDiskEntry(
 export async function deleteDiskEntry(projectId: string, entryPath: string): Promise<OrviaFsEntry[]> {
   const localDelete = async () => {
     const target = normalizeRelPath(entryPath);
-    if (!target || target === 'Projeto.orvia') throw new Error('Projeto.orvia não pode ser excluído.');
+    if (!target || isManifestFile(target)) throw new Error('Projeto.prism não pode ser excluído.');
     const rec = await ensureLocalRecord(projectId);
     rec.folders = rec.folders.filter((f) => f !== target && !f.startsWith(`${target}/`));
     const nextFiles: Record<string, LocalFsFileRecord> = {};
@@ -1156,12 +1179,12 @@ export function formatFsSize(bytes: number): string {
 export function defaultTemplateForExtension(name: string): string {
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.')).toLowerCase() : '';
   const base = name.replace(/\.[^.]+$/, '');
-  if (ext === '.oscene') {
-    return JSON.stringify({ format: '.oscene', version: 1, name: base, objects: [] }, null, 2);
+  if (ext === '.pscene' || ext === '.oscene') {
+    return JSON.stringify({ format: '.pscene', version: 1, name: base, objects: [] }, null, 2);
   }
-  if (ext === '.ovfx') {
+  if (ext === '.pvfx' || ext === '.ovfx') {
     return JSON.stringify({
-      format: '.ovfx',
+      format: '.pvfx',
       version: 1,
       id: `vfx_${Date.now()}`,
       name: base || 'Novo VFX',
@@ -1174,11 +1197,11 @@ export function defaultTemplateForExtension(name: string): string {
       tracks: [],
     }, null, 2);
   }
-  if (ext === '.omat') {
-    return JSON.stringify({ format: '.omat', version: 1, name: base, color: '#cbd5e1', metallic: 0.1, roughness: 0.6 }, null, 2);
+  if (ext === '.pmat' || ext === '.omat') {
+    return JSON.stringify({ format: '.pmat', version: 1, name: base, color: '#cbd5e1', metallic: 0.1, roughness: 0.6 }, null, 2);
   }
-  if (ext === '.obp') {
-    return JSON.stringify({ format: '.obp', version: 1, name: base, enabled: true, nodes: [], links: [], variables: [], functions: [] }, null, 2);
+  if (ext === '.pbp' || ext === '.obp') {
+    return JSON.stringify({ format: '.pbp', version: 1, name: base, enabled: true, nodes: [], links: [], variables: [], functions: [] }, null, 2);
   }
   if (ext === '.json' || ext === '.cfg') {
     return JSON.stringify({ name: base }, null, 2);

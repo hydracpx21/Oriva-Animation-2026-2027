@@ -184,7 +184,7 @@ export async function saveProject(project: Project, thumbnail?: string, icon?: s
   const record: StoredProject = { id: projectToSave.id, meta, json, thumb: nextThumb, icon: nextIcon };
   await tx('projects', 'readwrite', (s) => s.put(record));
 
-  // Always persist real .orvia project directory, Projeto.orvia, full snapshot, and resources on disk.
+  // Always persist real .prism project directory, Projeto.prism, full snapshot, and resources on disk.
   // Propagate real server/disk errors so the UI never fakes a successful save.
   // The packaged app has no backend, so IndexedDB stays the source of truth there.
   if (!isStandaloneApp()) {
@@ -713,6 +713,6 @@ export function placeholderThumbnail(name: string, engineMode: '2d' | '3d' = '3d
   g.fillText(name, 28, 330);
   g.fillStyle = is2d ? '#5eead4' : '#a5b4fc';
   g.font = '600 11px ui-monospace, monospace';
-  g.fillText(`ORVIA ENGINE · ${is2d ? '2D' : '3D'}`, 28, 36);
+  g.fillText(`PRISM ENGINE · ${is2d ? '2D' : '3D'}`, 28, 36);
   return c.toDataURL('image/png');
 }

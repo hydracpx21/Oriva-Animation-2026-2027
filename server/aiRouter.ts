@@ -95,7 +95,7 @@ export function createAiRouter(): Router {
       : '';
 
     const systemInstruction = [
-      'Você é o assistente técnico oficial integrado ao MCP da ORVIA ENGINE.',
+      'Você é o assistente técnico oficial integrado ao MCP da PRISM ENGINE.',
       'Responda sempre em português claro, objetivo e profissional.',
       'Quando o usuário pedir uma alteração ou consulta na cena, proponha SOMENTE ferramentas que existam exatamente na lista de ferramentas MCP fornecidas.',
       'Use argumentos JSON válidos dentro de "argsJson" (string JSON representando o objeto de argumentos da ferramenta).',

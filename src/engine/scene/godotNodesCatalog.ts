@@ -204,7 +204,7 @@ export const GODOT_2D_NODES: GodotNodeDef[] = [
   n2('ShaderGlobalsOverride', 'Node', ['Node', 'ShaderGlobalsOverride'], 'Sobrescreve parâmetros globais de shader localmente.', 'fx', { type: 'empty' }, { active: true }),
   n2('MultiplayerSpawner', 'Node', ['Node', 'MultiplayerSpawner'], 'Instancia cenas 2D sincronizadas em rede.', 'node', { type: 'empty' }, { spawnLimit: 0 }),
   n2('MultiplayerSynchronizer', 'Node', ['Node', 'MultiplayerSynchronizer'], 'Sincroniza propriedades de nós 2D entre clientes.', 'node', { type: 'empty' }, { replicationInterval: 0.05 }),
-  n2('StatusIndicator', 'Node', ['Node', 'StatusIndicator'], 'Indicador de status do aplicativo integrado ao sistema.', 'node', { type: 'empty' }, { visible: true, tooltip: 'ORVIA' }),
+  n2('StatusIndicator', 'Node', ['Node', 'StatusIndicator'], 'Indicador de status do aplicativo integrado ao sistema.', 'node', { type: 'empty' }, { visible: true, tooltip: 'PRISM' }),
 
   // 2. Node2D (16)
   n2('Node2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D'], 'Objeto espacial base em 2D com posição, rotação e escala.', 'node2d', { type: 'group' }, { zIndex: 0, ySortEnabled: false }),

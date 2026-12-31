@@ -296,27 +296,27 @@ export function GodotNodePickerModal({
 
   return createPortal(
     <div
-      className="orvia-picker-layer"
+      className="prism-picker-layer"
       onPointerDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
       <div
-        className="orvia-node-picker is-godot-tree"
+        className="prism-node-picker is-godot-tree"
         role="dialog"
         aria-label={is2d ? 'Adicionar à cena (2D)' : 'Adicionar à cena (3D)'}
       >
-        <div className="orvia-picker-head">
-          <div className="orvia-picker-head-left">
+        <div className="prism-picker-head">
+          <div className="prism-picker-head-left">
             <span>{is2d ? 'Adicionar à cena (2D)' : 'Adicionar à cena (3D)'}</span>
-            <span className="orvia-picker-count" title={`${visibleCount} de ${totalCount} recursos`}>
+            <span className="prism-picker-count" title={`${visibleCount} de ${totalCount} recursos`}>
               {isSearching ? `${visibleCount}/${totalCount}` : totalCount}
             </span>
           </div>
-          <div className="orvia-picker-head-actions">
+          <div className="prism-picker-head-actions">
             <button
               type="button"
-              className="orvia-picker-close"
+              className="prism-picker-close"
               title={allCollapsed ? 'Expandir todas as categorias' : 'Recolher todas as categorias'}
               aria-label={allCollapsed ? 'Expandir todas as categorias' : 'Recolher todas as categorias'}
               onClick={toggleAll}
@@ -325,7 +325,7 @@ export function GodotNodePickerModal({
             </button>
             <button
               type="button"
-              className="orvia-picker-close"
+              className="prism-picker-close"
               aria-label="Fechar"
               onClick={onClose}
             >
@@ -334,11 +334,11 @@ export function GodotNodePickerModal({
           </div>
         </div>
 
-        <div className="orvia-picker-search">
-          <PrismIcons.Search size={12} className="orvia-picker-search-ico" />
+        <div className="prism-picker-search">
+          <PrismIcons.Search size={12} className="prism-picker-search-ico" />
           <input
             autoFocus
-            className="orvia-picker-input"
+            className="prism-picker-input"
             placeholder={is2d ? 'Pesquisar recursos 2D...' : 'Pesquisar recursos 3D e controles 2D...'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
@@ -346,7 +346,7 @@ export function GodotNodePickerModal({
           {query && (
             <button
               type="button"
-              className="orvia-picker-clear"
+              className="prism-picker-clear"
               aria-label="Limpar busca"
               onClick={() => setQuery('')}
             >
@@ -417,9 +417,9 @@ export function GodotNodePickerModal({
           </div>
         )}
 
-        <div className="orvia-picker-list orvia-godot-tree" ref={listRef}>
+        <div className="prism-picker-list prism-godot-tree" ref={listRef}>
           {groups.length === 0 ? (
-            <div className="orvia-picker-empty">Nenhum recurso encontrado.</div>
+            <div className="prism-picker-empty">Nenhum recurso encontrado.</div>
           ) : (
             groups.map(({ category, items }) => {
               const isOpen = isSearching || !collapsed.has(category);
@@ -428,25 +428,25 @@ export function GodotNodePickerModal({
               const rootLabel = isSub ? category.split(' / ')[0] : null;
               const catKey = items[0]?.iconKey ?? (is2d ? 'node2d' : 'node3d');
               return (
-                <div className="orvia-godot-cat" key={category}>
+                <div className="prism-godot-cat" key={category}>
                   <button
                     type="button"
-                    className={`orvia-godot-cat-head${isSub ? ' is-sub' : ''}`}
+                    className={`prism-godot-cat-head${isSub ? ' is-sub' : ''}`}
                     onClick={() => toggleCategory(category)}
                     aria-expanded={isOpen}
                   >
                     {isOpen ? <PrismIcons.ChevronDown size={11} /> : <PrismIcons.ChevronRight size={11} />}
-                    <span className={`orvia-godot-ico mode-${items[0]?.mode ?? mode} k-${catKey}`}>
+                    <span className={`prism-godot-ico mode-${items[0]?.mode ?? mode} k-${catKey}`}>
                       <GodotCategoryGlyph iconKey={catKey} size={12} />
                     </span>
-                    <span className="orvia-godot-cat-title">
-                      {rootLabel && <em className="orvia-godot-cat-root">{rootLabel} › </em>}
+                    <span className="prism-godot-cat-title">
+                      {rootLabel && <em className="prism-godot-cat-root">{rootLabel} › </em>}
                       {displayLabel}
                     </span>
-                    <span className="orvia-godot-cat-count">{items.length}</span>
+                    <span className="prism-godot-cat-count">{items.length}</span>
                   </button>
                   {isOpen && (
-                    <div className="orvia-godot-cat-items">
+                    <div className="prism-godot-cat-items">
                       {items.map((def) => {
                         const isSelected = activeNode?.id === def.id;
                         return (
@@ -454,7 +454,7 @@ export function GodotNodePickerModal({
                             key={def.id}
                             type="button"
                             data-godot-node={def.id}
-                            className={`orvia-picker-row orvia-godot-node-row${isSelected ? ' is-active' : ''}`}
+                            className={`prism-picker-row prism-godot-node-row${isSelected ? ' is-active' : ''}`}
                             onMouseEnter={() => setActiveId(def.id)}
                             onFocus={() => setActiveId(def.id)}
                             onClick={() => onPick(def, {
@@ -463,11 +463,11 @@ export function GodotNodePickerModal({
                             })}
                             title={def.description}
                           >
-                            <span className={`orvia-godot-ico mode-${def.mode} k-${def.iconKey}`}>
+                            <span className={`prism-godot-ico mode-${def.mode} k-${def.iconKey}`}>
                               <GodotNodeIcon def={def} size={14} />
                             </span>
-                            <span className="orvia-godot-name">{def.className}</span>
-                            {def.aliasLabel && <span className="orvia-godot-alias">{def.aliasLabel}</span>}
+                            <span className="prism-godot-name">{def.className}</span>
+                            {def.aliasLabel && <span className="prism-godot-alias">{def.aliasLabel}</span>}
                           </button>
                         );
                       })}
@@ -479,19 +479,19 @@ export function GodotNodePickerModal({
           )}
         </div>
 
-        <div className="orvia-godot-footer">
+        <div className="prism-godot-footer">
           {activeNode ? (
             <>
-              <div className="orvia-godot-inherit" title={activeNode.inheritance.join(' › ')}>
-                <span className={`orvia-godot-ico mode-${activeNode.mode} k-${activeNode.iconKey}`} style={{ marginRight: 5, verticalAlign: 'middle' }}>
+              <div className="prism-godot-inherit" title={activeNode.inheritance.join(' › ')}>
+                <span className={`prism-godot-ico mode-${activeNode.mode} k-${activeNode.iconKey}`} style={{ marginRight: 5, verticalAlign: 'middle' }}>
                   <GodotNodeIcon def={activeNode} size={12} />
                 </span>
                 {activeNode.inheritance.join(' › ')}
               </div>
-              <div className="orvia-godot-desc">{activeNode.description}</div>
+              <div className="prism-godot-desc">{activeNode.description}</div>
             </>
           ) : (
-            <div className="orvia-godot-desc">
+            <div className="prism-godot-desc">
               Selecione um recurso {is2d ? '2D' : '3D'} para adicionar à cena.
             </div>
           )}

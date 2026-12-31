@@ -6,7 +6,7 @@ import {
 } from './blueprintNodes';
 
 /**
- * Real graph compiler & validator for Orvia Visual Scripting Blueprints.
+ * Real graph compiler & validator for PRISM Visual Scripting Blueprints.
  * Verifies pin compatibility, dangling references, variable/function bindings,
  * reachable execution chains, and cycle safety.
  */

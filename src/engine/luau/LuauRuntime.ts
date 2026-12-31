@@ -262,7 +262,7 @@ export function compileLuauScript(
 }
 
 /**
- * Official Luau Scripting Runtime for ORVIA ENGINE.
+ * Official Luau Scripting Runtime for PRISM ENGINE.
  * Powered by `luau-web` (real compiled open-source Luau C++ source in WebAssembly).
  */
 export class LuauRuntime {
@@ -832,6 +832,7 @@ export class LuauRuntime {
           args.map((a) => formatLuauPrintArg(a)).join('\t'),
         );
       },
+      Prism: { Remote: remoteApi, RunContext: runContext },
       Orvia: { Remote: remoteApi, RunContext: runContext },
       game: gameApi,
       Vector3: vector3Api,
@@ -882,8 +883,8 @@ export class LuauRuntime {
       return;
     }
 
-    const serverRunnerRes = await serverVm.loadstring(ISOLATED_RUNNER_LUA, '__orvia_server_runner', true)();
-    const clientRunnerRes = await clientVm.loadstring(ISOLATED_RUNNER_LUA, '__orvia_client_runner', true)();
+    const serverRunnerRes = await serverVm.loadstring(ISOLATED_RUNNER_LUA, '__prism_server_runner', true)();
+    const clientRunnerRes = await clientVm.loadstring(ISOLATED_RUNNER_LUA, '__prism_client_runner', true)();
 
     if (generation !== this.initGeneration) {
       try { serverVm.destroy(); } catch { /* noop */ }

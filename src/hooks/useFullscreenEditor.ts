@@ -58,10 +58,10 @@ function syncViewportCssVars(): void {
   const height = Math.round(vv?.height ?? window.innerHeight);
   const width = Math.round(vv?.width ?? window.innerWidth);
   if (height > 0) {
-    document.documentElement.style.setProperty('--orvia-vh', `${height}px`);
+    document.documentElement.style.setProperty('--prism-vh', `${height}px`);
   }
   if (width > 0) {
-    document.documentElement.style.setProperty('--orvia-vw', `${width}px`);
+    document.documentElement.style.setProperty('--prism-vw', `${width}px`);
   }
 }
 

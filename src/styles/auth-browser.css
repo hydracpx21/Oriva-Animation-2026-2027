@@ -666,7 +666,7 @@
   color: #626d80;
 }
 
-/* ---------- Integrated Orvia File Browser ---------- */
+/* ---------- Integrated Prism File Browser ---------- */
 
 .ov-fb-backdrop {
   position: fixed;
@@ -1290,30 +1290,59 @@
   flex: none;
 }
 
-/* Custom HD Project Cover & Icon */
+/* Project Card Identity Header */
 .pm-card-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 5px;
+  gap: 10px;
   min-width: 0;
 }
 
-.pm-card-head .name {
-  margin-bottom: 0;
+.pm-card-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   min-width: 0;
+  flex: 1;
+}
+
+.pm-card-head .name,
+.pm-card-name {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: var(--text);
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pm-card-sub {
+  font-size: 10px;
+  font-family: var(--mono);
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pm-card-icon {
-  width: 22px;
-  height: 22px;
+  width: 30px;
+  height: 30px;
   flex: none;
-  border-radius: 6px;
+  border-radius: 7px;
   overflow: hidden;
   border: 1px solid var(--line);
-  background: var(--bg-2);
+  background: var(--panel-2);
+  color: var(--muted);
   display: grid;
   place-items: center;
+}
+
+.pm-card-icon.is-fallback {
+  color: var(--text-2);
 }
 
 .pm-card-icon img {

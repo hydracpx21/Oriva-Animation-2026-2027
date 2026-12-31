@@ -978,13 +978,13 @@ local blueScore = 0
 local redScore = 0
 
 function Start()
-  Orvia.Remote:OnServerEvent("score:add", function(data)
+  Prism.Remote:OnServerEvent("score:add", function(data)
     if data and data.team == "blue" then
       blueScore += 1
     elseif data and data.team == "red" then
       redScore += 1
     end
-    Orvia.Remote:FireClient("score:sync", { blue = blueScore, red = redScore })
+    Prism.Remote:FireClient("score:sync", { blue = blueScore, red = redScore })
   end)
 end
 `, 'server');
@@ -995,7 +995,7 @@ local speed = 6.5
 
 function Start()
   player = game:GetObject("Jogador_Local")
-  Orvia.Remote:OnClientEvent("score:sync", function(data)
+  Prism.Remote:OnClientEvent("score:sync", function(data)
     if data then
       UI:SetText("HUD_MP", "MULTIPLAYER · Azul " .. tostring(data.blue) .. " x " .. tostring(data.red) .. " Vermelho")
     end
@@ -1016,7 +1016,7 @@ end
 
 function OnKeyDown(key)
   if key == "Space" then
-    Orvia.Remote:FireServer("score:add", { team = "blue" })
+    Prism.Remote:FireServer("score:add", { team = "blue" })
   end
 end
 `, 'client', p1.id);

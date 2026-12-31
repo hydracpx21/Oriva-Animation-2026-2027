@@ -13,7 +13,7 @@ import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../camera/cinematic';
 import { StandaloneUi2DOverlay } from './ui2dOverlayDom';
 import { clearAllMobileControls, peekMobileControls } from '../input/mobileControlsState';
-import { isMobileDevice } from '../../lib/uiMode';
+import { isMobileDevice, isPhysicalKeyboardEvent } from '../../lib/uiMode';
 
 export interface StandaloneRuntimeOptions {
   canvas: HTMLCanvasElement;
@@ -121,19 +121,30 @@ export class StandaloneRuntime {
   }
 
   private onKeyDown = (e: KeyboardEvent) => {
-    this.keys.add(e.code);
-    this.keys.add(e.key.toLowerCase());
+    if (!isPhysicalKeyboardEvent(e)) return;
+    if (e.code) this.keys.add(e.code);
+    if (e.key) this.keys.add(e.key.toLowerCase());
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
-    this.keys.delete(e.code);
-    this.keys.delete(e.key.toLowerCase());
+    if (e.code) this.keys.delete(e.code);
+    if (e.key) this.keys.delete(e.key.toLowerCase());
+  };
+
+  private onBlur = () => {
+    this.keys.clear();
+  };
+
+  private onVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.hidden) this.keys.clear();
   };
 
   private bindEvents() {
     if (typeof window === 'undefined') return;
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
   }
 
   resize(width: number, height: number) {

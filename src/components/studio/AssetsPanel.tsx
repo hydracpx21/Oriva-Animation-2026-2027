@@ -471,7 +471,7 @@ export function ConsolePanel() {
         <div ref={logEndRef} />
       </div>
       <form className="console-input-bar" onSubmit={(e) => { e.preventDefault(); run(); }}>
-        <span className="mono console-prompt">orvia ›</span>
+        <span className="mono console-prompt">prism ›</span>
         <input
           className="input mono console-input"
           value={cmd}
