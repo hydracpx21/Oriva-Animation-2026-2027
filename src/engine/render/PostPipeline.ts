@@ -232,9 +232,9 @@ export class PostPipeline {
     if (this.bloomPass) {
       this.bloomPass.enabled = useBloom;
       if (useBloom) {
-        this.bloomPass.strength = cfg.bloomStrength;
-        this.bloomPass.radius = cfg.bloomRadius;
-        this.bloomPass.threshold = cfg.bloomThreshold;
+        this.bloomPass.strength = Math.max(0, Math.min(0.8, cfg.bloomStrength));
+        this.bloomPass.radius = Math.max(0, Math.min(0.85, cfg.bloomRadius));
+        this.bloomPass.threshold = Math.max(0.7, Math.min(4, cfg.bloomThreshold));
       }
     }
     if (this.bokehPass) {

@@ -376,9 +376,11 @@ export function OrviaFileBrowser({
           `${stats.objectsImported} objeto(s)`,
         ];
         if (stats.modelsImported > 0) parts.push(`${stats.modelsImported} modelo(s) 3D`);
+        if (stats.animationsImported > 0) parts.push(`${stats.animationsImported} animação(ões)`);
         if (stats.texturesImported > 0) parts.push(`${stats.texturesImported} textura(s)`);
         if (stats.filesPreserved > 0) parts.push(`${stats.filesPreserved} arquivo(s) preservado(s)`);
-        onNotify?.(`Projeto "${stats.projectName}" importado: ${parts.join(', ')}.`);
+        const originLabel = stats.engineDetected ? ` (${stats.engineDetected})` : '';
+        onNotify?.(`Projeto "${stats.projectName}"${originLabel} importado: ${parts.join(', ')}.`);
 
         if (!keepInFolder) {
           if (mode === 'browse') {
