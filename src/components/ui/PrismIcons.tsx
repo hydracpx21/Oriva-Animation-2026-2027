@@ -401,6 +401,7 @@ export const PrismIcons = {
 
 export function PrismObjectIcon({
   kind,
+  godotClassName,
   isSprite2d,
   isUi2d,
   ui2dKind,
@@ -409,6 +410,7 @@ export function PrismObjectIcon({
   className,
 }: {
   kind: ObjectKind;
+  godotClassName?: string;
   isSprite2d?: boolean;
   isUi2d?: boolean;
   ui2dKind?: Ui2DKind;
@@ -416,6 +418,9 @@ export function PrismObjectIcon({
   size?: number;
   className?: string;
 }) {
+  if (godotClassName === 'Outline3D' || godotClassName === 'Outline2D') {
+    return <PrismIcons.Frame size={size} className={className} />;
+  }
   if (isUi2d) {
     switch (ui2dKind) {
       case 'label':
@@ -466,11 +471,11 @@ export function PrismObjectIcon({
     case 'particles':
       return <PrismIcons.Flame size={size} className={className} />;
     case 'vfx':
-      return <PrismIcons.SparklesFill size={size} className={className} />;
+      return <PrismIcons.Flame size={size} className={className} />;
     case 'cloth':
       return <PrismIcons.Layers3D size={size} className={className} />;
     case 'hair':
-      return <PrismIcons.MagicWand size={size} className={className} />;
+      return <PrismIcons.Brush size={size} className={className} />;
     case 'group':
       return <PrismIcons.Layers size={size} className={className} />;
     default:
@@ -514,7 +519,7 @@ export function PrismFileIcon({
     case '.res':
       return <PrismIcons.Palette size={size} className={className} />;
     case '.ovfx':
-      return <PrismIcons.SparklesFill size={size} className={className} />;
+      return <PrismIcons.Flame size={size} className={className} />;
     case '.obp':
       return <PrismIcons.NodesRight size={size} className={className} />;
     case '.otex':

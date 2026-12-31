@@ -385,7 +385,7 @@ export function VfxEditorWorkspace() {
       {/* Top Header */}
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-[var(--line)] bg-[#10141d] px-3">
         <div className="flex items-center gap-2 font-semibold text-xs">
-          <PrismIcons.SparklesFill size={15} className="text-sky-400" />
+          <PrismIcons.Flame size={15} className="text-sky-400" />
           <span>Editor VFX</span>
           <span className="text-[var(--dim)]">·</span>
           <input
@@ -731,7 +731,7 @@ export function VfxEditorWorkspace() {
               className={`flex flex-1 items-center justify-center gap-1 py-2 ${rightTab === 'shader' ? 'border-b-2 border-[var(--accent)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'}`}
               onClick={() => setRightTab('shader')}
             >
-              <PrismIcons.SparklesFill size={11} /> GLSL
+              <PrismIcons.Droplet size={11} /> GLSL
             </button>
             <button
               type="button"

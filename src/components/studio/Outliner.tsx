@@ -39,6 +39,7 @@ const KIND_LABELS: Record<ObjectKind, string> = {
 
 function KindIcon({
   kind,
+  godotClassName,
   isSprite2d,
   isUi2d,
   ui2dKind,
@@ -46,6 +47,7 @@ function KindIcon({
   size = 13,
 }: {
   kind: ObjectKind;
+  godotClassName?: string;
   isSprite2d?: boolean;
   isUi2d?: boolean;
   ui2dKind?: Ui2DKind;
@@ -55,6 +57,7 @@ function KindIcon({
   return (
     <PrismObjectIcon
       kind={kind}
+      godotClassName={godotClassName}
       isSprite2d={isSprite2d}
       isUi2d={isUi2d}
       ui2dKind={ui2dKind}
@@ -87,7 +90,7 @@ function ImportedItemThumb({
   if (kind === 'texture') return <PrismIcons.Picture size={12} className="imp-ico is-tex" />;
   if (kind === 'audio') return <PrismIcons.Music size={12} className="imp-ico is-audio" />;
   if (kind === 'script') return <PrismIcons.FileCode size={12} className="imp-ico is-script" />;
-  if (kind === 'vfx') return <PrismIcons.SparklesFill size={12} className="imp-ico text-sky-400" />;
+  if (kind === 'vfx') return <PrismIcons.Flame size={12} className="imp-ico text-sky-400" />;
   return <PrismIcons.File size={12} className="imp-ico" />;
 }
 
@@ -428,6 +431,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}${obj.ui2d ? ' kind-ui2d' : ''}`} title={obj.godotNode ? `${obj.godotNode.className} · ${obj.godotNode.category}` : obj.ui2d ? `UI 2D · ${obj.ui2d.kind}` : obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
             <KindIcon
               kind={obj.kind}
+              godotClassName={obj.godotNode?.className}
               isSprite2d={obj.isSprite2d}
               isUi2d={Boolean(obj.ui2d)}
               ui2dKind={obj.ui2d?.kind}
@@ -497,7 +501,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               onClick={(e) => { e.stopPropagation(); openVfxEditor({ kind: 'object', objectId: obj.id }); }}
               style={{ color: '#38bdf8' }}
             >
-              <PrismIcons.SparklesFill size={11} />
+              <PrismIcons.Flame size={11} />
             </button>
           )}
 

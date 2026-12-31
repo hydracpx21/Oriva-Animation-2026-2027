@@ -88,7 +88,7 @@ export function ClothHairPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <PrismIcons.MagicWand size={14} />
+          <PrismIcons.Brush size={14} />
           <b>Hair & Fur System (Cabelos & Pelos)</b>
           <span style={{ flex: 1 }} />
           <button className="btn small primary" onClick={addHair}><PrismIcons.Plus size={12} /> Novo cabelo</button>

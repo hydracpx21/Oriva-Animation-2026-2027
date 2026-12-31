@@ -29,6 +29,7 @@ import {
   createOutlineMaterial,
   createSelectionOutlineMaterial,
   createStylizedMaterial,
+  ensureSmoothOutlineNormals,
   syncStylizedMaterial,
 } from '../style/stylizedShader';
 import { filterObjectsForMode, resolveEngineMode } from '../scene/modeIsolation';
@@ -1700,9 +1701,13 @@ export class SceneRuntime {
       mesh.userData.objectId = obj.id;
       const outlineMat = createOutlineMaterial();
       const outlineMesh = new THREE.Mesh(mesh.geometry, outlineMat);
+      outlineMesh.name = 'outlineMesh';
       outlineMesh.userData.helper = true;
       outlineMesh.castShadow = false;
       outlineMesh.receiveShadow = false;
+      outlineMesh.frustumCulled = false;
+      outlineMesh.renderOrder = 2;
+      outlineMesh.raycast = () => {};
       outlineMesh.visible = false;
       mesh.add(outlineMesh);
       group.add(mesh);
@@ -1960,6 +1965,7 @@ export class SceneRuntime {
     const modifiersActive = !this.editMode && (obj.modifiers ?? []).some((m) => m.enabled);
     const geo = toBufferGeometry(evaluated, false, !modifiersActive);
     addSphericalUVs(geo, evaluated);
+    ensureSmoothOutlineNormals(geo);
     rt.mesh.geometry.dispose();
     rt.mesh.geometry = geo;
     if (rt.outlineMesh) rt.outlineMesh.geometry = geo;
@@ -2191,13 +2197,34 @@ export class SceneRuntime {
               }
             : null);
 
-        const showOutline = this.shading !== 'wireframe' && resolvedOutline !== null && resolvedOutline.width > 0.0001 && resolvedOutline.opacity > 0.001;
+        const matOpacity = matData?.opacity ?? 1;
+        const effectiveOpacity = resolvedOutline
+          ? resolvedOutline.opacity * (matData?.transparent ? matOpacity : 1)
+          : 0;
+        const showOutline =
+          this.shading !== 'wireframe' &&
+          this.shading !== 'solid' &&
+          resolvedOutline !== null &&
+          resolvedOutline.width > 0.0001 &&
+          effectiveOpacity > 0.05 &&
+          matOpacity >= 0.15;
         rt.outlineMesh.visible = showOutline;
         if (showOutline && resolvedOutline) {
+          rt.mesh.updateWorldMatrix(true, false);
+          const worldDet = rt.mesh.matrixWorld.determinant();
+          const desiredSide = worldDet < 0 ? THREE.FrontSide : THREE.BackSide;
+          if (rt.outlineMat.side !== desiredSide) {
+            rt.outlineMat.side = desiredSide;
+          }
+          const wantsTransparent = effectiveOpacity < 0.999;
+          if (rt.outlineMat.transparent !== wantsTransparent) {
+            rt.outlineMat.transparent = wantsTransparent;
+          }
+          rt.outlineMat.depthWrite = false;
           const u = rt.outlineMat.uniforms;
           u.uColor.value.set(resolvedOutline.color);
           u.uWidth.value = resolvedOutline.width;
-          u.uOpacity.value = resolvedOutline.opacity;
+          u.uOpacity.value = effectiveOpacity;
           u.uJitter.value = resolvedOutline.jitter;
           u.uBoilSeed.value = boilSeed;
           u.uSmearAmount.value = ms.smearAmount;
@@ -3943,6 +3970,7 @@ export class SceneRuntime {
       );
       if (changed) {
         rt.mesh.geometry.computeVertexNormals();
+        ensureSmoothOutlineNormals(rt.mesh.geometry);
         rt.mesh.geometry.computeBoundingSphere();
       }
     }

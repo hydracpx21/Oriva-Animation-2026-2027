@@ -16,7 +16,8 @@ export type GodotNodeGroupKind =
   | 'env'
   | 'terrain'
   | 'csg'
-  | 'xr';
+  | 'xr'
+  | 'outline';
 
 export type GodotNodeBuilder =
   | {
@@ -191,7 +192,7 @@ export const GODOT_2D_NODES: GodotNodeDef[] = [
   n2('MeshInstance2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'MeshInstance2D'], 'Instância de malha geométrica renderizada em 2D.', 'node2d', { type: 'sprite2d', glyph: '△', color: '#1d4ed8', accent: '#60a5fa', width: 1.5, height: 1.5, shape: 'poly' }, { castShadow: false }),
   n2('MultiMeshInstance2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'MultiMeshInstance2D'], 'Renderiza centenas de instâncias 2D com alto desempenho.', 'node2d', { type: 'sprite2d', glyph: '∷', color: '#1e40af', accent: '#93c5fd', width: 1.9, height: 1.4, shape: 'grid' }, { instanceCount: 16 }),
   n2('CanvasItemShape2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'CanvasItemShape2D'], 'Forma vetorial 2D pronta para prototipagem e HUD espacial.', 'node2d', { type: 'sprite2d', glyph: '◇', color: '#0c4a6e', accent: '#7dd3fc', width: 1.3, height: 1.3, shape: 'diamond' }, { filled: true, borderWidth: 2 }),
-  n2('Outline2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'Outline2D'], 'Contorno configurável para cena, material ou objeto 2D.', 'fx', { type: 'empty' }, { enabled: true, color: '#0b0c12', width: 0.024, opacity: 1, jitter: 0, targetScope: 'global', targetMaterialId: '', targetObjectId: '' }),
+  n2('Outline2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'Outline2D'], 'Contorno configurável para cena, material ou objeto 2D.', 'outline', { type: 'empty' }, { enabled: true, color: '#0b0c12', width: 0.024, opacity: 1, jitter: 0, targetScope: 'global', targetMaterialId: '', targetObjectId: '' }),
 
   // 3. Node2D / Física 2D (18)
   n2('CharacterBody2D', 'Node2D / Física 2D', ['Node', 'CanvasItem', 'Node2D', 'CollisionObject2D', 'PhysicsBody2D', 'CharacterBody2D'], 'Corpo 2D cinemático ideal para jogadores e NPCs.', 'physics', { type: 'sprite2d', glyph: 'C', color: '#075985', accent: '#38bdf8', width: 1.1, height: 1.7, shape: 'rect' }, { motionMode: 'grounded', floorMaxAngle: 45, upDirectionY: -1 }),
@@ -404,7 +405,7 @@ export const GODOT_3D_NODES: GodotNodeDef[] = [
   n3('Decal', 'Node3D / Ambiente & GI 3D', ['Node', 'Node3D', 'VisualInstance3D', 'Decal'], 'Projeta texturas e detalhes (rachaduras, manchas) em superfícies.', 'env', { type: 'mesh', primitive: 'quad', scale: [1.2, 1.2, 1], color: '#94a3b8' }, { modulateAlpha: 1, upperFade: 0.3 }),
   n3('SkyDome3D', 'Node3D / Ambiente & GI 3D', ['Node', 'Node3D', 'SkyDome3D'], 'Referência de domo celeste procedural 360°.', 'env', { type: 'empty' }, { turbidity: 10, sunAngle: 30 }),
   n3('ColorGradingVolume3D', 'Node3D / Ambiente & GI 3D', ['Node', 'Node3D', 'ColorGradingVolume3D'], 'Volume de ajuste de contraste, saturação e cor cinematográfica.', 'env', { type: 'empty' }, { exposure: 0, saturation: 1, contrast: 1 }),
-  n3('Outline3D', 'Node3D / Ambiente & GI 3D', ['Node', 'Node3D', 'Outline3D'], 'Contorno configurável com cor, espessura, opacidade e alvo por material ou objeto.', 'fx', { type: 'empty' }, { enabled: true, color: '#0b0c12', width: 0.024, opacity: 1, jitter: 0, targetScope: 'global', targetMaterialId: '', targetObjectId: '' }),
+  n3('Outline3D', 'Node3D / Ambiente & GI 3D', ['Node', 'Node3D', 'Outline3D'], 'Contorno configurável com cor, espessura, opacidade e alvo por material ou objeto.', 'outline', { type: 'empty' }, { enabled: true, color: '#0b0c12', width: 0.024, opacity: 1, jitter: 0, targetScope: 'global', targetMaterialId: '', targetObjectId: '' }),
 
   // 8. Node3D / Câmeras & Visibilidade 3D (8)
   n3('Camera3D', 'Node3D / Câmeras & Visibilidade 3D', ['Node', 'Node3D', 'Camera3D'], 'Câmera perspectiva principal da cena 3D.', 'camera', { type: 'camera', projection: 'perspective', fov: 45, makeActive: true }, { fov: 45, near: 0.1, far: 500 }),

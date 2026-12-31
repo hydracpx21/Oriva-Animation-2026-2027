@@ -24,7 +24,7 @@ const TABS: Array<{ id: ProToolTab; label: string; icon: any }> = [
   { id: 'mocap', label: 'Motion Capture', icon: PrismIcons.Camera },
   { id: 'facial', label: 'Facial', icon: PrismIcons.Smile },
   { id: 'procedural', label: 'Procedural', icon: PrismIcons.ChartLine },
-  { id: 'clothHair', label: 'Tecido & Cabelo', icon: PrismIcons.MagicWand },
+  { id: 'clothHair', label: 'Tecido & Cabelo', icon: PrismIcons.Layers3D },
   { id: 'crowd', label: 'Multidão', icon: PrismIcons.Persons },
   { id: 'tracking', label: 'Camera Tracking', icon: PrismIcons.Target },
   { id: 'compositor', label: 'Compositor', icon: PrismIcons.Layers },

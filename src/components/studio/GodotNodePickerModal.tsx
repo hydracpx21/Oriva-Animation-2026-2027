@@ -49,7 +49,7 @@ function GodotNodeIcon({ def, size = 14 }: { def: GodotNodeDef; size?: number })
   if (n.includes('omnilight') || n.includes('pointlight')) return <PrismIcons.Bulb size={s} />;
   if (n.includes('spotlight')) return <PrismIcons.Aperture size={s} />;
   if (n.includes('arealight') || n.includes('ambientlight') || n.includes('hemisphere')) return <PrismIcons.Sun size={s} />;
-  if (n.includes('rimlight') || n.includes('glowsprite')) return <PrismIcons.SparklesFill size={s} />;
+  if (n.includes('rimlight') || n.includes('glowsprite')) return <PrismIcons.Sun size={s} />;
   if (n.includes('lightoccluder')) return <PrismIcons.Moon size={s} />;
 
   // --- Cameras & Visibility ---
@@ -70,7 +70,7 @@ function GodotNodeIcon({ def, size = 14 }: { def: GodotNodeDef; size?: number })
 
   // --- Particles, VFX, Cloth & Hair ---
   if (n.includes('gpuparticlescollision') || n.includes('attractor')) return <PrismIcons.Magnet size={s} />;
-  if (n.includes('gpuparticles') || n.includes('cpuparticles') || n.includes('spark')) return <PrismIcons.SparklesFill size={s} />;
+  if (n.includes('gpuparticles') || n.includes('cpuparticles') || n.includes('spark')) return <PrismIcons.Flame size={s} />;
   if (n.includes('cloth')) return <PrismIcons.Layers3D size={s} />;
   if (n.includes('hair')) return <PrismIcons.Brush size={s} />;
   if (n.includes('volumetric') || n.includes('shockwave')) return <PrismIcons.Bolt size={s} />;
@@ -84,7 +84,7 @@ function GodotNodeIcon({ def, size = 14 }: { def: GodotNodeDef; size?: number })
   if (n.includes('fog') || n.includes('cloud')) return <PrismIcons.Cloud size={s} />;
   if (n.includes('decal')) return <PrismIcons.BucketPaint size={s} />;
   if (n.includes('colorgrading')) return <PrismIcons.Palette size={s} />;
-  if (n.includes('outline')) return <PrismIcons.SquareDashed size={s} />;
+  if (n.includes('outline')) return <PrismIcons.Frame size={s} />;
 
   // --- Rigging, Skeleton & XR ---
   if (n.includes('skeleton') || n.includes('bone') || n.includes('ik')) return <PrismIcons.PersonRig size={s} />;
@@ -123,7 +123,7 @@ function GodotNodeIcon({ def, size = 14 }: { def: GodotNodeDef; size?: number })
   // --- Terrain, Water, Foliage, GridMap ---
   if (n.includes('terrain')) return <PrismIcons.Terrain size={s} />;
   if (n.includes('water')) return <PrismIcons.Droplet size={s} />;
-  if (n.includes('foliage') || n.includes('grass')) return <PrismIcons.MagicWand size={s} />;
+  if (n.includes('foliage') || n.includes('grass')) return <PrismIcons.Shapes4 size={s} />;
   if (n.includes('rock')) return <PrismIcons.Shapes4 size={s} />;
   if (n.includes('building')) return <PrismIcons.Boxes3 size={s} />;
   if (n.includes('gridmap') || n.includes('tilemap')) return <PrismIcons.LayoutCells size={s} />;
@@ -134,7 +134,7 @@ function GodotNodeIcon({ def, size = 14 }: { def: GodotNodeDef; size?: number })
   if (n.includes('timer')) return <PrismIcons.Clock size={s} />;
   if (n.includes('http')) return <PrismIcons.Globe size={s} />;
   if (n.includes('resourcepreloader')) return <PrismIcons.Database size={s} />;
-  if (n.includes('shader')) return <PrismIcons.Sparkles size={s} />;
+  if (n.includes('shader')) return <PrismIcons.Droplet size={s} />;
   if (n.includes('multiplayer')) return <PrismIcons.Persons size={s} />;
   if (n.includes('statusindicator')) return <PrismIcons.Info size={s} />;
 
@@ -163,7 +163,8 @@ function GodotCategoryGlyph({ iconKey, size = 13 }: { iconKey: GodotNodeGroupKin
     case 'physics': return <PrismIcons.Shield size={size} />;
     case 'light': return <PrismIcons.Sun size={size} />;
     case 'camera': return <PrismIcons.Camera size={size} />;
-    case 'fx': return <PrismIcons.SparklesFill size={size} />;
+    case 'fx': return <PrismIcons.Flame size={size} />;
+    case 'outline': return <PrismIcons.Frame size={size} />;
     case 'nav': return <PrismIcons.Compass size={size} />;
     case 'rig': return <PrismIcons.PersonRig size={size} />;
     case 'audio': return <PrismIcons.Volume size={size} />;

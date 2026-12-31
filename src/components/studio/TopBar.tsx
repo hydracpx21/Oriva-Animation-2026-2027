@@ -377,8 +377,8 @@ export function TopBar({
                 <div className="menu-title">Elementos 2D</div>
                 <Row label="Imagem / Sprite 2D" icon={PrismIcons.Picture} onClick={() => run(() => onAddImage2D?.())} />
                 <Row label="Camera 2D" icon={PrismIcons.Camera} onClick={() => run(addCamera)} />
-                <Row label="Outline2D (Contorno)" icon={PrismIcons.SquareDashed} onClick={() => run(() => addGodotNode('2d:Outline2D'))} />
-                <Row label="Efeito VFX (Cena Separada)" icon={PrismIcons.Sparkles} onClick={() => run(() => addVfx({ openEditor: true }))} />
+                <Row label="Outline2D (Contorno)" icon={PrismIcons.Frame} onClick={() => run(() => addGodotNode('2d:Outline2D'))} />
+                <Row label="Efeito VFX (Cena Separada)" icon={PrismIcons.Flame} onClick={() => run(() => addVfx({ openEditor: true }))} />
                 <Row label="Empty 2D" icon={PrismIcons.Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Iluminação</div>
@@ -411,11 +411,11 @@ export function TopBar({
                 <Row label="Empty" icon={PrismIcons.Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Effects</div>
-                <Row label="Efeito VFX (Cena Separada)" icon={PrismIcons.Sparkles} onClick={() => run(() => addVfx({ openEditor: true }))} />
+                <Row label="Efeito VFX (Cena Separada)" icon={PrismIcons.Flame} onClick={() => run(() => addVfx({ openEditor: true }))} />
                 <Row label="Particles" icon={PrismIcons.Cloud} onClick={() => run(addParticles)} />
                 <Row label="Cloth" icon={PrismIcons.Layers} onClick={() => run(addCloth)} />
-                <Row label="Hair" icon={PrismIcons.Cloud} onClick={() => run(addHair)} />
-                <Row label="Outline3D (Contorno)" icon={PrismIcons.SquareDashed} onClick={() => run(() => addGodotNode('3d:Outline3D'))} />
+                <Row label="Hair" icon={PrismIcons.Brush} onClick={() => run(addHair)} />
+                <Row label="Outline3D (Contorno)" icon={PrismIcons.Frame} onClick={() => run(() => addGodotNode('3d:Outline3D'))} />
                 <div className="menu-sep" />
                 <div className="menu-title">Controles 2D</div>
                 <Row label="Label (Texto)" icon={PrismIcons.Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />

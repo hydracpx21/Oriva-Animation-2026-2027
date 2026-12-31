@@ -318,9 +318,113 @@ const STYLIZED_FRAG = /* glsl */ `
   }
 `;
 
+interface SmoothWeldCache {
+  vCount: number;
+  groupCount: number;
+  groupOfVertex: Int32Array;
+  accum: Float32Array;
+}
+
+/**
+ * Computes and caches position-welded smooth normals (`aSmoothNormal`) on any BufferGeometry.
+ * Welds vertices sharing the exact quantized bind/rest XYZ position so hard edges, UV seams,
+ * and split vertices on cubes or imported humanoid meshes never split or invert during outline extrusion.
+ * Reuses the cached weld table on animated skinned frames for zero-GC performance.
+ */
+export function ensureSmoothOutlineNormals(geo: THREE.BufferGeometry): void {
+  const posAttr = geo.getAttribute('position');
+  if (!posAttr) return;
+  const vCount = posAttr.count;
+  if (vCount === 0) return;
+
+  let normAttr = geo.getAttribute('normal');
+  if (!normAttr || normAttr.count !== vCount) {
+    geo.computeVertexNormals();
+    normAttr = geo.getAttribute('normal');
+  }
+  if (!normAttr) return;
+
+  let cache = geo.userData.__smoothOutlineWeld as SmoothWeldCache | undefined;
+  if (!cache || cache.vCount !== vCount) {
+    const map = new Map<string, number>();
+    const groupOfVertex = new Int32Array(vCount);
+    let groupCount = 0;
+    for (let i = 0; i < vCount; i++) {
+      const x = Math.round(posAttr.getX(i) * 1e4);
+      const y = Math.round(posAttr.getY(i) * 1e4);
+      const z = Math.round(posAttr.getZ(i) * 1e4);
+      const key = `${x},${y},${z}`;
+      let gid = map.get(key);
+      if (gid === undefined) {
+        gid = groupCount++;
+        map.set(key, gid);
+      }
+      groupOfVertex[i] = gid;
+    }
+    cache = {
+      vCount,
+      groupCount,
+      groupOfVertex,
+      accum: new Float32Array(groupCount * 3),
+    };
+    geo.userData.__smoothOutlineWeld = cache;
+  }
+
+  const { groupOfVertex, accum } = cache;
+  accum.fill(0);
+
+  for (let i = 0; i < vCount; i++) {
+    const nx = normAttr.getX(i);
+    const ny = normAttr.getY(i);
+    const nz = normAttr.getZ(i);
+    if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) continue;
+    const lenSq = nx * nx + ny * ny + nz * nz;
+    if (lenSq < 1e-10) continue;
+    const inv = 1 / Math.sqrt(lenSq);
+    const g3 = groupOfVertex[i] * 3;
+    accum[g3] += nx * inv;
+    accum[g3 + 1] += ny * inv;
+    accum[g3 + 2] += nz * inv;
+  }
+
+  let smoothAttr = geo.getAttribute('aSmoothNormal') as THREE.BufferAttribute | undefined;
+  if (!smoothAttr || smoothAttr.count !== vCount) {
+    smoothAttr = new THREE.BufferAttribute(new Float32Array(vCount * 3), 3);
+    geo.setAttribute('aSmoothNormal', smoothAttr);
+  }
+  const out = smoothAttr.array as Float32Array;
+
+  for (let i = 0; i < vCount; i++) {
+    const g3 = groupOfVertex[i] * 3;
+    let sx = accum[g3];
+    let sy = accum[g3 + 1];
+    let sz = accum[g3 + 2];
+    let lenSq = sx * sx + sy * sy + sz * sz;
+    if (lenSq < 1e-10 || !Number.isFinite(lenSq)) {
+      sx = normAttr.getX(i);
+      sy = normAttr.getY(i);
+      sz = normAttr.getZ(i);
+      lenSq = sx * sx + sy * sy + sz * sz;
+    }
+    const i3 = i * 3;
+    if (lenSq > 1e-10 && Number.isFinite(lenSq)) {
+      const inv = 1 / Math.sqrt(lenSq);
+      out[i3] = sx * inv;
+      out[i3 + 1] = sy * inv;
+      out[i3 + 2] = sz * inv;
+    } else {
+      out[i3] = 0;
+      out[i3 + 1] = 1;
+      out[i3 + 2] = 0;
+    }
+  }
+  smoothAttr.needsUpdate = true;
+}
+
 const OUTLINE_VERT = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
+  attribute vec3 aSmoothNormal;
   uniform float uWidth;
   uniform float uJitter;
   uniform float uBoilSeed;
@@ -334,27 +438,42 @@ const OUTLINE_VERT = /* glsl */ `
   }
 
   void main() {
-    #include <beginnormal_vertex>
+    vec3 baseNormal = dot(aSmoothNormal, aSmoothNormal) > 1e-6 ? aSmoothNormal : normal;
+    vec3 objectNormal = vec3(baseNormal);
     #include <skinbase_vertex>
     #include <skinnormal_vertex>
     #include <begin_vertex>
     #include <skinning_vertex>
-    float nLen = length(objectNormal);
-    vec3 norm = nLen > 1e-5 ? objectNormal / nLen : vec3(0.0, 1.0, 0.0);
-    float j = 0.0;
-    if (uJitter > 0.0001) {
-      j = (hash31(floor(transformed * 14.0) + uBoilSeed * 2.3) * 2.0 - 1.0) * uJitter;
-    }
-    vec3 pos = transformed + norm * (uWidth + j);
 
-    vec4 worldPos = modelMatrix * vec4(pos, 1.0);
+    vec4 worldPos = modelMatrix * vec4(transformed, 1.0);
     if (uSmearAmount > 0.0001) {
       vec2 dir = normalize(uSmearDir + vec2(1e-5, 0.0));
       float proj = dot(worldPos.xy, dir);
       worldPos.xy += dir * max(0.0, proj) * uSmearAmount * 0.35;
     }
 
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
+    vec4 mvPos = viewMatrix * worldPos;
+    float nLen = length(objectNormal);
+    vec3 safeLocalN = nLen > 1e-5 ? objectNormal / nLen : vec3(0.0, 1.0, 0.0);
+    vec3 viewN = normalMatrix * safeLocalN;
+    float viewNLen = length(viewN);
+    vec3 vDir = viewNLen > 1e-5 ? viewN / viewNLen : vec3(0.0, 1.0, 0.0);
+
+    float camDist = max(0.35, -mvPos.z);
+    float j = 0.0;
+    if (uJitter > 0.0001) {
+      j = (hash31(floor(worldPos.xyz * 14.0) + uBoilSeed * 2.3) * 2.0 - 1.0) * uJitter;
+    }
+    float rawWidth = max(0.0, uWidth + j);
+    float viewThickness = rawWidth * clamp(camDist * 0.24, 0.20, 1.65);
+
+    // Extrude cleanly in view XY and push slightly deeper (-Z) behind the base mesh
+    // so BackSide hull never bleeds in front of thin limbs, fingers, face features, or DoubleSide sheets.
+    mvPos.xy += vDir.xy * viewThickness;
+    float depthPush = max(viewThickness * 0.45, 0.0025);
+    mvPos.z -= depthPush + max(0.0, -vDir.z) * (viewThickness * 0.15);
+
+    gl_Position = projectionMatrix * mvPos;
   }
 `;
 
@@ -448,30 +567,39 @@ export function createOutlineMaterial(): THREE.ShaderMaterial {
     vertexShader: OUTLINE_VERT,
     fragmentShader: OUTLINE_FRAG,
     side: THREE.BackSide,
-    transparent: true,
-    depthWrite: true,
+    transparent: false,
+    depthWrite: false,
+    depthTest: true,
+    polygonOffset: true,
+    polygonOffsetFactor: 1,
+    polygonOffsetUnits: 1,
   });
 }
 
 const SELECTION_OUTLINE_VERT = /* glsl */ `
   #include <common>
   #include <skinning_pars_vertex>
+  attribute vec3 aSmoothNormal;
   uniform float uThickness;
   uniform float uMaxOffset;
   void main() {
-    #include <beginnormal_vertex>
+    vec3 baseNormal = dot(aSmoothNormal, aSmoothNormal) > 1e-6 ? aSmoothNormal : normal;
+    vec3 objectNormal = vec3(baseNormal);
     #include <skinbase_vertex>
     #include <skinnormal_vertex>
     #include <begin_vertex>
     #include <skinning_vertex>
     vec4 mvPos = modelViewMatrix * vec4(transformed, 1.0);
     float dist = max(0.35, -mvPos.z);
-    float worldLen = length(normalMatrix * objectNormal);
-    vec3 nDir = worldLen > 1e-5 ? normalize(objectNormal) : vec3(0.0, 1.0, 0.0);
-    float scaleEst = max(0.0005, length(vec3(modelMatrix[0].xyz)));
-    float offset = clamp((dist * uThickness) / scaleEst, 0.002 / scaleEst, uMaxOffset / scaleEst);
-    vec3 displaced = transformed + nDir * offset;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(displaced, 1.0);
+    float nLen = length(objectNormal);
+    vec3 safeLocalN = nLen > 1e-5 ? objectNormal / nLen : vec3(0.0, 1.0, 0.0);
+    vec3 viewN = normalMatrix * safeLocalN;
+    float viewNLen = length(viewN);
+    vec3 vDir = viewNLen > 1e-5 ? viewN / viewNLen : vec3(0.0, 1.0, 0.0);
+    float offset = clamp(dist * uThickness, 0.002, uMaxOffset);
+    mvPos.xy += vDir.xy * offset;
+    mvPos.z -= max(offset * 0.35, 0.002);
+    gl_Position = projectionMatrix * mvPos;
   }
 `;
 

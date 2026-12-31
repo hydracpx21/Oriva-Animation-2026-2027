@@ -86,6 +86,7 @@ const EXPRESSION_LABELS: Array<{ key: keyof ExpressionWeights; label: string }> 
 
 function ObjectGlyph({
   kind,
+  godotClassName,
   isSprite2d,
   isUi2d,
   ui2dKind,
@@ -93,6 +94,7 @@ function ObjectGlyph({
   size = 15,
 }: {
   kind: ObjectKind;
+  godotClassName?: string;
   isSprite2d?: boolean;
   isUi2d?: boolean;
   ui2dKind?: Ui2DKind;
@@ -102,6 +104,7 @@ function ObjectGlyph({
   return (
     <PrismObjectIcon
       kind={kind}
+      godotClassName={godotClassName}
       isSprite2d={isSprite2d}
       isUi2d={isUi2d}
       ui2dKind={ui2dKind}
@@ -436,6 +439,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               <div className={`inspector-hero-icon kind-${obj.kind}`}>
                 <ObjectGlyph
                   kind={obj.kind}
+                  godotClassName={obj.godotNode?.className}
                   isSprite2d={obj.isSprite2d}
                   isUi2d={Boolean(obj.ui2d)}
                   ui2dKind={obj.ui2d?.kind}
@@ -2370,7 +2374,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     className="btn primary small"
                     onClick={() => openVfxEditor({ kind: 'object', objectId: obj.id })}
                   >
-                    <PrismIcons.Sparkles size={13} /> Abrir Cena VFX para Editar
+                    <PrismIcons.Flame size={13} /> Abrir Cena VFX para Editar
                   </button>
                   <ToggleRow label="Reproduzindo" on={obj.vfx.playing !== false} onChange={(v) => updateObjectVfx(obj.id, { playing: v })} />
                   <ToggleRow label="Loop contínuo" on={obj.vfx.loop !== false} onChange={(v) => updateObjectVfx(obj.id, { loop: v })} />
@@ -3179,7 +3183,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           })
                         }
                       >
-                        <PrismIcons.Sparkles size={10} /> Restaurar GLSL Padrão
+                        <PrismIcons.Undo size={10} /> Restaurar GLSL Padrão
                       </button>
                     </>
                   )}

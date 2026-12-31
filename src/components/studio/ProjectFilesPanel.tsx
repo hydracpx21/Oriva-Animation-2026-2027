@@ -261,23 +261,6 @@ function dedupeEntries(entries: OrviaFsEntry[]): OrviaFsEntry[] {
   return out;
 }
 
-function filterTree(entries: OrviaFsEntry[], query: string): OrviaFsEntry[] {
-  if (!query) return entries;
-  const q = query.toLowerCase();
-  const out: OrviaFsEntry[] = [];
-  for (const e of entries) {
-    if (e.kind === 'folder') {
-      const children = filterTree(e.children ?? [], query);
-      if (e.name.toLowerCase().includes(q) || children.length > 0) {
-        out.push({ ...e, children });
-      }
-    } else if (e.name.toLowerCase().includes(q) || e.path.toLowerCase().includes(q)) {
-      out.push(e);
-    }
-  }
-  return out;
-}
-
 function sortTree(entries: OrviaFsEntry[], asc: boolean): OrviaFsEntry[] {
   const dir = asc ? 1 : -1;
   return [...entries]
@@ -313,7 +296,6 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const [navHistory, setNavHistory] = useState<string[]>(['']);
   const [navIndex, setNavIndex] = useState(0);
   const [pathDraft, setPathDraft] = useState('res://');
-  const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -554,8 +536,8 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const allFolders = useMemo(() => collectFolders(entries), [entries]);
   const totalCount = useMemo(() => countFsEntries(entries), [entries]);
   const visibleEntries = useMemo(
-    () => sortTree(filterTree(entries, search.trim()), sortAsc),
-    [entries, search, sortAsc],
+    () => sortTree(entries, sortAsc),
+    [entries, sortAsc],
   );
   const favoriteEntries = useMemo(
     () => favorites
@@ -1095,7 +1077,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
 
   const renderNode = (entry: OrviaFsEntry, depth: number, keyPrefix = '') => {
     const isFolder = entry.kind === 'folder';
-    const isOpen = isFolder && (Boolean(search.trim()) || expanded.has(entry.path));
+    const isOpen = isFolder && expanded.has(entry.path);
     const isSelected = selectedPath === entry.path;
     const isDropTarget = isFolder && dropTargetPath === entry.path;
     const isDragging = draggingPath === entry.path;
@@ -1352,39 +1334,18 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         <button
           type="button"
           className="ofs-nav-btn"
-          title={allExpanded ? 'Recolher pastas' : 'Expandir pastas'}
-          onClick={allExpanded ? collapseAll : expandAll}
-        >
-          {allExpanded ? <PrismIcons.Collapse size={13} /> : <PrismIcons.FolderTree size={13} />}
-        </button>
-      </div>
-
-      {/* Filter & Sort Row */}
-      <div className="ofs-search-row">
-        <div className="ofs-search-box">
-          <input
-            className="ofs-search-input"
-            placeholder="Filtrar Arquivos"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search ? (
-            <button type="button" className="ofs-search-clear" onClick={() => setSearch('')} aria-label="Limpar busca">
-              <PrismIcons.Xmark size={11} />
-            </button>
-          ) : (
-            <span className="ofs-search-ico" aria-hidden="true">
-              <PrismIcons.Search size={12} />
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          className="ofs-sort-btn"
           title={sortAsc ? 'Ordenar Z → A' : 'Ordenar A → Z'}
           onClick={() => setSortAsc((v) => !v)}
         >
           {sortAsc ? <PrismIcons.ArrowDown size={12} /> : <PrismIcons.ArrowUp size={12} />}
+        </button>
+        <button
+          type="button"
+          className="ofs-nav-btn"
+          title={allExpanded ? 'Recolher pastas' : 'Expandir pastas'}
+          onClick={allExpanded ? collapseAll : expandAll}
+        >
+          {allExpanded ? <PrismIcons.Collapse size={13} /> : <PrismIcons.FolderTree size={13} />}
         </button>
       </div>
 
@@ -1555,7 +1516,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           title="res:// — segure ou clique com o botão direito para criar pastas, arquivos ou importar"
         >
           <span
-            className={`ofs-chevron${rootExpanded || Boolean(search.trim()) ? ' open' : ''}`}
+            className={`ofs-chevron${rootExpanded ? ' open' : ''}`}
             onClick={(e) => {
               e.stopPropagation();
               setRootExpanded((v) => !v);
@@ -1594,14 +1555,12 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           </span>
         </div>
 
-        {(rootExpanded || Boolean(search.trim())) && (
+        {rootExpanded && (
           <>
             {visibleEntries.map((entry) => renderNode(entry, 1))}
             {!loading && visibleEntries.length === 0 && (
               <div className="ofs-root-empty">
-                {search
-                  ? 'Nenhum item corresponde à busca.'
-                  : 'Pasta vazia. Segure ou clique com o botão direito em res:// para criar ou importar.'}
+                Pasta vazia. Segure ou clique com o botão direito em res:// para criar ou importar.
               </div>
             )}
           </>

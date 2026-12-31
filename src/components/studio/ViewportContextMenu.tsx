@@ -250,7 +250,7 @@ export function ViewportContextMenu({
       {section === 'sim' && (
         <div className="vp-ctx-group">
           <button type="button" className="vp-ctx-item" onClick={() => run(() => addVfx({ openEditor: true }))}>
-            <PrismIcons.SparklesFill size={13} /> <span>Efeito VFX (Cena Separada)</span>
+            <PrismIcons.Flame size={13} /> <span>Efeito VFX (Cena Separada)</span>
           </button>
           <button type="button" className="vp-ctx-item" onClick={() => run(() => addParticles())}>
             <PrismIcons.Flame size={13} /> <span>Partículas</span>
@@ -259,7 +259,7 @@ export function ViewportContextMenu({
             <PrismIcons.Layers3D size={13} /> <span>Tecido</span>
           </button>
           <button type="button" className="vp-ctx-item" onClick={() => run(() => addHair())}>
-            <PrismIcons.MagicWand size={13} /> <span>Cabelo</span>
+            <PrismIcons.Brush size={13} /> <span>Cabelo</span>
           </button>
         </div>
       )}
@@ -283,10 +283,10 @@ export function ViewportContextMenu({
                   <PrismIcons.Camera size={13} /> <span>Câmera 2D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addGodotNode('2d:Outline2D'))}>
-                  <PrismIcons.SquareDashed size={13} /> <span>Outline2D</span>
+                  <PrismIcons.Frame size={13} /> <span>Outline2D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addVfx({ openEditor: true }))}>
-                  <PrismIcons.SparklesFill size={13} /> <span>Efeito VFX</span>
+                  <PrismIcons.Flame size={13} /> <span>Efeito VFX</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addEmpty())}>
                   <PrismIcons.Layers size={13} /> <span>Nó Vazio 2D</span>
@@ -307,7 +307,7 @@ export function ViewportContextMenu({
                   <PrismIcons.Camera size={13} /> <span>XRCamera3D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addGodotNode('3d:Outline3D'))}>
-                  <PrismIcons.SquareDashed size={13} /> <span>Outline3D</span>
+                  <PrismIcons.Frame size={13} /> <span>Outline3D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addArmature())}>
                   <PrismIcons.PersonRig size={13} /> <span>Armadura / Rig</span>
