@@ -66,10 +66,6 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const playTargetId = usePlayMode((s) => s.targetId);
   const playUseActiveCam = usePlayMode((s) => s.useActiveCamera);
   const playClean = usePlayMode((s) => s.cleanViewport);
-  const startPlay = usePlayMode((s) => s.play);
-  const pausePlay = usePlayMode((s) => s.pause);
-  const stopPlay = usePlayMode((s) => s.stop);
-  const setPlayUseActiveCam = usePlayMode((s) => s.setUseActiveCamera);
   const showGrid = useStudio((s) => s.showGrid);
   const showColliders = useStudio((s) => s.showColliders);
   const selectedCollider = useStudio((s) => s.selectedCollider);
@@ -284,7 +280,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       cancelAnimationFrame(raf);
       window.clearTimeout(t);
     };
-  }, [screenMode]);
+  }, [screenMode, playStatus]);
 
   const openContextMenuAt = (clientX: number, clientY: number) => {
     const r = rendererRef.current;
@@ -1313,28 +1309,6 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
             <div className="muted" style={{ fontFamily: 'var(--mono)', fontSize: 10 }}>
               {selectedObj?.kind === 'armature' ? selectedObj.name : selectedObj?.skin ? 'Armadura vinculada' : 'Nenhuma armadura selecionada'}
             </div>
-          </div>
-        )}
-
-        {playStatus !== 'stopped' && (
-          <div className="play-exit-pill" role="toolbar" aria-label="Controle mínimo de reprodução">
-            <button
-              type="button"
-              className="play-exit-btn"
-              title={playStatus === 'playing' ? 'Pausar (Espaço)' : 'Retomar (Espaço)'}
-              onClick={playStatus === 'playing' ? pausePlay : startPlay}
-            >
-              {playStatus === 'playing' ? <PrismIcons.Pause size={12} fill="currentColor" /> : <PrismIcons.Play size={12} fill="currentColor" />}
-            </button>
-            <button
-              type="button"
-              className="play-exit-btn stop"
-              title="Parar e voltar ao editor (Esc)"
-              onClick={stopPlay}
-            >
-              <PrismIcons.Square size={10} fill="currentColor" />
-              <span>Stop</span>
-            </button>
           </div>
         )}
 

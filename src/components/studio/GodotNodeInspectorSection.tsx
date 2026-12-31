@@ -140,7 +140,7 @@ export function GodotNodeInspectorSection({ obj }: { obj: SceneObject }) {
   }
 
   return (
-    <Section title={`Godot 4 · ${meta.className}`} defaultOpen>
+    <Section title={meta.className} defaultOpen>
       <div className="godot-inspector-meta">
         <div className="godot-inspector-cat">{meta.category}</div>
         <div className="godot-inspector-inherit">{meta.inheritance.join(' › ')}</div>

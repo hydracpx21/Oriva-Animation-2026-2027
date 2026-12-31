@@ -7,11 +7,18 @@ import { GraphEditor } from './GraphEditor';
 import { AudioLipSyncPanel } from './AudioLipSyncPanel';
 import { ConsolePanel } from './AssetsPanel';
 import { ProfilerPanel } from './ProfilerPanel';
+import { ShaderDockPanel } from './ShaderDockPanel';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 
-const TABS: ReadonlyArray<{ id: 'anim'; labelKey: TKey; icon: typeof PrismIcons.Filmstrip }> = [
+export type BottomDockTabId = 'console' | 'profiler' | 'audio' | 'anim' | 'shader' | 'dope' | 'graph';
+
+const TABS: ReadonlyArray<{ id: 'console' | 'profiler' | 'audio' | 'anim' | 'shader'; labelKey: TKey; icon: typeof PrismIcons.Terminal }> = [
+  { id: 'console', labelKey: 'dockConsole', icon: PrismIcons.Terminal },
+  { id: 'profiler', labelKey: 'dockProfiler', icon: PrismIcons.Bug },
+  { id: 'audio', labelKey: 'dockAudio', icon: PrismIcons.Volume },
   { id: 'anim', labelKey: 'dockAnim', icon: PrismIcons.Filmstrip },
+  { id: 'shader', labelKey: 'dockShader', icon: PrismIcons.Droplet },
 ];
 
 export function BottomDock({
@@ -29,25 +36,30 @@ export function BottomDock({
 }) {
   const tab = useStudio((s) => s.bottomTab);
   const setTab = useStudio((s) => s.setBottomTab);
-  const project = useStudio((s) => s.project);
-  const selection = useStudio((s) => s.selection);
-  const [height, setHeight] = useState(() => (compact ? Math.max(122, Math.min(160, Math.round(window.innerHeight * 0.32))) : Math.max(185, Math.min(248, Math.round(window.innerHeight * 0.28)))));
+  const logCount = useStudio((s) => s.console.length);
+  const [height, setHeight] = useState(() =>
+    compact
+      ? Math.max(118, Math.min(148, Math.round(window.innerHeight * 0.28)))
+      : Math.max(168, Math.min(212, Math.round(window.innerHeight * 0.24))),
+  );
   useEffect(() => {
     setHeight(
       compact
-        ? Math.max(122, Math.min(160, Math.round(window.innerHeight * 0.32)))
-        : Math.max(185, Math.min(248, Math.round(window.innerHeight * 0.28))),
+        ? Math.max(118, Math.min(148, Math.round(window.innerHeight * 0.28)))
+        : Math.max(168, Math.min(212, Math.round(window.innerHeight * 0.24))),
     );
   }, [compact]);
   const dragRef = useRef<{ y: number; h: number } | null>(null);
-  const audioCount = project?.audioClips?.length ?? 0;
-  const actionCount = project?.actions?.length ?? 0;
   const t = useT();
 
-  const handleTabClick = (id: 'anim' | 'dope' | 'graph' | 'audio' | 'profiler' | 'console') => {
+  const handleTabClick = (id: 'console' | 'profiler' | 'audio' | 'anim' | 'shader') => {
     if (minimized) {
       setTab(id);
       onExpand?.();
+      return;
+    }
+    if (tab === id) {
+      onMinimize?.();
       return;
     }
     setTab(id);
@@ -67,13 +79,13 @@ export function BottomDock({
           }}
           onPointerMove={(e) => {
             if (!dragRef.current) return;
-            setHeight(Math.max(105, Math.min(window.innerHeight - 170, dragRef.current.h - (e.clientY - dragRef.current.y))));
+            setHeight(Math.max(104, Math.min(window.innerHeight - 170, dragRef.current.h - (e.clientY - dragRef.current.y))));
           }}
           onPointerUp={() => { dragRef.current = null; }}
         />
       )}
       <div className="dock-head">
-        <div className="dock-tabs" role="tablist" aria-label="Painéis inferiores">
+        <div className="dock-tabs" role="tablist" aria-label="Ferramentas inferiores">
           {TABS.map((item) => {
             const Icon = item.icon;
             const isActive = tab === item.id && !minimized;
@@ -88,28 +100,24 @@ export function BottomDock({
               >
                 <Icon size={11} className="dock-tab-icon" />
                 <span>{t(item.labelKey)}</span>
+                {item.id === 'console' && logCount > 0 && (
+                  <span className="dock-tab-count">{logCount}</span>
+                )}
               </button>
             );
           })}
         </div>
         <div className="dock-meta-controls">
-          {!minimized && (
-            <>
-              <span className="badge dock-badge-hide">{actionCount} anim.</span>
-              <span className="badge dock-badge-hide">{audioCount} áudio(s)</span>
-              <span className="badge dock-badge-hide">{selection.objectIds.length} sel.</span>
-            </>
-          )}
           {minimized ? (
             onExpand && (
               <button
                 type="button"
                 className="dock-ctrl-btn"
-                title="Expandir painel"
-                aria-label="Expandir painel"
+                title="Expandir painel inferior"
+                aria-label="Expandir painel inferior"
                 onClick={onExpand}
               >
-                <PrismIcons.ChevronUp size={13} />
+                <PrismIcons.ChevronUp size={12} />
               </button>
             )
           ) : (
@@ -117,11 +125,11 @@ export function BottomDock({
               <button
                 type="button"
                 className="dock-ctrl-btn"
-                title="Minimizar painel"
-                aria-label="Minimizar painel"
+                title="Minimizar painel inferior"
+                aria-label="Minimizar painel inferior"
                 onClick={onMinimize}
               >
-                <PrismIcons.Minus size={13} />
+                <PrismIcons.Minus size={12} />
               </button>
             )
           )}
@@ -129,23 +137,24 @@ export function BottomDock({
             <button
               type="button"
               className="dock-ctrl-btn dock-ctrl-close"
-              title="Fechar painel"
-              aria-label="Fechar painel"
+              title="Ocultar barra inferior"
+              aria-label="Ocultar barra inferior"
               onClick={onClose}
             >
-              <PrismIcons.Xmark size={13} />
+              <PrismIcons.Xmark size={12} />
             </button>
           )}
         </div>
       </div>
       {!minimized && (
         <div className="dock-body">
+          {tab === 'console' && <ConsolePanel />}
+          {tab === 'profiler' && <ProfilerPanel />}
+          {tab === 'audio' && <AudioLipSyncPanel />}
           {tab === 'anim' && <AnimationEditorPanel />}
+          {tab === 'shader' && <ShaderDockPanel />}
           {tab === 'dope' && <Timeline mode="dope" />}
           {tab === 'graph' && <GraphEditor />}
-          {tab === 'audio' && <AudioLipSyncPanel />}
-          {tab === 'profiler' && <ProfilerPanel />}
-          {tab === 'console' && <ConsolePanel />}
         </div>
       )}
     </div>

@@ -92,6 +92,10 @@ class StudioAudioEngine {
     }
   }
 
+  isMasterMuted() {
+    return this.masterMuted;
+  }
+
   async createClipFromFile(
     file: Blob,
     name: string,

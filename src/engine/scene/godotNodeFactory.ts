@@ -637,7 +637,7 @@ export function instantiateGodotNodeInProject(
 
   obj.parentId = parentId;
   obj.godotNode = meta;
-  obj.tags = Array.from(new Set([...(obj.tags ?? []), 'godot4', def.mode, def.className]));
+  obj.tags = Array.from(new Set([...(obj.tags ?? []), def.mode, def.className]));
   proj.objects.push(obj);
   return obj;
 }

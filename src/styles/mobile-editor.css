@@ -1081,3 +1081,35 @@ html[data-mobile-device="true"] .luau-backdrop.is-kb-open .luau-debugger {
   display: none;
 }
 
+/* Mobile Isolated Real-Game Play Window & Compact Shader Dock */
+.studio.studio-mobile .studio-center-stage.is-isolated-runner.mode-windowed {
+  width: min(88vw, 820px);
+  height: min(86dvh, 450px);
+}
+.studio.studio-mobile .studio-center-stage.is-isolated-runner.mode-maximized {
+  top: 4px;
+  left: 4px;
+  right: 4px;
+  bottom: 4px;
+}
+.play-runner-chrome.is-compact {
+  height: 34px;
+  padding: 0 7px;
+  gap: 6px;
+}
+.play-runner-chrome.is-compact .play-runner-title {
+  max-width: 118px;
+  font-size: 11px;
+}
+.play-runner-chrome.is-compact .play-runner-telemetry {
+  font-size: 10px;
+}
+.play-runner-chrome.is-compact .play-runner-btn,
+.play-runner-chrome.is-compact .play-runner-icon-btn,
+.play-runner-chrome.is-compact .play-runner-close {
+  height: 26px;
+  min-width: 26px;
+}
+.studio.studio-mobile .shader-dock-meta {
+  display: none;
+}

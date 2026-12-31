@@ -1667,8 +1667,15 @@ input[type="range"]::-moz-range-thumb {
 .play-hud-metric b { color: #f8fafc; font-weight: 700; }
 
 /* Minimal corner playback exit pill when editing UI is hidden */
-.studio.is-playing { background: #000; }
-.studio.is-playing .viewport { background: #090b10; }
+.studio.is-playing .topbar,
+.studio.is-playing .studio-col-left,
+.studio.is-playing .studio-col-right,
+.studio.is-playing .studio-splitter-x,
+.studio.is-playing .vp-header-chrome,
+.studio.is-playing .dock {
+  pointer-events: none;
+  user-select: none;
+}
 .play-exit-pill {
   position: absolute;
   top: 12px;
@@ -9106,4 +9113,378 @@ input[type="range"]::-moz-range-thumb {
   color: var(--muted);
 }
 
+/* ------------------------------------------------------------------ */
+/* Compact Bottom Dock Count Badge & Shader Editor Dock                */
+/* ------------------------------------------------------------------ */
+.dock-tab-count {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-2);
+  opacity: 0.85;
+}
+.shader-dock-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--bg-2);
+}
+.shader-dock-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 100%;
+  padding: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.shader-dock-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.shader-dock-bar::-webkit-scrollbar {
+  display: none;
+}
+.shader-dock-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+.shader-dock-toggle:hover {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+.shader-dock-toggle.is-on {
+  background: rgba(53, 214, 200, 0.14);
+  border-color: rgba(53, 214, 200, 0.42);
+  color: var(--accent-2);
+}
+.shader-dock-stages {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  flex: none;
+}
+.shader-dock-stages button {
+  height: 18px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.shader-dock-stages button.active {
+  background: var(--panel-2);
+  color: var(--text);
+}
+.shader-dock-intensity {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex: none;
+}
+.shader-dock-intensity input[type="range"] {
+  width: 68px;
+  accent-color: var(--accent-2);
+}
+.shader-dock-intensity .mono {
+  font-size: 10px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+  min-width: 28px;
+}
+.shader-dock-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.shader-dock-meta {
+  font-size: 9.5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.shader-dock-editor {
+  flex: 1 1 0%;
+  min-height: 0;
+  display: flex;
+  padding: 6px 8px;
+}
+.shader-dock-code {
+  flex: 1 1 0%;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  resize: none;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--text);
+  padding: 7px 9px;
+  font-size: 11px;
+  line-height: 1.45;
+  outline: none;
+}
+.shader-dock-code:focus {
+  border-color: var(--accent-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Isolated Real-Game Play Window in Studio                            */
+/* ------------------------------------------------------------------ */
+.play-studio-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+  background: rgba(5, 8, 13, 0.62);
+  backdrop-filter: blur(2.5px);
+}
+.play-runner-surface {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  overflow: hidden;
+}
+.studio-center-stage.is-isolated-runner {
+  position: fixed;
+  z-index: 410;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #070a10;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+.studio-center-stage.is-isolated-runner.mode-windowed {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(84vw, 1080px);
+  height: min(78vh, 660px);
+  border-radius: 10px;
+}
+.studio-center-stage.is-isolated-runner.mode-maximized {
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  width: auto;
+  height: auto;
+  transform: none;
+  border-radius: 8px;
+}
+.studio-center-stage.is-isolated-runner .play-runner-surface {
+  background: #04060a;
+  align-items: center;
+  justify-content: center;
+  container-type: size;
+}
+.studio-center-stage.is-isolated-runner.aspect-free .play-runner-surface > .viewport {
+  width: 100%;
+  height: 100%;
+}
+.studio-center-stage.is-isolated-runner.aspect-16x9 .play-runner-surface > .viewport {
+  width: min(100cqw, calc(100cqh * 16 / 9));
+  height: min(100cqh, calc(100cqw * 9 / 16));
+  flex: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.studio-center-stage.is-isolated-runner.aspect-9x16 .play-runner-surface > .viewport {
+  width: min(100cqw, calc(100cqh * 9 / 16));
+  height: min(100cqh, calc(100cqw * 16 / 9));
+  flex: none;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.play-runner-chrome {
+  height: 36px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 0 10px;
+  background: #0c111b;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  color: #e2e8f0;
+  white-space: nowrap;
+  user-select: none;
+}
+.play-runner-identity {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 0%;
+}
+.play-runner-state-mark {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.play-runner-state-mark.is-live {
+  background: rgba(53, 214, 200, 0.14);
+  border: 1px solid rgba(53, 214, 200, 0.35);
+  color: #35d6c8;
+}
+.play-runner-state-mark.is-paused {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: #f59e0b;
+}
+.play-runner-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #f8fafc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.play-runner-divider {
+  width: 1px;
+  height: 13px;
+  background: rgba(148, 163, 184, 0.2);
+  flex: none;
+}
+.play-runner-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: #94a3b8;
+  flex: none;
+}
+.play-runner-dot {
+  opacity: 0.55;
+}
+.play-runner-transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(6, 9, 15, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  flex: none;
+}
+.play-runner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.play-runner-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.play-runner-btn.is-active {
+  background: rgba(53, 214, 200, 0.16);
+  color: #5eead4;
+}
+.play-runner-btn.is-stop:hover {
+  background: rgba(244, 63, 94, 0.2);
+  color: #fecdd3;
+}
+.play-runner-speed {
+  min-width: 34px;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+}
+.play-runner-utils {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  flex: 1 1 0%;
+  min-width: 0;
+}
+.play-runner-icon-btn,
+.play-runner-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  background: rgba(15, 23, 42, 0.55);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.play-runner-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #fff;
+}
+.play-runner-icon-btn.is-active {
+  background: rgba(53, 214, 200, 0.14);
+  border-color: rgba(53, 214, 200, 0.4);
+  color: #5eead4;
+}
+.play-runner-icon-btn.is-muted {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.35);
+}
+.play-runner-close {
+  padding: 0;
+  width: 24px;
+}
+.play-runner-close:hover {
+  background: rgba(244, 63, 94, 0.22);
+  border-color: rgba(244, 63, 94, 0.5);
+  color: #fecdd3;
+}
 

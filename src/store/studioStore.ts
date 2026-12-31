@@ -90,7 +90,7 @@ interface StudioState {
   sculpt: SculptSettings;
   terrainBrush: TerrainBrushSettings;
   console: string[];
-  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler';
+  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'shader';
   activeMaterialId: string | null;
   historyLabel: string;
   blueprintTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null;
@@ -148,7 +148,7 @@ interface StudioState {
   setSculpt: (s: Partial<SculptSettings>) => void;
   setTerrainBrush: (patch: Partial<TerrainBrushSettings>) => void;
   enterTerrainMode: () => void;
-  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler') => void;
+  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'shader') => void;
   setActiveMaterial: (id: string | null) => void;
   log: (msg: string) => void;
 

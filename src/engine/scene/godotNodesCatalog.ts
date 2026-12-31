@@ -195,7 +195,7 @@ const n3 = (
 
 export const GODOT_2D_NODES: GodotNodeDef[] = [
   // 1. Node (10)
-  n2('Node', 'Node', ['Node'], 'Nó base da árvore de cena na Godot 4.', 'node', { type: 'empty' }, { processMode: 'inherit', pauseable: true }),
+  n2('Node', 'Node', ['Node'], 'Nó base da árvore de cena.', 'node', { type: 'empty' }, { processMode: 'inherit', pauseable: true }),
   n2('AnimationPlayer', 'Node', ['Node', 'AnimationMixer', 'AnimationPlayer'], 'Reproduz animações e trilhas de propriedades 2D.', 'fx', { type: 'empty' }, { autoplay: '', speedScale: 1, active: true }),
   n2('AnimationTree', 'Node', ['Node', 'AnimationMixer', 'AnimationTree'], 'Máquina de estados e mesclagem de animações 2D.', 'fx', { type: 'empty' }, { active: true, advanceMode: 'idle' }),
   n2('Timer', 'Node', ['Node', 'Timer'], 'Dispara eventos após um intervalo de tempo.', 'node', { type: 'empty' }, { waitTime: 1, oneShot: false, autostart: false }),
@@ -214,7 +214,7 @@ export const GODOT_2D_NODES: GodotNodeDef[] = [
   n2('Polygon2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'Polygon2D'], 'Polígono 2D preenchido com cor ou textura.', 'node2d', { type: 'sprite2d', glyph: 'P', color: '#0f766e', accent: '#5eead4', width: 1.8, height: 1.5, shape: 'poly' }, { antialiased: true, uvScale: 1 }),
   n2('Line2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'Line2D'], 'Linha poligonal 2D com espessura e juntas configuráveis.', 'node2d', { type: 'sprite2d', glyph: '/', color: '#0369a1', accent: '#38bdf8', width: 2.2, height: 0.6, shape: 'line' }, { width: 10, closed: false, antialiased: true }),
   n2('TileMap', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'TileMap'], 'Grade 2D clássica para construção de fases por tiles.', 'node2d', { type: 'sprite2d', glyph: '#', color: '#334155', accent: '#38bdf8', width: 2.4, height: 1.8, shape: 'tile' }, { tileSize: 32, collisionEnabled: true }),
-  n2('TileMapLayer', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'TileMapLayer'], 'Camada individual de tiles da Godot 4.3+.', 'node2d', { type: 'sprite2d', glyph: 'T', color: '#1e3a5f', accent: '#60a5fa', width: 2.4, height: 1.6, shape: 'tile' }, { tileSize: 32, ySortEnabled: false, enabled: true }),
+  n2('TileMapLayer', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'TileMapLayer'], 'Camada individual de tiles 2D.', 'node2d', { type: 'sprite2d', glyph: 'T', color: '#1e3a5f', accent: '#60a5fa', width: 2.4, height: 1.6, shape: 'tile' }, { tileSize: 32, ySortEnabled: false, enabled: true }),
   n2('RemoteTransform2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'RemoteTransform2D'], 'Transmite transformações 2D para outro nó da cena.', 'node2d', { type: 'sprite2d', glyph: 'R', color: '#1e293b', accent: '#818cf8', width: 0.85, height: 0.85, shape: 'diamond' }, { updatePosition: true, updateRotation: true, updateScale: true }),
   n2('CanvasGroup', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'CanvasGroup'], 'Agrupa filhos 2D para desenhar como uma única camada.', 'node2d', { type: 'group' }, { fitMargin: 10, clearMargin: 10, useMipmaps: false }),
   n2('CanvasModulate', 'Node2D', ['Node', 'CanvasItem', 'Node2D', 'CanvasModulate'], 'Aplica tinta global de iluminação ambiente sobre a cena 2D.', 'light', { type: 'sprite2d', glyph: 'M', color: '#312e81', accent: '#a5b4fc', width: 1.1, height: 1.1, shape: 'circle' }, { color: '#ffffff', enabled: true }),
@@ -298,7 +298,7 @@ export const GODOT_2D_NODES: GodotNodeDef[] = [
   n2('FootstepEmitter2D', 'Node2D / Áudio 2D', ['Node', 'CanvasItem', 'Node2D', 'AudioStreamPlayer2D', 'FootstepEmitter2D'], 'Disparador posicional de sons de passos 2D.', 'audio', { type: 'sprite2d', glyph: 'FE', color: '#164e63', accent: '#67e8f9', width: 0.9, height: 0.9, shape: 'audio' }, { pitchRandom: 0.1 }),
 
   // 10. Node2D / Parallax & Cenário 2D (5)
-  n2('Parallax2D', 'Node2D / Parallax & Cenário 2D', ['Node', 'CanvasItem', 'Node2D', 'Parallax2D'], 'Camada parallax moderna da Godot 4.3 com rolagem automática.', 'env', { type: 'sprite2d', glyph: 'PX', color: '#1e293b', accent: '#38bdf8', width: 2.6, height: 1.3, shape: 'parallax' }, { scrollScaleX: 0.5, scrollScaleY: 0.5, repeatSizeX: 0 }),
+  n2('Parallax2D', 'Node2D / Parallax & Cenário 2D', ['Node', 'CanvasItem', 'Node2D', 'Parallax2D'], 'Camada parallax moderna com rolagem automática.', 'env', { type: 'sprite2d', glyph: 'PX', color: '#1e293b', accent: '#38bdf8', width: 2.6, height: 1.3, shape: 'parallax' }, { scrollScaleX: 0.5, scrollScaleY: 0.5, repeatSizeX: 0 }),
   n2('ParallaxBackground', 'Node2D / Parallax & Cenário 2D', ['Node', 'CanvasLayer', 'ParallaxBackground'], 'Contêiner de planos de fundo em profundidade 2D.', 'env', { type: 'group' }, { scrollIgnoreCameraZoom: false }),
   n2('ParallaxLayer', 'Node2D / Parallax & Cenário 2D', ['Node', 'CanvasItem', 'Node2D', 'ParallaxLayer'], 'Plano individual de fundo dentro de ParallaxBackground.', 'env', { type: 'sprite2d', glyph: 'PL', color: '#1e293b', accent: '#7dd3fc', width: 2.4, height: 1.1, shape: 'parallax' }, { motionScaleX: 0.6, motionScaleY: 1 }),
   n2('ScrollingLayer2D', 'Node2D / Parallax & Cenário 2D', ['Node', 'CanvasItem', 'Node2D', 'ScrollingLayer2D'], 'Cenário 2D com rolagem contínua horizontal ou vertical.', 'env', { type: 'sprite2d', glyph: 'SL', color: '#0f172a', accent: '#38bdf8', width: 2.4, height: 1.0, shape: 'parallax' }, { scrollSpeedX: 40, scrollSpeedY: 0 }),

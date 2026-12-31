@@ -483,13 +483,13 @@ export function TopBar({
             <Row label="Stop & restore" kbd="Esc" icon={PrismIcons.Square} disabled={playStatus === 'stopped'} onClick={() => run(stopPlay)} />
             <Row label="Restart" icon={PrismIcons.Undo} onClick={() => run(restartPlay)} />
             <div className="menu-sep" />
-            <Row label="Editor de Animação" icon={PrismIcons.Filmstrip} onClick={() => run(() => setBottomTab('anim'))} />
-            <Row label="Dope Sheet" icon={PrismIcons.Filmstrip} onClick={() => run(() => setBottomTab('dope'))} />
-            <Row label="Graph Editor" icon={PrismIcons.Pulse} onClick={() => run(() => setBottomTab('graph'))} />
-            <Row label="Áudio & Lip Sync" icon={PrismIcons.Bars} onClick={() => run(() => setBottomTab('audio'))} />
+            <Row label="Saída" icon={PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Depurador" icon={PrismIcons.Bug} onClick={() => run(() => { setBottomTab('profiler'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Áudio" icon={PrismIcons.Volume} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Animação" icon={PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Editor de Shader" icon={PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
             <div className="menu-sep" />
             <Row label="Exportar projeto" icon={PrismIcons.Box} onClick={() => run(() => onOpenExportDialog?.())} />
-            <Row label="Console" icon={PrismIcons.Terminal} onClick={() => run(() => setBottomTab('console'))} />
           </>
         );
       case 'rigging':
@@ -560,11 +560,11 @@ export function TopBar({
             <Row label="Scripts Luau (Código)" icon={PrismIcons.Code} onClick={() => run(() => openLuauEditor())} />
             <div className="menu-sep" />
             <div className="menu-title">Painéis Inferiores</div>
-            <Row label="Editor de Animação" icon={bottomTab === 'anim' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Dope Sheet" icon={bottomTab === 'dope' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('dope'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Graph Editor" icon={bottomTab === 'graph' ? PrismIcons.Check : PrismIcons.Pulse} onClick={() => run(() => { setBottomTab('graph'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Áudio & Lip Sync" icon={bottomTab === 'audio' ? PrismIcons.Check : PrismIcons.Bars} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Console" icon={bottomTab === 'console' ? PrismIcons.Check : PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Saída" icon={bottomTab === 'console' ? PrismIcons.Check : PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Depurador" icon={bottomTab === 'profiler' ? PrismIcons.Check : PrismIcons.Bug} onClick={() => run(() => { setBottomTab('profiler'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Áudio" icon={bottomTab === 'audio' ? PrismIcons.Check : PrismIcons.Volume} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Animação" icon={bottomTab === 'anim' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Editor de Shader" icon={bottomTab === 'shader' ? PrismIcons.Check : PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
             <div className="menu-sep" />
             <div className="menu-title">Integrations</div>
             <Row label="Extensions & Plugins" icon={PrismIcons.Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
