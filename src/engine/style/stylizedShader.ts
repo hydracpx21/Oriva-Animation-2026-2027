@@ -8,6 +8,7 @@ export interface StylizedUniforms {
   uEmissive: THREE.IUniform<THREE.Color>;
   uEmissiveIntensity: THREE.IUniform<number>;
   uOpacity: THREE.IUniform<number>;
+  uAlphaTest: THREE.IUniform<number>;
   uMap: THREE.IUniform<THREE.Texture | null>;
   uHasMap: THREE.IUniform<number>;
   uUseVertexColors: THREE.IUniform<number>;
@@ -116,6 +117,7 @@ const STYLIZED_FRAG = /* glsl */ `
   uniform vec3 uEmissive;
   uniform float uEmissiveIntensity;
   uniform float uOpacity;
+  uniform float uAlphaTest;
   uniform sampler2D uMap;
   uniform float uHasMap;
   uniform float uUseVertexColors;
@@ -188,6 +190,9 @@ const STYLIZED_FRAG = /* glsl */ `
 
   void main() {
     vec4 tex = uHasMap > 0.5 ? texture2D(uMap, vUv) : vec4(1.0);
+    float outAlpha = uOpacity * tex.a;
+    if (uAlphaTest > 0.0 && tex.a < uAlphaTest) discard;
+    if (outAlpha < 0.005) discard;
     vec3 albedo = uBaseColor * tex.rgb;
     if (uUseVertexColors > 0.5) albedo *= vColor;
 
@@ -312,7 +317,7 @@ const STYLIZED_FRAG = /* glsl */ `
     // Emissive
     color += uEmissive * uEmissiveIntensity;
 
-    gl_FragColor = vec4(max(color, vec3(0.0)), uOpacity * tex.a);
+    gl_FragColor = vec4(max(color, vec3(0.0)), outAlpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -494,6 +499,7 @@ export function createStylizedMaterial(mat: MaterialData, baseMap: THREE.Texture
     uEmissive: { value: new THREE.Color(mat.emissive) },
     uEmissiveIntensity: { value: mat.emissiveIntensity },
     uOpacity: { value: mat.opacity },
+    uAlphaTest: { value: mat.alphaTest ?? (mat.transparent ? 0.01 : 0) },
     uMap: { value: baseMap },
     uHasMap: { value: baseMap ? 1 : 0 },
     uUseVertexColors: { value: mat.vertexColors ? 1 : 0 },
@@ -650,6 +656,7 @@ export function syncStylizedMaterial(
   u.uEmissive.value.set(mat.emissive);
   u.uEmissiveIntensity.value = mat.emissiveIntensity;
   u.uOpacity.value = mat.opacity;
+  u.uAlphaTest.value = mat.alphaTest ?? (mat.transparent ? 0.01 : 0);
   u.uFlatShading.value = mat.flatShading ? 1 : 0;
   u.uShaderMode.value = effectiveMode === 'flat2d' ? 2 : 1;
 

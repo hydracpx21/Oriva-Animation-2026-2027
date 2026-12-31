@@ -156,6 +156,117 @@ function createStudioBakeEnv(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTa
   return target;
 }
 
+function clampSkyboxTextureIfNonTiling(tex: unknown, forceSrgb = false) {
+  if (!(tex instanceof THREE.Texture)) return;
+  if (forceSrgb) tex.colorSpace = THREE.SRGBColorSpace;
+  const rx = Math.abs(tex.repeat?.x ?? 1);
+  const ry = Math.abs(tex.repeat?.y ?? 1);
+  if (rx <= 1.001 && ry <= 1.001) {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  tex.needsUpdate = true;
+}
+
+const SKYBOX_NAME_RE = /sky|skybox|skydome|dome|atmosphere|panorama|cubemap|horizon|backdrop|env/i;
+
+function detectEnclosingSkyboxShell(model: THREE.Object3D, center: THREE.Vector3, isFlatEnvironment: boolean): boolean {
+  if (isFlatEnvironment) return false;
+  let meshCount = 0;
+  let totalVerts = 0;
+  let inwardDotSum = 0;
+  let inwardWeight = 0;
+  let unlitOrEmissiveCount = 0;
+  let boxLikeWithTexture = 0;
+  let hasSkyName = false;
+  const posTmp = new THREE.Vector3();
+  const normTmp = new THREE.Vector3();
+  const normalMat = new THREE.Matrix3();
+
+  model.traverse((n) => {
+    if (SKYBOX_NAME_RE.test(n.name || '')) hasSkyName = true;
+    const mesh = n as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    meshCount++;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    let meshHasMapOrEmissive = false;
+    for (const m of mats) {
+      if (!m) continue;
+      if (SKYBOX_NAME_RE.test(m.name || '')) hasSkyName = true;
+      const std = m as THREE.MeshStandardMaterial;
+      if (m instanceof THREE.MeshBasicMaterial || Boolean(std.emissiveMap) || m.side === THREE.BackSide) {
+        unlitOrEmissiveCount++;
+      }
+      if (std.map || std.emissiveMap) meshHasMapOrEmissive = true;
+    }
+
+    const posAttr = mesh.geometry.getAttribute('position');
+    if (!posAttr) return;
+    const normAttr = mesh.geometry.getAttribute('normal');
+    totalVerts += posAttr.count;
+    if (meshHasMapOrEmissive && posAttr.count <= 48) {
+      boxLikeWithTexture++;
+    }
+    if (normAttr) {
+      normalMat.getNormalMatrix(mesh.matrixWorld);
+      const step = Math.max(1, Math.floor(posAttr.count / 96));
+      for (let i = 0; i < posAttr.count; i += step) {
+        posTmp.fromBufferAttribute(posAttr, i).applyMatrix4(mesh.matrixWorld).sub(center);
+        normTmp.fromBufferAttribute(normAttr, i).applyMatrix3(normalMat).normalize();
+        const dist = posTmp.length();
+        if (dist > 1e-4) {
+          inwardDotSum += normTmp.dot(posTmp) / dist;
+          inwardWeight++;
+        }
+      }
+    }
+  });
+
+  if (meshCount === 0) return false;
+  const avgInward = inwardWeight > 0 ? inwardDotSum / inwardWeight : 0;
+  // Inward-facing dome/cube, explicit sky-named mesh, unlit skybox, or low-poly textured box shell (<= 6 faces)
+  return (
+    avgInward < -0.25 ||
+    (boxLikeWithTexture > 0 && boxLikeWithTexture === meshCount && totalVerts <= 144) ||
+    (hasSkyName && totalVerts <= 4096) ||
+    unlitOrEmissiveCount === meshCount
+  );
+}
+
+function toUnlitSkyboxMaterial(src: THREE.Material | undefined, hasVertexColors: boolean, intensity: number): THREE.MeshBasicMaterial {
+  const std = src as THREE.MeshStandardMaterial | undefined;
+  const chosenMap = std?.map ?? std?.emissiveMap ?? null;
+  let baseColor = new THREE.Color('#ffffff');
+  if (std?.emissiveMap && !std?.map) {
+    const em = std.emissive && std.emissive.getHex() !== 0 ? std.emissive : null;
+    baseColor = em ? em.clone() : new THREE.Color('#ffffff');
+  } else if (std?.color) {
+    baseColor = (std.color.getHex() === 0 && std?.emissive && std.emissive.getHex() !== 0)
+      ? std.emissive.clone()
+      : std.color.clone();
+  }
+  const hasAlphaMap = Boolean(std?.alphaMap);
+  const isTransparent = Boolean(std?.transparent || hasAlphaMap || (std?.opacity !== undefined && std.opacity < 0.999));
+  const basic = new THREE.MeshBasicMaterial({
+    color: baseColor.multiplyScalar(Math.max(0.05, intensity)),
+    map: chosenMap,
+    alphaMap: std?.alphaMap ?? null,
+    alphaTest: std?.alphaTest ?? 0,
+    side: THREE.DoubleSide,
+    depthWrite: !isTransparent,
+    depthTest: true,
+    fog: false,
+    toneMapped: false,
+    vertexColors: hasVertexColors,
+    transparent: isTransparent,
+    opacity: std?.opacity ?? 1,
+  });
+  clampSkyboxTextureIfNonTiling(basic.map, true);
+  clampSkyboxTextureIfNonTiling(basic.alphaMap, false);
+  basic.needsUpdate = true;
+  return basic;
+}
+
 function cloneMaterialPreservingMaps(src: THREE.Material, hasVertexColors: boolean): THREE.Material {
   const cloned = src.clone();
   cloned.side = THREE.DoubleSide;
@@ -163,13 +274,17 @@ function cloneMaterialPreservingMaps(src: THREE.Material, hasVertexColors: boole
     (cloned as THREE.MeshStandardMaterial).vertexColors = true;
   }
   const std = cloned as THREE.MeshStandardMaterial;
-  if (std.map) {
-    std.map.colorSpace = THREE.SRGBColorSpace;
-    std.map.needsUpdate = true;
-  }
-  if (std.emissiveMap) {
-    std.emissiveMap.colorSpace = THREE.SRGBColorSpace;
-    std.emissiveMap.needsUpdate = true;
+  clampSkyboxTextureIfNonTiling(std.map, true);
+  clampSkyboxTextureIfNonTiling(std.emissiveMap, true);
+  clampSkyboxTextureIfNonTiling(std.alphaMap, false);
+  clampSkyboxTextureIfNonTiling(std.normalMap, false);
+  clampSkyboxTextureIfNonTiling(std.roughnessMap, false);
+  clampSkyboxTextureIfNonTiling(std.metalnessMap, false);
+  clampSkyboxTextureIfNonTiling(std.aoMap, false);
+  clampSkyboxTextureIfNonTiling(std.bumpMap, false);
+  clampSkyboxTextureIfNonTiling(std.lightMap, true);
+  if (cloned.transparent || Boolean(std.alphaMap)) {
+    cloned.depthWrite = false;
   }
   cloned.needsUpdate = true;
   return cloned;
@@ -184,10 +299,9 @@ export async function bakeModelToEquirectangular360(
   sourceModel: THREE.Object3D,
   opts: BakeSkyboxOptions = {},
 ): Promise<BakedSkyboxResult> {
-  const cubeSize = opts.cubeSize ?? 512;
-  const width = opts.width ?? 1024;
-  const height = Math.max(256, Math.round(width / 2));
-  const quality = opts.quality ?? 0.88;
+  const reqCubeSize = opts.cubeSize ?? 768;
+  const reqWidth = opts.width ?? 1536;
+  const quality = opts.quality ?? 0.93;
   const intensity = Math.max(0.1, opts.intensity ?? 1);
 
   let ownedRenderer: THREE.WebGLRenderer | null = null;
@@ -201,13 +315,19 @@ export async function bakeModelToEquirectangular360(
       powerPreference: 'high-performance',
     });
     r.setPixelRatio(1);
-    r.setSize(width, height, false);
+    r.setSize(reqWidth, Math.max(256, Math.round(reqWidth / 2)), false);
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.toneMappingExposure = 1.05 * intensity;
     ownedRenderer = r;
     return r;
   })();
+
+  const maxCube = Math.max(256, Math.min(2048, renderer.capabilities?.maxCubemapSize || 1024));
+  const maxTex = Math.max(512, Math.min(4096, renderer.capabilities?.maxTextureSize || 2048));
+  const cubeSize = Math.min(reqCubeSize, maxCube);
+  const width = Math.min(reqWidth, maxTex);
+  const height = Math.max(256, Math.round(width / 2));
 
   // Save active renderer state so we never disrupt Editor or Runtime viewport
   const prevTarget = renderer.getRenderTarget();
@@ -227,6 +347,22 @@ export async function bakeModelToEquirectangular360(
   let hasMetals = false;
 
   const model = sourceModel.clone(true);
+  await waitForModelTextures(model);
+
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model);
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  if (box.isEmpty()) {
+    size.set(10, 10, 10);
+  } else {
+    box.getCenter(center);
+    box.getSize(size);
+  }
+
+  const isFlatEnvironment = size.y / Math.max(size.x, size.z, 0.001) < 0.28;
+  const isSkyboxShell = detectEnclosingSkyboxShell(model, center, isFlatEnvironment);
+
   model.traverse((n) => {
     if ((n as THREE.Light).isLight) {
       hasEmbeddedLights = true;
@@ -239,6 +375,11 @@ export async function bakeModelToEquirectangular360(
     const hasVC = Boolean(mesh.geometry?.getAttribute('color'));
     const srcMats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     const nextMats = srcMats.map((m) => {
+      if (isSkyboxShell) {
+        const unlit = toUnlitSkyboxMaterial(m, hasVC, 1);
+        clonedMaterials.push(unlit);
+        return unlit;
+      }
       if (!m) {
         const fallback = new THREE.MeshStandardMaterial({
           color: '#cfd6e3',
@@ -270,19 +411,6 @@ export async function bakeModelToEquirectangular360(
     mesh.material = nextMats.length === 1 ? nextMats[0] : nextMats;
   });
 
-  await waitForModelTextures(model);
-
-  model.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(model);
-  const center = new THREE.Vector3();
-  const size = new THREE.Vector3();
-  if (box.isEmpty()) {
-    size.set(10, 10, 10);
-  } else {
-    box.getCenter(center);
-    box.getSize(size);
-  }
-
   const maxDim = Math.max(size.x, size.y, size.z, 1);
   // Normalize into a predictable world span so near/far planes stay razor-sharp
   const normScale = 100 / maxDim;
@@ -290,7 +418,6 @@ export async function bakeModelToEquirectangular360(
 
   // If the model is flat/open terrain rather than an enclosing sphere/room,
   // elevate the camera origin above the surface so the 360° horizon is unobstructed.
-  const isFlatEnvironment = size.y / Math.max(size.x, size.z, 0.001) < 0.28;
   const bakeOriginY = isFlatEnvironment ? (size.y * normScale) * 0.25 + 6 : 0;
 
   const wrapper = new THREE.Group();
@@ -307,7 +434,7 @@ export async function bakeModelToEquirectangular360(
   bakeScene.add(dome);
 
   let tempEnvTarget: THREE.WebGLRenderTarget | null = null;
-  if (hasLitMaterials) {
+  if (!isSkyboxShell && hasLitMaterials) {
     if (!hasEmbeddedLights) {
       const hemi = new THREE.HemisphereLight('#dceaff', '#485266', 1.35 * intensity);
       const sun = new THREE.DirectionalLight('#fff6e5', 2.0 * intensity);
@@ -323,11 +450,12 @@ export async function bakeModelToEquirectangular360(
     }
   }
 
+  // Disable cubemap mipmaps so derivative discontinuities along cube edges never leave square seams
   const cubeTarget = new THREE.WebGLCubeRenderTarget(cubeSize, {
     format: THREE.RGBAFormat,
     type: THREE.UnsignedByteType,
-    generateMipmaps: true,
-    minFilter: THREE.LinearMipmapLinearFilter,
+    generateMipmaps: false,
+    minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     colorSpace: THREE.SRGBColorSpace,
   });
@@ -373,8 +501,8 @@ export async function bakeModelToEquirectangular360(
 
   try {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05 * intensity;
+    renderer.toneMapping = isSkyboxShell ? THREE.NoToneMapping : THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = isSkyboxShell ? 1 : (1.05 * intensity);
     renderer.setScissorTest(false);
 
     const cubeCam = new THREE.CubeCamera(0.25, 600, cubeTarget);
@@ -451,9 +579,10 @@ export function loadEquirectangularTexture(dataUrl: string): Promise<THREE.Textu
         tex.mapping = THREE.EquirectangularReflectionMapping;
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        // Avoid mipmap derivative seams along the 360° azimuth wrap edge
+        tex.minFilter = THREE.LinearFilter;
         tex.magFilter = THREE.LinearFilter;
-        tex.generateMipmaps = true;
+        tex.generateMipmaps = false;
         tex.needsUpdate = true;
         resolve(tex);
       },

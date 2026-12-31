@@ -3131,6 +3131,10 @@ export const useStudio = create<StudioState>((set, get) => ({
           if (found?.obj.ui2d) {
             found.obj.name = cleanName;
             found.obj.ui2d.textureId = texId;
+            found.obj.ui2d.bgColor = 'transparent';
+            found.obj.ui2d.borderColor = 'transparent';
+            found.obj.ui2d.borderWidth = 0;
+            found.obj.ui2d.borderRadius = 0;
             if (width > 0 && height > 0) {
               const aspect = width / height;
               const baseH = 140;
@@ -3170,6 +3174,8 @@ export const useStudio = create<StudioState>((set, get) => ({
         roughness: 0.9,
         metallic: 0,
         textureId: texId,
+        textureWrap: 'clamp',
+        alphaTest: 0.02,
         transparent: true,
         doubleSided: true,
         flatShading: false,
@@ -3243,7 +3249,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       },
       texture_rect: {
         label: 'TextureRect',
-        data: { kind: 'texture_rect', anchor: 'top_left', offsetX: 32, offsetY: 188, width: 160, height: 120, zIndex: 5, opacity: 1, textureId: p.textures[0]?.id ?? null, objectFit: 'contain', bgColor: 'rgba(255,255,255,0.04)', borderColor: '#334155', borderWidth: 1, borderRadius: 6 },
+        data: { kind: 'texture_rect', anchor: 'top_left', offsetX: 32, offsetY: 188, width: 160, height: 120, zIndex: 5, opacity: 1, textureId: p.textures[0]?.id ?? null, objectFit: 'contain', bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0, borderRadius: 0 },
       },
       color_rect: {
         label: 'ColorRect',

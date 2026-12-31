@@ -1357,6 +1357,8 @@ export async function importExternalProjectFiles(
         const texAsset = texExt ? textureAssetByPath.get(texExt.path) : null;
         const mat = defaultMaterial(name);
         mat.textureId = texAsset?.id ?? null;
+        mat.textureWrap = 'clamp';
+        mat.alphaTest = 0.02;
         mat.transparent = true;
         mat.doubleSided = true;
         project.materials.push(mat);
@@ -1401,7 +1403,10 @@ export async function importExternalProjectFiles(
           zIndex: 0,
           opacity: 1,
           text,
-          bgColor: tint,
+          bgColor: uiKind === 'texture_rect' ? (tint ?? 'transparent') : tint,
+          borderColor: 'transparent',
+          borderWidth: 0,
+          borderRadius: 0,
           textureId: texExt ? (textureIdByPath.get(texExt.path) ?? null) : null,
           value: n.props.value !== undefined ? parseNumber(n.props.value, 50) : undefined,
           max: n.props.max_value !== undefined ? parseNumber(n.props.max_value, 100) : undefined,

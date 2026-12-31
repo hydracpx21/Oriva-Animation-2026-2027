@@ -403,9 +403,9 @@ export async function importSkyboxFiles(
     }
     try {
       const baked = await bakeModelToEquirectangular360(parsed.scene, {
-        cubeSize: options?.cubeSize ?? 512,
-        width: options?.width ?? 1024,
-        quality: 0.88,
+        cubeSize: options?.cubeSize ?? 768,
+        width: options?.width ?? 1536,
+        quality: 0.93,
         skyTopColor: options?.skyTopColor,
         skyBottomColor: options?.skyBottomColor,
       });
@@ -468,6 +468,9 @@ export async function loadSkyboxAsset(skybox: SkyboxData): Promise<{
     tex.mapping = THREE.EquirectangularReflectionMapping;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
     tex.needsUpdate = true;
     return { texture: tex };
   }

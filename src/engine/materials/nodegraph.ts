@@ -707,7 +707,12 @@ export function compileMaterial(
       );
       if (mat.textureOffset) clone.offset.set(mat.textureOffset[0], mat.textureOffset[1]);
       clone.rotation = mat.textureRotation ?? 0;
-      clone.wrapS = clone.wrapT = mat.textureWrap === 'clamp' ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+      const repX = Math.abs(mat.textureRepeat?.[0] ?? mat.textureScale);
+      const repY = Math.abs(mat.textureRepeat?.[1] ?? mat.textureScale);
+      const useClamp =
+        mat.textureWrap === 'clamp' ||
+        (isTransparent && !mat.textureWrap && repX <= 1.001 && repY <= 1.001);
+      clone.wrapS = clone.wrapT = useClamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
       if (clone.image) clone.needsUpdate = true;
       out.textures.push(clone);
       return clone;

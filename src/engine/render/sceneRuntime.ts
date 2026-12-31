@@ -721,7 +721,8 @@ export class SceneRuntime {
 
     const highlighted = this.collectSelectedMeshSet();
     for (const rt of this.runtimes.values()) {
-      const shouldOutline = highlighted.has(rt.id) && this.isVisibleInHierarchy(rt.group);
+      const obj = this.objById.get(rt.id);
+      const shouldOutline = !obj?.isSprite2d && highlighted.has(rt.id) && this.isVisibleInHierarchy(rt.group);
       if (!shouldOutline) {
         if (rt.selectionOutlines) {
           for (let i = 0; i < rt.selectionOutlines.length; i++) {
@@ -1111,7 +1112,7 @@ export class SceneRuntime {
       const userScale = Number(holder.userData.userScale || 1);
       const maxDim = Number(holder.userData.maxDim || 90);
       const desired = baseScale * userScale;
-      const safeLimit = Math.max(0.01, (cameraFar * 0.42) / Math.max(0.001, maxDim * 0.5));
+      const safeLimit = Math.max(0.01, (cameraFar * 0.40) / Math.max(0.001, maxDim * 0.5));
       holder.scale.setScalar(Math.min(desired, safeLimit));
     }
   }
@@ -1171,22 +1172,37 @@ export class SceneRuntime {
             ? std.emissive.clone()
             : std.color.clone();
         }
+        const hasAlphaMap = Boolean(std?.alphaMap);
+        const isTransparent = Boolean(std?.transparent || hasAlphaMap || (std?.opacity !== undefined && std.opacity < 0.999));
         const basic = new THREE.MeshBasicMaterial({
           color: baseColor.clone().multiplyScalar(Math.max(0.05, intensity)),
           map: chosenMap,
+          alphaMap: std?.alphaMap ?? null,
+          alphaTest: std?.alphaTest ?? 0,
           side: THREE.DoubleSide,
           depthWrite: false,
           depthTest: true,
           fog: false,
           toneMapped: false,
           vertexColors: hasVertexColors,
-          transparent: Boolean(std?.transparent),
+          transparent: isTransparent,
           opacity: std?.opacity ?? 1,
         });
         basic.userData.baseColor = baseColor;
         if (basic.map) {
           basic.map.colorSpace = THREE.SRGBColorSpace;
+          if (Math.abs(basic.map.repeat.x) <= 1.001 && Math.abs(basic.map.repeat.y) <= 1.001) {
+            basic.map.wrapS = THREE.ClampToEdgeWrapping;
+            basic.map.wrapT = THREE.ClampToEdgeWrapping;
+          }
           basic.map.needsUpdate = true;
+        }
+        if (basic.alphaMap) {
+          if (Math.abs(basic.alphaMap.repeat.x) <= 1.001 && Math.abs(basic.alphaMap.repeat.y) <= 1.001) {
+            basic.alphaMap.wrapS = THREE.ClampToEdgeWrapping;
+            basic.alphaMap.wrapT = THREE.ClampToEdgeWrapping;
+          }
+          basic.alphaMap.needsUpdate = true;
         }
         return basic;
       });
@@ -1264,9 +1280,9 @@ export class SceneRuntime {
               try {
                 const baked = await bakeModelToEquirectangular360(model, {
                   renderer: this.rendererRef,
-                  cubeSize: 512,
-                  width: 1024,
-                  quality: 0.88,
+                  cubeSize: 768,
+                  width: 1536,
+                  quality: 0.93,
                   skyTopColor: env.colorA,
                   skyBottomColor: env.colorB,
                   intensity: 1,
@@ -2202,6 +2218,7 @@ export class SceneRuntime {
           ? resolvedOutline.opacity * (matData?.transparent ? matOpacity : 1)
           : 0;
         const showOutline =
+          !obj.isSprite2d &&
           this.shading !== 'wireframe' &&
           this.shading !== 'solid' &&
           resolvedOutline !== null &&
