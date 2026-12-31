@@ -1,7 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PrismIcons } from '../ui/PrismIcons';
 import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
+import { tryLockLandscapeOrientation } from '../../hooks/useFullscreenEditor';
+import { isMobileDevice } from '../../lib/uiMode';
 
 interface LoginScreenProps {
   onSuccess: () => void;
@@ -31,10 +33,39 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
+  const [forceRotatedHorizontal, setForceRotatedHorizontal] = useState(() => (
+    typeof window !== 'undefined' && isMobileDevice() && window.innerHeight > window.innerWidth
+  ));
 
   const emailRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    tryLockLandscapeOrientation();
+    const syncOrientation = () => {
+      if (typeof window === 'undefined') return;
+      const activeTag = document.activeElement?.tagName;
+      const editingInput = activeTag === 'INPUT' || activeTag === 'TEXTAREA';
+      const screenPortrait = typeof screen !== 'undefined' && screen.width > 0 && screen.height > 0
+        ? screen.height > screen.width
+        : window.innerHeight > window.innerWidth;
+      if (editingInput && !screenPortrait) return;
+      setForceRotatedHorizontal(isMobileDevice() && (screenPortrait || window.innerHeight > window.innerWidth));
+    };
+    const onGesture = () => {
+      tryLockLandscapeOrientation();
+    };
+    syncOrientation();
+    window.addEventListener('resize', syncOrientation);
+    window.addEventListener('orientationchange', syncOrientation);
+    window.addEventListener('pointerdown', onGesture, { passive: true });
+    return () => {
+      window.removeEventListener('resize', syncOrientation);
+      window.removeEventListener('orientationchange', syncOrientation);
+      window.removeEventListener('pointerdown', onGesture);
+    };
+  }, []);
 
   const login = useAuthStore((s) => s.login);
   const register = useAuthStore((s) => s.register);
@@ -240,7 +271,11 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   };
 
   return (
-    <main className="pm-login" aria-label="Acesso à Prism Engine">
+    <main
+      className={`pm-login${forceRotatedHorizontal ? ' is-portrait-horizontal' : ''}`}
+      aria-label="Acesso à Prism Engine"
+    >
+      <div className="pm-login-stage">
       <div className="pm-login-shell">
         {/* Left brand showcase — clean architectural game-engine identity */}
         <section className="pm-login-showcase" aria-hidden="true">
@@ -634,6 +669,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             </footer>
           </div>
         </section>
+      </div>
       </div>
     </main>
   );

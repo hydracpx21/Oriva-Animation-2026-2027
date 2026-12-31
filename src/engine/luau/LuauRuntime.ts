@@ -1056,6 +1056,75 @@ export class LuauRuntime {
         PlayAnimation: (actionId: string, speed = 1, loop = true) => {
           getHost()?.playAnimation?.(String(actionId), { speed: Number(speed) || 1, loop: Boolean(loop) });
         },
+        SetAnimatorFloat: (param: string, value: number) => {
+          getHost()?.setAnimatorParam?.(resolvedId, String(param), Number(value) || 0);
+        },
+        GetAnimatorFloat: (param: string) => Number(getHost()?.getAnimatorParam?.(resolvedId, String(param)) ?? 0),
+        SetAnimatorInt: (param: string, value: number) => {
+          getHost()?.setAnimatorParam?.(resolvedId, String(param), Math.round(Number(value) || 0));
+        },
+        GetAnimatorInt: (param: string) => Math.round(Number(getHost()?.getAnimatorParam?.(resolvedId, String(param)) ?? 0)),
+        SetAnimatorBool: (param: string, value: boolean) => {
+          getHost()?.setAnimatorParam?.(resolvedId, String(param), Boolean(value));
+        },
+        GetAnimatorBool: (param: string) => Boolean(getHost()?.getAnimatorParam?.(resolvedId, String(param))),
+        SetAnimatorTrigger: (param: string) => {
+          getHost()?.setAnimatorTrigger?.(resolvedId, String(param));
+        },
+        ResetAnimatorTrigger: (param: string) => {
+          getHost()?.resetAnimatorTrigger?.(resolvedId, String(param));
+        },
+        GetAnimatorState: (layerIdx = 0) => getHost()?.getAnimatorState?.(resolvedId, Number(layerIdx) || 0) ?? '',
+        SetBoneRotation: (boneIdOrSlot: string, rx: number, ry: number, rz: number) => {
+          getHost()?.setBonePose?.(resolvedId, String(boneIdOrSlot), {
+            rotation: [Number(rx) || 0, Number(ry) || 0, Number(rz) || 0],
+          });
+        },
+        GetBoneRotation: (boneIdOrSlot: string) => {
+          const r = getHost()?.getBonePose?.(resolvedId, String(boneIdOrSlot)) ?? [0, 0, 0];
+          return { x: r[0], y: r[1], z: r[2] };
+        },
+        SetBonePosition: (boneIdOrSlot: string, px: number, py: number, pz: number) => {
+          getHost()?.setBonePose?.(resolvedId, String(boneIdOrSlot), {
+            position: [Number(px) || 0, Number(py) || 0, Number(pz) || 0],
+          });
+        },
+        SetBoneScale: (boneIdOrSlot: string, sx: number, sy: number, sz: number) => {
+          getHost()?.setBonePose?.(resolvedId, String(boneIdOrSlot), {
+            scale: [Number(sx) || 1, Number(sy) || 1, Number(sz) || 1],
+          });
+        },
+        SetIKTarget: (constraintNameOrId: string, x: number, y: number, z: number, weight?: number) => {
+          getHost()?.setIKTarget?.(
+            resolvedId,
+            String(constraintNameOrId),
+            [Number(x) || 0, Number(y) || 0, Number(z) || 0],
+            weight !== undefined ? Number(weight) : 1,
+            undefined,
+            true,
+          );
+        },
+        SetIKWeight: (constraintNameOrId: string, weight: number) => {
+          getHost()?.setIKTarget?.(resolvedId, String(constraintNameOrId), undefined, Number(weight) || 0);
+        },
+        SetLookAt: (x: number, y: number, z: number, weight = 1) => {
+          getHost()?.setLookAtTarget?.(resolvedId, {
+            targetPos: [Number(x) || 0, Number(y) || 0, Number(z) || 0],
+            targetObjectId: null,
+            weight: Number(weight) || 0,
+            enabled: Number(weight) > 0,
+          });
+        },
+        SetFingerPose: (side: string, pose: Record<string, any>) => {
+          const handSide = String(side).toLowerCase().startsWith('l') ? 'left' : 'right';
+          getHost()?.setFingerPose?.(resolvedId, handSide, pose && typeof pose === 'object' ? pose : {});
+        },
+        SetFootGrounding: (enabled: boolean, weight?: number) => {
+          getHost()?.setFootGrounding?.(resolvedId, Boolean(enabled), weight !== undefined ? Number(weight) : undefined);
+        },
+        SetRootMotion: (enabled: boolean) => {
+          getHost()?.setRootMotion?.(resolvedId, Boolean(enabled));
+        },
         SetActiveCamera: () => getHost()?.setActiveCamera?.(resolvedId),
         SetFOV: (fov: number) => getHost()?.setCameraFov?.(resolvedId, Number(fov) || 50),
         SetText: (text: string) => getHost()?.setUiText?.(resolvedId, String(text ?? '')),
@@ -1321,6 +1390,11 @@ export class LuauRuntime {
       SetMasterVolume: (vol: number) => getHost()?.setMasterVolume?.(Number(vol) || 1),
     });
 
+    const resolveDefaultAnimTarget = (targetId?: string) => {
+      if (targetId) return String(targetId);
+      return ownerScript.targetObjectId || getHost()?.getPlayerId?.() || '';
+    };
+
     const animationApi = withColonSupport({
       Play: (actionId: string, speed = 1, loop = true) =>
         getHost()?.playAnimation?.(String(actionId), { speed: Number(speed) || 1, loop: Boolean(loop) }),
@@ -1328,6 +1402,36 @@ export class LuauRuntime {
       SetFrame: (actionId: string, frame: number) =>
         getHost()?.setAnimationFrame?.(String(actionId), Number(frame) || 0),
       GetFrame: () => getHost()?.getAnimationFrame?.() ?? 0,
+      SetFloat: (targetId: string, param: string, value: number) =>
+        getHost()?.setAnimatorParam?.(resolveDefaultAnimTarget(targetId), String(param), Number(value) || 0),
+      SetBool: (targetId: string, param: string, value: boolean) =>
+        getHost()?.setAnimatorParam?.(resolveDefaultAnimTarget(targetId), String(param), Boolean(value)),
+      SetTrigger: (targetId: string, param: string) =>
+        getHost()?.setAnimatorTrigger?.(resolveDefaultAnimTarget(targetId), String(param)),
+      ResetTrigger: (targetId: string, param: string) =>
+        getHost()?.resetAnimatorTrigger?.(resolveDefaultAnimTarget(targetId), String(param)),
+      GetState: (targetId?: string, layerIdx = 0) =>
+        getHost()?.getAnimatorState?.(resolveDefaultAnimTarget(targetId), Number(layerIdx) || 0) ?? '',
+      SetBoneRotation: (targetId: string, boneIdOrSlot: string, rx: number, ry: number, rz: number) =>
+        getHost()?.setBonePose?.(resolveDefaultAnimTarget(targetId), String(boneIdOrSlot), {
+          rotation: [Number(rx) || 0, Number(ry) || 0, Number(rz) || 0],
+        }),
+      SetIKTarget: (targetId: string, constraint: string, x: number, y: number, z: number, weight = 1) =>
+        getHost()?.setIKTarget?.(
+          resolveDefaultAnimTarget(targetId),
+          String(constraint),
+          [Number(x) || 0, Number(y) || 0, Number(z) || 0],
+          Number(weight) || 0,
+          undefined,
+          true,
+        ),
+      SetLookAt: (targetId: string, x: number, y: number, z: number, weight = 1) =>
+        getHost()?.setLookAtTarget?.(resolveDefaultAnimTarget(targetId), {
+          targetPos: [Number(x) || 0, Number(y) || 0, Number(z) || 0],
+          targetObjectId: null,
+          weight: Number(weight) || 0,
+          enabled: Number(weight) > 0,
+        }),
     });
 
     const worldApi = withColonSupport({

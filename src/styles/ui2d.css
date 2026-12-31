@@ -249,7 +249,7 @@
 .native-mobile-joy {
   position: absolute;
   left: max(12px, env(safe-area-inset-left, 0px));
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   width: clamp(56px, min(22vmin, 41cqh), 124px);
   height: clamp(56px, min(22vmin, 41cqh), 124px);
   border-radius: 9999px;
@@ -318,7 +318,7 @@
 .native-mobile-vert {
   position: absolute;
   right: max(12px, env(safe-area-inset-right, 0px));
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -330,7 +330,7 @@
 
 .studio.compact .native-mobile-joy,
 .studio.compact .native-mobile-vert {
-  bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
 
 .native-mobile-vert-btn {
@@ -388,10 +388,12 @@
   .native-mobile-vert {
     flex-direction: row;
     gap: 8px;
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
   .native-mobile-joy {
     width: clamp(52px, 38cqh, 88px);
     height: clamp(52px, 38cqh, 88px);
+    bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
   .native-mobile-vert-btn {
     width: clamp(38px, 26cqh, 48px);

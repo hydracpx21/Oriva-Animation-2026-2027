@@ -168,7 +168,7 @@ export class ArmatureRuntime {
       q.setFromEuler(euler);
       b.obj.quaternion.copy(b.restLocalQuat).multiply(q);
 
-      const posDelta = posOverrides?.get(id);
+      const posDelta = posOverrides?.get(id) ?? data.posePos?.[id];
       if (posDelta) {
         const px = Number.isFinite(posDelta[0]) ? posDelta[0] : 0;
         const py = Number.isFinite(posDelta[1]) ? posDelta[1] : 0;
@@ -182,7 +182,7 @@ export class ArmatureRuntime {
         b.obj.position.copy(b.restLocalPos);
       }
 
-      const scaleMult = scaleOverrides?.get(id);
+      const scaleMult = scaleOverrides?.get(id) ?? data.poseScale?.[id];
       if (scaleMult) {
         const sx = Math.max(0.01, Math.min(20, Number.isFinite(scaleMult[0]) ? scaleMult[0] : 1));
         const sy = Math.max(0.01, Math.min(20, Number.isFinite(scaleMult[1]) ? scaleMult[1] : 1));

@@ -3,6 +3,7 @@ import type { ArmatureData, BoneData, ExpressionWeights, MeshData, SkinBinding, 
 import {
   capsule, cube, cylinder, mergeMeshes, transformMesh, uvSphere, weld, getVertex,
 } from '../geometry/meshData';
+import { autoBuildHumanoidAvatar, createDefaultAnimationRigging } from './humanoidAvatar';
 
 const SIDES = ['L', 'R'] as const;
 type Side = (typeof SIDES)[number];
@@ -101,7 +102,10 @@ export function createHumanoidArmature(): ArmatureData {
     tail: scaleV(s.tail),
     rest: [0, 0, 0],
   }));
-  return { bones, pose: {}, display: 'octahedral' };
+  const arm: ArmatureData = { bones, pose: {}, display: 'octahedral' };
+  arm.avatar = autoBuildHumanoidAvatar(arm);
+  arm.rigging = createDefaultAnimationRigging(arm);
+  return arm;
 }
 
 export function boneLabel(name: string): string {

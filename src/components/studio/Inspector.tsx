@@ -12,6 +12,12 @@ import { notify } from '../../store/toastStore';
 import { clock } from '../../store/clock';
 import { deg, rad } from '../../lib/utils';
 import { applyHandPose, boneLabel, HAND_POSES } from '../../engine/rig/humanoid';
+import {
+  createDefaultAnimationRigging,
+  createDefaultAnimatorController,
+  ensureHumanoidAvatar,
+  validateHumanoidAvatar,
+} from '../../engine/rig/humanoidAvatar';
 import { MODIFIER_LABELS } from '../../engine/modifiers/modifiers';
 import { computeMeshBounds } from '../../engine/edit/meshOps';
 import {
@@ -132,6 +138,10 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const setBonePose = useStudio((s) => s.setBonePose);
   const resetPose = useStudio((s) => s.resetPose);
   const setBone = useStudio((s) => s.setBone);
+  const setBottomTab = useStudio((s) => s.setBottomTab);
+  const autoBuildArmatureAvatar = useStudio((s) => s.autoBuildArmatureAvatar);
+  const setArmatureRigging = useStudio((s) => s.setArmatureRigging);
+  const setArmatureAnimator = useStudio((s) => s.setArmatureAnimator);
   const setExpression = useStudio((s) => s.setExpression);
   const toggleVisible = useStudio((s) => s.toggleVisible);
   const toggleLock = useStudio((s) => s.toggleLock);
@@ -2247,6 +2257,61 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     As poses escrevem rotações nos 15 ossos de cada mão e podem ser keyframadas por osso.
                   </div>
                 </Section>
+
+                {(() => {
+                  const avatar = ensureHumanoidAvatar(armature);
+                  const rig = armature.rigging ?? createDefaultAnimationRigging(armature);
+                  const ctrl = armature.animator ?? createDefaultAnimatorController(project.actions[0]?.id ?? null);
+                  return (
+                    <Section
+                      title="Mecanim (Avatar · IK · Animator)"
+                      defaultOpen
+                      right={
+                        <span className={`mecanim-badge ${avatar.validated ? 'ok' : 'warn'}`}>
+                          {avatar.validated ? 'Humanoid OK' : 'Mapear'}
+                        </span>
+                      }
+                    >
+                      <div className="mecanim-meta-row" style={{ marginBottom: 4 }}>
+                        <span>Perfil: <b>{avatar.profileName}</b></span>
+                        <span>IK: <b>{rig.twoBoneIK.length} cadeias</b></span>
+                      </div>
+                      <ToggleRow
+                        label="Animation Rigging & IK"
+                        on={rig.enabled}
+                        onChange={(v) => setArmatureRigging(obj.id, { ...rig, enabled: v }, false)}
+                      />
+                      <ToggleRow
+                        label="Foot Grounding IK (Solo)"
+                        on={rig.footGrounding.enabled}
+                        onChange={(v) => setArmatureRigging(obj.id, { ...rig, enabled: true, footGrounding: { ...rig.footGrounding, enabled: v } }, false)}
+                      />
+                      <ToggleRow
+                        label="LookAt IK (Cabeça & Torso)"
+                        on={rig.lookAt.enabled}
+                        onChange={(v) => setArmatureRigging(obj.id, { ...rig, enabled: true, lookAt: { ...rig.lookAt, enabled: v } }, false)}
+                      />
+                      <ToggleRow
+                        label="Root Motion"
+                        on={rig.rootMotion.enabled}
+                        onChange={(v) => setArmatureRigging(obj.id, { ...rig, rootMotion: { ...rig.rootMotion, enabled: v } }, false)}
+                      />
+                      <ToggleRow
+                        label="Animator Controller (FSM/Blend)"
+                        on={ctrl.enabled}
+                        onChange={(v) => setArmatureAnimator(obj.id, { ...ctrl, enabled: v }, false)}
+                      />
+                      <div className="row" style={{ gap: 6, marginTop: 6 }}>
+                        <button type="button" className="btn small" style={{ flex: 1 }} onClick={() => autoBuildArmatureAvatar(obj.id)}>
+                          Auto-Mapear
+                        </button>
+                        <button type="button" className="btn primary small" style={{ flex: 1 }} onClick={() => setBottomTab('anim')}>
+                          Abrir no Mecanim
+                        </button>
+                      </div>
+                    </Section>
+                  );
+                })()}
 
                 <Section
                   title="Acessórios Acoplados"

@@ -1,4 +1,5 @@
 import type { SceneObject, Vec3 } from '../../types';
+import { detectAnimalSizeSpec } from './animalRealSizes';
 
 /**
  * Canonical 3D world unit definition for PRISM ENGINE.
@@ -44,6 +45,9 @@ export interface DetectImportUnitOptions {
 const CHARACTER_NAME_RE =
   /(character|personagem|humanoid|humanoide|\bhuman\b|avatar|mannequin|manequim|\bplayer\b|jogador|\bnpc\b|\bhero\b|heroi|herói|warrior|guerreiro|soldier|soldado|knight|cavaleiro|\bguard\b|guarda|zombie|zumbi|skeleton|esqueleto|\brobot\b|\brobo\b|\brobô\b|android|androide|cyborg|ciborgue|ninja|samurai|\bmage\b|\bmago\b|wizard|archer|arqueiro|assassin|assassino|\bmale\b|female|\bman\b|\bwoman\b|homem|mulher|\bboy\b|\bgirl\b|menino|menina|garota|garoto|waifu|lady|queen|princess|witch|maid|\bperson\b|pessoa|mixamo|rigify|readyplayer|metahuman|\bvrm\b|sk_mannequin|skm_manny|skm_quinn|character\d+)/i;
 
+const EXPLICIT_ANTHRO_OR_HUMAN_RE =
+  /(\bcharacter\b|personagem|humanoid|humanoide|\bhuman\b|mannequin|manequim|anthro|furry|catgirl|wolfman|sharkman|lizardman|batman|spiderman|\bman\b|\bwoman\b|\bgirl\b|\bboy\b|homem|mulher)/i;
+
 const FEMALE_NAME_RE =
   /(\bgirl\b|\bwoman\b|\bwomen\b|\bfemale\b|\blady\b|\bqueen\b|\bprincess\b|\bwitch\b|\bnun\b|\bmaid\b|\bwife\b|\bmother\b|\bmom\b|\bdaughter\b|\bsister\b|\bheroine\b|\bgoddess\b|\bwaifu\b|\bmulher\b|\bmenina\b|\bgarota\b|\bfeminino\b|\bfeminina\b|\bdama\b|\brainha\b|\bprincesa\b|\bbruxa\b|\bdeusa\b|\bmae\b|\bmãe\b|\bfilha\b|\birma\b|\birmã\b|\besposa\b|\bmoca\b|\bmoça\b|\bquinn\b|\bf\s+avg\b|\bf\s+med\b|\bf\s+tal\b|\bgirl\d+\b|\bfemale\d+\b)/i;
 
@@ -51,10 +55,10 @@ const MALE_NAME_RE =
   /(\bboy\b|\bman\b|\bmen\b|\bmale\b|\bguy\b|\bking\b|\bprince\b|\bhusband\b|\bfather\b|\bdad\b|\bson\b|\bbrother\b|\bhomem\b|\bmenino\b|\bgaroto\b|\bmasculino\b|\bmasculina\b|\brei\b|\bprincipe\b|\bpríncipe\b|\bpai\b|\bfilho\b|\birmao\b|\birmão\b|\bmanny\b|\bm\s+avg\b|\bm\s+med\b|\bm\s+tal\b|\bboy\d+\b|\bmale\d+\b)/i;
 
 const NON_HUMAN_RE =
-  /(dragon|dragao|dragão|horse|cavalo|\bdog\b|cachorro|\bcat\b|\bgato\b|wolf|lobo|\bbear\b|urso|\bbird\b|passaro|pássaro|\bfish\b|peixe|spider|aranha|insect|inseto|\btree\b|arvore|árvore|\bcar\b|carro|truck|caminhao|caminhão|building|predio|prédio|house|casa|\bmap\b|mapa|\broom\b|sala|\bcity\b|cidade|bridge|ponte|castle|castelo|tower|torre|arena|terrain|terreno|sword|espada|\bgun\b|\barma\b|rifle|pistol|pistola|\bbow\b|\barco\b|shield|escudo|\bhat\b|chapeu|chapéu|helmet|capacete|chair|cadeira|table|mesa|\bbox\b|caixa|chest|\bbau\b|\bbaú\b|door|porta|lamp|luminaria|prop)/i;
+  /(dragon|dragao|dragão|horse|cavalo|\bdog\b|cachorro|\bcat\b|\bgato\b|wolf|lobo|\bbear\b|urso|\bbird\b|passaro|pássaro|\bfish\b|peixe|spider|aranha|insect|inseto|shark|tubarao|tubarão|white\s*pointer|whitepointer|whale|baleia|orca|dolphin|golfinho|turtle|tartaruga|penguin|pinguim|octopus|polvo|squid|lula|jellyfish|crab|caranguejo|lobster|stingray|manta|seahorse|dinosaur|dinossauro|\bdino\b|tyrannosaurus|trex|t\s*rex|raptor|velociraptor|triceratops|brachiosaurus|diplodocus|stegosaurus|spinosaurus|ankylosaurus|pteranodon|pterodactyl|mosasaurus|plesiosaur|megalodon|elephant|elefante|giraffe|girafa|lion|leao|leão|tiger|tigre|gorilla|gorila|monkey|macaco|chimp|kangaroo|canguru|crocodile|crocodilo|alligator|jacare|jacaré|snake|cobra|serpente|lizard|lagarto|iguana|frog|sapo|rabbit|coelho|bunny|hamster|parrot|papagaio|eagle|aguia|águia|owl|coruja|deer|veado|cervo|fox|raposa|zebra|hippo|rhino|camel|camelo|cow|vaca|pig|porco|sheep|ovelha|goat|cabra|\btree\b|arvore|árvore|\bcar\b|carro|truck|caminhao|caminhão|building|predio|prédio|house|casa|\bmap\b|mapa|\broom\b|sala|\bcity\b|cidade|bridge|ponte|castle|castelo|tower|torre|arena|terrain|terreno|sword|espada|\bgun\b|\barma\b|rifle|pistol|pistola|\bbow\b|\barco\b|shield|escudo|\bhat\b|chapeu|chapéu|helmet|capacete|chair|cadeira|table|mesa|\bbox\b|caixa|chest|\bbau\b|\bbaú\b|door|porta|lamp|luminaria|prop)/i;
 
 const ENVIRONMENT_RE =
-  /(\bbuilding\b|\bpredio\b|\bprédio\b|\bhouse\b|\bcasa\b|\bmap\b|\bmapa\b|\broom\b|\bsala\b|\bcity\b|\bcidade\b|\bbridge\b|\bponte\b|\bcastle\b|\bcastelo\b|\btower\b|\btorre\b|\barena\b|\bterrain\b|\bterreno\b|\bstadium\b|\bestadio\b|\bestádio\b|\bgarage\b|\bgaragem\b|\bwarehouse\b|\bgalpao\b|\bgalpão\b|\bstreet\b|\brua\b|\broad\b|\bestrada\b|\bhighway\b|\btrack\b|\bpista\b|\bcircuit\b|\bcircuito\b|\btown\b|\bvila\b|\bvillage\b|\bworld\b|\bmundo\b|\bisland\b|\bilha\b|\bmountain\b|\bmontanha\b|\bforest\b|\bfloresta\b|\bpark\b|\bparque\b|\bdungeon\b|\blevel\b|\bfase\b|\bstage\b|\bcenario\b|\bcenário\b|\benvironment\b|\binterior\b|\bhall\b|\boffice\b|\bescritorio\b|\bkitchen\b|\bcozinha\b|\bbedroom\b|\bquarto\b|\bschool\b|\bescola\b|\bchurch\b|\bigreja\b|\btemple\b|\btemplo\b|\bhangar\b|\bstation\b|\bestacao\b|\bestação\b|\bshowroom\b|\bparking\b|\bestacionamento\b)/i;
+  /(\bbuilding\b|\bpredio\b|\bprédio\b|\bhouse\b|\bcasa\b|\bmap\b|\bmapa\b|\broom\b|\bsala\b|\bcity\b|\bcidade\b|\bbridge\b|\bponte\b|\bcastle\b|\bcastelo\b|\btower\b|\btorre\b|\barena\b|\bterrain\b|\bterreno\b|\bstadium\b|\bestadio\b|\bestádio\b|\bgarage\b|\bgaragem\b|\bwarehouse\b|\bgalpao\b|\bgalpão\b|\bstreet\b|\brua\b|\broad\b|\bestrada\b|\bhighway\b|\btrack\b|\bpista\b|\bcircuit\b|\bcircuito\b|\btown\b|\bvila\b|\bvillage\b|\bworld\b|\bmundo\b|\bisland\b|\bilha\b|\bmountain\b|\bmontanha\b|\bforest\b|\bfloresta\b|\bpark\b|\bparque\b|\bdungeon\b|\blevel\b|\bfase\b|\bstage\b|\bcenario\b|\bcenário\b|\benvironment\b|\binterior\b|\bhall\b|\boffice\b|\bescritorio\b|\bkitchen\b|\bcozinha\b|\bbedroom\b|\bquarto\b|\bschool\b|\bescola\b|\bchurch\b|\bigreja\b|\btemple\b|\btemplo\b|\bhangar\b|\bstation\b|\bestacao\b|\bestação\b|\bshowroom\b|\bparking\b|\bestacionamento\b|\baquarium\b|\baquario\b|\baquário\b|\bzoo\b|\bterrarium\b|\bterrario\b|\bhabitat\b|\bmuseum\b|\bmuseu\b|\bdoghouse\b|\bkennel\b|\bstable\b|\bbarn\b)/i;
 
 const TRUCK_RE =
   /(\btruck\b|\bcaminhao\b|\bcaminhão\b|\blorry\b|\bsemi\s*truck\b|\btractor\s*trailer\b|\bfire\s*truck\b|\bfiretruck\b|\bbombeiro\b|\bbus\b|\bonibus\b|\bônibus\b|\bdump\s*truck\b|\bmonster\s*truck\b|\btrailer\b|\bcarreta\b|\bpickup\s*truck\b|\btanker\b)/i;
@@ -76,6 +80,15 @@ const UNIT_CANDIDATES: Array<{ factor: number; label: string }> = [
   { factor: 0.1, label: 'dm → m' },
   { factor: 0.3048, label: 'pés → m' },
   { factor: 10, label: '×10 → m' },
+  { factor: 100, label: '×100 → m' },
+  { factor: 1000, label: '×1000 → m' },
+];
+
+const ANIMAL_UNIT_CANDIDATES: Array<{ factor: number; label: string }> = [
+  { factor: 0.01, label: 'cm → m' },
+  { factor: 0.001, label: 'mm → m' },
+  { factor: 0.0254, label: 'pol → m' },
+  { factor: 0.3048, label: 'pés → m' },
   { factor: 100, label: '×100 → m' },
   { factor: 1000, label: '×1000 → m' },
 ];
@@ -222,8 +235,18 @@ export function isLikelyHumanoidCharacter(
   const fileText = tokenizeName(options?.fileName || '');
   const searchText = collectSearchText(options);
   const explicitChar = CHARACTER_NAME_RE.test(searchText) || FEMALE_NAME_RE.test(searchText) || MALE_NAME_RE.test(searchText);
+  const explicitAnthro = EXPLICIT_ANTHRO_OR_HUMAN_RE.test(fileText);
   const isNonHumanFile = NON_HUMAN_RE.test(fileText);
-  if (isNonHumanFile && !CHARACTER_NAME_RE.test(fileText)) return false;
+  if (isNonHumanFile && !explicitAnthro) return false;
+
+  if (!explicitAnthro && detectAnimalSizeSpec(boundsSize, {
+    fileName: options?.fileName,
+    extraNames: [...(options?.extraNames ?? []), ...(options?.boneNames ?? [])],
+    boneCount,
+    environmentRe: ENVIRONMENT_RE,
+  })) {
+    return false;
+  }
 
   // Reject clearly flat or ultra-elongated non-human shapes (e.g. roads, carpets, snakes).
   const plausibleProportions = sx <= sy * 2.6 && sz <= sy * 2.0 && sy >= Math.max(sx, sz) * 0.38;
@@ -242,6 +265,7 @@ export function isLikelyHumanoidCharacter(
  * Detects non-meter export units (cm, mm, inches, dm, feet) and automatically
  * normalizes imported assets to real-world metric scale (1 unit = 1 m):
  * - Humanoid characters: 1.85 m (male/default), 1.65 m (female)
+ * - Animals (marine, pets, dinosaurs, wildlife, birds, reptiles, arthropods): real-world species meters
  * - Cars & vehicles: ~4.30 m (cars), ~5.20 m (vans), ~8.50 m (trucks/buses), ~2.10 m (bikes)
  * - Non-meter cm/mm exports across ALL 3D formats (GLB, glTF, FBX, OBJ, DAE, STL, 3MF, PLY)
  * Always uses a strictly uniform scale factor so geometry, proportions, and rigging stay intact.
@@ -259,11 +283,54 @@ export function detectImportUnitScale(
   const maxDim = Math.max(sx, sy, sz);
   const maxHoriz = Math.max(sx, sz);
   const height = sy > 1e-4 ? sy : maxDim;
-  const isHumanoid = isLikelyHumanoidCharacter(boundsSize, boneCount, options);
+  const fileText = tokenizeName(options?.fileName || '');
+  const explicitAnthro = EXPLICIT_ANTHRO_OR_HUMAN_RE.test(fileText);
 
   if (maxDim <= 1e-5) {
-    return { scale: 1, unitLabel: 'm', reason: null, isHumanoid, gender: isHumanoid ? 'male' : null };
+    const isHumanoidZero = isLikelyHumanoidCharacter(boundsSize, boneCount, options);
+    return { scale: 1, unitLabel: 'm', reason: null, isHumanoid: isHumanoidZero, gender: isHumanoidZero ? 'male' : null };
   }
+
+  // Real-world animals (marine life, pets, dinosaurs, land mammals, birds, reptiles, insects).
+  if (!explicitAnthro) {
+    const animalMatch = detectAnimalSizeSpec(boundsSize, {
+      fileName: options?.fileName,
+      extraNames: [...(options?.extraNames ?? []), ...(options?.boneNames ?? [])],
+      boneCount,
+      environmentRe: ENVIRONMENT_RE,
+    });
+    if (animalMatch) {
+      const { spec, targetSize, minOk, maxOk, measured, axisLabel } = animalMatch;
+      if (measured >= minOk && measured <= maxOk) {
+        return { scale: 1, unitLabel: 'm', reason: null, isHumanoid: false, gender: null };
+      }
+      for (const u of ANIMAL_UNIT_CANDIDATES) {
+        const scaled = measured * u.factor;
+        if (scaled >= minOk && scaled <= maxOk) {
+          return {
+            scale: u.factor,
+            unitLabel: u.label,
+            reason: `Escala real de ${spec.label} (${axisLabel} ${u.label}): ${measured.toFixed(2)} → ${scaled.toFixed(2)} m`,
+            isHumanoid: false,
+            gender: null,
+          };
+        }
+      }
+      const factor = targetSize / measured;
+      const targetStr = targetSize < 0.1
+        ? `${(targetSize * 100).toFixed(1).replace('.', ',')} cm`
+        : `${targetSize.toFixed(2).replace('.', ',')} m`;
+      return {
+        scale: factor,
+        unitLabel: `auto → ${targetStr}`,
+        reason: `Escala real de ${spec.label} ajustada (${axisLabel}: ${measured.toFixed(2)} un. → ${targetStr})`,
+        isHumanoid: false,
+        gender: null,
+      };
+    }
+  }
+
+  const isHumanoid = isLikelyHumanoidCharacter(boundsSize, boneCount, options);
 
   if (isHumanoid) {
     const gender = detectHumanoidGender(options);
@@ -370,7 +437,6 @@ export function detectImportUnitScale(
     };
   }
 
-  const fileText = tokenizeName(options?.fileName || '');
   const isEnv = ENVIRONMENT_RE.test(fileText);
 
   // Extreme non-meter millimeter exports (including large environments authored in mm)

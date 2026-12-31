@@ -190,7 +190,7 @@ export function ModelBrowserModal({
       : (Number.isFinite(parsedUnit) && parsedUnit > 0 ? parsedUnit : (def.unitScale || inspectInfo?.recommendedScale || 1));
     return {
       unitScale: numeric,
-      autoNormalizeScale: isAutoHumanoid ? true : def.autoNormalizeScale,
+      autoNormalizeScale: isAutoHumanoid ? true : (inspectInfo ? false : def.autoNormalizeScale),
       centerOrigin,
       placeOnFloor,
       generateColliders: def.generateColliders,

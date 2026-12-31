@@ -143,6 +143,9 @@ export function TopBar({
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const deleteSelected = useStudio((s) => s.deleteSelected);
+  const selectedCollider = useStudio((s) => s.selectedCollider);
+  const removeObjectCollider = useStudio((s) => s.removeObjectCollider);
+  const setSelectedCollider = useStudio((s) => s.setSelectedCollider);
   const setSelection = useStudio((s) => s.setSelection);
   const setTransform = useStudio((s) => s.setTransform);
   const toggleVisible = useStudio((s) => s.toggleVisible);
@@ -708,6 +711,50 @@ export function TopBar({
               <PrismIcons.Redo size={13} />
             </button>
           </div>
+
+          <span className="tb-sep" aria-hidden="true" />
+
+          {(() => {
+            const hasGeoSel = mode === 'edit' && (selection.faces.length > 0 || selection.edges.length > 0 || selection.vertices.length > 0);
+            const canDelete = Boolean(selectedCollider) || selection.objectIds.length > 0;
+            const deleteTitle = selectedCollider
+              ? 'Excluir colisor selecionado'
+              : hasGeoSel
+                ? (showKbd ? 'Excluir geometria selecionada (Del)' : 'Excluir geometria selecionada')
+                : selection.objectIds.length > 1
+                  ? (showKbd ? `Excluir ${selection.objectIds.length} objetos selecionados (Del)` : `Excluir ${selection.objectIds.length} objetos selecionados`)
+                  : selection.objectIds.length === 1
+                    ? (showKbd ? 'Excluir objeto selecionado (Del)' : 'Excluir objeto selecionado')
+                    : 'Excluir selecionado';
+            const handleTopDelete = () => {
+              if (selectedCollider) {
+                removeObjectCollider(selectedCollider.objectId, selectedCollider.colliderId);
+                setSelectedCollider(null);
+                return;
+              }
+              if (hasGeoSel) {
+                deleteGeometrySelection();
+                return;
+              }
+              if (selection.objectIds.length > 0) {
+                deleteSelected();
+              }
+            };
+            return (
+              <div className="tb-group" role="group" aria-label="Ações de seleção">
+                <button
+                  type="button"
+                  className="iconbtn tb-btn tb-danger-btn"
+                  title={deleteTitle}
+                  aria-label={deleteTitle}
+                  disabled={!canDelete}
+                  onClick={handleTopDelete}
+                >
+                  <PrismIcons.Trash size={13} />
+                </button>
+              </div>
+            );
+          })()}
 
           <span className="tb-sep" aria-hidden="true" />
 

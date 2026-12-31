@@ -430,9 +430,52 @@ function buildRuntimeSceneSummary(project: Project) {
     .filter((t) => usedTexIds.has(t.id))
     .map((t) => ({ id: t.id, dataUrl: t.dataUrl }));
 
+  const armatures = modeObjects
+    .filter((o) => o.visible !== false && o.kind === 'armature' && o.armature)
+    .map((o) => ({
+      id: o.id,
+      name: o.name,
+      parentId: o.parentId ?? null,
+      tags: o.tags ?? [],
+      position: [...o.transform.position],
+      rotation: [...o.transform.rotation],
+      scale: [...o.transform.scale],
+      bones: (o.armature!.bones ?? []).map((b) => ({
+        id: b.id,
+        name: b.name,
+        parentId: b.parentId ?? null,
+        head: [...b.head],
+        tail: [...b.tail],
+        rest: [...b.rest],
+        ...(b.restLocalPos ? { restLocalPos: [...b.restLocalPos] } : {}),
+        ...(b.restLocalQuat ? { restLocalQuat: [...b.restLocalQuat] } : {}),
+        ...(b.restLocalScale ? { restLocalScale: [...b.restLocalScale] } : {}),
+      })),
+      pose: o.armature!.pose ?? {},
+      posePos: o.armature!.posePos ?? {},
+      poseScale: o.armature!.poseScale ?? {},
+      avatar: o.armature!.avatar ?? null,
+      rigging: o.armature!.rigging ?? null,
+      animator: o.armature!.animator ?? null,
+    }));
+
+  const actions = (project.actions ?? []).map((a) => ({
+    id: a.id,
+    name: a.name,
+    frameStart: a.frameStart,
+    frameEnd: a.frameEnd,
+    loop: a.loop !== false,
+    tracks: a.tracks.map((t) => ({
+      targetId: t.targetId,
+      path: t.path,
+      keys: t.keys.map((k) => ({ frame: k.frame, value: k.value })),
+    })),
+  }));
+
   return {
     name: project.name,
     engineMode: project.engineMode === '2d' ? '2d' : '3d',
+    fps: Math.max(1, project.render?.fps || 30),
     activeCameraId: project.activeCameraId ?? null,
     playerTargetId: playerObj?.id ?? null,
     physics: project.physics,
@@ -480,6 +523,8 @@ function buildRuntimeSceneSummary(project: Project) {
     lights,
     particles,
     objects,
+    armatures,
+    actions,
     uiNodes,
     uiTextures,
   };
@@ -1355,6 +1400,566 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       uiButtonEvents.length = 0;
     }
 
+    const MECANIM = (() => {
+      const actionsById = new Map((SCENE.actions || []).map((a) => [a.id, a]));
+      const fps = Math.max(1, SCENE.fps || 30);
+      const MASK_SLOTS = {
+        full_body: null,
+        upper_body: new Set(['spine', 'chest', 'upperChest', 'neck', 'head', 'jaw', 'leftEye', 'rightEye', 'leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand']),
+        lower_body: new Set(['hips', 'leftUpperLeg', 'leftLowerLeg', 'leftFoot', 'leftToes', 'rightUpperLeg', 'rightLowerLeg', 'rightFoot', 'rightToes']),
+        left_arm: new Set(['leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand']),
+        right_arm: new Set(['rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand']),
+        arms_only: new Set(['leftShoulder', 'leftUpperArm', 'leftLowerArm', 'leftHand', 'rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand']),
+        head_only: new Set(['neck', 'head', 'jaw', 'leftEye', 'rightEye']),
+        hands_only: new Set(['leftHand', 'rightHand', 'leftThumbProximal', 'leftThumbIntermediate', 'leftThumbDistal', 'leftIndexProximal', 'leftIndexIntermediate', 'leftIndexDistal', 'leftMiddleProximal', 'leftMiddleIntermediate', 'leftMiddleDistal', 'leftRingProximal', 'leftRingIntermediate', 'leftRingDistal', 'leftPinkyProximal', 'leftPinkyIntermediate', 'leftPinkyDistal', 'rightThumbProximal', 'rightThumbIntermediate', 'rightThumbDistal', 'rightIndexProximal', 'rightIndexIntermediate', 'rightIndexDistal', 'rightMiddleProximal', 'rightMiddleIntermediate', 'rightMiddleDistal', 'rightRingProximal', 'rightRingIntermediate', 'rightRingDistal', 'rightLittleProximal', 'rightLittleIntermediate', 'rightLittleDistal']),
+      };
+      const states = new Map();
+      for (const arm of SCENE.armatures || []) {
+        const boneById = new Map();
+        const boneByName = new Map();
+        for (const b of arm.bones || []) {
+          boneById.set(b.id, b);
+          if (b.name) boneByName.set(String(b.name).toLowerCase(), b);
+        }
+        const slotToBone = new Map();
+        if (arm.avatar && arm.avatar.boneMap) {
+          for (const [slot, bid] of Object.entries(arm.avatar.boneMap)) {
+            if (bid && boneById.has(bid)) slotToBone.set(slot, bid);
+          }
+        }
+        const params = new Map();
+        const paramMeta = new Map();
+        for (const p of (arm.animator && arm.animator.parameters) || []) {
+          params.set(p.name, p.type === 'bool' || p.type === 'trigger' ? Boolean(p.defaultValue) : Number(p.defaultValue) || 0);
+          paramMeta.set(p.name, p);
+        }
+        const blendTreesById = new Map(((arm.animator && arm.animator.blendTrees) || []).map((bt) => [bt.id, bt]));
+        const layers = ((arm.animator && arm.animator.layers) || []).map((layer) => {
+          const def = (layer.states || []).find((s) => s.isDefault) || (layer.states && layer.states[0]);
+          return {
+            layer,
+            currentStateId: (def && def.id) || '',
+            stateTimeSec: 0,
+            prevStateId: null,
+            prevStateTimeSec: 0,
+            blendTimeSec: 0,
+            blendDurationSec: 0,
+          };
+        });
+        states.set(arm.id, {
+          arm,
+          boneById,
+          boneByName,
+          slotToBone,
+          params,
+          paramMeta,
+          blendTreesById,
+          triggers: new Set(),
+          layers,
+          poseRot: Object.assign({}, arm.pose || {}),
+          posePos: Object.assign({}, arm.posePos || {}),
+          poseScale: Object.assign({}, arm.poseScale || {}),
+          manualPoseRot: {},
+          manualPosePos: {},
+          manualPoseScale: {},
+          ikOverrides: new Map(),
+          lookAtOverride: null,
+          fingerOverrides: { left: {}, right: {} },
+          footOverride: null,
+          rootMotionOverride: null,
+          prevRootSampled: false,
+          prevRootPos: [0, 0, 0],
+          prevRootYaw: 0,
+        });
+      }
+      const clipState = { id: null, time: 0, speed: 1, loop: true, playing: false };
+
+      const resolveArm = (q) => {
+        if (!q) {
+          if (bpPlayerId) {
+            const pMatch = resolveArm(bpPlayerId);
+            if (pMatch) return pMatch;
+          }
+          return states.values().next().value || null;
+        }
+        if (states.has(q)) return states.get(q);
+        for (const st of states.values()) {
+          if (st.arm.name === q || st.arm.parentId === q) return st;
+        }
+        const meshObj = (SCENE.objects || []).find((o) => o.id === q || o.name === q);
+        if (meshObj) {
+          if (meshObj.parentId && states.has(meshObj.parentId)) return states.get(meshObj.parentId);
+          for (const st of states.values()) {
+            if (st.arm.parentId === meshObj.id) return st;
+          }
+        }
+        return states.size === 1 ? (states.values().next().value || null) : null;
+      };
+
+      const resolveBoneId = (st, bq) => {
+        if (!st || !bq) return null;
+        if (st.boneById.has(bq)) return bq;
+        if (st.slotToBone.has(bq)) return st.slotToBone.get(bq);
+        const low = String(bq).toLowerCase();
+        const byN = st.boneByName.get(low);
+        if (byN) return byN.id;
+        for (const [k, v] of st.slotToBone.entries()) {
+          if (k.toLowerCase() === low) return v;
+        }
+        return null;
+      };
+
+      const sampleTrackAt = (kfs, frame) => {
+        if (!kfs || !kfs.length) return null;
+        if (kfs.length === 1 || frame <= kfs[0].frame) return [...kfs[0].value];
+        if (frame >= kfs[kfs.length - 1].frame) return [...kfs[kfs.length - 1].value];
+        for (let i = 0; i < kfs.length - 1; i++) {
+          const a = kfs[i], b = kfs[i + 1];
+          if (frame >= a.frame && frame <= b.frame) {
+            const span = Math.max(1e-5, b.frame - a.frame);
+            const t = (frame - a.frame) / span;
+            return [
+              a.value[0] + (b.value[0] - a.value[0]) * t,
+              a.value[1] + (b.value[1] - a.value[1]) * t,
+              a.value[2] + (b.value[2] - a.value[2]) * t,
+            ];
+          }
+        }
+        return [...kfs[0].value];
+      };
+
+      const sampleAction = (actionId, timeSec, armId) => {
+        const outRot = {}, outPos = {}, outScale = {};
+        const act = actionsById.get(actionId);
+        if (!act) return { rot: outRot, pos: outPos, scale: outScale, norm: 0 };
+        const fStart = act.frameStart || 0;
+        const fEnd = Math.max(fStart + 1, act.frameEnd || 60);
+        const fSpan = Math.max(1, fEnd - fStart);
+        const dur = fSpan / fps;
+        const localT = act.loop ? (((timeSec % dur) + dur) % dur) : Math.min(dur, Math.max(0, timeSec));
+        const frame = fStart + localT * fps;
+        for (const tr of act.tracks || []) {
+          if (tr.targetId && tr.targetId !== armId) continue;
+          const m = typeof tr.path === 'string' ? /^bone\.([^.]+)\.(rotation|position|scale)$/.exec(tr.path) : null;
+          if (!m) continue;
+          const boneId = m[1], ch = m[2];
+          const v = sampleTrackAt(tr.keys, frame);
+          if (!v) continue;
+          if (ch === 'position') outPos[boneId] = v;
+          else if (ch === 'scale') outScale[boneId] = v;
+          else outRot[boneId] = v;
+        }
+        return { rot: outRot, pos: outPos, scale: outScale, norm: localT / dur };
+      };
+
+      const accumWeightedSample = (dst, src, w) => {
+        for (const [k, v] of Object.entries(src)) {
+          const cur = dst[k] || [0, 0, 0];
+          dst[k] = [cur[0] + v[0] * w, cur[1] + v[1] * w, cur[2] + v[2] * w];
+        }
+      };
+
+      const sampleStatePose = (state, timeSec, st) => {
+        if (!state) return { rot: {}, pos: {}, scale: {}, norm: 0 };
+        const bt = state.motionType === 'blend_tree' && state.blendTreeId ? st.blendTreesById.get(state.blendTreeId) : null;
+        if (bt && (bt.motions || []).length) {
+          const ch = bt.motions;
+          let weights = [];
+          if (bt.blendType === '1d') {
+            const x = Number(st.params.get(bt.paramX) ?? 0);
+            const sorted = ch.map((c, idx) => ({ c, idx })).sort((a, b) => (a.c.threshold ?? 0) - (b.c.threshold ?? 0));
+            weights = new Array(ch.length).fill(0);
+            if (sorted.length === 1 || x <= (sorted[0].c.threshold ?? 0)) weights[sorted[0].idx] = 1;
+            else if (x >= (sorted[sorted.length - 1].c.threshold ?? 0)) weights[sorted[sorted.length - 1].idx] = 1;
+            else {
+              for (let i = 0; i < sorted.length - 1; i++) {
+                const t0 = sorted[i].c.threshold ?? 0, t1 = sorted[i + 1].c.threshold ?? 0;
+                if (x >= t0 && x <= t1) {
+                  const alpha = Math.abs(t1 - t0) < 1e-5 ? 0 : (x - t0) / (t1 - t0);
+                  weights[sorted[i].idx] = 1 - alpha;
+                  weights[sorted[i + 1].idx] = alpha;
+                  break;
+                }
+              }
+            }
+          } else {
+            const px = Number(st.params.get(bt.paramX) ?? 0);
+            const py = Number(st.params.get(bt.paramY || '') ?? 0);
+            let sum = 0;
+            weights = ch.map((c) => {
+              const dx = px - (c.position ? c.position[0] : 0);
+              const dy = py - (c.position ? c.position[1] : 0);
+              const d2 = dx * dx + dy * dy;
+              const w = d2 < 1e-5 ? 1e5 : 1 / d2;
+              sum += w;
+              return w;
+            });
+            if (sum > 0) weights = weights.map((w) => w / sum);
+          }
+          const outRot = {}, outPos = {}, outScale = {};
+          let maxW = -1, norm = 0;
+          for (let i = 0; i < ch.length; i++) {
+            const w = weights[i];
+            if (w <= 1e-4 || !ch[i].actionId) continue;
+            const s = sampleAction(ch[i].actionId, timeSec * (ch[i].speed || 1), st.arm.id);
+            accumWeightedSample(outRot, s.rot, w);
+            accumWeightedSample(outPos, s.pos, w);
+            accumWeightedSample(outScale, s.scale, w);
+            if (w > maxW) { maxW = w; norm = s.norm; }
+          }
+          return { rot: outRot, pos: outPos, scale: outScale, norm };
+        }
+        return state.actionId ? sampleAction(state.actionId, timeSec, st.arm.id) : { rot: {}, pos: {}, scale: {}, norm: 0 };
+      };
+
+      const blendTwoPoses = (a, b, alpha) => {
+        const res = { rot: {}, pos: {}, scale: {} };
+        const lerpMap = (ma, mb, def) => {
+          const out = {};
+          const keys = new Set([...Object.keys(ma || {}), ...Object.keys(mb || {})]);
+          for (const k of keys) {
+            const va = ma[k] || def, vb = mb[k] || def;
+            out[k] = [va[0] + (vb[0] - va[0]) * alpha, va[1] + (vb[1] - va[1]) * alpha, va[2] + (vb[2] - va[2]) * alpha];
+          }
+          return out;
+        };
+        res.rot = lerpMap(a.rot, b.rot, [0, 0, 0]);
+        res.pos = lerpMap(a.pos, b.pos, [0, 0, 0]);
+        res.scale = lerpMap(a.scale, b.scale, [1, 1, 1]);
+        return res;
+      };
+
+      const condMet = (st, c) => {
+        if (c.op === 'triggered') return st.triggers.has(c.param) || Boolean(st.params.get(c.param));
+        const val = st.params.get(c.param);
+        const num = Number(val ?? 0), cmp = Number(c.value ?? 0);
+        if (c.op === '>') return num > cmp;
+        if (c.op === '<') return num < cmp;
+        if (c.op === '>=') return num >= cmp;
+        if (c.op === '<=') return num <= cmp;
+        if (c.op === '==') return typeof val === 'boolean' || typeof c.value === 'boolean' ? Boolean(val) === Boolean(c.value) : Math.abs(num - cmp) < 1e-4;
+        if (c.op === '!=') return typeof val === 'boolean' || typeof c.value === 'boolean' ? Boolean(val) !== Boolean(c.value) : Math.abs(num - cmp) >= 1e-4;
+        return false;
+      };
+
+      const addRot = (st, slotOrId, rx, ry, rz, w = 1) => {
+        const bid = resolveBoneId(st, slotOrId);
+        if (!bid || w <= 1e-4) return;
+        const c = st.poseRot[bid] || [0, 0, 0];
+        st.poseRot[bid] = [c[0] + rx * w, c[1] + ry * w, c[2] + rz * w];
+      };
+
+      const stepMecanim = (dt, byId, mob) => {
+        if (clipState.playing) clipState.time += dt * clipState.speed;
+        for (const st of states.values()) {
+          const arm = st.arm;
+          const parentObj = (arm.parentId && byId.get(arm.parentId)) || (bpPlayerId && arm.id === bpPlayerId ? byId.get(bpPlayerId) : null);
+
+          // Auto-feed locomotion parameters when declared
+          const hostObj = parentObj || (SCENE.objects || []).find((o) => o.parentId === arm.id) || arm;
+          const vel = (hostObj && velMap.get(hostObj.id)) || [0, 0, 0];
+          let mx = (keys.has('d') || keys.has('arrowright') ? 1 : 0) - (keys.has('a') || keys.has('arrowleft') ? 1 : 0) + (mob ? mob.joyX : 0);
+          let mz = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0) + (mob ? mob.joyY : 0);
+          const inputMag = Math.hypot(mx, mz);
+          const speedVal = Math.max(Math.hypot(vel[0], vel[2]), inputMag * (keys.has('shift') ? 6 : 3.5));
+          if (arm.animator && arm.animator.autoFeedMovementParams !== false) {
+            if (st.paramMeta.has('Speed')) st.params.set('Speed', speedVal);
+            if (st.paramMeta.has('MoveX')) st.params.set('MoveX', mx);
+            if (st.paramMeta.has('MoveZ')) st.params.set('MoveZ', mz);
+            if (st.paramMeta.has('VerticalSpeed')) st.params.set('VerticalSpeed', vel[1]);
+            if (st.paramMeta.has('Grounded')) st.params.set('Grounded', (hostObj.position ? hostObj.position[1] <= 0.05 : true));
+            if (st.paramMeta.has('Sprinting')) st.params.set('Sprinting', keys.has('shift'));
+          }
+
+          const nextRot = {}, nextPos = {}, nextScale = {};
+
+          if (clipState.playing && clipState.id) {
+            const s = sampleAction(clipState.id, clipState.time, arm.id);
+            Object.assign(nextRot, s.rot);
+            Object.assign(nextPos, s.pos);
+            Object.assign(nextScale, s.scale);
+          }
+
+          if (arm.animator && arm.animator.enabled) {
+            for (const lrt of st.layers) {
+              const l = lrt.layer;
+              const lw = l.weight == null ? 1 : l.weight;
+              if (lw <= 1e-4) continue;
+              const curState = (l.states || []).find((s) => s.id === lrt.currentStateId) || (l.states && l.states[0]);
+              if (!curState) continue;
+              lrt.stateTimeSec += dt * (curState.speed || 1);
+              let sampled = sampleStatePose(curState, lrt.stateTimeSec, st);
+              const transitions = (l.transitions || []).filter((t) => t.fromStateId === '*' || t.fromStateId === curState.id);
+              for (const tr of transitions) {
+                if (tr.toStateId === curState.id) continue;
+                if (tr.hasExitTime && sampled.norm < (tr.exitTime == null ? 0.9 : tr.exitTime)) continue;
+                const ok = (tr.conditions || []).every((c) => condMet(st, c));
+                if (ok && ((tr.conditions && tr.conditions.length) || tr.hasExitTime)) {
+                  lrt.prevStateId = curState.id;
+                  lrt.prevStateTimeSec = lrt.stateTimeSec;
+                  lrt.currentStateId = tr.toStateId;
+                  lrt.stateTimeSec = 0;
+                  lrt.blendDurationSec = Math.max(0, tr.durationSec || 0);
+                  lrt.blendTimeSec = 0;
+                  break;
+                }
+              }
+              if (lrt.prevStateId && lrt.blendDurationSec > 1e-4) {
+                lrt.blendTimeSec += dt;
+                lrt.prevStateTimeSec += dt;
+                if (lrt.blendTimeSec >= lrt.blendDurationSec) {
+                  lrt.prevStateId = null;
+                } else {
+                  const ps = (l.states || []).find((s) => s.id === lrt.prevStateId);
+                  if (ps) {
+                    const prevSample = sampleStatePose(ps, lrt.prevStateTimeSec, st);
+                    sampled = blendTwoPoses(prevSample, sampled, lrt.blendTimeSec / lrt.blendDurationSec);
+                  }
+                }
+              }
+              const maskMode = l.mask || 'full_body';
+              const customSet = maskMode === 'custom' ? new Set(l.customBoneIds || []) : null;
+              const allowedSlots = maskMode !== 'custom' ? (MASK_SLOTS[maskMode] || null) : null;
+              const allowBone = (bid) => {
+                if (customSet) return customSet.has(bid);
+                if (!allowedSlots) return true;
+                for (const [slot, mappedBid] of st.slotToBone.entries()) {
+                  if (mappedBid === bid && allowedSlots.has(slot)) return true;
+                }
+                return false;
+              };
+              for (const [bid, v] of Object.entries(sampled.rot)) {
+                if (!allowBone(bid)) continue;
+                if (l.blendingMode === 'additive') {
+                  const cur = nextRot[bid] || [0, 0, 0];
+                  nextRot[bid] = [cur[0] + v[0] * lw, cur[1] + v[1] * lw, cur[2] + v[2] * lw];
+                } else {
+                  const cur = nextRot[bid] || [0, 0, 0];
+                  nextRot[bid] = [cur[0] * (1 - lw) + v[0] * lw, cur[1] * (1 - lw) + v[1] * lw, cur[2] * (1 - lw) + v[2] * lw];
+                }
+              }
+              for (const [bid, v] of Object.entries(sampled.pos)) {
+                if (!allowBone(bid)) continue;
+                nextPos[bid] = v;
+              }
+              for (const [bid, v] of Object.entries(sampled.scale)) {
+                if (!allowBone(bid)) continue;
+                nextScale[bid] = v;
+              }
+            }
+          }
+
+          st.poseRot = Object.assign({}, arm.pose || {}, nextRot);
+          st.posePos = Object.assign({}, arm.posePos || {}, nextPos);
+          st.poseScale = Object.assign({}, arm.poseScale || {}, nextScale);
+
+          const rig = arm.rigging;
+          if (rig && rig.enabled) {
+            const bc = rig.bodyControls;
+            if (bc && bc.enabled) {
+              if (bc.pelvisOffset) {
+                const hipBid = resolveBoneId(st, 'hips');
+                if (hipBid) {
+                  const hp = st.posePos[hipBid] || [0, 0, 0];
+                  st.posePos[hipBid] = [hp[0] + bc.pelvisOffset[0], hp[1] + bc.pelvisOffset[1], hp[2] + bc.pelvisOffset[2]];
+                }
+              }
+              if (bc.spineBend) addRot(st, 'spine', bc.spineBend[0], bc.spineBend[1], bc.spineBend[2], 1);
+              if (bc.chestBend) addRot(st, 'chest', bc.chestBend[0], bc.chestBend[1], bc.chestBend[2], 1);
+              if (bc.headBend) addRot(st, 'head', bc.headBend[0], bc.headBend[1], bc.headBend[2], 1);
+            }
+            const applyFingers = (side, f) => {
+              if (!f) return;
+              const ov = st.fingerOverrides[side] || {};
+              const eff = Object.assign({}, f, ov);
+              if (!eff.enabled) return;
+              const p = side === 'left' ? 'left' : 'right';
+              const sp = (eff.spread || 0) * 0.28;
+              const cThumb = (eff.thumbCurl || 0) * 1.1;
+              addRot(st, p + 'ThumbProximal', cThumb * 0.5, 0, -sp, 1);
+              addRot(st, p + 'ThumbIntermediate', cThumb * 0.65, 0, 0, 1);
+              addRot(st, p + 'ThumbDistal', cThumb * 0.55, 0, 0, 1);
+              const fingers = [['Index', eff.indexCurl || 0, -sp], ['Middle', eff.middleCurl || 0, 0], ['Ring', eff.ringCurl || 0, sp * 0.7], ['Pinky', eff.pinkyCurl || 0, sp * 1.3]];
+              for (const [fname, curl, spr] of fingers) {
+                const rad = curl * 1.35;
+                addRot(st, p + fname + 'Proximal', rad * 0.7, 0, spr, 1);
+                addRot(st, p + fname + 'Intermediate', rad * 0.85, 0, 0, 1);
+                addRot(st, p + fname + 'Distal', rad * 0.65, 0, 0, 1);
+              }
+            };
+            if (rig.fingerRig) {
+              applyFingers('left', rig.fingerRig.left);
+              applyFingers('right', rig.fingerRig.right);
+            }
+
+            const la = st.lookAtOverride || rig.lookAt;
+            if (la && la.enabled) {
+              const lw = la.weight == null ? 1 : la.weight;
+              let tp = la.targetPos || [0, 1.6, 4];
+              if (la.targetObjectId) {
+                const to = byId.get(la.targetObjectId);
+                if (to && to.position) tp = to.position;
+              }
+              const baseP = (hostObj && hostObj.position) || [0, 0, 0];
+              const dx = tp[0] - baseP[0], dy = tp[1] - (baseP[1] + 1.5), dz = tp[2] - baseP[2];
+              const baseYaw = (hostObj && hostObj.rotation && hostObj.rotation[1]) || 0;
+              const yawT = Math.max(-1.1, Math.min(1.1, Math.atan2(dx, dz) - baseYaw));
+              const pitchT = Math.max(-0.7, Math.min(0.7, -Math.atan2(dy, Math.max(0.05, Math.hypot(dx, dz)))));
+              addRot(st, 'neck', pitchT * 0.35, yawT * 0.35, 0, lw);
+              addRot(st, 'head', pitchT * (la.headWeight || 0.85), yawT * (la.headWeight || 0.85), 0, lw);
+            }
+
+            const fg = st.footOverride || rig.footGrounding;
+            if (fg && fg.enabled) {
+              const baseP = (hostObj && hostObj.position) || [0, 0, 0];
+              const fy = sampleTerrainHeightAt(baseP[0], baseP[2]);
+              if (fy !== null && hostObj && hostObj.position) {
+                hostObj.position[1] = Math.max(hostObj.position[1], fy + (fg.footOffset || 0));
+              }
+            }
+
+            for (const c of rig.twoBoneIK || []) {
+              const ov = st.ikOverrides.get(c.id) || st.ikOverrides.get(c.name) || (c.limbPreset && st.ikOverrides.get(c.limbPreset));
+              const en = ov && ov.enabled !== undefined ? ov.enabled : c.enabled;
+              const w = (ov && ov.weight !== undefined ? ov.weight : c.weight) ?? 1;
+              if (!en || w <= 1e-4) continue;
+              const tp = (ov && ov.targetPos) || c.targetPos || [0, 0, 0];
+              const rBone = st.boneById.get(c.rootBoneId), mBone = st.boneById.get(c.midBoneId);
+              if (rBone && mBone) {
+                const l1 = Math.max(0.05, Math.hypot(rBone.tail[0]-rBone.head[0], rBone.tail[1]-rBone.head[1], rBone.tail[2]-rBone.head[2]));
+                const l2 = Math.max(0.05, Math.hypot(mBone.tail[0]-mBone.head[0], mBone.tail[1]-mBone.head[1], mBone.tail[2]-mBone.head[2]));
+                const bp = (hostObj && hostObj.position) || [0, 0, 0];
+                const dx = tp[0] - (bp[0] + rBone.head[0]), dy = tp[1] - (bp[1] + rBone.head[1]), dz = tp[2] - (bp[2] + rBone.head[2]);
+                const dist = Math.max(0.01, Math.min(l1 + l2 - 1e-3, Math.hypot(dx, dy, dz)));
+                const cosK = Math.max(-1, Math.min(1, (l1 * l1 + l2 * l2 - dist * dist) / (2 * l1 * l2)));
+                const bend = Math.PI - Math.acos(cosK);
+                addRot(st, c.rootBoneId, Math.atan2(dz, Math.max(1e-3, -dy)) * 0.65 - bend * 0.35, 0, Math.atan2(dx, Math.max(1e-3, Math.hypot(dy, dz))) * 0.5, w);
+                addRot(st, c.midBoneId, bend, 0, 0, w);
+              }
+            }
+
+            const rm = st.rootMotionOverride || rig.rootMotion;
+            if (rm && rm.enabled && hostObj && hostObj.position && hostObj.rotation) {
+              const hipBid = resolveBoneId(st, rm.rootBoneSlot || 'hips') || (arm.bones && arm.bones[0] && arm.bones[0].id);
+              const hp = (hipBid && st.posePos[hipBid]) || [0, 0, 0];
+              const hr = (hipBid && st.poseRot[hipBid]) || [0, 0, 0];
+              if (!st.prevRootSampled) {
+                st.prevRootSampled = true;
+                st.prevRootPos = [...hp];
+                st.prevRootYaw = hr[1] || 0;
+              } else {
+                const dx = (hp[0] - st.prevRootPos[0]);
+                const dy = (hp[1] - st.prevRootPos[1]);
+                const dz = (hp[2] - st.prevRootPos[2]);
+                const dyaw = (hr[1] - st.prevRootYaw);
+                st.prevRootPos = [...hp];
+                st.prevRootYaw = hr[1] || 0;
+                const yawH = hostObj.rotation[1] || 0;
+                const ch = Math.cos(yawH), sh = Math.sin(yawH);
+                if (rm.applyPositionXZ !== false && !rm.bakeIntoPose) {
+                  hostObj.position[0] += dx * ch + dz * sh;
+                  hostObj.position[2] += -dx * sh + dz * ch;
+                }
+                if (rm.applyPositionY && !rm.bakeIntoPose) hostObj.position[1] += dy;
+                if (rm.applyRotationY !== false && !rm.bakeIntoPose) hostObj.rotation[1] += dyaw;
+                if (hipBid && st.posePos[hipBid] && !rm.bakeIntoPose) {
+                  st.posePos[hipBid][0] = 0;
+                  st.posePos[hipBid][2] = 0;
+                }
+              }
+            }
+          }
+
+          // Apply manual script overrides on top
+          for (const [bid, v] of Object.entries(st.manualPoseRot)) st.poseRot[bid] = [...v];
+          for (const [bid, v] of Object.entries(st.manualPosePos)) st.posePos[bid] = [...v];
+          for (const [bid, v] of Object.entries(st.manualPoseScale)) st.poseScale[bid] = [...v];
+
+          st.triggers.clear();
+        }
+      };
+
+      return {
+        states,
+        resolveArm,
+        resolveBoneId,
+        stepMecanim,
+        setParam: (q, name, val) => {
+          const st = resolveArm(q);
+          if (!st) return;
+          st.params.set(String(name), val);
+        },
+        getParam: (q, name) => {
+          const st = resolveArm(q);
+          return st ? st.params.get(String(name)) : undefined;
+        },
+        setTrigger: (q, name) => {
+          const st = resolveArm(q);
+          if (st) st.triggers.add(String(name));
+        },
+        resetTrigger: (q, name) => {
+          const st = resolveArm(q);
+          if (st) st.triggers.delete(String(name));
+        },
+        getState: (q, layerIdx = 0) => {
+          const st = resolveArm(q);
+          if (!st) return '';
+          const l = st.layers[Math.max(0, Math.round(Number(layerIdx) || 0))];
+          if (!l) return '';
+          const cs = (l.layer.states || []).find((s) => s.id === l.currentStateId);
+          return (cs && cs.name) || l.currentStateId || '';
+        },
+        setBonePose: (q, boneIdOrSlot, patch) => {
+          const st = resolveArm(q);
+          if (!st) return;
+          const bid = resolveBoneId(st, boneIdOrSlot);
+          if (!bid) return;
+          if (patch.rotation) st.manualPoseRot[bid] = [Number(patch.rotation[0]) || 0, Number(patch.rotation[1]) || 0, Number(patch.rotation[2]) || 0];
+          if (patch.position) st.manualPosePos[bid] = [Number(patch.position[0]) || 0, Number(patch.position[1]) || 0, Number(patch.position[2]) || 0];
+          if (patch.scale) st.manualPoseScale[bid] = [Number(patch.scale[0]) || 1, Number(patch.scale[1]) || 1, Number(patch.scale[2]) || 1];
+        },
+        getBonePose: (q, boneIdOrSlot) => {
+          const st = resolveArm(q);
+          if (!st) return [0, 0, 0];
+          const bid = resolveBoneId(st, boneIdOrSlot);
+          return (bid && st.poseRot[bid]) || [0, 0, 0];
+        },
+        setIKTarget: (q, cid, targetPos, weight, enabled) => {
+          const st = resolveArm(q);
+          if (!st) return;
+          const prev = st.ikOverrides.get(cid) || {};
+          st.ikOverrides.set(cid, Object.assign({}, prev, targetPos ? { targetPos } : {}, weight !== undefined ? { weight } : {}, enabled !== undefined ? { enabled } : {}));
+        },
+        setLookAt: (q, cfg) => {
+          const st = resolveArm(q);
+          if (!st) return;
+          st.lookAtOverride = Object.assign({}, (st.arm.rigging && st.arm.rigging.lookAt) || {}, st.lookAtOverride || {}, cfg);
+        },
+        setFingerPose: (q, side, pose) => {
+          const st = resolveArm(q);
+          if (!st) return;
+          const s = String(side).toLowerCase().startsWith('l') ? 'left' : 'right';
+          st.fingerOverrides[s] = Object.assign({}, st.fingerOverrides[s], pose || {});
+        },
+        setFootGrounding: (q, enabled, weight) => {
+          const st = resolveArm(q);
+          if (!st) return;
+          st.footOverride = Object.assign({}, (st.arm.rigging && st.arm.rigging.footGrounding) || {}, { enabled: Boolean(enabled) }, weight !== undefined ? { weight: Number(weight) } : {});
+        },
+        setRootMotion: (q, enabled) => {
+          const st = resolveArm(q);
+          if (!st) return;
+          st.rootMotionOverride = Object.assign({}, (st.arm.rigging && st.arm.rigging.rootMotion) || {}, { enabled: Boolean(enabled) });
+        },
+        playClip: (id, speed = 1, loop = true) => { clipState.id = id; clipState.speed = Number(speed) || 1; clipState.loop = Boolean(loop); clipState.playing = true; clipState.time = 0; },
+        stopClip: () => { clipState.playing = false; },
+        setFrame: (id, f) => { clipState.id = id; clipState.time = (Number(f) || 0) / fps; },
+        getFrame: () => Math.round(clipState.time * fps),
+      };
+    })();
+    window.__PRISM_MECANIM__ = MECANIM;
+    const stepMecanim = MECANIM.stepMecanim;
+
     function stepRuntime(dt) {
       const g = SCENE.physics && SCENE.physics.enabled ? (SCENE.physics.gravity || 9.81) : 0;
       const byId = new Map(SCENE.objects.map((o) => [o.id, o]));
@@ -1415,6 +2020,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       }
 
       stepBlueprints(dt, byId);
+      stepMecanim(dt, byId, mob);
       renderUiOverlay();
       started = true;
 
@@ -1687,7 +2293,35 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         }
       }
 
-      if (!SCENE.objects.length) {
+      // Render standalone armatures if they have no visible parent/child mesh
+      for (const st of MECANIM.states.values()) {
+        const arm = st.arm;
+        const hasMesh = (SCENE.objects || []).some((o) => o.visible !== false && o.kind === 'mesh' && (o.id === arm.parentId || o.parentId === arm.id));
+        if (hasMesh) continue;
+        const host = (arm.parentId && SCENE.objects.find((o) => o.id === arm.parentId)) || arm;
+        const bx = host.position[0] || 0, by = host.position[1] || 0, bz = host.position[2] || 0;
+        const bry = (host.rotation && host.rotation[1]) || 0;
+        const cb = Math.cos(bry), sb = Math.sin(bry);
+        ctx.strokeStyle = 'rgba(139,124,255,0.85)';
+        ctx.fillStyle = 'rgba(53,214,200,0.9)';
+        ctx.lineWidth = 2;
+        for (const b of arm.bones || []) {
+          const r = st.poseRot[b.id] || [0, 0, 0];
+          const pOff = st.posePos[b.id] || [0, 0, 0];
+          const hLocal = [b.head[0] + pOff[0], b.head[1] + pOff[1], b.head[2] + pOff[2]];
+          const dLocal = rotXYZ([b.tail[0] - b.head[0], b.tail[1] - b.head[1], b.tail[2] - b.head[2]], r);
+          const tLocal = [hLocal[0] + dLocal[0], hLocal[1] + dLocal[1], hLocal[2] + dLocal[2]];
+          const hw = [bx + hLocal[0] * cb + hLocal[2] * sb, by + hLocal[1], bz - hLocal[0] * sb + hLocal[2] * cb];
+          const tw = [bx + tLocal[0] * cb + tLocal[2] * sb, by + tLocal[1], bz - tLocal[0] * sb + tLocal[2] * cb];
+          const pa = project(hw, w, h), pb = project(tw, w, h);
+          if (pa && pb) {
+            ctx.beginPath(); ctx.moveTo(pa[0], pa[1]); ctx.lineTo(pb[0], pb[1]); ctx.stroke();
+            ctx.beginPath(); ctx.arc(pa[0], pa[1], 3, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      }
+
+      if (!SCENE.objects.length && !(SCENE.armatures && SCENE.armatures.length)) {
         ctx.fillStyle = 'rgba(203,213,225,0.65)';
         ctx.font = '13px system-ui, sans-serif';
         ctx.textAlign = 'center';
@@ -2001,6 +2635,26 @@ end
             SetUIVisible: (v) => { const n = findUi(obj.id); if (n) n.visible = Boolean(v); },
             SetFOV: (fov) => { const c = (SCENE.cameras || []).find((x) => x.id === obj.id); if (c) c.fov = Number(fov)||50; },
             SetActiveCamera: () => { SCENE.activeCameraId = obj.id; },
+            PlayAnimation: (actionId, speed = 1, loop = true) => { window.__PRISM_MECANIM__?.playClip?.(String(actionId), speed, loop); },
+            SetAnimatorFloat: (param, val) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(param), Number(val)||0); },
+            GetAnimatorFloat: (param) => Number(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(param)) ?? 0),
+            SetAnimatorInt: (param, val) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(param), Math.round(Number(val)||0)); },
+            GetAnimatorInt: (param) => Math.round(Number(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(param)) ?? 0)),
+            SetAnimatorBool: (param, val) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(param), Boolean(val)); },
+            GetAnimatorBool: (param) => Boolean(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(param))),
+            SetAnimatorTrigger: (param) => { window.__PRISM_MECANIM__?.setTrigger?.(obj.id, String(param)); },
+            ResetAnimatorTrigger: (param) => { window.__PRISM_MECANIM__?.resetTrigger?.(obj.id, String(param)); },
+            GetAnimatorState: (layerIdx = 0) => window.__PRISM_MECANIM__?.getState?.(obj.id, Number(layerIdx)||0) || '',
+            SetBoneRotation: (boneIdOrSlot, rx, ry, rz) => { window.__PRISM_MECANIM__?.setBonePose?.(obj.id, String(boneIdOrSlot), { rotation: [Number(rx)||0, Number(ry)||0, Number(rz)||0] }); },
+            GetBoneRotation: (boneIdOrSlot) => { const r = window.__PRISM_MECANIM__?.getBonePose?.(obj.id, String(boneIdOrSlot)) || [0,0,0]; return { x: r[0], y: r[1], z: r[2] }; },
+            SetBonePosition: (boneIdOrSlot, px, py, pz) => { window.__PRISM_MECANIM__?.setBonePose?.(obj.id, String(boneIdOrSlot), { position: [Number(px)||0, Number(py)||0, Number(pz)||0] }); },
+            SetBoneScale: (boneIdOrSlot, sx, sy, sz) => { window.__PRISM_MECANIM__?.setBonePose?.(obj.id, String(boneIdOrSlot), { scale: [Number(sx)||1, Number(sy)||1, Number(sz)||1] }); },
+            SetIKTarget: (cid, x, y, z, w) => { window.__PRISM_MECANIM__?.setIKTarget?.(obj.id, String(cid), [Number(x)||0, Number(y)||0, Number(z)||0], w !== undefined ? Number(w) : 1, true); },
+            SetIKWeight: (cid, w) => { window.__PRISM_MECANIM__?.setIKTarget?.(obj.id, String(cid), undefined, Number(w)||0); },
+            SetLookAt: (x, y, z, w = 1) => { window.__PRISM_MECANIM__?.setLookAt?.(obj.id, { targetPos: [Number(x)||0, Number(y)||0, Number(z)||0], targetObjectId: null, weight: Number(w)||0, enabled: Number(w) > 0 }); },
+            SetFingerPose: (side, pose) => { window.__PRISM_MECANIM__?.setFingerPose?.(obj.id, String(side), safeJson(pose)); },
+            SetFootGrounding: (enabled, w) => { window.__PRISM_MECANIM__?.setFootGrounding?.(obj.id, Boolean(enabled), w !== undefined ? Number(w) : undefined); },
+            SetRootMotion: (enabled) => { window.__PRISM_MECANIM__?.setRootMotion?.(obj.id, Boolean(enabled)); },
           }, true);
         };
 
@@ -2073,7 +2727,20 @@ end
             }),
             Physics: withColon({ Raycast: () => null, GetTerrainHeight: () => 0 }),
             Audio: withColon({ Play: () => {}, Stop: () => {}, SetMasterVolume: () => {} }),
-            Animation: withColon({ Play: () => {}, Stop: () => {}, SetFrame: () => {}, GetFrame: () => 0 }),
+            Animation: withColon({
+              Play: (id, speed = 1, loop = true) => { window.__PRISM_MECANIM__?.playClip?.(String(id), speed, loop); },
+              Stop: () => { window.__PRISM_MECANIM__?.stopClip?.(); },
+              SetFrame: (id, f) => { window.__PRISM_MECANIM__?.setFrame?.(String(id), Number(f)||0); },
+              GetFrame: () => window.__PRISM_MECANIM__?.getFrame?.() ?? 0,
+              SetFloat: (t, p, v) => { window.__PRISM_MECANIM__?.setParam?.(t || SCENE.playerTargetId || '', String(p), Number(v)||0); },
+              SetBool: (t, p, v) => { window.__PRISM_MECANIM__?.setParam?.(t || SCENE.playerTargetId || '', String(p), Boolean(v)); },
+              SetTrigger: (t, p) => { window.__PRISM_MECANIM__?.setTrigger?.(t || SCENE.playerTargetId || '', String(p)); },
+              ResetTrigger: (t, p) => { window.__PRISM_MECANIM__?.resetTrigger?.(t || SCENE.playerTargetId || '', String(p)); },
+              GetState: (t, l = 0) => window.__PRISM_MECANIM__?.getState?.(t || SCENE.playerTargetId || '', Number(l)||0) || '',
+              SetBoneRotation: (t, b, rx, ry, rz) => { window.__PRISM_MECANIM__?.setBonePose?.(t || SCENE.playerTargetId || '', String(b), { rotation: [Number(rx)||0, Number(ry)||0, Number(rz)||0] }); },
+              SetIKTarget: (t, cid, x, y, z, w = 1) => { window.__PRISM_MECANIM__?.setIKTarget?.(t || SCENE.playerTargetId || '', String(cid), [Number(x)||0, Number(y)||0, Number(z)||0], Number(w)||0, true); },
+              SetLookAt: (t, x, y, z, w = 1) => { window.__PRISM_MECANIM__?.setLookAt?.(t || SCENE.playerTargetId || '', { targetPos: [Number(x)||0, Number(y)||0, Number(z)||0], targetObjectId: null, weight: Number(w)||0, enabled: Number(w) > 0 }); },
+            }),
             World: withColon({ SetFog: () => {}, SetBloom: () => {}, SetExposure: () => {} }),
             task: withColon({
               delay: (sec, fn) => {

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type {
-  ActionData, ArmatureData, CameraData, ExpressionWeights, LightData, MaterialData, MeshData,
+  ActionData, AnimationRiggingData, ArmatureData, CameraData, ExpressionWeights, LightData, MaterialData, MeshData,
   Project, SceneObject, Transform, Vec3,
 } from '../../types';
 import { evaluateModifiers } from '../modifiers/modifiers';
@@ -14,6 +14,9 @@ import {
 } from '../sim/sims';
 import { CrowdGroupRuntime } from '../sim/crowd';
 import { evaluateTrack } from '../anim/anim';
+import { AnimatorRuntimeSystem } from '../anim/animatorController';
+import { evaluateAnimationRigging, type RigSurfaceSampler } from '../anim/animationRigging';
+import { createDefaultAnimationRigging, ensureHumanoidAvatar } from '../rig/humanoidAvatar';
 import { sampleLipSyncAtFrame } from '../audio/lipSync';
 import { aspectValue, resolveCamera } from '../camera/cinematic';
 import { loadSkyboxAsset } from '../io/modelIO';
@@ -484,6 +487,9 @@ export class SceneRuntime {
   boneOverrides = new Map<string, Map<string, Vec3>>();
   bonePosOverrides = new Map<string, Map<string, Vec3>>();
   boneScaleOverrides = new Map<string, Map<string, Vec3>>();
+  animatorSystem = new AnimatorRuntimeSystem();
+  private runtimeRigOverrides = new Map<string, AnimationRiggingData>();
+  private activeAnimatorStates = new Map<string, Record<string, string>>();
   private playState = new Map<string, {
     dx: number;
     dy: number;
@@ -506,6 +512,9 @@ export class SceneRuntime {
   private supportRay = new THREE.Raycaster();
   private downDir = new THREE.Vector3(0, -1, 0);
   private rayOrigin = new THREE.Vector3();
+  private rigWorldPosScratch = new THREE.Vector3();
+  private rigWorldQuatScratch = new THREE.Quaternion();
+  private rigWorldEulerScratch = new THREE.Euler(0, 0, 0, 'XYZ');
 
   constructor(scene: THREE.Scene) {
     this.scene = scene;
@@ -4089,18 +4098,32 @@ export class SceneRuntime {
 
   private buildPoseSignature(
     armData: ArmatureData | undefined,
+    rigging: AnimationRiggingData | undefined,
     overrides: Map<string, Vec3> | undefined,
     posOver: Map<string, Vec3> | undefined,
     scaleOver: Map<string, Vec3> | undefined,
     expr: Partial<ExpressionWeights> | undefined,
     isIdentity: boolean,
     matElements: ArrayLike<number>,
+    armRt?: ArmatureRuntime,
   ): string {
     let sig = '';
     if (armData?.pose) {
       for (const k in armData.pose) {
         const v = armData.pose[k];
         sig += `b${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
+      }
+    }
+    if (armData?.posePos) {
+      for (const k in armData.posePos) {
+        const v = armData.posePos[k];
+        sig += `bp${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
+      }
+    }
+    if (armData?.poseScale) {
+      for (const k in armData.poseScale) {
+        const v = armData.poseScale[k];
+        sig += `bs${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
       }
     }
     if (overrides?.size) {
@@ -4118,6 +4141,14 @@ export class SceneRuntime {
         sig += `s${k}:${Math.round(v[0] * 1000)},${Math.round(v[1] * 1000)},${Math.round(v[2] * 1000)};`;
       }
     }
+    if (rigging?.enabled && armRt) {
+      sig += 'ik';
+      for (const bone of armRt.bones.values()) {
+        const q = bone.obj.quaternion;
+        const p = bone.obj.position;
+        sig += `${Math.round(q.x * 1000)},${Math.round(q.y * 1000)},${Math.round(q.z * 1000)},${Math.round(q.w * 1000)},${Math.round(p.y * 1000)};`;
+      }
+    }
     if (expr) {
       sig += `e${Math.round((expr.smile ?? 0) * 1000)},${Math.round((expr.frown ?? 0) * 1000)},${Math.round((expr.blink ?? 0) * 1000)},${Math.round((expr.jawOpen ?? 0) * 1000)},${Math.round((expr.browRaise ?? 0) * 1000)},${Math.round((expr.squint ?? 0) * 1000)};`;
     }
@@ -4128,9 +4159,38 @@ export class SceneRuntime {
     return sig;
   }
 
+  private getEffectiveRigging(armId: string, armData: ArmatureData): AnimationRiggingData | undefined {
+    return this.runtimeRigOverrides.get(armId) ?? armData.rigging;
+  }
+
+  private makeRigSampler(): RigSurfaceSampler {
+    return {
+      sampleGroundY: (x, y, z, excludeArmId) => {
+        const hitY = this.sampleSupportY(x, y, z, excludeArmId, 0);
+        return hitY !== null ? { y: hitY } : null;
+      },
+      getObjectWorldPosition: (targetObjId) => {
+        const rt = this.runtimes.get(targetObjId);
+        if (!rt) return null;
+        rt.group.updateWorldMatrix(true, false);
+        rt.group.getWorldPosition(this.rigWorldPosScratch);
+        return [this.rigWorldPosScratch.x, this.rigWorldPosScratch.y, this.rigWorldPosScratch.z];
+      },
+      getObjectWorldRotation: (targetObjId) => {
+        const rt = this.runtimes.get(targetObjId);
+        if (!rt) return null;
+        rt.group.updateWorldMatrix(true, false);
+        rt.group.getWorldQuaternion(this.rigWorldQuatScratch);
+        this.rigWorldEulerScratch.setFromQuaternion(this.rigWorldQuatScratch, 'XYZ');
+        return [this.rigWorldEulerScratch.x, this.rigWorldEulerScratch.y, this.rigWorldEulerScratch.z];
+      },
+    };
+  }
+
   updateSkeleton() {
     if (!this.project) return;
     const relCache = new Map<string, Map<string, THREE.Matrix4>>();
+    let rigSampler: RigSurfaceSampler | null = null;
     for (const obj of this.project.objects) {
       if (obj.kind !== 'armature' || !obj.armature) continue;
       const rt = this.runtimes.get(obj.id);
@@ -4140,7 +4200,13 @@ export class SceneRuntime {
       const overrides = this.boneOverrides.get(obj.id) ?? null;
       const posOver = this.bonePosOverrides.get(obj.id) ?? null;
       const scaleOver = this.boneScaleOverrides.get(obj.id) ?? null;
-      rt.armature.applyPose(obj.armature, overrides, posOver, scaleOver);
+      const effRig = this.getEffectiveRigging(obj.id, obj.armature);
+      const effArmData = effRig !== obj.armature.rigging ? { ...obj.armature, rigging: effRig } : obj.armature;
+      rt.armature.applyPose(effArmData, overrides, posOver, scaleOver);
+      if (effRig?.enabled) {
+        if (!rigSampler) rigSampler = this.makeRigSampler();
+        evaluateAnimationRigging(obj.id, rt.armature, effArmData, rigSampler);
+      }
       const rel = rt.armature.relativeMatrices();
       rt.armature.updateVisuals(rel);
       relCache.set(obj.id, rel);
@@ -4169,14 +4235,17 @@ export class SceneRuntime {
       }
       const attr = rt.mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
       const armData = this.objById.get(obj.skin.armatureId)?.armature;
+      const effRig = armData ? this.getEffectiveRigging(obj.skin.armatureId, armData) : undefined;
       const poseSig = this.buildPoseSignature(
         armData,
+        effRig,
         this.boneOverrides.get(obj.skin.armatureId),
         this.bonePosOverrides.get(obj.skin.armatureId),
         this.boneScaleOverrides.get(obj.skin.armatureId),
         rt.exprOverride ?? obj.expressions,
         isIdentity,
         meshToArm ? meshToArm.elements : armInv.elements,
+        armRt.armature,
       );
       const changed = deformSkin(
         rt.skin,
@@ -4193,6 +4262,326 @@ export class SceneRuntime {
         rt.mesh.geometry.computeBoundingSphere();
       }
     }
+  }
+
+  private resolveArmatureObject(idOrQuery?: string | null): SceneObject | null {
+    if (!this.project) return null;
+    const objs = this.project.objects;
+    if (!idOrQuery) {
+      return objs.find((o) => o.kind === 'armature' && o.armature) ?? null;
+    }
+    const direct =
+      this.objById.get(idOrQuery) ??
+      objs.find((o) => o.name === idOrQuery || o.name.toLowerCase() === idOrQuery.toLowerCase()) ??
+      null;
+    if (direct) {
+      if (direct.kind === 'armature' && direct.armature) return direct;
+      if (direct.skin?.armatureId) {
+        const linked = objs.find((o) => o.id === direct.skin!.armatureId && o.kind === 'armature' && o.armature);
+        if (linked) return linked;
+      }
+      // Look for descendant armature
+      const queue = [direct.id];
+      const visited = new Set<string>();
+      while (queue.length) {
+        const curId = queue.shift()!;
+        if (visited.has(curId)) continue;
+        visited.add(curId);
+        for (const candidate of objs) {
+          if (candidate.parentId !== curId) continue;
+          if (candidate.kind === 'armature' && candidate.armature) return candidate;
+          queue.push(candidate.id);
+        }
+      }
+      // Check parent if armature
+      if (direct.parentId) {
+        const parentArm = objs.find((o) => o.id === direct.parentId && o.kind === 'armature' && o.armature);
+        if (parentArm) return parentArm;
+      }
+    }
+    return null;
+  }
+
+  private resolveBoneIdOnArmature(armData: ArmatureData, boneIdOrSlotOrName: string): string | null {
+    if (!boneIdOrSlotOrName) return null;
+    const direct = armData.bones.find((b) => b.id === boneIdOrSlotOrName);
+    if (direct) return direct.id;
+    const lower = boneIdOrSlotOrName.trim().toLowerCase();
+    const byName = armData.bones.find((b) => b.name.toLowerCase() === lower);
+    if (byName) return byName.id;
+    const avatar = ensureHumanoidAvatar(armData);
+    for (const [slot, boneId] of Object.entries(avatar.boneMap)) {
+      if (boneId && slot.toLowerCase() === lower) return boneId;
+    }
+    return null;
+  }
+
+  private ensureRuntimeRiggingOverride(armId: string, armData: ArmatureData): AnimationRiggingData {
+    let rig = this.runtimeRigOverrides.get(armId);
+    if (!rig) {
+      rig = armData.rigging
+        ? structuredClone(armData.rigging)
+        : createDefaultAnimationRigging(armData);
+      this.runtimeRigOverrides.set(armId, rig);
+    }
+    return rig;
+  }
+
+  stepAnimators(dt: number, playerId?: string | null, keys?: Set<string>) {
+    if (!this.project || dt <= 0) return;
+    let needsSkeletonUpdate = false;
+    const inputMap = this.project.inputMap?.length
+      ? this.project.inputMap
+      : useSettings.getState().defaultInputMap;
+    const isSprinting = keys ? isInputActionPressed('sprint', inputMap, keys) : false;
+
+    for (const obj of this.project.objects) {
+      if (obj.kind !== 'armature' || !obj.armature) continue;
+      const effRig = this.getEffectiveRigging(obj.id, obj.armature);
+      if (effRig?.enabled) needsSkeletonUpdate = true;
+
+      const ctrl = obj.armature.animator;
+      if (!ctrl?.enabled || !ctrl.layers.length) continue;
+
+      if (ctrl.autoFeedMovementParams) {
+        // Determine root driver object (parent character controller if linked, else player or armature itself)
+        const driverId =
+          (obj.parentId && this.objById.get(obj.parentId)?.character ? obj.parentId : null) ??
+          (obj.character ? obj.id : null) ??
+          (playerId && (obj.parentId === playerId || obj.id === playerId) ? playerId : obj.id);
+        const ps = this.playState.get(driverId);
+        const body = this.physics.getBody(driverId);
+        const vx = body ? body.vel[0] : (ps?.velX ?? 0);
+        const vy = body ? body.vel[1] : (ps?.velY ?? 0);
+        const vz = body ? body.vel[2] : (ps?.velZ ?? 0);
+        const speed = Math.hypot(vx, vz);
+        const grounded = body ? body.grounded : (ps?.grounded ?? true);
+        this.animatorSystem.setParam(obj.id, ctrl, 'Speed', speed);
+        this.animatorSystem.setParam(obj.id, ctrl, 'MoveX', vx);
+        this.animatorSystem.setParam(obj.id, ctrl, 'MoveZ', vz);
+        this.animatorSystem.setParam(obj.id, ctrl, 'VerticalSpeed', vy);
+        this.animatorSystem.setParam(obj.id, ctrl, 'Grounded', grounded);
+        this.animatorSystem.setParam(obj.id, ctrl, 'Sprinting', isSprinting);
+      }
+
+      const armForEval = effRig !== obj.armature.rigging ? { ...obj.armature, rigging: effRig } : obj.armature;
+      const out = this.animatorSystem.stepArmature(this.project, obj.id, armForEval, dt);
+      if (!out) continue;
+
+      needsSkeletonUpdate = true;
+      this.activeAnimatorStates.set(obj.id, out.activeStateNames);
+
+      if (!this.boneOverrides.has(obj.id)) this.boneOverrides.set(obj.id, new Map());
+      const rotMap = this.boneOverrides.get(obj.id)!;
+      for (const [bId, r] of out.rotations) rotMap.set(bId, r);
+
+      if (!this.bonePosOverrides.has(obj.id)) this.bonePosOverrides.set(obj.id, new Map());
+      const posMap = this.bonePosOverrides.get(obj.id)!;
+      for (const [bId, p] of out.positions) posMap.set(bId, p);
+
+      if (!this.boneScaleOverrides.has(obj.id)) this.boneScaleOverrides.set(obj.id, new Map());
+      const scaleMap = this.boneScaleOverrides.get(obj.id)!;
+      for (const [bId, s] of out.scales) scaleMap.set(bId, s);
+
+      // Apply Root Motion to driver root transform/physics body
+      const rm = out.rootMotion;
+      if (Math.abs(rm.dx) > 1e-6 || Math.abs(rm.dy) > 1e-6 || Math.abs(rm.dz) > 1e-6 || Math.abs(rm.dyaw) > 1e-6) {
+        const rootTargetId =
+          (obj.parentId && this.runtimes.has(obj.parentId) && (this.objById.get(obj.parentId)?.character || this.physics.getBody(obj.parentId)))
+            ? obj.parentId
+            : obj.id;
+        const rootRt = this.runtimes.get(rootTargetId);
+        if (rootRt) {
+          const yaw = rootRt.group.rotation.y + rm.dyaw;
+          rootRt.group.rotation.y = yaw;
+          this.physics.setBodyRotation(rootTargetId, rootRt.group.rotation.x, yaw, rootRt.group.rotation.z);
+          const cosY = Math.cos(yaw);
+          const sinY = Math.sin(yaw);
+          const wx = rm.dx * cosY + rm.dz * sinY;
+          const wz = -rm.dx * sinY + rm.dz * cosY;
+          this.moveWithCollision(rootTargetId, wx, rm.dy, wz, true);
+          this.reflectionDirty = true;
+        }
+      }
+    }
+
+    if (needsSkeletonUpdate) {
+      this.updateSkeleton();
+    }
+  }
+
+  setAnimatorParam(targetId: string, name: string, value: number | boolean): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature?.animator) return false;
+    this.animatorSystem.setParam(armObj.id, armObj.armature.animator, name, value);
+    return true;
+  }
+
+  getAnimatorParam(targetId: string, name: string): number | boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature?.animator) return 0;
+    return this.animatorSystem.getParam(armObj.id, armObj.armature.animator, name);
+  }
+
+  setAnimatorTrigger(targetId: string, name: string): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature?.animator) return false;
+    this.animatorSystem.setTrigger(armObj.id, armObj.armature.animator, name);
+    return true;
+  }
+
+  resetAnimatorTrigger(targetId: string, name: string): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature?.animator) return false;
+    this.animatorSystem.resetTrigger(armObj.id, armObj.armature.animator, name);
+    return true;
+  }
+
+  getAnimatorState(targetId: string, layerIndex = 0): string {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature?.animator) return '';
+    const activeNames = this.activeAnimatorStates.get(armObj.id);
+    if (activeNames) {
+      const layer = armObj.armature.animator.layers[layerIndex];
+      if (layer && activeNames[layer.name]) return activeNames[layer.name];
+      const vals = Object.values(activeNames);
+      if (vals[layerIndex]) return vals[layerIndex];
+    }
+    const stateId = this.animatorSystem.getActiveStateName(armObj.id, layerIndex);
+    const layer = armObj.armature.animator.layers[layerIndex];
+    return layer?.states.find((s) => s.id === stateId)?.name ?? stateId;
+  }
+
+  setLiveBoneTransform(
+    targetId: string,
+    boneIdOrSlot: string,
+    patch: { rotation?: Vec3; position?: Vec3; scale?: Vec3 },
+  ): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature) return false;
+    const boneId = this.resolveBoneIdOnArmature(armObj.armature, boneIdOrSlot);
+    if (!boneId) return false;
+    if (patch.rotation) {
+      if (!this.boneOverrides.has(armObj.id)) this.boneOverrides.set(armObj.id, new Map());
+      this.boneOverrides.get(armObj.id)!.set(boneId, [...patch.rotation]);
+    }
+    if (patch.position) {
+      if (!this.bonePosOverrides.has(armObj.id)) this.bonePosOverrides.set(armObj.id, new Map());
+      this.bonePosOverrides.get(armObj.id)!.set(boneId, [...patch.position]);
+    }
+    if (patch.scale) {
+      if (!this.boneScaleOverrides.has(armObj.id)) this.boneScaleOverrides.set(armObj.id, new Map());
+      this.boneScaleOverrides.get(armObj.id)!.set(boneId, [
+        Math.max(0.01, patch.scale[0]),
+        Math.max(0.01, patch.scale[1]),
+        Math.max(0.01, patch.scale[2]),
+      ]);
+    }
+    this.updateSkeleton();
+    return true;
+  }
+
+  getLiveBoneRotation(targetId: string, boneIdOrSlot: string): Vec3 {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature) return [0, 0, 0];
+    const boneId = this.resolveBoneIdOnArmature(armObj.armature, boneIdOrSlot);
+    if (!boneId) return [0, 0, 0];
+    const ov = this.boneOverrides.get(armObj.id)?.get(boneId);
+    if (ov) return [...ov];
+    const base = armObj.armature.pose[boneId];
+    return base ? [...base] : [0, 0, 0];
+  }
+
+  setLiveIKTarget(
+    targetId: string,
+    constraintIdOrName: string,
+    targetPos?: Vec3,
+    weight?: number,
+    hintPos?: Vec3,
+    enabled?: boolean,
+  ): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature) return false;
+    const rig = this.ensureRuntimeRiggingOverride(armObj.id, armObj.armature);
+    const q = constraintIdOrName.trim().toLowerCase();
+    const ik = rig.twoBoneIK.find(
+      (c) => c.id === constraintIdOrName || c.name.toLowerCase() === q || (c.limbPreset && c.limbPreset.toLowerCase() === q),
+    );
+    if (!ik) return false;
+    rig.enabled = true;
+    if (enabled !== undefined) ik.enabled = enabled;
+    if (targetPos) ik.targetPos = [targetPos[0], targetPos[1], targetPos[2]];
+    if (hintPos) ik.hintPos = [hintPos[0], hintPos[1], hintPos[2]];
+    if (weight !== undefined) ik.weight = Math.max(0, Math.min(1, weight));
+    this.updateSkeleton();
+    return true;
+  }
+
+  setLiveLookAt(
+    targetId: string,
+    opts: { targetPos?: Vec3; targetObjectId?: string | null; weight?: number; enabled?: boolean },
+  ): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature) return false;
+    const rig = this.ensureRuntimeRiggingOverride(armObj.id, armObj.armature);
+    rig.enabled = true;
+    if (opts.enabled !== undefined) rig.lookAt.enabled = opts.enabled;
+    else rig.lookAt.enabled = true;
+    if (opts.targetPos) rig.lookAt.targetPos = [opts.targetPos[0], opts.targetPos[1], opts.targetPos[2]];
+    if (opts.targetObjectId !== undefined) rig.lookAt.targetObjectId = opts.targetObjectId;
+    if (opts.weight !== undefined) rig.lookAt.weight = Math.max(0, Math.min(1, opts.weight));
+    this.updateSkeleton();
+    return true;
+  }
+
+  setLiveFingerPose(
+    targetId: string,
+    side: 'left' | 'right',
+    pose: Partial<{
+      enabled: boolean;
+      weight: number;
+      thumbCurl: number;
+      indexCurl: number;
+      middleCurl: number;
+      ringCurl: number;
+      pinkyCurl: number;
+      spread: number;
+    }>,
+  ): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature) return false;
+    const rig = this.ensureRuntimeRiggingOverride(armObj.id, armObj.armature);
+    rig.enabled = true;
+    const targetHand = side === 'left' ? rig.fingerRig.left : rig.fingerRig.right;
+    if (pose.enabled !== undefined) targetHand.enabled = pose.enabled;
+    else targetHand.enabled = true;
+    if (pose.thumbCurl !== undefined) targetHand.thumbCurl = Math.max(-0.5, Math.min(1.5, pose.thumbCurl));
+    if (pose.indexCurl !== undefined) targetHand.indexCurl = Math.max(-0.5, Math.min(1.5, pose.indexCurl));
+    if (pose.middleCurl !== undefined) targetHand.middleCurl = Math.max(-0.5, Math.min(1.5, pose.middleCurl));
+    if (pose.ringCurl !== undefined) targetHand.ringCurl = Math.max(-0.5, Math.min(1.5, pose.ringCurl));
+    if (pose.pinkyCurl !== undefined) targetHand.pinkyCurl = Math.max(-0.5, Math.min(1.5, pose.pinkyCurl));
+    if (pose.spread !== undefined) targetHand.spread = Math.max(-1, Math.min(1, pose.spread));
+    this.updateSkeleton();
+    return true;
+  }
+
+  setLiveFootGrounding(targetId: string, enabled: boolean, weight?: number): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature) return false;
+    const rig = this.ensureRuntimeRiggingOverride(armObj.id, armObj.armature);
+    rig.enabled = true;
+    rig.footGrounding.enabled = enabled;
+    if (weight !== undefined) rig.footGrounding.weight = Math.max(0, Math.min(1, weight));
+    this.updateSkeleton();
+    return true;
+  }
+
+  setLiveRootMotion(targetId: string, enabled: boolean): boolean {
+    const armObj = this.resolveArmatureObject(targetId);
+    if (!armObj?.armature) return false;
+    const rig = this.ensureRuntimeRiggingOverride(armObj.id, armObj.armature);
+    rig.rootMotion.enabled = enabled;
+    return true;
   }
 
   stepSims(dt: number, playing: boolean, advanceCrowd = true, camera?: THREE.Camera) {
@@ -4747,6 +5136,9 @@ export class SceneRuntime {
     this.boneOverrides.clear();
     this.bonePosOverrides.clear();
     this.boneScaleOverrides.clear();
+    this.runtimeRigOverrides.clear();
+    this.activeAnimatorStates.clear();
+    this.animatorSystem.resetAll();
     this.animatedTransformIds.clear();
     if (this.project) this.rebuildPhysics(this.project);
     this.resetSims();

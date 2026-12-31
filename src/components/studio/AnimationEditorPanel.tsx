@@ -9,6 +9,9 @@ import { getModelHierarchyRoot, getModelSubtree } from '../../engine/scene/model
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import type { BoneData, Interpolation, Keyframe, SceneObject, Track, Vec3 } from '../../types';
 import { SelectField } from '../ui/controls';
+import { MecanimAvatarTab } from './mecanim/MecanimAvatarTab';
+import { MecanimRiggingTab } from './mecanim/MecanimRiggingTab';
+import { MecanimAnimatorTab } from './mecanim/MecanimAnimatorTab';
 
 const RAD_TO_DEG = 180 / Math.PI;
 const DEG_TO_RAD = Math.PI / 180;
@@ -69,6 +72,8 @@ export function AnimationEditorPanel() {
   const setSelection = useStudio((s) => s.setSelection);
   const setBone = useStudio((s) => s.setBone);
   const setBonePose = useStudio((s) => s.setBonePose);
+  const setBonePosePos = useStudio((s) => s.setBonePosePos);
+  const setBonePoseScale = useStudio((s) => s.setBonePoseScale);
   const applyFullBonePose = useStudio((s) => s.applyFullBonePose);
   const keyframeBone = useStudio((s) => s.keyframeBone);
   const keyframeAllBones = useStudio((s) => s.keyframeAllBones);
@@ -109,6 +114,9 @@ export function AnimationEditorPanel() {
   const [manualTargetId, setManualTargetId] = useState<string | null>(null);
   const [activePartId, setActivePartId] = useState<string | null>(null);
   const [activeChannel, setActiveChannel] = useState<'rotation' | 'position' | 'scale'>('rotation');
+  const [mecanimTab, setMecanimTab] = useState<'timeline' | 'avatar' | 'rigging' | 'animator'>('timeline');
+  const [boneChannel, setBoneChannel] = useState<'rotation' | 'position' | 'scale'>('rotation');
+  const [bodyRegion, setBodyRegion] = useState<'all' | 'head' | 'torso' | 'arms' | 'hands' | 'legs'>('all');
 
   const treeBodyRef = useRef<HTMLDivElement>(null);
   const trackBodyRef = useRef<HTMLDivElement>(null);
@@ -234,8 +242,16 @@ export function AnimationEditorPanel() {
           const hasChildren = kids.length > 0;
           const isCollapsed = collapsedBones.has(b.id);
           const friendly = boneLabel(b.name);
-          const trackPath = `bone.${b.id}.rotation`;
-          const matches = !q || friendly.toLowerCase().includes(q) || b.name.toLowerCase().includes(q);
+          const trackPath = `bone.${b.id}.${boneChannel}`;
+          const lowerName = b.name.toLowerCase();
+          const inRegion =
+            bodyRegion === 'all' ||
+            (bodyRegion === 'head' && /head|neck|jaw|eye|cabeca|pescoco/.test(lowerName)) ||
+            (bodyRegion === 'torso' && /hips|pelvis|spine|chest|torso|quadril|coluna|peito/.test(lowerName)) ||
+            (bodyRegion === 'arms' && (/shoulder|clavicle|arm|elbow|forearm|ombro|braco|antebraco/.test(lowerName) && !/finger|thumb|index|middle|ring|pinky/.test(lowerName))) ||
+            (bodyRegion === 'hands' && /hand|wrist|finger|thumb|index|middle|ring|pinky|mao|dedo|polegar/.test(lowerName)) ||
+            (bodyRegion === 'legs' && /leg|thigh|calf|shin|knee|foot|toe|ankle|perna|coxa|joelho|pe/.test(lowerName));
+          const matches = inRegion && (!q || friendly.toLowerCase().includes(q) || lowerName.includes(q));
           if (matches) {
             list.push({
               id: `bone:${b.id}`,
@@ -279,7 +295,7 @@ export function AnimationEditorPanel() {
     }
 
     return list;
-  }, [project, targetObj, action, isArmature, bones, boneFilter, collapsedBones, revision]);
+  }, [project, targetObj, action, isArmature, bones, boneFilter, bodyRegion, boneChannel, collapsedBones, revision]);
 
   // Active bone or part for live Pose controls
   const activeBone = useMemo(() => {
@@ -319,6 +335,26 @@ export function AnimationEditorPanel() {
       if (v && v.length >= 3) return [v[0], v[1], v[2]];
     }
     return targetObj.armature.pose[activeBone.id] ?? [0, 0, 0];
+  }, [targetObj, activeBone, action, frame, revision]);
+
+  const currentBonePos: Vec3 = useMemo(() => {
+    if (!targetObj?.armature || !activeBone || !action) return [0, 0, 0];
+    const trk = action.tracks.find((t) => t.targetId === targetObj.id && t.path === `bone.${activeBone.id}.position`);
+    if (trk && trk.keys.length) {
+      const v = evaluateTrack(trk, frame);
+      if (v && v.length >= 3) return [v[0], v[1], v[2]];
+    }
+    return targetObj.armature.posePos?.[activeBone.id] ?? [0, 0, 0];
+  }, [targetObj, activeBone, action, frame, revision]);
+
+  const currentBoneScale: Vec3 = useMemo(() => {
+    if (!targetObj?.armature || !activeBone || !action) return [1, 1, 1];
+    const trk = action.tracks.find((t) => t.targetId === targetObj.id && t.path === `bone.${activeBone.id}.scale`);
+    if (trk && trk.keys.length) {
+      const v = evaluateTrack(trk, frame);
+      if (v && v.length >= 3) return [v[0], v[1], v[2]];
+    }
+    return targetObj.armature.poseScale?.[activeBone.id] ?? [1, 1, 1];
   }, [targetObj, activeBone, action, frame, revision]);
 
   // Live evaluated transform channel for non-bone or root transform
@@ -362,10 +398,20 @@ export function AnimationEditorPanel() {
 
   const updateBoneDeg = (axis: 0 | 1 | 2, degVal: number) => {
     if (!targetObj || !activeBone) return;
-    const nextRad: Vec3 = [...currentBoneRad] as Vec3;
-    nextRad[axis] = degVal * DEG_TO_RAD;
-    // Update bone pose and stamp keyframe at current frame when autoKey is enabled OR track already exists
-    setBonePose(targetObj.id, activeBone.id, nextRad, true);
+    if (boneChannel === 'position') {
+      const nextPos: Vec3 = [...currentBonePos] as Vec3;
+      nextPos[axis] = degVal;
+      setBonePosePos(targetObj.id, activeBone.id, nextPos, true);
+    } else if (boneChannel === 'scale') {
+      const nextScale: Vec3 = [...currentBoneScale] as Vec3;
+      nextScale[axis] = Math.max(0.05, degVal);
+      setBonePoseScale(targetObj.id, activeBone.id, nextScale, true);
+    } else {
+      const nextRad: Vec3 = [...currentBoneRad] as Vec3;
+      nextRad[axis] = degVal * DEG_TO_RAD;
+      // Update bone pose and stamp keyframe at current frame when autoKey is enabled OR track already exists
+      setBonePose(targetObj.id, activeBone.id, nextRad, true);
+    }
   };
 
   const updatePartChannelValue = (axis: 0 | 1 | 2, val: number) => {
@@ -388,8 +434,18 @@ export function AnimationEditorPanel() {
         const a = activeAction(p);
         const arm = p.objects.find((o) => o.id === targetObj.id);
         if (!a || !arm?.armature) return;
-        arm.armature.pose[activeBone.id] = currentBoneRad;
-        setKeyframe(a, targetObj.id, `bone.${activeBone.id}.rotation`, curFrame, currentBoneRad);
+        if (boneChannel === 'position') {
+          if (!arm.armature.posePos) arm.armature.posePos = {};
+          arm.armature.posePos[activeBone.id] = currentBonePos;
+          setKeyframe(a, targetObj.id, `bone.${activeBone.id}.position`, curFrame, currentBonePos);
+        } else if (boneChannel === 'scale') {
+          if (!arm.armature.poseScale) arm.armature.poseScale = {};
+          arm.armature.poseScale[activeBone.id] = currentBoneScale;
+          setKeyframe(a, targetObj.id, `bone.${activeBone.id}.scale`, curFrame, currentBoneScale);
+        } else {
+          arm.armature.pose[activeBone.id] = currentBoneRad;
+          setKeyframe(a, targetObj.id, `bone.${activeBone.id}.rotation`, curFrame, currentBoneRad);
+        }
       });
     } else if (activePart) {
       keyframeObject(activePart.id, ['position', 'rotation', 'scale']);
@@ -945,7 +1001,41 @@ end
         </div>
       )}
 
-      {/* Main Split Workspace */}
+      {/* Mecanim Workspace Switcher when editing an Armature */}
+      {isArmature && targetObj?.armature && (
+        <div className="mecanim-tabs" role="tablist" aria-label="Módulos Mecanim">
+          <button
+            type="button"
+            className={`mecanim-tab-btn${mecanimTab === 'timeline' ? ' active' : ''}`}
+            onClick={() => setMecanimTab('timeline')}
+          >
+            <PrismIcons.Filmstrip size={12} /> Timeline &amp; Ossos
+          </button>
+          <button
+            type="button"
+            className={`mecanim-tab-btn${mecanimTab === 'avatar' ? ' active' : ''}`}
+            onClick={() => setMecanimTab('avatar')}
+          >
+            <PrismIcons.PersonRig size={12} /> Avatar Humanoid &amp; Retarget
+          </button>
+          <button
+            type="button"
+            className={`mecanim-tab-btn${mecanimTab === 'rigging' ? ' active' : ''}`}
+            onClick={() => setMecanimTab('rigging')}
+          >
+            <PrismIcons.Target size={12} /> Animation Rigging &amp; IK
+          </button>
+          <button
+            type="button"
+            className={`mecanim-tab-btn${mecanimTab === 'animator' ? ' active' : ''}`}
+            onClick={() => setMecanimTab('animator')}
+          >
+            <PrismIcons.NodesRight size={12} /> Animator (FSM &amp; Blend Trees)
+          </button>
+        </div>
+      )}
+
+      {/* Main Split Workspace or Mecanim Sub-Workspaces */}
       {!targetObj ? (
         <div className="animed-empty">
           <PrismIcons.PersonRig size={22} style={{ color: 'var(--accent)' }} />
@@ -963,6 +1053,25 @@ end
             )}
           </div>
         </div>
+      ) : isArmature && targetObj.armature && mecanimTab === 'avatar' ? (
+        <MecanimAvatarTab
+          targetObj={targetObj}
+          armature={targetObj.armature}
+          actions={project.actions}
+          sceneObjects={project.objects}
+        />
+      ) : isArmature && targetObj.armature && mecanimTab === 'rigging' ? (
+        <MecanimRiggingTab
+          targetObj={targetObj}
+          armature={targetObj.armature}
+          sceneObjects={project.objects}
+        />
+      ) : isArmature && targetObj.armature && mecanimTab === 'animator' ? (
+        <MecanimAnimatorTab
+          targetObj={targetObj}
+          armature={targetObj.armature}
+          actions={project.actions}
+        />
       ) : (
         <div className="animed-split">
           {/* Left Column: Bone / Model Part Explorer + Live Pose & Easing Controls */}
@@ -992,6 +1101,28 @@ end
                 </div>
               )}
             </div>
+
+            {isArmature && (
+              <div className="mecanim-pill-bar" style={{ padding: '4px 6px', borderBottom: '1px solid var(--line)' }}>
+                {([
+                  ['all', 'Todos'],
+                  ['head', 'Cabeça'],
+                  ['torso', 'Tronco'],
+                  ['arms', 'Braços'],
+                  ['hands', 'Mãos/Dedos'],
+                  ['legs', 'Pernas'],
+                ] as const).map(([id, lbl]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={`animed-mini-pill${bodyRegion === id ? ' active' : ''}`}
+                    onClick={() => setBodyRegion(id)}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div
               className="animed-tree-body"
@@ -1067,33 +1198,41 @@ end
               })}
             </div>
 
-            {/* Compact Roblox-style Live Pose & Easing Inspector */}
+            {/* Compact Roblox/Mecanim-style Live Pose & Easing Inspector */}
             <div className="animed-pose-bar">
               <div className="animed-pose-head">
                 <span className="animed-pose-target">
                   {isArmature && activeBone ? boneLabel(activeBone.name) : `${activePart?.name ?? targetObj.name}`}
                 </span>
-                {(!isArmature || !activeBone) && (
-                  <div className="row" style={{ gap: 2 }}>
-                    {(['position', 'rotation', 'scale'] as const).map((ch) => (
+                <div className="row" style={{ gap: 2 }}>
+                  {(['rotation', 'position', 'scale'] as const).map((ch) => {
+                    const activeCh = isArmature && activeBone ? boneChannel === ch : activeChannel === ch;
+                    return (
                       <button
                         key={ch}
                         type="button"
-                        className={`animed-mini-pill${activeChannel === ch ? ' active' : ''}`}
-                        onClick={() => setActiveChannel(ch)}
+                        className={`animed-mini-pill${activeCh ? ' active' : ''}`}
+                        onClick={() => {
+                          if (isArmature && activeBone) setBoneChannel(ch);
+                          else setActiveChannel(ch);
+                        }}
                       >
                         {ch === 'position' ? 'Pos' : ch === 'rotation' ? 'Rot' : 'Esc'}
                       </button>
-                    ))}
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
                 {isArmature && activeBone && (
                   <button
                     type="button"
                     className="btn tiny"
                     style={{ height: 18, padding: '0 5px', fontSize: 9.5 }}
-                    title="Zerar rotação deste osso"
-                    onClick={() => setBonePose(targetObj.id, activeBone.id, [0, 0, 0], false)}
+                    title="Zerar canal atual deste osso"
+                    onClick={() => {
+                      if (boneChannel === 'position') setBonePosePos(targetObj.id, activeBone.id, [0, 0, 0], false);
+                      else if (boneChannel === 'scale') setBonePoseScale(targetObj.id, activeBone.id, [1, 1, 1], false);
+                      else setBonePose(targetObj.id, activeBone.id, [0, 0, 0], false);
+                    }}
                   >
                     Zerar
                   </button>
@@ -1119,12 +1258,15 @@ end
               <div className="animed-axes">
                 {(['X', 'Y', 'Z'] as const).map((axisLabel, idx) => {
                   const ax = idx as 0 | 1 | 2;
-                  const isRot = (isArmature && Boolean(activeBone)) || activeChannel === 'rotation';
+                  const curMode = isArmature && activeBone ? boneChannel : activeChannel;
+                  const isRot = curMode === 'rotation';
                   const displayVal = isRot
                     ? deg(isArmature && activeBone ? currentBoneRad[ax] : currentChannelVec[ax])
-                    : Number(currentChannelVec[ax].toFixed(2));
-                  const min = isRot ? -180 : activeChannel === 'scale' ? 0.05 : -10;
-                  const max = isRot ? 180 : activeChannel === 'scale' ? 5 : 10;
+                    : Number((isArmature && activeBone
+                        ? (curMode === 'position' ? currentBonePos[ax] : currentBoneScale[ax])
+                        : currentChannelVec[ax]).toFixed(2));
+                  const min = isRot ? -180 : curMode === 'scale' ? 0.05 : -10;
+                  const max = isRot ? 180 : curMode === 'scale' ? 5 : 10;
                   const step = isRot ? 1 : 0.05;
                   return (
                     <div key={axisLabel} className={`animed-axis ax-${axisLabel.toLowerCase()}`}>

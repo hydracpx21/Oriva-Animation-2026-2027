@@ -11,7 +11,7 @@ import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type {
-  ActionData, BoneData, ID, Keyframe, MaterialData, MeshData, Project,
+  ActionData, ArmatureData, BoneData, ID, Keyframe, MaterialData, MeshData, Project,
   SceneObject, SkyboxData, TextureAsset, Track, Transform, Vec3,
 } from '../../types';
 import { baseObject, defaultMaterial, uid } from '../../lib/utils';
@@ -19,6 +19,7 @@ import { createFrameBudget, isCompactMobileDevice, yieldToMainThread } from '../
 import { runWithImportProgress } from '../../store/importProgressStore';
 import { bakeModelToEquirectangular360, loadEquirectangularTexture } from '../render/skyboxBaker';
 import { detectImportUnitScale, uniformScaleForTargetHeight } from '../scene/worldUnits';
+import { autoBuildHumanoidAvatar, createDefaultAnimationRigging } from '../rig/humanoidAvatar';
 
 export const SUPPORTED_MODEL_ACCEPT = '.glb,.gltf,.obj,.mtl,.bin,.fbx,.stl,.dae,.ply,.3mf';
 export const SUPPORTED_SKYBOX_ACCEPT = '.hdr,.exr,.png,.jpg,.jpeg,.webp,.glb,.gltf,.fbx,.obj,.dae,.stl,.ply,.3mf';
@@ -1292,11 +1293,18 @@ function extractArmatureForNode(
     });
   }
 
+  const armData: ArmatureData = { bones, pose: {}, display: 'octahedral' };
+  const autoAvatar = autoBuildHumanoidAvatar(armData);
+  if (autoAvatar.validated || Object.keys(autoAvatar.boneMap).length >= 5) {
+    armData.avatar = autoAvatar;
+    armData.rigging = createDefaultAnimationRigging(armData);
+  }
+
   const armObj: SceneObject = {
     ...baseObject('armature', `${name} · Armadura`, collectionId),
     transform: localTransform(armRoot),
     visible: armRoot.visible !== false,
-    armature: { bones, pose: {}, display: 'octahedral' },
+    armature: armData,
     physics: { enabled: false, mass: 1, gravity: false, isStatic: false },
   };
   return { armObj, armWorld, armInvWorld, boneIdByBone, boneDataById, boneRestById, restWorldInvById };
@@ -2108,6 +2116,31 @@ export function computeObjectsWorldBounds(objects: SceneObject[]): { min: Vec3; 
     }
   }
   if (!hasAny) {
+    for (const obj of objects) {
+      if (obj.kind !== 'mesh' || !obj.mesh) continue;
+      const wm = worldOf(obj);
+      const positions = obj.mesh.positions;
+      for (let i = 0; i < positions.length; i += 3) {
+        p.set(positions[i], positions[i + 1], positions[i + 2]).applyMatrix4(wm);
+        box.expandByPoint(p);
+        hasAny = true;
+      }
+    }
+  }
+  if (!hasAny) {
+    for (const obj of objects) {
+      if (obj.kind !== 'armature' || !obj.armature?.bones?.length) continue;
+      const wm = worldOf(obj);
+      for (const b of obj.armature.bones) {
+        p.set(b.head[0], b.head[1], b.head[2]).applyMatrix4(wm);
+        box.expandByPoint(p);
+        p.set(b.tail[0], b.tail[1], b.tail[2]).applyMatrix4(wm);
+        box.expandByPoint(p);
+        hasAny = true;
+      }
+    }
+  }
+  if (!hasAny) {
     return { min: [0, 0, 0], max: [0, 0, 0], center: [0, 0, 0], size: [0, 0, 0], hasGeometry: false };
   }
   box.getCenter(tmpPos);
@@ -2337,7 +2370,7 @@ async function applyImportOptions(
   } else if (effective.autoNormalizeScale === true) {
     const bounds = computeImportedBounds(objects);
     const boneNames: string[] = [];
-    const extraNames: string[] = [...materialNames];
+    const extraNames: string[] = [...materialNames, ...actions.map((a) => a.name).filter(Boolean)];
     for (const o of objects) {
       if (o.name) extraNames.push(o.name);
       if (o.armature?.bones?.length) {
@@ -2414,6 +2447,9 @@ export async function inspectModelFiles(files: File[]): Promise<ModelInspectInfo
   const format = (parsed.primaryFile.name.split('.').pop() ?? '').toUpperCase();
   const boundsSize: Vec3 = [size.x, size.y, size.z];
   const boneNames = [...bones].map((b) => b.name);
+  for (const clip of parsed.animations) {
+    if (clip.name) extraNames.push(clip.name);
+  }
   const detected = detectImportUnitScale(boundsSize, format, bones.size, {
     boneNames,
     fileName: parsed.primaryFile.name,

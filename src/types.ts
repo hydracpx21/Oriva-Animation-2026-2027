@@ -131,11 +131,236 @@ export interface BoneData {
   restWorldInv?: number[];
 }
 
+/* ------------------------------------------------------------------ */
+/* Mecanim Character Animation System (Avatar, IK, Blend Trees, FSM)   */
+/* ------------------------------------------------------------------ */
+
+export type HumanoidBoneSlot =
+  | 'hips' | 'spine' | 'chest' | 'upperChest' | 'neck' | 'head' | 'jaw' | 'leftEye' | 'rightEye'
+  | 'leftShoulder' | 'leftUpperArm' | 'leftLowerArm' | 'leftHand'
+  | 'rightShoulder' | 'rightUpperArm' | 'rightLowerArm' | 'rightHand'
+  | 'leftUpperLeg' | 'leftLowerLeg' | 'leftFoot' | 'leftToes'
+  | 'rightUpperLeg' | 'rightLowerLeg' | 'rightFoot' | 'rightToes'
+  | 'leftThumbProximal' | 'leftThumbIntermediate' | 'leftThumbDistal'
+  | 'leftIndexProximal' | 'leftIndexIntermediate' | 'leftIndexDistal'
+  | 'leftMiddleProximal' | 'leftMiddleIntermediate' | 'leftMiddleDistal'
+  | 'leftRingProximal' | 'leftRingIntermediate' | 'leftRingDistal'
+  | 'leftPinkyProximal' | 'leftPinkyIntermediate' | 'leftPinkyDistal'
+  | 'rightThumbProximal' | 'rightThumbIntermediate' | 'rightThumbDistal'
+  | 'rightIndexProximal' | 'rightIndexIntermediate' | 'rightIndexDistal'
+  | 'rightMiddleProximal' | 'rightMiddleIntermediate' | 'rightMiddleDistal'
+  | 'rightRingProximal' | 'rightRingIntermediate' | 'rightRingDistal'
+  | 'rightPinkyProximal' | 'rightPinkyIntermediate' | 'rightPinkyDistal';
+
+export interface HumanoidAvatarData {
+  enabled: boolean;
+  profileName: string;
+  boneMap: Partial<Record<HumanoidBoneSlot, ID>>;
+  hipsHeight: number;
+  skeletonHeight: number;
+  muscleLimits: boolean;
+  twistWeight: number;
+  validated: boolean;
+  missingRequired: HumanoidBoneSlot[];
+}
+
+export interface TwoBoneIKConstraintData {
+  id: ID;
+  name: string;
+  enabled: boolean;
+  limbPreset?: 'leftArm' | 'rightArm' | 'leftLeg' | 'rightLeg' | 'custom';
+  rootBoneId: ID | null;
+  midBoneId: ID | null;
+  tipBoneId: ID | null;
+  targetObjectId: ID | null;
+  targetPos: Vec3;
+  targetRot: Vec3;
+  matchTargetRotation: boolean;
+  hintObjectId: ID | null;
+  hintPos: Vec3;
+  weight: number;
+  hintWeight: number;
+  maintainLength: boolean;
+}
+
+export interface AimConstraintData {
+  id: ID;
+  name: string;
+  enabled: boolean;
+  boneId: ID | null;
+  targetObjectId: ID | null;
+  targetPos: Vec3;
+  aimAxis: Vec3;
+  upAxis: Vec3;
+  weight: number;
+  maxAngleDeg: number;
+}
+
+export interface HandFingerPoseData {
+  enabled: boolean;
+  thumbCurl: number;
+  indexCurl: number;
+  middleCurl: number;
+  ringCurl: number;
+  pinkyCurl: number;
+  spread: number;
+}
+
+export interface FootGroundingRigData {
+  enabled: boolean;
+  weight: number;
+  footOffset: number;
+  rayDistance: number;
+  maxStepHeight: number;
+  alignToNormal: boolean;
+  pelvisDropWeight: number;
+}
+
+export interface LookAtRigData {
+  enabled: boolean;
+  weight: number;
+  bodyWeight: number;
+  headWeight: number;
+  eyesWeight: number;
+  clampWeight: number;
+  targetObjectId: ID | null;
+  targetPos: Vec3;
+}
+
+export interface RootMotionConfig {
+  enabled: boolean;
+  applyPositionXZ: boolean;
+  applyPositionY: boolean;
+  applyRotationY: boolean;
+  rootBoneSlot: 'hips' | 'root';
+  bakeIntoPose: boolean;
+}
+
+export interface BodyPartRigControls {
+  enabled: boolean;
+  pelvisOffset: Vec3;
+  spineBend: Vec3;
+  chestBend: Vec3;
+  headBend: Vec3;
+}
+
+export interface AnimationRiggingData {
+  enabled: boolean;
+  rootMotion: RootMotionConfig;
+  footGrounding: FootGroundingRigData;
+  lookAt: LookAtRigData;
+  twoBoneIK: TwoBoneIKConstraintData[];
+  aimConstraints: AimConstraintData[];
+  fingerRig: {
+    left: HandFingerPoseData;
+    right: HandFingerPoseData;
+  };
+  bodyControls: BodyPartRigControls;
+}
+
+export type AnimatorParamType = 'float' | 'int' | 'bool' | 'trigger';
+
+export interface AnimatorParameter {
+  id: ID;
+  name: string;
+  type: AnimatorParamType;
+  defaultValue: number | boolean;
+}
+
+export type BlendTreeType = '1d' | '2d_directional' | '2d_cartesian';
+
+export interface BlendTreeChild {
+  id: ID;
+  actionId: ID | null;
+  threshold: number;
+  position: [number, number];
+  speed: number;
+  sourceArmatureId?: ID | null;
+}
+
+export interface BlendTreeData {
+  id: ID;
+  name: string;
+  blendType: BlendTreeType;
+  paramX: string;
+  paramY?: string;
+  motions: BlendTreeChild[];
+}
+
+export type AvatarMaskPreset =
+  | 'full_body'
+  | 'upper_body'
+  | 'lower_body'
+  | 'left_arm'
+  | 'right_arm'
+  | 'hands_only'
+  | 'head_only'
+  | 'custom';
+
+export type AnimatorConditionOp = '>' | '<' | '>=' | '<=' | '==' | '!=' | 'triggered';
+
+export interface AnimatorCondition {
+  param: string;
+  op: AnimatorConditionOp;
+  value: number | boolean;
+}
+
+export interface AnimatorStateData {
+  id: ID;
+  name: string;
+  motionType: 'clip' | 'blend_tree';
+  actionId: ID | null;
+  blendTreeId: ID | null;
+  sourceArmatureId?: ID | null;
+  speed: number;
+  loop: boolean;
+  mirror: boolean;
+  isDefault?: boolean;
+  x: number;
+  y: number;
+}
+
+export interface AnimatorTransitionData {
+  id: ID;
+  fromStateId: ID | '*';
+  toStateId: ID;
+  durationSec: number;
+  hasExitTime: boolean;
+  exitTime: number;
+  conditions: AnimatorCondition[];
+}
+
+export interface AnimatorLayerData {
+  id: ID;
+  name: string;
+  weight: number;
+  blendingMode: 'override' | 'additive';
+  mask: AvatarMaskPreset;
+  customBoneIds?: ID[];
+  states: AnimatorStateData[];
+  transitions: AnimatorTransitionData[];
+}
+
+export interface AnimatorControllerData {
+  enabled: boolean;
+  autoFeedMovementParams: boolean;
+  parameters: AnimatorParameter[];
+  blendTrees: BlendTreeData[];
+  layers: AnimatorLayerData[];
+}
+
 export interface ArmatureData {
   bones: BoneData[];
   /** Pose euler rotation per bone id (local bone space). */
   pose: Record<ID, Vec3>;
+  /** Optional pose local position offset per bone id. */
+  posePos?: Record<ID, Vec3>;
+  /** Optional pose local scale multiplier per bone id. */
+  poseScale?: Record<ID, Vec3>;
   display: 'octahedral' | 'stick' | 'wire';
+  avatar?: HumanoidAvatarData;
+  rigging?: AnimationRiggingData;
+  animator?: AnimatorControllerData;
 }
 
 export interface ParticleData {

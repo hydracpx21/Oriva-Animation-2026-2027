@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { PrismIcons } from '../ui/PrismIcons';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
@@ -292,7 +292,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     return playableTargets[0]?.id ?? null;
   }, [playTargetId, playableTargets, selectedObj]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const r = rendererRef.current;
     if (!r) return;
     r.setPlayMode({
@@ -319,10 +319,11 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     rendererRef.current?.setBoxSelectActive(boxSelectMode);
   }, [boxSelectMode]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const r = rendererRef.current;
     if (!r) return;
     r.resize();
+    if (playStatus !== 'stopped') r.renderNow();
     const raf = requestAnimationFrame(() => rendererRef.current?.resize());
     const t = window.setTimeout(() => rendererRef.current?.resize(), 80);
     return () => {
@@ -1004,7 +1005,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       />
       {project && (
         (playStatus === 'stopped' && (is2d || (hudHasNodes && (hudEnabled || hudNodeSelected))))
-        || (playStatus !== 'stopped' && (is2d || Boolean(validPlayCamera)))
+        || (playStatus !== 'stopped' && (is2d || (hudHasNodes && hudEnabled) || Boolean(validPlayCamera)))
       ) && <Ui2DOverlay />}
       {project && showTouchHud && (
         (playStatus === 'stopped' && !is2d)
@@ -1022,7 +1023,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
           <span>{is2d ? 'Solte imagens 2D na cena' : 'Solte modelos 3D ou imagens na cena'}</span>
         </div>
       )}
-      {(cameraView || (playStatus !== 'stopped' && Boolean(validPlayCamera))) && project && (
+      {(cameraView || (playStatus !== 'stopped' && playUseActiveCam && Boolean(validPlayCamera))) && project && (
         <CameraGuides project={project} framingOnly={playStatus !== 'stopped'} />
       )}
       {playStatus === 'stopped' && <CollabViewportOverlay rendererRef={rendererRef} />}

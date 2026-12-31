@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
-  ActionData, AIAgentData, AudioClip, BlueprintGraph, CharacterMovementConfig, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, ID, InputActionMapEntry, LightData, LuauScriptAsset, LuauScriptRunContext, MaterialData,
+  ActionData, AIAgentData, AnimationRiggingData, AnimatorControllerData, AudioClip, BlueprintGraph, CharacterMovementConfig, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, HumanoidAvatarData, ID, InputActionMapEntry, LightData, LuauScriptAsset, LuauScriptRunContext, MaterialData,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectAudioConfig, ProjectDebugConfig, ProjectStyleSettings,
   SceneEntry, SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
   Ui2DData, Ui2DKind, Vec3, VfxEffectData, Workspace,
@@ -25,6 +25,14 @@ import {
   shiftMeshVertices, splitLooseIslands, subdivideFaces,
 } from '../engine/edit/meshOps';
 import { createHumanoidArmature, createMannequinMesh, defaultExpressions, skinBinding } from '../engine/rig/humanoid';
+import {
+  autoBuildHumanoidAvatar,
+  createDefaultAnimationRigging,
+  createDefaultAnimatorController,
+  ensureHumanoidAvatar,
+  validateHumanoidAvatar,
+} from '../engine/rig/humanoidAvatar';
+import { retargetActionToArmature } from '../engine/anim/retargeting';
 import { defaultModifier, evaluateModifiers } from '../engine/modifiers/modifiers';
 import { keyframeLabel, objectChannelValue } from '../engine/anim/channels';
 import { ensureTrack, removeKeyframe, removeTrack, setKeyframe } from '../engine/anim/anim';
@@ -275,8 +283,15 @@ interface StudioState {
   keyframeBone: (id: ID, boneId: ID) => void;
   keyframeAllBones: (id: ID) => void;
   setBonePose: (id: ID, boneId: ID, pose: Vec3, coalesce?: boolean) => void;
+  setBonePosePos: (id: ID, boneId: ID, pos: Vec3, coalesce?: boolean) => void;
+  setBonePoseScale: (id: ID, boneId: ID, scale: Vec3, coalesce?: boolean) => void;
   applyFullBonePose: (id: ID, poseMap: Record<ID, Vec3>, label?: string) => void;
   resetPose: (id: ID) => void;
+  setArmatureAvatar: (id: ID, patch: Partial<HumanoidAvatarData>) => void;
+  autoBuildArmatureAvatar: (id: ID) => void;
+  setArmatureRigging: (id: ID, rigging: AnimationRiggingData, coalesce?: boolean) => void;
+  setArmatureAnimator: (id: ID, animator: AnimatorControllerData, coalesce?: boolean) => void;
+  retargetClipToArmature: (sourceActionId: ID, targetArmatureId: ID, sourceArmatureId?: ID | null, mirror?: boolean, name?: string) => ID | null;
   setExpression: (id: ID, key: keyof ExpressionWeights, value: number, coalesce?: boolean) => void;
   deleteKeysAtFrame: (id: ID) => void;
   updateKeyframe: (trackId: ID, keyId: ID, patch: Partial<{ frame: number; value: number[]; handleIn: [number, number]; handleOut: [number, number]; interp: 'bezier' | 'linear' | 'constant' }>, coalesce?: boolean) => void;
@@ -2854,6 +2869,36 @@ export const useStudio = create<StudioState>((set, get) => ({
     }, coalesce);
   },
 
+  setBonePosePos: (id, boneId, pos, coalesce = true) => {
+    get().mutate('Mover osso', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.armature) return;
+      if (!obj.armature.posePos) obj.armature.posePos = {};
+      obj.armature.posePos[boneId] = pos;
+      const action = activeActionOf(p);
+      if (action && (get().autoKey || action.tracks.some((t) => t.targetId === id && t.path === `bone.${boneId}.position`))) {
+        setKeyframe(action, id, `bone.${boneId}.position`, clock.frame, pos);
+      }
+    }, coalesce);
+  },
+
+  setBonePoseScale: (id, boneId, scale, coalesce = true) => {
+    get().mutate('Escalar osso', (p) => {
+      const obj = p.objects.find((o) => o.id === id);
+      if (!obj?.armature) return;
+      if (!obj.armature.poseScale) obj.armature.poseScale = {};
+      obj.armature.poseScale[boneId] = [
+        Math.max(0.05, scale[0]),
+        Math.max(0.05, scale[1]),
+        Math.max(0.05, scale[2]),
+      ];
+      const action = activeActionOf(p);
+      if (action && (get().autoKey || action.tracks.some((t) => t.targetId === id && t.path === `bone.${boneId}.scale`))) {
+        setKeyframe(action, id, `bone.${boneId}.scale`, clock.frame, obj.armature.poseScale[boneId]);
+      }
+    }, coalesce);
+  },
+
   applyFullBonePose: (id, poseMap, label = 'Aplicar pose') => {
     get().mutate(label, (p) => {
       const obj = p.objects.find((o) => o.id === id);
@@ -2873,6 +2918,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     const obj = p.objects.find((o) => o.id === id);
     if (!obj?.armature) return;
     obj.armature.pose = {};
+    obj.armature.posePos = {};
+    obj.armature.poseScale = {};
     if (get().autoKey) {
       const action = activeActionOf(p);
       if (action) {
@@ -2882,6 +2929,78 @@ export const useStudio = create<StudioState>((set, get) => ({
       }
     }
   }),
+
+  setArmatureAvatar: (id, patch) => get().mutate('Editar Avatar Humanoid', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj?.armature) return;
+    const base = ensureHumanoidAvatar(obj.armature);
+    const mergedBoneMap = { ...base.boneMap, ...(patch.boneMap ?? {}) };
+    const val = validateHumanoidAvatar(obj.armature.bones, mergedBoneMap);
+    obj.armature.avatar = {
+      ...base,
+      ...patch,
+      boneMap: mergedBoneMap,
+      ...val,
+    };
+  }),
+
+  autoBuildArmatureAvatar: (id) => get().mutate('Auto-Mapear Avatar Humanoid', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj?.armature) return;
+    const av = autoBuildHumanoidAvatar(obj.armature);
+    obj.armature.avatar = av;
+    if (!obj.armature.rigging) {
+      obj.armature.rigging = createDefaultAnimationRigging(obj.armature);
+    }
+    if (!obj.armature.animator) {
+      obj.armature.animator = createDefaultAnimatorController(p.actions[0]?.id ?? null);
+    }
+  }),
+
+  setArmatureRigging: (id, rigging, coalesce = true) => get().mutate('Atualizar Animation Rigging', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj?.armature) return;
+    obj.armature.rigging = structuredClone(rigging);
+  }, coalesce),
+
+  setArmatureAnimator: (id, animator, coalesce = true) => get().mutate('Atualizar Animator Controller', (p) => {
+    const obj = p.objects.find((o) => o.id === id);
+    if (!obj?.armature) return;
+    obj.armature.animator = structuredClone(animator);
+  }, coalesce),
+
+  retargetClipToArmature: (sourceActionId, targetArmatureId, sourceArmatureId = null, mirror = false, name) => {
+    let createdId: ID | null = null;
+    get().mutate('Retargeting Humanoid', (p) => {
+      const srcAct = p.actions.find((a) => a.id === sourceActionId);
+      const tgtArmObj = p.objects.find((o) => o.id === targetArmatureId && o.armature);
+      if (!srcAct || !tgtArmObj?.armature) return;
+      const inferredSourceId =
+        sourceArmatureId ??
+        srcAct.tracks.find((t) => t.path.startsWith('bone.'))?.targetId ??
+        null;
+      const srcArmObj = inferredSourceId
+        ? p.objects.find((o) => o.id === inferredSourceId && o.armature)
+        : null;
+      const effSrc = srcArmObj?.armature ? srcArmObj : tgtArmObj;
+      const fps = Math.max(1, p.render.fps || 30);
+      const baked = retargetActionToArmature(
+        srcAct,
+        effSrc.id,
+        effSrc.armature!,
+        tgtArmObj.id,
+        tgtArmObj.armature,
+        name,
+        fps,
+        mirror,
+      );
+      p.actions.push(baked);
+      p.activeActionId = baked.id;
+      createdId = baked.id;
+    });
+    if (createdId) get().log('Clipe retargetado com sucesso via Humanoid Avatar.');
+    return createdId;
+  },
 
   setExpression: (id, key, value, coalesce = true) => get().mutate('Expressão facial', (p) => {
     const obj = p.objects.find((o) => o.id === id);

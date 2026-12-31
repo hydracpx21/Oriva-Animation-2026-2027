@@ -724,7 +724,7 @@ html[data-mobile-device="true"] .studio.studio-mobile .axis-gizmo-3d canvas {
   height: 68px;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .vp-zoom-bar {
-  bottom: 8px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   height: 28px;
   gap: 6px;
   padding: 0 10px;
@@ -1094,13 +1094,13 @@ html[data-mobile-device="true"] .luau-backdrop.is-kb-open .luau-debugger {
 /* Mobile Isolated Real-Game Play Window & Compact Shader Dock */
 .studio.studio-mobile .studio-center-stage.is-isolated-runner.mode-windowed {
   width: min(88vw, 820px);
-  height: min(86dvh, 450px);
+  height: min(82dvh, calc(var(--prism-vh, 100dvh) - 28px), 440px);
 }
 .studio.studio-mobile .studio-center-stage.is-isolated-runner.mode-maximized {
-  top: 4px;
-  left: 4px;
-  right: 4px;
-  bottom: 4px;
+  top: max(4px, env(safe-area-inset-top, 0px));
+  left: max(4px, env(safe-area-inset-left, 0px));
+  right: max(4px, env(safe-area-inset-right, 0px));
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
 }
 .play-runner-chrome.is-compact {
   height: 34px;

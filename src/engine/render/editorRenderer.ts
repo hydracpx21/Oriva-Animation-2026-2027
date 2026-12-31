@@ -1075,6 +1075,10 @@ export class EditorRenderer {
         this.brushCursor.visible = false;
       }
     }
+    if (prevStatus !== opts.status) {
+      this.resize();
+      this.renderNow();
+    }
   }
 
   setPlayKeys(keys: Iterable<string>) {
@@ -1994,45 +1998,53 @@ export class EditorRenderer {
     const w = forOutput ? this.outputSize.width : (this.canvas.clientWidth || this.canvas.width || 1);
     const h = forOutput ? this.outputSize.height : (this.canvas.clientHeight || this.canvas.height || 1);
     const isPlaying = !forOutput && this.playStatus !== 'stopped';
-    const useCam = forOutput || this.cameraView || isPlaying;
+    const useCam = forOutput || this.cameraView || (isPlaying && this.playUseActiveCam);
     if (!useCam) {
       return {
         camera: this.camera,
         data: null as CameraData | null,
         rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) },
-        missingPlayCamera: false,
+        hasSceneCamera: false,
       };
     }
     const active = this.activeCameraRuntime(forOutput || isPlaying);
     if (!active) {
-      if (isPlaying) {
-        return {
-          camera: this.camera,
-          data: null as CameraData | null,
-          rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) },
-          missingPlayCamera: true,
-        };
-      }
       return {
         camera: this.camera,
         data: null as CameraData | null,
         rect: { x: 0, y: 0, width: w, height: h, aspect: w / Math.max(1, h) },
-        missingPlayCamera: false,
+        hasSceneCamera: false,
       };
     }
     const data = this.cameraDataFor(active.rt, active.obj);
     const rect = this.viewRect(w, h, data);
     this.applyCameraLens(active.camera, data, rect.aspect);
-    return { camera: active.camera, data, rect, missingPlayCamera: false };
+    return { camera: active.camera, data, rect, hasSceneCamera: true };
   }
 
-  private clearEmptyPlayScreen() {
-    const w = this.canvas.clientWidth || this.canvas.width || 1;
-    const h = this.canvas.clientHeight || this.canvas.height || 1;
-    this.renderer.setScissorTest(false);
-    this.renderer.setViewport(0, 0, w, h);
-    this.renderer.setClearColor(0x07090d, 1);
-    this.renderer.clear(true, true, true);
+  renderNow() {
+    if (this.disposed || !this.project) return;
+    const now = performance.now();
+    const timeSec = now / 1000;
+    const view = this.resolveRenderView(false);
+    const hidePlayHelpers = this.playStatus !== 'stopped';
+    if (hidePlayHelpers) {
+      this.runtime.setPlayHelpersHidden(true, false);
+    }
+    if (this.orthographic) {
+      this.orthoCamera.updateProjectionMatrix();
+    }
+    view.camera.updateMatrixWorld();
+    const activeCamView = this.cameraView || (hidePlayHelpers && view.hasSceneCamera);
+    const gridFocus = activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target;
+    this.runtime.applyDistanceCulling(view.camera);
+    this.runtime.updateGrid(view.camera, gridFocus);
+    this.runtime.updateEditorShadows(gridFocus, this._weatherCamWorldPos);
+    const baseExposure = view.data
+      ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
+      : this.runtime.globalExposure;
+    this.postPipeline.applyToneMapping(this.getEffectivePostSettings(), baseExposure);
+    this.renderScene(view.camera, view.rect, view.data, timeSec);
   }
 
   private stepPlaySubsystems(simDt: number, camera: THREE.Camera | null) {
@@ -2073,6 +2085,7 @@ export class EditorRenderer {
       camera ?? this.camera,
       usePlayMode.getState().playerMovementEnabled,
     );
+    this.runtime.stepAnimators(simDt, activePlayerId, liveKeys);
 
     // Mouse look (pointer lock / RMB-MMB drag) & Gamepad right-stick camera look in Play Mode
     if (this.playStatus === 'playing' && !this.playUseActiveCam) {
@@ -2297,6 +2310,36 @@ export class EditorRenderer {
       setExpression: (id, expr: keyof ExpressionWeights, weight) => {
         this.runtime.setLiveExpression(id, expr, weight);
       },
+      setAnimatorParam: (id, name, value) => {
+        this.runtime.setAnimatorParam(id, name, value);
+      },
+      getAnimatorParam: (id, name) => this.runtime.getAnimatorParam(id, name),
+      setAnimatorTrigger: (id, name) => {
+        this.runtime.setAnimatorTrigger(id, name);
+      },
+      resetAnimatorTrigger: (id, name) => {
+        this.runtime.resetAnimatorTrigger(id, name);
+      },
+      getAnimatorState: (id, layerIndex) => this.runtime.getAnimatorState(id, layerIndex),
+      setBonePose: (id, boneIdOrSlot, patch) => {
+        this.runtime.setLiveBoneTransform(id, boneIdOrSlot, patch);
+      },
+      getBonePose: (id, boneIdOrSlot) => this.runtime.getLiveBoneRotation(id, boneIdOrSlot),
+      setIKTarget: (id, constraintIdOrName, targetPos, weight, hintPos, enabled) => {
+        this.runtime.setLiveIKTarget(id, constraintIdOrName, targetPos, weight, hintPos, enabled);
+      },
+      setLookAtTarget: (id, opts) => {
+        this.runtime.setLiveLookAt(id, opts);
+      },
+      setFingerPose: (id, side, pose) => {
+        this.runtime.setLiveFingerPose(id, side, pose);
+      },
+      setFootGrounding: (id, enabled, weight) => {
+        this.runtime.setLiveFootGrounding(id, enabled, weight);
+      },
+      setRootMotion: (id, enabled) => {
+        this.runtime.setLiveRootMotion(id, enabled);
+      },
       getActiveCameraId: () => this.bpCameraOverrideId ?? this.activeCameraId ?? '',
       setActiveCamera: (cameraId) => {
         const camObj = proj.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
@@ -2484,7 +2527,7 @@ export class EditorRenderer {
       const action = this.activeAction();
       if (this.playStatus === 'playing') {
         const simDt = dt * Math.max(0.1, Math.min(4, clock.speed));
-        this.stepPlaySubsystems(simDt, view.missingPlayCamera ? null : view.camera);
+        this.stepPlaySubsystems(simDt, view.camera);
         view = this.resolveRenderView(false);
         this.lastFrame = clock.frame;
         this.fpsFrames += 1;
@@ -2524,13 +2567,6 @@ export class EditorRenderer {
           }
         }
       }
-    }
-
-    if (hidePlayHelpers && view.missingPlayCamera) {
-      this.clearEmptyPlayScreen();
-      engineProfiler.captureRenderer(this.renderer);
-      engineProfiler.endFrame(dt);
-      return;
     }
 
     if (hidePlayHelpers) {
@@ -2626,7 +2662,7 @@ export class EditorRenderer {
     this.renderer.shadowMap.enabled = this.editorShadowOverride !== null
       ? (this.editorShadowOverride && this.runtime.shadowsEnabled)
       : this.runtime.shadowsEnabled;
-    const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && !view.missingPlayCamera);
+    const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && view.hasSceneCamera);
     view.camera.updateMatrixWorld();
     const viewCamFar = (view.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far || 500;
     this.runtime.stepWeather(dt, view.camera.getWorldPosition(this._weatherCamWorldPos), viewCamFar);

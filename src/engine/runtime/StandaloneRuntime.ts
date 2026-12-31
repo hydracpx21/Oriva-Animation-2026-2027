@@ -11,6 +11,7 @@ import { LuauRuntime } from '../luau/LuauRuntime';
 import { audioEngine } from '../audio/audioEngine';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../camera/cinematic';
+import { resolveEngineMode } from '../scene/modeIsolation';
 import { StandaloneUi2DOverlay } from './ui2dOverlayDom';
 import { clearAllMobileControls, peekMobileControls } from '../input/mobileControlsState';
 import { isMobileDevice, isPhysicalKeyboardEvent } from '../../lib/uiMode';
@@ -254,12 +255,13 @@ export class StandaloneRuntime {
     this.uiOverlay.resize(w, h, aspectRatio);
   }
 
-  private activeRenderCamera(): THREE.Camera | null {
+  private activeRenderCamera(): THREE.Camera {
     const camObj = resolveValidPlayCamera(this.project, this.project.activeCameraId, this.bpCameraOverrideId);
-    if (!camObj) return null;
-    const rt = this.runtime.runtimes.get(camObj.id);
-    if (!rt?.camera || !this.runtime.isVisibleInHierarchy(rt.group)) return null;
-    return rt.camera;
+    if (camObj) {
+      const rt = this.runtime.runtimes.get(camObj.id);
+      if (rt?.camera && this.runtime.isVisibleInHierarchy(rt.group)) return rt.camera;
+    }
+    return resolveEngineMode(this.project) === '2d' ? this.orthoCamera : this.camera;
   }
 
   start() {
@@ -346,6 +348,7 @@ export class StandaloneRuntime {
     if (this.enablePlayerControls) {
       this.runtime.stepPlayControls(dt, this.playerTargetId, this.keys, renderCam ?? this.camera, true);
     }
+    this.runtime.stepAnimators(dt, this.playerTargetId, this.keys);
 
     // AI step
     const agents: SceneObject[] = this.project.objects.filter((o) => o.visible && o.aiAgent?.enabled);
@@ -517,6 +520,36 @@ export class StandaloneRuntime {
       setExpression: (id, expr: keyof ExpressionWeights, weight) => {
         this.runtime.setLiveExpression(id, expr, weight);
       },
+      setAnimatorParam: (id, name, value) => {
+        this.runtime.setAnimatorParam(id, name, value);
+      },
+      getAnimatorParam: (id, name) => this.runtime.getAnimatorParam(id, name),
+      setAnimatorTrigger: (id, name) => {
+        this.runtime.setAnimatorTrigger(id, name);
+      },
+      resetAnimatorTrigger: (id, name) => {
+        this.runtime.resetAnimatorTrigger(id, name);
+      },
+      getAnimatorState: (id, layerIndex) => this.runtime.getAnimatorState(id, layerIndex),
+      setBonePose: (id, boneIdOrSlot, patch) => {
+        this.runtime.setLiveBoneTransform(id, boneIdOrSlot, patch);
+      },
+      getBonePose: (id, boneIdOrSlot) => this.runtime.getLiveBoneRotation(id, boneIdOrSlot),
+      setIKTarget: (id, constraintIdOrName, targetPos, weight, hintPos, enabled) => {
+        this.runtime.setLiveIKTarget(id, constraintIdOrName, targetPos, weight, hintPos, enabled);
+      },
+      setLookAtTarget: (id, opts) => {
+        this.runtime.setLiveLookAt(id, opts);
+      },
+      setFingerPose: (id, side, pose) => {
+        this.runtime.setLiveFingerPose(id, side, pose);
+      },
+      setFootGrounding: (id, enabled, weight) => {
+        this.runtime.setLiveFootGrounding(id, enabled, weight);
+      },
+      setRootMotion: (id, enabled) => {
+        this.runtime.setLiveRootMotion(id, enabled);
+      },
       getActiveCameraId: () => this.bpCameraOverrideId ?? this.project.activeCameraId ?? '',
       setActiveCamera: (cameraId) => {
         const camObj = this.project.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
@@ -546,17 +579,8 @@ export class StandaloneRuntime {
 
     const size = this.renderer.getSize(this._sizeVec);
     const finalCam = this.activeRenderCamera();
-    this.uiOverlay.setVisible(Boolean(finalCam));
+    this.uiOverlay.setVisible(true);
     this.uiOverlay.flush();
-    if (!finalCam) {
-      this.renderer.setScissorTest(false);
-      this.renderer.setViewport(0, 0, Math.max(1, size.x), Math.max(1, size.y));
-      this.renderer.setClearColor(0x07090d, 1);
-      this.renderer.clear(true, true, true);
-      engineProfiler.captureRenderer(this.renderer);
-      engineProfiler.endFrame(dt);
-      return;
-    }
     finalCam.updateMatrixWorld();
     finalCam.getWorldPosition(this._camWorldPos);
     this.runtime.applyDistanceCulling(finalCam);
