@@ -14,7 +14,6 @@ import { LANGUAGES, type LanguageCode } from '../../i18n';
 import { useT } from '../../i18n/useT';
 import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
-import { useUpdaterStore } from '../../updater/updateService';
 import { openAboutLegal } from '../../data/aboutLegalDocs';
 
 type SettingsTab = 'appearance' | 'engine' | 'system';
@@ -61,12 +60,6 @@ export function SettingsMenu({
   const setLanguage = useSettings((s) => s.setLanguage);
   const setReduceMotion = useSettings((s) => s.setReduceMotion);
   const reset = useSettings((s) => s.reset);
-  const updaterCurrentVersion = useUpdaterStore((s) => s.currentVersion);
-  const updaterStatus = useUpdaterStore((s) => s.status);
-  const updaterRelease = useUpdaterStore((s) => s.release);
-  const updaterError = useUpdaterStore((s) => s.error);
-  const checkForUpdates = useUpdaterStore((s) => s.checkForUpdates);
-  const openUpdateModal = useUpdaterStore((s) => s.openModal);
 
   const markSaved = () => {
     setSaved(true);
@@ -335,56 +328,6 @@ export function SettingsMenu({
                           </button>
                         );
                       })}
-                    </div>
-                  </section>
-
-                  <section className="settings-section">
-                    <div className="settings-section-head">
-                      <h3>Atualizações (GitHub Releases)</h3>
-                      <p>Verifica novas versões oficiais do APK preservando projetos e configurações.</p>
-                    </div>
-                    <div className="settings-row updater-settings-row">
-                      <div>
-                        <b>Versão atual: v{updaterCurrentVersion}</b>
-                        <span>
-                          {updaterStatus === 'checking' && 'Verificando no GitHub Releases...'}
-                          {updaterStatus === 'up_to_date' && 'Você já está na versão mais recente.'}
-                          {updaterStatus === 'no_release' && 'Nenhuma release oficial com APK foi publicada ainda.'}
-                          {updaterStatus === 'update_available' && updaterRelease && `Nova versão disponível: v${updaterRelease.version}`}
-                          {updaterStatus === 'downloading' && 'Baixando atualização...'}
-                          {updaterStatus === 'permission_required' && 'Aguardando permissão do Android para instalar.'}
-                          {updaterStatus === 'installer_opened' && 'Instalador aberto. Confirme no Android para atualizar.'}
-                          {updaterStatus === 'error' && (updaterError || 'Não foi possível verificar atualizações.')}
-                          {updaterStatus === 'idle' && 'Verificação automática ativa ao iniciar o aplicativo.'}
-                        </span>
-                      </div>
-                      <div className="updater-settings-actions">
-                        {updaterRelease && (updaterStatus === 'update_available' || updaterStatus === 'permission_required') && (
-                          <button
-                            type="button"
-                            className="btn primary small"
-                            onClick={() => { close(); openUpdateModal(); }}
-                          >
-                            <PrismIcons.Download size={13} /> Atualizar agora
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn small"
-                          disabled={updaterStatus === 'checking' || updaterStatus === 'downloading'}
-                          onClick={() => {
-                            cinematicAudio.play('click');
-                            void checkForUpdates({ manual: true });
-                          }}
-                        >
-                          {updaterStatus === 'checking' ? (
-                            <PrismIcons.Refresh size={13} className="net-spin" />
-                          ) : (
-                            <PrismIcons.Refresh size={13} />
-                          )}
-                          {' '}Verificar atualizações
-                        </button>
-                      </div>
                     </div>
                   </section>
                 </>

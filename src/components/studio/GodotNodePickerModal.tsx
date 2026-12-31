@@ -138,12 +138,25 @@ function GodotNodeIcon({ def, size = 14 }: { def: GodotNodeDef; size?: number })
   if (n.includes('multiplayer')) return <PrismIcons.Persons size={s} />;
   if (n.includes('statusindicator')) return <PrismIcons.Info size={s} />;
 
+  // --- Materials & Shaders ---
+  if (def.builder.type === 'material') {
+    if (n.includes('glass') || n.includes('water')) return <PrismIcons.Droplet size={s} />;
+    if (n.includes('emissive')) return <PrismIcons.Bulb size={s} />;
+    if (n.includes('shadermaterial')) return <PrismIcons.Code size={s} />;
+    if (n.includes('toon')) return <PrismIcons.Brush size={s} />;
+    if (n.includes('chrome') || n.includes('gold') || n.includes('metal') || n.includes('iridescent')) {
+      return <PrismIcons.Diamond size={s} />;
+    }
+    return <PrismIcons.Palette size={s} />;
+  }
+
   // --- Geometry & Sprites by builder primitive ---
   if (def.builder.type === 'mesh') {
     const p = def.builder.primitive;
     if (p === 'sphere' || p === 'icosphere') return <PrismIcons.Sphere size={s} />;
     if (p === 'circle' || p === 'ring' || p === 'torus') return <PrismIcons.Circle size={s} />;
     if (p === 'cone' || p === 'prism' || p === 'wedge') return <PrismIcons.Terrain size={s} />;
+    if (p === 'arch') return <PrismIcons.Shapes3 size={s} />;
     if (p === 'plane' || p === 'quad' || p === 'grid') return <PrismIcons.Layers size={s} />;
     return <PrismIcons.Cube size={s} />;
   }
@@ -157,6 +170,7 @@ function GodotCategoryGlyph({ iconKey, size = 13 }: { iconKey: GodotNodeGroupKin
     case 'node': return <PrismIcons.Circle size={size - 2} />;
     case 'node2d': return <PrismIcons.Circle size={size - 1} />;
     case 'node3d': return <PrismIcons.Cube size={size} />;
+    case 'material': return <PrismIcons.Palette size={size} />;
     case 'csg': return <PrismIcons.Cubes3 size={size} />;
     case 'control': return <PrismIcons.LayoutCells size={size} />;
     case 'canvas': return <PrismIcons.Layers size={size} />;
@@ -453,6 +467,7 @@ export function GodotNodePickerModal({
                               <GodotNodeIcon def={def} size={14} />
                             </span>
                             <span className="orvia-godot-name">{def.className}</span>
+                            {def.aliasLabel && <span className="orvia-godot-alias">{def.aliasLabel}</span>}
                           </button>
                         );
                       })}

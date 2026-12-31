@@ -1044,23 +1044,36 @@ export const useStudio = create<StudioState>((set, get) => ({
         ? get().activeCollectionId!
         : p.collections[0]?.id ?? '';
     let createdId = '';
+    let appliedTargetName: string | null = null;
     get().mutate(`Adicionar ${def.className}`, (proj) => {
+      const prevIds = new Set(proj.objects.map((o) => o.id));
       const obj = instantiateGodotNodeInProject(proj, def, targetColId, {
         atPosition: options?.atPosition,
         parentId: options?.parentId ?? null,
       });
       createdId = obj.id;
+      if (prevIds.has(obj.id)) {
+        appliedTargetName = obj.name;
+      }
       set({
         selection: { ...emptySelection(), objectIds: [obj.id] },
         ...(obj.mesh?.materialId ? { activeMaterialId: obj.mesh.materialId } : {}),
         ...(obj.kind === 'armature' ? { mode: 'pose', workspace: 'rig' } : {}),
       });
     });
-    get().log(`Elemento adicionado: ${def.className} (${def.category})`);
-    notify(`${def.className} adicionado à cena.`, {
-      title: def.category,
-      variant: 'success',
-    });
+    if (appliedTargetName) {
+      get().log(`Material aplicado: ${def.className} -> ${appliedTargetName}`);
+      notify(`${def.className} aplicado em ${appliedTargetName}.`, {
+        title: def.category,
+        variant: 'success',
+      });
+    } else {
+      get().log(`Elemento adicionado: ${def.className} (${def.category})`);
+      notify(`${def.className} adicionado à cena.`, {
+        title: def.category,
+        variant: 'success',
+      });
+    }
     return createdId || null;
   },
 

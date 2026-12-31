@@ -17,7 +17,8 @@ export type GodotNodeGroupKind =
   | 'terrain'
   | 'csg'
   | 'xr'
-  | 'outline';
+  | 'outline'
+  | 'material';
 
 export type GodotNodeBuilder =
   | {
@@ -40,6 +41,29 @@ export type GodotNodeBuilder =
         colliderShape?: 'box' | 'sphere' | 'capsule' | 'plane' | 'polygon';
         isTrigger?: boolean;
       };
+    }
+  | {
+      type: 'material';
+      color: string;
+      roughness?: number;
+      metallic?: number;
+      emissive?: string;
+      emissiveIntensity?: number;
+      opacity?: number;
+      transparent?: boolean;
+      clearcoat?: number;
+      clearcoatRoughness?: number;
+      transmission?: number;
+      ior?: number;
+      thickness?: number;
+      sheen?: number;
+      sheenColor?: string;
+      iridescence?: number;
+      envMapIntensity?: number;
+      shaderModel?: 'pbr' | 'cel' | 'flat2d';
+      customShader?: boolean;
+      doubleSided?: boolean;
+      flatShading?: boolean;
     }
   | {
       type: 'light';
@@ -70,6 +94,8 @@ export type GodotNodeBuilder =
 export interface GodotNodeDef {
   id: string;
   className: string;
+  aliasLabel?: string;
+  searchAliases?: string;
   mode: '2d' | '3d';
   category: string;
   subCategory?: string;
@@ -101,6 +127,7 @@ export const GODOT_3D_CATEGORIES: string[] = [
   'Node',
   'Node3D',
   'Node3D / GeometryInstance3D',
+  'Node3D / Materiais & Shaders 3D',
   'Node3D / CSG',
   'Node3D / Física 3D',
   'Node3D / Luzes 3D',
@@ -145,9 +172,13 @@ const n3 = (
   builder: GodotNodeBuilder,
   properties?: Record<string, string | number | boolean>,
   subCategory?: string,
+  aliasLabel?: string,
+  searchAliases?: string,
 ): GodotNodeDef => ({
   id: `3d:${className}`,
   className,
+  aliasLabel,
+  searchAliases,
   mode: '3d',
   category,
   subCategory,
@@ -334,23 +365,46 @@ export const GODOT_3D_NODES: GodotNodeDef[] = [
   n3('SpawnPoint3D', 'Node3D', ['Node', 'Node3D', 'Marker3D', 'SpawnPoint3D'], 'Ponto de entrada para jogadores, NPCs e itens 3D.', 'node3d', { type: 'empty' }, { team: 'default', radius: 0.5 }),
   n3('AnchorGroup3D', 'Node3D', ['Node', 'Node3D', 'AnchorGroup3D'], 'Grupo organizador de cenários e submontagens 3D.', 'node3d', { type: 'group' }, { frozen: false }),
 
-  // 3. Node3D / GeometryInstance3D (16)
-  n3('MeshInstance3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'VisualInstance3D', 'GeometryInstance3D', 'MeshInstance3D'], 'Instância de malha 3D genérica com material PBR.', 'node3d', { type: 'mesh', primitive: 'cube', color: '#94a3b8' }, { castShadow: true }),
-  n3('MultiMeshInstance3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'VisualInstance3D', 'GeometryInstance3D', 'MultiMeshInstance3D'], 'Renderiza múltiplas instâncias 3D em lote (GPU instancing).', 'node3d', { type: 'mesh', primitive: 'cube', scale: [0.65, 0.65, 0.65], color: '#818cf8' }, { instanceCount: 32 }),
-  n3('BoxMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'BoxMesh'], 'Malha cúbica paramétrica 3D.', 'node3d', { type: 'mesh', primitive: 'cube', color: '#cbd5e1' }, { sizeX: 1, sizeY: 1, sizeZ: 1 }),
-  n3('SphereMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'SphereMesh'], 'Esfera UV suave para modelagem e colisões visuais.', 'node3d', { type: 'mesh', primitive: 'sphere', color: '#e2e8f0' }, { radius: 0.5, rings: 18 }),
-  n3('IcosphereMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'IcosphereMesh'], 'Esfera geodésica com topologia triangular uniforme.', 'node3d', { type: 'mesh', primitive: 'icosphere', color: '#94a3b8' }, { radius: 0.5, subdivisions: 2 }),
-  n3('CylinderMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CylinderMesh'], 'Cilindro 3D para pilares, rodas e tubulações.', 'node3d', { type: 'mesh', primitive: 'cylinder', color: '#cbd5e1' }, { radius: 0.5, height: 1 }),
-  n3('ConeMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'ConeMesh'], 'Cone geométrico 3D.', 'node3d', { type: 'mesh', primitive: 'cone', color: '#cbd5e1' }, { radius: 0.5, height: 1 }),
-  n3('CapsuleMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CapsuleMesh'], 'Cápsula vertical de 1,75 m ideal para avatares e protótipos.', 'node3d', { type: 'mesh', primitive: 'capsule', color: '#bfdbfe' }, { radius: 0.3, height: 1.15 }),
-  n3('PrismMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'PrismMesh'], 'Prisma triangular / cunha 3D para telhados e rampas.', 'node3d', { type: 'mesh', primitive: 'prism', color: '#cbd5e1' }, { width: 1.4, height: 1.2, depth: 1.4 }),
-  n3('TorusMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TorusMesh'], 'Toro (anel) geométrico 3D.', 'node3d', { type: 'mesh', primitive: 'torus', color: '#cbd5e1' }, { innerRadius: 0.3, outerRadius: 0.6 }),
-  n3('PlaneMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'PlaneMesh'], 'Plano subdividido 3D para pisos e superfícies.', 'node3d', { type: 'mesh', primitive: 'plane', color: '#64748b', physics: { enabled: false, isStatic: true } }, { size: 4 }),
-  n3('QuadMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'QuadMesh'], 'Quad vertical simples voltado para frente (Z+).', 'node3d', { type: 'mesh', primitive: 'quad', color: '#e2e8f0' }, { width: 1.6, height: 1.6 }),
-  n3('GridMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'GridMesh'], 'Malha em grade horizontal subdividida 3D.', 'node3d', { type: 'mesh', primitive: 'grid', color: '#475569', physics: { enabled: false, isStatic: true } }, { subdivisions: 8 }),
+  // 3. Node3D / GeometryInstance3D (21)
+  n3('MeshInstance3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'VisualInstance3D', 'GeometryInstance3D', 'MeshInstance3D'], 'Instância de malha 3D genérica com material PBR.', 'node3d', { type: 'mesh', primitive: 'cube', color: '#94a3b8' }, { castShadow: true }, undefined, 'Malha / Cubo', 'malha mesh cubo cube'),
+  n3('MultiMeshInstance3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'VisualInstance3D', 'GeometryInstance3D', 'MultiMeshInstance3D'], 'Renderiza múltiplas instâncias 3D em lote (GPU instancing).', 'node3d', { type: 'mesh', primitive: 'cube', scale: [0.65, 0.65, 0.65], color: '#818cf8' }, { instanceCount: 32 }, undefined, 'Multi-Malha', 'multimesh instancing'),
+  n3('CubeMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CubeMesh'], 'Cubo 3D sólido padrão com material PBR.', 'node3d', { type: 'mesh', primitive: 'cube', color: '#cbd5e1' }, { sizeX: 1, sizeY: 1, sizeZ: 1 }, undefined, 'Cubo', 'cubo cube bloco box'),
+  n3('BoxMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'BoxMesh'], 'Caixa / cubo paramétrico 3D.', 'node3d', { type: 'mesh', primitive: 'cube', color: '#cbd5e1' }, { sizeX: 1, sizeY: 1, sizeZ: 1 }, undefined, 'Caixa / Cubo', 'caixa cubo cube box'),
+  n3('PlaneMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'PlaneMesh'], 'Plano subdividido 3D para pisos e superfícies.', 'node3d', { type: 'mesh', primitive: 'plane', color: '#64748b', physics: { enabled: false, isStatic: true } }, { size: 4 }, undefined, 'Plano', 'plano plane chao piso'),
+  n3('GridMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'GridMesh'], 'Malha em grade horizontal subdividida 3D.', 'node3d', { type: 'mesh', primitive: 'grid', color: '#475569', physics: { enabled: false, isStatic: true } }, { subdivisions: 8 }, undefined, 'Grade', 'grade grid malha'),
+  n3('CircleMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CircleMesh'], 'Círculo / disco geométrico plano 3D.', 'node3d', { type: 'mesh', primitive: 'circle', color: '#cbd5e1' }, { radius: 1, segments: 32 }, undefined, 'Círculo', 'circulo circle disco'),
+  n3('SphereMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'SphereMesh'], 'Esfera UV suave para modelagem e colisões visuais.', 'node3d', { type: 'mesh', primitive: 'sphere', color: '#e2e8f0' }, { radius: 0.5, rings: 18 }, undefined, 'Esfera', 'esfera sphere bola'),
+  n3('IcosphereMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'IcosphereMesh'], 'Esfera geodésica com topologia triangular uniforme.', 'node3d', { type: 'mesh', primitive: 'icosphere', color: '#94a3b8' }, { radius: 0.5, subdivisions: 2 }, undefined, 'Icoesfera', 'icoesfera icosphere esfera'),
+  n3('CylinderMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CylinderMesh'], 'Cilindro 3D para pilares, rodas e tubulações.', 'node3d', { type: 'mesh', primitive: 'cylinder', color: '#cbd5e1' }, { radius: 0.5, height: 1 }, undefined, 'Cilindro', 'cilindro cylinder pilar tubo'),
+  n3('ConeMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'ConeMesh'], 'Cone geométrico 3D.', 'node3d', { type: 'mesh', primitive: 'cone', color: '#cbd5e1' }, { radius: 0.5, height: 1 }, undefined, 'Cone', 'cone piramide'),
+  n3('CapsuleMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CapsuleMesh'], 'Cápsula vertical de 1,75 m ideal para avatares e protótipos.', 'node3d', { type: 'mesh', primitive: 'capsule', color: '#bfdbfe' }, { radius: 0.3, height: 1.15 }, undefined, 'Cápsula', 'capsula capsule'),
+  n3('TorusMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TorusMesh'], 'Toro (anel) geométrico 3D.', 'node3d', { type: 'mesh', primitive: 'torus', color: '#cbd5e1' }, { innerRadius: 0.3, outerRadius: 0.6 }, undefined, 'Toro', 'toro torus rosquinha'),
+  n3('RingMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'RingMesh'], 'Anel fino 3D para aros, halos e detalhes.', 'node3d', { type: 'mesh', primitive: 'ring', color: '#cbd5e1' }, { radius: 0.55, thickness: 0.08 }, undefined, 'Anel', 'anel ring aro'),
+  n3('PrismMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'PrismMesh'], 'Prisma triangular 3D para telhados e geometrias angulares.', 'node3d', { type: 'mesh', primitive: 'prism', color: '#cbd5e1' }, { width: 1.4, height: 1.2, depth: 1.4 }, undefined, 'Prisma', 'prisma prism triangulo'),
+  n3('WedgeMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'WedgeMesh'], 'Rampa / cunha inclinada 3D para pisos e blockout.', 'node3d', { type: 'mesh', primitive: 'wedge', color: '#cbd5e1' }, { width: 1.6, height: 1.0, depth: 1.8 }, undefined, 'Rampa / Cunha', 'rampa wedge cunha'),
+  n3('ArchMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'ArchMesh'], 'Arco arquitetônico 3D para portais, pontes e janelas.', 'node3d', { type: 'mesh', primitive: 'arch', color: '#cbd5e1' }, { radius: 0.9, thickness: 0.28 }, undefined, 'Arco', 'arco arch portal'),
+  n3('QuadMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'QuadMesh'], 'Quad vertical simples voltado para frente (Z+).', 'node3d', { type: 'mesh', primitive: 'quad', color: '#e2e8f0' }, { width: 1.6, height: 1.6 }, undefined, 'Quad', 'quad placa painel'),
   n3('TubeTrailMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TubeTrailMesh'], 'Anel / tubo base para efeitos de trilha tubular.', 'node3d', { type: 'mesh', primitive: 'ring', color: '#38bdf8' }, { radius: 0.5, sections: 24 }),
   n3('RibbonTrailMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'RibbonTrailMesh'], 'Fita geométrica para rastros e banners 3D.', 'node3d', { type: 'mesh', primitive: 'quad', scale: [2.0, 0.35, 1], color: '#818cf8' }, { sections: 8 }),
-  n3('TextMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TextMesh'], 'Placa de suporte para texto extrudado 3D.', 'node3d', { type: 'mesh', primitive: 'cube', scale: [1.8, 0.55, 0.16], color: '#f8fafc' }, { text: 'ORVIA', depth: 0.16 }),
+  n3('TextMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TextMesh'], 'Placa de suporte para texto extrudado 3D.', 'node3d', { type: 'mesh', primitive: 'cube', scale: [1.8, 0.55, 0.16], color: '#f8fafc' }, { text: 'PRISM', depth: 0.16 }),
+
+  // 3b. Node3D / Materiais & Shaders 3D (16)
+  n3('StandardMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'BaseMaterial3D', 'StandardMaterial3D'], 'Material PBR padrão. Aplica ao objeto selecionado ou cria esfera de material na cena.', 'material', { type: 'material', color: '#cbd5e1', roughness: 0.48, metallic: 0.06 }, { roughness: 0.48, metallic: 0.06 }, undefined, 'PBR Padrão', 'material pbr standard padrao'),
+  n3('ORMMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'BaseMaterial3D', 'ORMMaterial3D'], 'Material PBR otimizado para mapas de Oclusão, Rugosidade e Metalicidade.', 'material', { type: 'material', color: '#94a3b8', roughness: 0.42, metallic: 0.25 }, { roughness: 0.42, metallic: 0.25 }, undefined, 'PBR ORM', 'material orm pbr textura'),
+  n3('ShaderMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'ShaderMaterial'], 'Material com Shader GLSL customizado ativo na GPU.', 'material', { type: 'material', color: '#6366f1', roughness: 0.35, metallic: 0.1, customShader: true }, { customShader: true }, undefined, 'Shader GLSL', 'shader glsl material custom'),
+  n3('ToonMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'ToonMaterial3D'], 'Material estilizado Cel / Toon com bandas definidas de luz e sombra.', 'material', { type: 'material', color: '#60a5fa', roughness: 0.65, metallic: 0, shaderModel: 'cel' }, { shaderModel: 'cel' }, undefined, 'Cel / Toon', 'toon cel anime estilizado material'),
+  n3('MetalMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'MetalMaterial3D'], 'Material metálico escovado PBR para estruturas, armas e máquinas.', 'material', { type: 'material', color: '#94a3b8', roughness: 0.26, metallic: 0.94, envMapIntensity: 1.35 }, { roughness: 0.26, metallic: 0.94 }, undefined, 'Metal Escovado', 'metal aco ferro aluminio material'),
+  n3('ChromeMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'ChromeMaterial3D'], 'Material cromo polido altamente refletivo para peças e espelhos.', 'material', { type: 'material', color: '#f1f5f9', roughness: 0.05, metallic: 1.0, clearcoat: 0.6, envMapIntensity: 1.8 }, { roughness: 0.05, metallic: 1.0 }, undefined, 'Cromo / Espelho', 'cromo chrome espelho reflexo metal material'),
+  n3('GoldMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'GoldMaterial3D'], 'Material ouro metálico PBR de alto brilho.', 'material', { type: 'material', color: '#f5b841', roughness: 0.18, metallic: 0.98, envMapIntensity: 1.5 }, { roughness: 0.18, metallic: 0.98 }, undefined, 'Ouro', 'ouro gold dourado metal material'),
+  n3('GlassMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'GlassMaterial3D'], 'Material vidro físico PBR com refração (IOR 1.52) e transmissão.', 'material', { type: 'material', color: '#dff4ff', roughness: 0.04, metallic: 0.0, opacity: 0.38, transparent: true, transmission: 0.92, ior: 1.52, thickness: 0.25, clearcoat: 0.85, envMapIntensity: 1.6 }, { transmission: 0.92, ior: 1.52 }, undefined, 'Vidro', 'vidro glass cristal transparente material'),
+  n3('WaterMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'WaterMaterial3D'], 'Material água cristalina PBR com refração (IOR 1.33) e reflexo especular.', 'material', { type: 'material', color: '#0ea5e9', roughness: 0.06, metallic: 0.05, opacity: 0.72, transparent: true, transmission: 0.78, ior: 1.33, thickness: 0.4, clearcoat: 1.0, envMapIntensity: 1.5 }, { transmission: 0.78, ior: 1.33 }, undefined, 'Água', 'agua water liquido material'),
+  n3('PlasticMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'PlasticMaterial3D'], 'Material plástico polido PBR com camada de verniz clearcoat.', 'material', { type: 'material', color: '#ef4444', roughness: 0.28, metallic: 0.0, clearcoat: 0.85, clearcoatRoughness: 0.08 }, { roughness: 0.28, clearcoat: 0.85 }, undefined, 'Plástico', 'plastico plastic verniz material'),
+  n3('RubberMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'RubberMaterial3D'], 'Material borracha fosca PBR para pneus, alças e proteções.', 'material', { type: 'material', color: '#1e293b', roughness: 0.9, metallic: 0.02 }, { roughness: 0.9, metallic: 0.02 }, undefined, 'Borracha', 'borracha rubber fosco pneu material'),
+  n3('WoodMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'WoodMaterial3D'], 'Material madeira natural PBR com acabamento semibrilho.', 'material', { type: 'material', color: '#8b5a2b', roughness: 0.76, metallic: 0.0 }, { roughness: 0.76, metallic: 0.0 }, undefined, 'Madeira', 'madeira wood tabua tronco material'),
+  n3('StoneMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'StoneMaterial3D'], 'Material pedra / concreto mineral PBR para cenários e arquitetura.', 'material', { type: 'material', color: '#64748b', roughness: 0.88, metallic: 0.02 }, { roughness: 0.88, metallic: 0.02 }, undefined, 'Pedra / Concreto', 'pedra concreto rocha stone tijolo material'),
+  n3('FabricMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'FabricMaterial3D'], 'Material tecido PBR com brilho microfibra (sheen) realista.', 'material', { type: 'material', color: '#4f46e5', roughness: 0.84, metallic: 0.0, sheen: 0.85, sheenColor: '#c7d2fe' }, { roughness: 0.84, sheen: 0.85 }, undefined, 'Tecido', 'tecido pano roupa fabric sheen material'),
+  n3('EmissiveMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'EmissiveMaterial3D'], 'Material neon emissivo PBR que emite luz e realce Bloom.', 'material', { type: 'material', color: '#38bdf8', roughness: 0.25, metallic: 0.1, emissive: '#38bdf8', emissiveIntensity: 2.6 }, { emissiveIntensity: 2.6 }, undefined, 'Neon / Emissivo', 'neon emissivo luz brilho glow material'),
+  n3('IridescentMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'StandardMaterial3D', 'IridescentMaterial3D'], 'Material furta-cor / holográfico PBR com camada iridescente.', 'material', { type: 'material', color: '#a855f7', roughness: 0.16, metallic: 0.55, iridescence: 1.0, clearcoat: 0.9, envMapIntensity: 1.5 }, { iridescence: 1.0, metallic: 0.55 }, undefined, 'Iridescente', 'iridescente holografico furta-cor material'),
 
   // 4. Node3D / CSG (7)
   n3('CSGCombiner3D', 'Node3D / CSG', ['Node', 'Node3D', 'VisualInstance3D', 'GeometryInstance3D', 'CSGShape3D', 'CSGCombiner3D'], 'Agrupa formas CSG para operações booleanas (União/Subtração).', 'csg', { type: 'group' }, { operation: 'union', useCollision: true }),
@@ -505,7 +559,7 @@ export function groupGodotNodesByCategory(
 
   for (const def of list) {
     if (q) {
-      const hay = `${def.className} ${def.category} ${def.description} ${def.inheritance.join(' ')}`.toLowerCase();
+      const hay = `${def.className} ${def.aliasLabel ?? ''} ${def.searchAliases ?? ''} ${def.category} ${def.description} ${def.inheritance.join(' ')}`.toLowerCase();
       if (!hay.includes(q)) continue;
     }
     const arr = buckets.get(def.category) ?? [];

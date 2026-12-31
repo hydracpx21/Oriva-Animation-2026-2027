@@ -1004,31 +1004,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </div>
               );
 
-              const roleBadge = bodyType === 'static'
-                ? { text: 'Estático · Mapa/Parede/Estrutura', color: '#34d399', bg: 'rgba(52, 211, 153, 0.12)', border: 'rgba(52, 211, 153, 0.32)' }
-                : bodyType === 'kinematic'
-                  ? { text: 'Cinemático · Personagem', color: '#38bdf8', bg: 'rgba(56, 189, 248, 0.12)', border: 'rgba(56, 189, 248, 0.32)' }
-                  : { text: 'Dinâmico · Corpo Rígido', color: '#60a5fa', bg: 'rgba(96, 165, 250, 0.12)', border: 'rgba(96, 165, 250, 0.32)' };
-
               return (
                 <Section title={is2d ? 'Física 2D & Colisores' : 'Física & Colisores'}>
-                  <div
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      alignSelf: 'flex-start',
-                      padding: '2px 8px',
-                      borderRadius: 6,
-                      fontSize: 10.5,
-                      fontWeight: 600,
-                      color: roleBadge.color,
-                      background: roleBadge.bg,
-                      border: `1px solid ${roleBadge.border}`,
-                      marginBottom: 4,
-                    }}
-                  >
-                    {roleBadge.text}
-                  </div>
                   <Field label="Tipo de Corpo">
                     <SelectField
                       value={bodyType}
@@ -1060,31 +1037,6 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     on={showColliders}
                     onChange={setShowColliders}
                   />
-                  {showColliders && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        gap: 8,
-                        fontSize: 9.5,
-                        color: 'var(--muted)',
-                        padding: '2px 0 4px',
-                      }}
-                    >
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#14d8b4' }} /> Estático
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#00b4ff' }} /> Dinâmico
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#f59e0b' }} /> Sensor
-                      </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                        <span style={{ width: 7, height: 7, borderRadius: 2, background: '#facc15' }} /> Selecionado
-                      </span>
-                    </div>
-                  )}
                   {!isStatic && (
                     <>
                       <ToggleRow

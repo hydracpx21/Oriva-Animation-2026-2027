@@ -17,6 +17,8 @@ import { normalizeLightData } from '../render/lightingUtils';
 import { createBlankTerrainData } from '../terrain/TerrainSystem';
 import { getLiveUi2DViewportSize, syncUi2DToTransform } from './ui2dSync';
 import { buildAutoPhysicsForObject, buildFittedColliderForObject } from '../physics/autoPhysics';
+import { DEFAULT_CUSTOM_FRAGMENT_SHADER, DEFAULT_CUSTOM_VERTEX_SHADER } from '../materials/nodegraph';
+import { defaultMaterialStyle } from '../style/animationStyle';
 import type { GodotNodeDef } from './godotNodesCatalog';
 
 /* ------------------------------------------------------------------ */
@@ -337,6 +339,60 @@ export function instantiateGodotNodeInProject(
       const autoPhys = buildAutoPhysicsForObject(obj, proj.objects);
       if (autoPhys) obj.physics = autoPhys;
     }
+  } else if (b.type === 'material') {
+    const baseStyle = defaultMaterialStyle();
+    const mat: MaterialData = {
+      ...defaultMaterial(def.aliasLabel ? `${def.className} (${def.aliasLabel})` : def.className),
+      color: b.color,
+      roughness: b.roughness ?? 0.5,
+      metallic: b.metallic ?? 0,
+      emissive: b.emissive ?? '#000000',
+      emissiveIntensity: b.emissiveIntensity ?? 0,
+      opacity: b.opacity ?? 1,
+      transparent: b.transparent ?? ((b.opacity ?? 1) < 1 || (b.transmission ?? 0) > 0),
+      doubleSided: b.doubleSided ?? false,
+      flatShading: b.flatShading ?? false,
+      clearcoat: b.clearcoat,
+      clearcoatRoughness: b.clearcoatRoughness,
+      transmission: b.transmission,
+      ior: b.ior,
+      thickness: b.thickness,
+      sheen: b.sheen,
+      sheenColor: b.sheenColor,
+      iridescence: b.iridescence,
+      envMapIntensity: b.envMapIntensity,
+      style: {
+        ...baseStyle,
+        shaderModel: b.shaderModel ?? baseStyle.shaderModel,
+      },
+      ...(b.customShader
+        ? {
+            customShader: {
+              enabled: true,
+              vertexCode: DEFAULT_CUSTOM_VERTEX_SHADER,
+              fragmentCode: DEFAULT_CUSTOM_FRAGMENT_SHADER,
+              intensity: 1,
+            },
+          }
+        : {}),
+    };
+    proj.materials.push(mat);
+
+    const targetMesh = parentId
+      ? proj.objects.find((o) => o.id === parentId && o.kind === 'mesh' && o.mesh)
+      : undefined;
+    if (targetMesh?.mesh) {
+      targetMesh.mesh.materialId = mat.id;
+      return targetMesh;
+    }
+
+    const mesh = buildGodotMesh('sphere');
+    obj = createMeshObject({ ...mesh, primitive: 'sphere' }, name, collectionId, mat.id);
+    obj.transform.position = options?.atPosition
+      ? [options.atPosition[0], options.atPosition[1], options.atPosition[2]]
+      : [0, 0, 0];
+    const autoPhys = buildAutoPhysicsForObject(obj, proj.objects);
+    if (autoPhys) obj.physics = autoPhys;
   } else if (b.type === 'light') {
     obj = baseObject('light', name, collectionId);
     const pos: Vec3 = b.is2d
