@@ -2695,6 +2695,82 @@ export class EditorRenderer {
     return { tris: Math.round(tris), verts, objects: this.runtime.runtimes.size };
   }
 
+  getCameraPose(): { position: Vec3; target: Vec3 } {
+    const cam = this.orthographic ? this.orthoCamera : this.perspCamera;
+    const t = this.orbit.target;
+    return {
+      position: [cam.position.x, cam.position.y, cam.position.z],
+      target: [t.x, t.y, t.z],
+    };
+  }
+
+  projectWorldToScreen(point: Vec3): { x: number; y: number; visible: boolean } {
+    const w = this.canvas.clientWidth || 1;
+    const h = this.canvas.clientHeight || 1;
+    const cam = this.orthographic ? this.orthoCamera : this.perspCamera;
+    const v = new THREE.Vector3(point[0], point[1], point[2]).project(cam);
+    const visible = v.z >= -1 && v.z <= 1;
+    return {
+      x: (v.x * 0.5 + 0.5) * w,
+      y: (-v.y * 0.5 + 0.5) * h,
+      visible,
+    };
+  }
+
+  getObjectScreenBounds(objectId: string): { x: number; y: number; width: number; height: number; visible: boolean } | null {
+    const rt = this.runtime.runtimes.get(objectId);
+    if (!rt) return null;
+    const w = this.canvas.clientWidth || 1;
+    const h = this.canvas.clientHeight || 1;
+    const cam = this.orthographic ? this.orthoCamera : this.perspCamera;
+    rt.group.updateWorldMatrix(true, true);
+    const box = new THREE.Box3().setFromObject(rt.group);
+    if (box.isEmpty()) {
+      const p = new THREE.Vector3();
+      rt.group.getWorldPosition(p);
+      const sp = p.project(cam);
+      if (sp.z < -1 || sp.z > 1) return null;
+      return {
+        x: (sp.x * 0.5 + 0.5) * w - 20,
+        y: (-sp.y * 0.5 + 0.5) * h - 20,
+        width: 40,
+        height: 40,
+        visible: true,
+      };
+    }
+    const corners = [
+      new THREE.Vector3(box.min.x, box.min.y, box.min.z),
+      new THREE.Vector3(box.max.x, box.min.y, box.min.z),
+      new THREE.Vector3(box.min.x, box.max.y, box.min.z),
+      new THREE.Vector3(box.max.x, box.max.y, box.min.z),
+      new THREE.Vector3(box.min.x, box.min.y, box.max.z),
+      new THREE.Vector3(box.max.x, box.min.y, box.max.z),
+      new THREE.Vector3(box.min.x, box.max.y, box.max.z),
+      new THREE.Vector3(box.max.x, box.max.y, box.max.z),
+    ];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    let anyVisible = false;
+    for (const c of corners) {
+      const p = c.project(cam);
+      if (p.z < -1 || p.z > 1) continue;
+      anyVisible = true;
+      const sx = (p.x * 0.5 + 0.5) * w;
+      const sy = (-p.y * 0.5 + 0.5) * h;
+      if (sx < minX) minX = sx;
+      if (sx > maxX) maxX = sx;
+      if (sy < minY) minY = sy;
+      if (sy > maxY) maxY = sy;
+    }
+    if (!anyVisible || !Number.isFinite(minX)) return null;
+    const pad = 4;
+    const x = minX - pad;
+    const y = minY - pad;
+    const width = Math.max(24, maxX - minX + pad * 2);
+    const height = Math.max(24, maxY - minY + pad * 2);
+    if (x + width < -40 || x > w + 40 || y + height < -40 || y > h + 40) return null;
+    return { x, y, width, height, visible: true };
+  }
+
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);

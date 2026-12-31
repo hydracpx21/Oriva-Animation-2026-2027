@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
 import { PrismIcons, PrismObjectIcon } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
+import { useCollab } from '../../store/collabStore';
+import { CollabAvatar } from './CollabPanel';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
 import {
@@ -119,6 +121,23 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addGodotNode = useStudio((s) => s.addGodotNode);
   const playTargetId = usePlayMode((s) => s.targetId);
+  const collabTeam = useCollab((s) => s.team);
+  const collabMemberId = useCollab((s) => s.memberId);
+  const collabPresences = useCollab((s) => s.presences);
+  const remoteSelectorsByObj = useMemo(() => {
+    const map = new Map<string, Array<{ memberId: string; nick: string; color: string }>>();
+    if (!collabTeam) return map;
+    for (const p of Object.values(collabPresences)) {
+      if (!p.online || p.memberId === collabMemberId) continue;
+      for (const objId of p.selectedObjectIds ?? []) {
+        const list = map.get(objId);
+        const item = { memberId: p.memberId, nick: p.nick, color: p.color };
+        if (list) list.push(item);
+        else map.set(objId, [item]);
+      }
+    }
+    return map;
+  }, [collabTeam, collabMemberId, collabPresences]);
 
   const [leftTab, setLeftTab] = useState<'scene' | 'import'>('scene');
   const [search, setSearch] = useState('');
@@ -504,6 +523,18 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               <PrismIcons.Flame size={11} />
             </button>
           )}
+
+          {(() => {
+            const selectors = remoteSelectorsByObj.get(obj.id);
+            if (!selectors?.length || editing === obj.id) return null;
+            return (
+              <span className="outliner-collab-tags" title={`Selecionado por: ${selectors.map((s) => s.nick).join(', ')}`}>
+                {selectors.slice(0, 3).map((s) => (
+                  <CollabAvatar key={s.memberId} name={s.nick} color={s.color} size="xs" title={s.nick} />
+                ))}
+              </span>
+            );
+          })()}
 
           <div
             className={`row-actions${!obj.visible || obj.locked ? ' pinned' : ''}`}

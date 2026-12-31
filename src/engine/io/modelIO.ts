@@ -582,12 +582,42 @@ function isIdentityTransform(t: Transform): boolean {
     && t.scale.every((v) => Math.abs(v - 1) < 1e-7);
 }
 
+function isFiniteMatrix4(m: THREE.Matrix4 | undefined | null): m is THREE.Matrix4 {
+  if (!m) return false;
+  const e = m.elements;
+  for (let i = 0; i < 16; i++) {
+    if (!Number.isFinite(e[i])) return false;
+  }
+  return Math.abs(m.determinant()) > 1e-12;
+}
+
+function isIdentityMatrix4(m: THREE.Matrix4, eps = 1e-4): boolean {
+  const e = m.elements;
+  return (
+    Math.abs(e[0] - 1) < eps && Math.abs(e[5] - 1) < eps && Math.abs(e[10] - 1) < eps && Math.abs(e[15] - 1) < eps &&
+    Math.abs(e[1]) < eps && Math.abs(e[2]) < eps && Math.abs(e[3]) < eps &&
+    Math.abs(e[4]) < eps && Math.abs(e[6]) < eps && Math.abs(e[7]) < eps &&
+    Math.abs(e[8]) < eps && Math.abs(e[9]) < eps && Math.abs(e[11]) < eps &&
+    Math.abs(e[12]) < eps && Math.abs(e[13]) < eps && Math.abs(e[14]) < eps
+  );
+}
+
+function matricesDiffer(a: ArrayLike<number>, b: ArrayLike<number>, eps = 1e-4): boolean {
+  for (let i = 0; i < 16; i++) {
+    if (Math.abs(a[i] - b[i]) > eps) return true;
+  }
+  return false;
+}
+
 async function geometryToMeshData(
   geometry: THREE.BufferGeometry,
   start = 0,
   count = -1,
   skeleton?: THREE.Skeleton,
   boneIdMap?: Map<THREE.Bone, ID>,
+  armWorld?: THREE.Matrix4,
+  boneRestWorldInvById?: Map<ID, THREE.Matrix4>,
+  flipWinding = false,
 ): Promise<MeshData | null> {
   const pos = geometry.getAttribute('position');
   if (!pos) return null;
@@ -611,6 +641,7 @@ async function geometryToMeshData(
   const colors: number[] = [];
   const skinBoneIds: ID[] = [];
   const skinBoneSlot = new Map<ID, number>();
+  const skinSlotBoneIndex: number[] = [];
   const skinIndices: number[] = [];
   const skinWeights: number[] = [];
   const faces: number[][] = [];
@@ -624,6 +655,7 @@ async function geometryToMeshData(
       slot = skinBoneIds.length;
       skinBoneIds.push(bid);
       skinBoneSlot.set(bid, slot);
+      skinSlotBoneIndex.push(boneIdx);
     }
     return slot;
   };
@@ -695,7 +727,7 @@ async function geometryToMeshData(
     if (!Number.isFinite(ax) || !Number.isFinite(ay) || !Number.isFinite(az)) continue;
     if (!Number.isFinite(bx) || !Number.isFinite(by) || !Number.isFinite(bz)) continue;
     if (!Number.isFinite(cx) || !Number.isFinite(cy) || !Number.isFinite(cz)) continue;
-    faces.push([vertex(a), vertex(b), vertex(c)]);
+    faces.push(flipWinding ? [vertex(a), vertex(c), vertex(b)] : [vertex(a), vertex(b), vertex(c)]);
   }
   if (!positions.length || !faces.length) return null;
   const data: MeshData = { positions, faces };
@@ -707,6 +739,30 @@ async function geometryToMeshData(
     data.skinBoneIds = skinBoneIds;
     data.skinIndices = skinIndices;
     data.skinWeights = skinWeights;
+    if (skeleton?.boneInverses?.length && armWorld) {
+      const bindInvs = new Array<number>(skinBoneIds.length * 16);
+      let anyDiff = false;
+      const tmp = new THREE.Matrix4();
+      for (let slot = 0; slot < skinBoneIds.length; slot++) {
+        const bid = skinBoneIds[slot];
+        const bIdx = skinSlotBoneIndex[slot];
+        const rawInv = skeleton.boneInverses[bIdx];
+        const fallback = boneRestWorldInvById?.get(bid);
+        let chosen: THREE.Matrix4;
+        if (isFiniteMatrix4(rawInv)) {
+          const cand = rawInv.clone().multiply(armWorld);
+          chosen = isFiniteMatrix4(cand) ? cand : (fallback ?? tmp.identity());
+        } else {
+          chosen = fallback ?? tmp.identity();
+        }
+        const e = chosen.elements;
+        for (let k = 0; k < 16; k++) bindInvs[slot * 16 + k] = e[k];
+        if (!anyDiff && (!fallback || matricesDiffer(e, fallback.elements))) {
+          anyDiff = true;
+        }
+      }
+      if (anyDiff) data.skinBindInvs = bindInvs;
+    }
   }
   return data;
 }
@@ -720,6 +776,9 @@ async function meshParts(
   geometry: THREE.BufferGeometry,
   skeleton?: THREE.Skeleton,
   boneIdMap?: Map<THREE.Bone, ID>,
+  armWorld?: THREE.Matrix4,
+  boneRestWorldInvById?: Map<ID, THREE.Matrix4>,
+  flipWinding = false,
 ): Promise<MeshPart[]> {
   const index = geometry.getIndex();
   const total = index ? index.count : geometry.getAttribute('position')?.count ?? 0;
@@ -728,7 +787,16 @@ async function meshParts(
     : [{ start: 0, count: total, materialIndex: 0 }];
   const parts: MeshPart[] = [];
   for (const group of groups) {
-    const data = await geometryToMeshData(geometry, group.start, group.count, skeleton, boneIdMap);
+    const data = await geometryToMeshData(
+      geometry,
+      group.start,
+      group.count,
+      skeleton,
+      boneIdMap,
+      armWorld,
+      boneRestWorldInvById,
+      flipWinding,
+    );
     if (data) parts.push({ data, materialIndex: group.materialIndex ?? 0 });
   }
   return parts;
@@ -1051,39 +1119,89 @@ export type ImportedModelOrSkybox =
   | { kind: 'model'; objects: SceneObject[]; materials: MaterialData[]; textures: TextureAsset[]; actions: ActionData[] }
   | { kind: 'skybox'; skybox: SkyboxData };
 
+function findNearestAncestorBone(node: THREE.Object3D, boneSet: Set<THREE.Bone>): THREE.Bone | null {
+  let cur = node.parent;
+  while (cur) {
+    if ((cur as THREE.Bone).isBone && boneSet.has(cur as THREE.Bone)) return cur as THREE.Bone;
+    cur = cur.parent;
+  }
+  return null;
+}
+
+function isAncestorOrSelf(candidate: THREE.Object3D, node: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = node;
+  while (cur) {
+    if (cur === candidate) return true;
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function sanitizeVec3(v: THREE.Vector3, fallbackX = 0, fallbackY = 0, fallbackZ = 0): THREE.Vector3 {
+  if (!Number.isFinite(v.x)) v.x = fallbackX;
+  if (!Number.isFinite(v.y)) v.y = fallbackY;
+  if (!Number.isFinite(v.z)) v.z = fallbackZ;
+  return v;
+}
+
+function sanitizeQuat(q: THREE.Quaternion): THREE.Quaternion {
+  if (!Number.isFinite(q.x) || !Number.isFinite(q.y) || !Number.isFinite(q.z) || !Number.isFinite(q.w) || q.lengthSq() < 1e-12) {
+    return q.identity();
+  }
+  return q.normalize();
+}
+
 function extractArmatureForNode(
   armRoot: THREE.Object3D,
   bonesList: THREE.Bone[],
   name: string,
   collectionId: string,
+  primaryBoneInverses?: Map<THREE.Bone, THREE.Matrix4>,
 ): {
   armObj: SceneObject;
+  armWorld: THREE.Matrix4;
+  armInvWorld: THREE.Matrix4;
   boneIdByBone: Map<THREE.Bone, ID>;
   boneDataById: Map<ID, BoneData>;
-  boneRestById: Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; scale: THREE.Vector3 }>;
+  boneRestById: Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; scale: THREE.Vector3; directParent: boolean; posDeltaMat: THREE.Matrix4 | null }>;
+  restWorldInvById: Map<ID, THREE.Matrix4>;
 } {
   armRoot.updateMatrixWorld(true);
-  const armInvWorld = Math.abs(armRoot.matrixWorld.determinant()) > 1e-10
-    ? armRoot.matrixWorld.clone().invert()
+  const armWorld = armRoot.matrixWorld.clone();
+  const armInvWorld = Math.abs(armWorld.determinant()) > 1e-10
+    ? armWorld.clone().invert()
     : new THREE.Matrix4();
+  const boneSet = new Set(bonesList);
   const boneIdByBone = new Map<THREE.Bone, ID>();
   for (const b of bonesList) boneIdByBone.set(b, uid('bone_'));
 
   const boneDataById = new Map<ID, BoneData>();
-  const boneRestById = new Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; scale: THREE.Vector3 }>();
+  const boneRestById = new Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; scale: THREE.Vector3; directParent: boolean; posDeltaMat: THREE.Matrix4 | null }>();
+  const restWorldInvById = new Map<ID, THREE.Matrix4>();
   const boneArmPos = (bone: THREE.Bone) => {
     const w = new THREE.Vector3();
     bone.getWorldPosition(w);
-    return w.applyMatrix4(armInvWorld);
+    return sanitizeVec3(w.applyMatrix4(armInvWorld));
   };
+
+  // Pre-index direct + indirect child bones within this armature component for tail direction
+  const directChildBones = new Map<THREE.Bone, THREE.Bone[]>();
+  for (const b of bonesList) {
+    const pb = findNearestAncestorBone(b, boneSet);
+    if (pb) {
+      const list = directChildBones.get(pb);
+      if (list) list.push(b);
+      else directChildBones.set(pb, [b]);
+    }
+  }
 
   const bones: BoneData[] = [];
   for (const b of bonesList) {
     const id = boneIdByBone.get(b)!;
-    const parentBone = b.parent && boneIdByBone.has(b.parent as THREE.Bone) ? (b.parent as THREE.Bone) : null;
+    const parentBone = findNearestAncestorBone(b, boneSet);
     const parentId = parentBone ? boneIdByBone.get(parentBone)! : null;
     const headVec = boneArmPos(b);
-    const childBones = b.children.filter((c): c is THREE.Bone => Boolean((c as THREE.Bone).isBone));
+    const childBones = directChildBones.get(b) ?? [];
     let tailVec: THREE.Vector3;
     if (childBones.length) {
       tailVec = boneArmPos(childBones[0]);
@@ -1099,27 +1217,51 @@ function extractArmatureForNode(
       tailVec = headVec.clone().addScaledVector(dir, len);
     }
 
-    // Compute exact local rest position, quaternion & scale relative to parent bone or armRoot
+    // Compute exact local rest position, quaternion & scale relative to nearest ancestor bone or armRoot
+    const directParent = parentBone ? b.parent === parentBone : b.parent === armRoot;
     let restPosVec: THREE.Vector3;
     let restQuatVal: THREE.Quaternion;
     let restScaleVec: THREE.Vector3;
-    if (parentBone) {
-      restPosVec = b.position.clone();
-      restQuatVal = b.quaternion.clone().normalize();
-      restScaleVec = b.scale.clone();
+    let posDeltaMat: THREE.Matrix4 | null = null;
+    if (directParent) {
+      restPosVec = sanitizeVec3(b.position.clone());
+      restQuatVal = sanitizeQuat(b.quaternion.clone());
+      restScaleVec = sanitizeVec3(b.scale.clone(), 1, 1, 1);
     } else {
-      const relMat = armInvWorld.clone().multiply(b.matrixWorld);
+      const refInv = parentBone
+        ? (Math.abs(parentBone.matrixWorld.determinant()) > 1e-10 ? parentBone.matrixWorld.clone().invert() : new THREE.Matrix4())
+        : armInvWorld;
+      const relMat = refInv.clone().multiply(b.matrixWorld);
       restPosVec = new THREE.Vector3();
       restQuatVal = new THREE.Quaternion();
       restScaleVec = new THREE.Vector3();
       relMat.decompose(restPosVec, restQuatVal, restScaleVec);
-      restQuatVal.normalize();
+      sanitizeVec3(restPosVec);
+      sanitizeQuat(restQuatVal);
+      sanitizeVec3(restScaleVec, 1, 1, 1);
+      if (b.parent) {
+        const pMat = refInv.clone().multiply(b.parent.matrixWorld);
+        if (isFiniteMatrix4(pMat) && !isIdentityMatrix4(pMat)) {
+          posDeltaMat = pMat;
+        }
+      }
     }
 
-    const boneInArm = armInvWorld.clone().multiply(b.matrixWorld);
-    const restWorldInv = Math.abs(boneInArm.determinant()) > 1e-10
-      ? boneInArm.clone().invert().elements
-      : new THREE.Matrix4().elements;
+    // Preserve authoritative inverse bind matrix from SkinnedMesh.skeleton.boneInverses (converted to armature space).
+    const rawInvBind = primaryBoneInverses?.get(b);
+    let invBindMat: THREE.Matrix4 | null = null;
+    if (isFiniteMatrix4(rawInvBind)) {
+      const candidate = rawInvBind.clone().multiply(armWorld);
+      if (isFiniteMatrix4(candidate)) invBindMat = candidate;
+    }
+    if (!invBindMat) {
+      const boneInArm = armInvWorld.clone().multiply(b.matrixWorld);
+      invBindMat = Math.abs(boneInArm.determinant()) > 1e-10
+        ? boneInArm.clone().invert()
+        : new THREE.Matrix4();
+    }
+    restWorldInvById.set(id, invBindMat.clone());
+
     const boneData: BoneData = {
       id,
       name: b.name || `Osso_${bones.length + 1}`,
@@ -1130,15 +1272,17 @@ function extractArmatureForNode(
       restLocalPos: [restPosVec.x, restPosVec.y, restPosVec.z],
       restLocalQuat: [restQuatVal.x, restQuatVal.y, restQuatVal.z, restQuatVal.w],
       restLocalScale: [restScaleVec.x, restScaleVec.y, restScaleVec.z],
-      restWorldInv: [...restWorldInv],
+      restWorldInv: [...invBindMat.elements],
     };
     bones.push(boneData);
     boneDataById.set(id, boneData);
-    // For root bones, keep raw local rest as well when animation track targets bone directly
     boneRestById.set(id, {
-      pos: b.position.clone(),
+      pos: sanitizeVec3(b.position.clone()),
       quat: restQuatVal.clone(),
-      scale: b.scale.clone(),
+      rawLocalQuat: sanitizeQuat(b.quaternion.clone()),
+      scale: sanitizeVec3(b.scale.clone(), 1, 1, 1),
+      directParent,
+      posDeltaMat,
     });
   }
 
@@ -1149,7 +1293,7 @@ function extractArmatureForNode(
     armature: { bones, pose: {}, display: 'octahedral' },
     physics: { enabled: false, mass: 1, gravity: false, isStatic: false },
   };
-  return { armObj, boneIdByBone, boneDataById, boneRestById };
+  return { armObj, armWorld, armInvWorld, boneIdByBone, boneDataById, boneRestById, restWorldInvById };
 }
 
 export function nodeLookupCandidates(rawNode: string): string[] {
@@ -1217,10 +1361,21 @@ function sampleIndices(length: number, maxKeys = 600): number[] {
   return idxs;
 }
 
+interface BoneLookupEntry {
+  armatureId: ID;
+  boneId: ID;
+  restPos: THREE.Vector3;
+  restQuat: THREE.Quaternion;
+  rawLocalQuat: THREE.Quaternion;
+  directParent: boolean;
+  posDeltaMat: THREE.Matrix4 | null;
+  restScale: THREE.Vector3;
+}
+
 function buildActionsFromClips(
   clips: THREE.AnimationClip[],
   nodeNameToObjectId: Map<string, ID>,
-  boneNameLookup: Map<string, { armatureId: ID; boneId: ID; restPos: THREE.Vector3; restQuat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; isRoot: boolean; restScale: THREE.Vector3 }>,
+  boneNameLookup: Map<string, BoneLookupEntry>,
   fps = 30,
 ): ActionData[] {
   const actions: ActionData[] = [];
@@ -1253,7 +1408,7 @@ function buildActionsFromClips(
           if (seenTrackKey.has(tk)) continue;
           seenTrackKey.add(tk);
           // Compare animation keyframe quaternion against matching bone local rest quaternion
-          const baseRest = boneMatch.isRoot ? boneMatch.rawLocalQuat : boneMatch.restQuat;
+          const baseRest = boneMatch.directParent ? boneMatch.restQuat : boneMatch.rawLocalQuat;
           const invRest = baseRest.clone().invert();
           const keys: Keyframe[] = [];
           const q = new THREE.Quaternion();
@@ -1281,16 +1436,26 @@ function buildActionsFromClips(
           if (seenTrackKey.has(tk)) continue;
           seenTrackKey.add(tk);
           const keys: Keyframe[] = [];
+          const deltaVec = new THREE.Vector3();
           let lastFrame = -1;
           for (const i of idxs) {
             const frame = Math.max(0, Math.round(times[i] * fps));
             if (frame === lastFrame && i !== idxs[idxs.length - 1]) continue;
             lastFrame = frame;
             if (frame > maxFrame) maxFrame = frame;
-            const dx = vals[i * 3] - boneMatch.restPos.x;
-            const dy = vals[i * 3 + 1] - boneMatch.restPos.y;
-            const dz = vals[i * 3 + 2] - boneMatch.restPos.z;
-            keys.push({ id: uid('key_'), frame, value: [dx, dy, dz], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
+            deltaVec.set(
+              vals[i * 3] - boneMatch.restPos.x,
+              vals[i * 3 + 1] - boneMatch.restPos.y,
+              vals[i * 3 + 2] - boneMatch.restPos.z,
+            );
+            if (boneMatch.posDeltaMat) {
+              const e = boneMatch.posDeltaMat.elements;
+              const rx = e[0] * deltaVec.x + e[4] * deltaVec.y + e[8] * deltaVec.z;
+              const ry = e[1] * deltaVec.x + e[5] * deltaVec.y + e[9] * deltaVec.z;
+              const rz = e[2] * deltaVec.x + e[6] * deltaVec.y + e[10] * deltaVec.z;
+              deltaVec.set(rx, ry, rz);
+            }
+            keys.push({ id: uid('key_'), frame, value: [deltaVec.x, deltaVec.y, deltaVec.z], interp: 'linear', handleIn: [0, 0], handleOut: [0, 0] });
           }
           if (keys.length) tracks.push({ id: uid('trk_'), targetId: boneMatch.armatureId, path: trackPath, keys });
           continue;
@@ -1430,47 +1595,104 @@ async function buildImportedModel(
     }
   });
 
+  interface ArmInfo {
+    armObj: SceneObject;
+    armWorld: THREE.Matrix4;
+    invWorld: THREE.Matrix4;
+    restWorldInvById: Map<ID, THREE.Matrix4>;
+  }
+
   const boneIdByBone = new Map<THREE.Bone, ID>();
-  const boneArmatureByBone = new Map<THREE.Bone, { armObj: SceneObject; invWorld: THREE.Matrix4 }>();
-  const armInfoByParentNode = new Map<THREE.Object3D, { armObj: SceneObject; invWorld: THREE.Matrix4 }>();
+  const boneArmatureByBone = new Map<THREE.Bone, ArmInfo>();
+  const armInfoByParentNode = new Map<THREE.Object3D, ArmInfo>();
   const armAncestorNodes = new Set<THREE.Object3D>();
-  const boneNameLookup = new Map<string, { armatureId: ID; boneId: ID; restPos: THREE.Vector3; restQuat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; isRoot: boolean; restScale: THREE.Vector3 }>();
+  const boneNameLookup = new Map<string, BoneLookupEntry>();
   const armaturesCreated: SceneObject[] = [];
+  const rawBoneInverseByBone = new Map<THREE.Bone, THREE.Matrix4>();
+
+  for (const sm of skinnedMeshes) {
+    const bones = sm.skeleton.bones;
+    const invs = sm.skeleton.boneInverses;
+    if (!invs?.length) continue;
+    for (let i = 0; i < bones.length; i++) {
+      const b = bones[i];
+      const inv = invs[i];
+      if (!b || rawBoneInverseByBone.has(b) || !isFiniteMatrix4(inv)) continue;
+      rawBoneInverseByBone.set(b, inv.clone());
+    }
+  }
 
   if (allBonesSet.size > 0) {
-    // Group bones by root bone so multi-armature files keep separate skeletons cleanly
-    const rootBones = [...allBonesSet].filter((b) => !b.parent || !allBonesSet.has(b.parent as THREE.Bone));
-    const boneGroups = new Map<THREE.Object3D, THREE.Bone[]>();
-    for (const rb of rootBones) {
-      const parentKey = rb.parent && rb.parent !== root ? rb.parent : rootNode;
-      const group: THREE.Bone[] = [];
-      const stack: THREE.Object3D[] = [rb];
-      while (stack.length) {
-        const cur = stack.pop()!;
-        if ((cur as THREE.Bone).isBone && allBonesSet.has(cur as THREE.Bone)) {
-          group.push(cur as THREE.Bone);
-        }
-        for (const ch of cur.children) {
-          if ((ch as THREE.Bone).isBone) stack.push(ch);
+    // Union-Find keeps ONE unified armature even when non-bone intermediate nodes sit between bones
+    // (e.g., Spine -> Neck_Null -> Head) or when a single SkinnedMesh spans disconnected sub-chains.
+    const ufParent = new Map<THREE.Bone, THREE.Bone>();
+    for (const b of allBonesSet) ufParent.set(b, b);
+    const ufFind = (b: THREE.Bone): THREE.Bone => {
+      let cur = b;
+      while (ufParent.get(cur) !== cur) cur = ufParent.get(cur)!;
+      let path = b;
+      while (ufParent.get(path) !== cur) {
+        const next = ufParent.get(path)!;
+        ufParent.set(path, cur);
+        path = next;
+      }
+      return cur;
+    };
+    const ufUnion = (a: THREE.Bone, b: THREE.Bone) => {
+      const ra = ufFind(a);
+      const rb = ufFind(b);
+      if (ra !== rb) ufParent.set(rb, ra);
+    };
+
+    for (const b of allBonesSet) {
+      const ancBone = findNearestAncestorBone(b, allBonesSet);
+      if (ancBone) ufUnion(b, ancBone);
+    }
+    for (const sm of skinnedMeshes) {
+      let firstBone: THREE.Bone | null = null;
+      for (const b of sm.skeleton.bones) {
+        if (!b || !allBonesSet.has(b)) continue;
+        if (!firstBone) firstBone = b;
+        else ufUnion(firstBone, b);
+      }
+    }
+
+    const components = new Map<THREE.Bone, THREE.Bone[]>();
+    for (const b of allBonesSet) {
+      const r = ufFind(b);
+      const list = components.get(r);
+      if (list) list.push(b);
+      else components.set(r, [b]);
+    }
+
+    const componentEntries: Array<{ armParentNode: THREE.Object3D; groupBones: THREE.Bone[] }> = [];
+    for (const groupBones of components.values()) {
+      const compSet = new Set(groupBones);
+      const topBones = groupBones.filter((b) => !findNearestAncestorBone(b, compSet));
+      const parentOf = (b: THREE.Bone): THREE.Object3D => (b.parent && b.parent !== root ? b.parent : rootNode);
+      let lca: THREE.Object3D = topBones.length ? parentOf(topBones[0]) : rootNode;
+      for (let i = 1; i < topBones.length; i++) {
+        const p = parentOf(topBones[i]);
+        while (lca !== rootNode && !isAncestorOrSelf(lca, p)) {
+          lca = lca.parent && lca.parent !== root ? lca.parent : rootNode;
         }
       }
-      const existing = boneGroups.get(parentKey) ?? [];
-      for (const gb of group) {
-        if (!existing.includes(gb)) existing.push(gb);
-      }
-      boneGroups.set(parentKey, existing);
+      componentEntries.push({ armParentNode: lca, groupBones });
     }
 
     let armIdx = 0;
-    for (const [armParentNode, groupBones] of boneGroups) {
+    for (const { armParentNode, groupBones } of componentEntries) {
       armIdx++;
-      const label = boneGroups.size > 1 ? `${name} · Rig ${armIdx}` : name;
-      const armExtracted = extractArmatureForNode(armParentNode, groupBones, label, collectionId);
+      const label = componentEntries.length > 1 ? `${name} · Rig ${armIdx}` : name;
+      const armExtracted = extractArmatureForNode(armParentNode, groupBones, label, collectionId, rawBoneInverseByBone);
       const armObj = armExtracted.armObj;
       const pos = new THREE.Vector3();
       const quat = new THREE.Quaternion();
       const scale = new THREE.Vector3();
-      armParentNode.matrixWorld.decompose(pos, quat, scale);
+      armExtracted.armWorld.decompose(pos, quat, scale);
+      sanitizeVec3(pos);
+      sanitizeQuat(quat);
+      sanitizeVec3(scale, 1, 1, 1);
       const e = new THREE.Euler().setFromQuaternion(quat, 'XYZ');
       armObj.transform = {
         position: [pos.x, pos.y, pos.z],
@@ -1478,12 +1700,17 @@ async function buildImportedModel(
         scale: [scale.x, scale.y, scale.z],
       };
       armObj.parentId = null;
-      const invWorld = Math.abs(armParentNode.matrixWorld.determinant()) > 1e-10
-        ? armParentNode.matrixWorld.clone().invert()
-        : new THREE.Matrix4();
+      const armInfo: ArmInfo = {
+        armObj,
+        armWorld: armExtracted.armWorld,
+        invWorld: armExtracted.armInvWorld,
+        restWorldInvById: armExtracted.restWorldInvById,
+      };
       objects.push(armObj);
       armaturesCreated.push(armObj);
-      armInfoByParentNode.set(armParentNode, { armObj, invWorld });
+      if (!armInfoByParentNode.has(armParentNode)) {
+        armInfoByParentNode.set(armParentNode, armInfo);
+      }
       // Track armParentNode and every ancestor up to rootNode so their transforms are never
       // applied a second time (scale²) under armObj, which already encodes matrixWorld.
       let anc: THREE.Object3D | null = armParentNode;
@@ -1494,10 +1721,9 @@ async function buildImportedModel(
       }
       for (const [b, id] of armExtracted.boneIdByBone) {
         boneIdByBone.set(b, id);
-        boneArmatureByBone.set(b, { armObj, invWorld });
+        boneArmatureByBone.set(b, armInfo);
         const bd = armExtracted.boneDataById.get(id)!;
         const restInfo = armExtracted.boneRestById.get(id)!;
-        const isRoot = !b.parent || !allBonesSet.has(b.parent as THREE.Bone);
         registerLookupKeys(
           boneNameLookup,
           b.name || bd.name,
@@ -1506,8 +1732,9 @@ async function buildImportedModel(
             boneId: id,
             restPos: restInfo.pos,
             restQuat: restInfo.quat,
-            rawLocalQuat: b.quaternion.clone().normalize(),
-            isRoot,
+            rawLocalQuat: restInfo.rawLocalQuat,
+            directParent: restInfo.directParent,
+            posDeltaMat: restInfo.posDeltaMat,
             restScale: restInfo.scale,
           },
           b.uuid,
@@ -1516,8 +1743,13 @@ async function buildImportedModel(
     }
   }
   const primaryArmature = armaturesCreated[0] ?? null;
-  const primaryArmInfo = primaryArmature
-    ? ([...armInfoByParentNode.values()].find((v) => v.armObj === primaryArmature) ?? { armObj: primaryArmature, invWorld: new THREE.Matrix4() })
+  const primaryArmInfo: ArmInfo | null = primaryArmature
+    ? ([...armInfoByParentNode.values()].find((v) => v.armObj === primaryArmature) ?? {
+        armObj: primaryArmature,
+        armWorld: new THREE.Matrix4(),
+        invWorld: new THREE.Matrix4(),
+        restWorldInvById: new Map(),
+      })
     : null;
 
   const nodeToObjectId = new Map<THREE.Object3D, ID>();
@@ -1535,15 +1767,29 @@ async function buildImportedModel(
     return obj;
   };
 
-  const resolveSkinnedArmature = (sm: THREE.SkinnedMesh): { armObj: SceneObject; invWorld: THREE.Matrix4 } | null => {
+  const resolveSkinnedArmature = (sm: THREE.SkinnedMesh): ArmInfo | null => {
     if (!sm.skeleton) return null;
     for (const b of sm.skeleton.bones) {
       const hit = boneArmatureByBone.get(b);
       if (hit) return hit;
     }
-    return primaryArmature
-      ? { armObj: primaryArmature, invWorld: new THREE.Matrix4() }
-      : null;
+    return primaryArmInfo;
+  };
+
+  const decomposeToTransform = (mat: THREE.Matrix4): Transform => {
+    const p = new THREE.Vector3();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3();
+    mat.decompose(p, q, s);
+    sanitizeVec3(p);
+    sanitizeQuat(q);
+    sanitizeVec3(s, 1, 1, 1);
+    const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
+    return {
+      position: [p.x, p.y, p.z],
+      rotation: [e.x, e.y, e.z],
+      scale: [s.x, s.y, s.z],
+    };
   };
 
   const walk = async (
@@ -1551,7 +1797,7 @@ async function buildImportedModel(
     parentId: ID | null,
     isRoot: boolean,
     boneAttach?: { armatureId: ID; boneId: ID },
-    directUnderArmInfo?: { armObj: SceneObject; invWorld: THREE.Matrix4 } | null,
+    directUnderArmInfo?: ArmInfo | null,
   ) => {
     if ((node as THREE.Bone).isBone) {
       const thisBoneId = boneIdByBone.get(node as THREE.Bone);
@@ -1578,70 +1824,39 @@ async function buildImportedModel(
     let effectiveParentId = parentId;
 
     if (isSkinned && skinnedTarget) {
-      const rel = skinnedTarget.invWorld.clone().multiply(node.matrixWorld);
-      const p = new THREE.Vector3();
-      const q = new THREE.Quaternion();
-      const s = new THREE.Vector3();
-      rel.decompose(p, q, s);
-      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
-      transform = {
-        position: [p.x, p.y, p.z],
-        rotation: [e.x, e.y, e.z],
-        scale: [s.x, s.y, s.z],
-      };
+      // SkinnedMesh geometry is baked directly into armature space via invWorld * bindMatrix,
+      // so the mesh object sits at exact Identity under armObj (matches Three.js SkinnedMesh math).
+      transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
       effectiveParentId = skinnedTarget.armObj.id;
     } else if (!boneAttach && directUnderArmInfo && isSkippedArmAncestor && hasMesh) {
       // Non-skinned mesh that itself was an armature ancestor node: compute exact relative matrix
-      const rel = directUnderArmInfo.invWorld.clone().multiply(node.matrixWorld);
-      const p = new THREE.Vector3();
-      const q = new THREE.Quaternion();
-      const s = new THREE.Vector3();
-      rel.decompose(p, q, s);
-      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
-      transform = {
-        position: [p.x, p.y, p.z],
-        rotation: [e.x, e.y, e.z],
-        scale: [s.x, s.y, s.z],
-      };
+      transform = decomposeToTransform(directUnderArmInfo.invWorld.clone().multiply(node.matrixWorld));
       effectiveParentId = directUnderArmInfo.armObj.id;
     } else if (!boneAttach && directUnderArmInfo && node.parent && armAncestorNodes.has(node.parent) && !isSkippedArmAncestor) {
       // Direct child of a skipped armature ancestor: keep exact world placement relative to armObj
       // so root scale (e.g. 0.01 or 100) is never multiplied twice.
-      const rel = directUnderArmInfo.invWorld.clone().multiply(node.matrixWorld);
-      const p = new THREE.Vector3();
-      const q = new THREE.Quaternion();
-      const s = new THREE.Vector3();
-      rel.decompose(p, q, s);
-      const e = new THREE.Euler().setFromQuaternion(q, 'XYZ');
-      transform = {
-        position: [p.x, p.y, p.z],
-        rotation: [e.x, e.y, e.z],
-        scale: [s.x, s.y, s.z],
-      };
+      transform = decomposeToTransform(directUnderArmInfo.invWorld.clone().multiply(node.matrixWorld));
       effectiveParentId = directUnderArmInfo.armObj.id;
     }
 
     let nodeId = effectiveParentId;
-    let passDirectArmInfo: { armObj: SceneObject; invWorld: THREE.Matrix4 } | null = null;
+    let childrenParentId: ID | null = null;
+    let passDirectArmInfo: ArmInfo | null = null;
 
     if (hasMesh) {
-      // Align SkinnedMesh geometry to mesh.matrixWorld when bindMatrix diverges (prevents exploded rest poses).
+      // Transform SkinnedMesh vertices into armature space using bindMatrix so boneInverses apply faithfully.
       let sourceGeo = mesh.geometry;
       let disposeTempGeo = false;
-      if (isSkinned && sm.bindMatrix && sm.matrixWorld) {
-        const mwDet = sm.matrixWorld.determinant();
-        if (Math.abs(mwDet) > 1e-10) {
-          const bindDelta = sm.matrixWorld.clone().invert().multiply(sm.bindMatrix);
-          const be = bindDelta.elements;
-          const isIdent =
-            Math.abs(be[0] - 1) < 1e-4 && Math.abs(be[5] - 1) < 1e-4 && Math.abs(be[10] - 1) < 1e-4 &&
-            Math.abs(be[12]) < 1e-4 && Math.abs(be[13]) < 1e-4 && Math.abs(be[14]) < 1e-4 &&
-            Math.abs(be[1]) < 1e-4 && Math.abs(be[2]) < 1e-4 && Math.abs(be[4]) < 1e-4 &&
-            Math.abs(be[6]) < 1e-4 && Math.abs(be[8]) < 1e-4 && Math.abs(be[9]) < 1e-4;
-          if (!isIdent) {
+      let flipWinding = false;
+      if (isSkinned && skinnedTarget) {
+        const bindMat = isFiniteMatrix4(sm.bindMatrix) ? sm.bindMatrix : sm.matrixWorld;
+        if (isFiniteMatrix4(bindMat)) {
+          const toArm = skinnedTarget.invWorld.clone().multiply(bindMat);
+          if (isFiniteMatrix4(toArm) && !isIdentityMatrix4(toArm)) {
             sourceGeo = mesh.geometry.clone();
-            sourceGeo.applyMatrix4(bindDelta);
+            sourceGeo.applyMatrix4(toArm);
             disposeTempGeo = true;
+            flipWinding = toArm.determinant() < 0;
           }
         }
       }
@@ -1649,6 +1864,9 @@ async function buildImportedModel(
         sourceGeo,
         isSkinned ? sm.skeleton : undefined,
         isSkinned ? boneIdByBone : undefined,
+        isSkinned && skinnedTarget ? skinnedTarget.armWorld : undefined,
+        isSkinned && skinnedTarget ? skinnedTarget.restWorldInvById : undefined,
+        flipWinding,
       );
       if (disposeTempGeo) sourceGeo.dispose();
       if (parts.length) {
@@ -1696,6 +1914,19 @@ async function buildImportedModel(
             objects.push(obj);
           }
         }
+        // Preserve exact transform of any child nodes attached under a SkinnedMesh whose own transform was zeroed to Identity.
+        if (isSkinned && skinnedTarget && node.children.length > 0) {
+          const childTransform = decomposeToTransform(skinnedTarget.invWorld.clone().multiply(node.matrixWorld));
+          if (!isIdentityTransform(childTransform)) {
+            const childAnchor = baseObject('empty', `${node.name || name} · filhos`, collectionId);
+            childAnchor.parentId = skinnedTarget.armObj.id;
+            childAnchor.transform = childTransform;
+            childAnchor.visible = node.visible !== false;
+            childAnchor.helperHidden = true;
+            objects.push(childAnchor);
+            childrenParentId = childAnchor.id;
+          }
+        }
       }
     } else if (isSkippedArmAncestor && thisArmInfo) {
       // Skip wrapper creation; armObj already holds this ancestor's world transform.
@@ -1716,9 +1947,10 @@ async function buildImportedModel(
     }
 
     const budget = createFrameBudget(10);
+    const nextParentId = childrenParentId ?? nodeId;
     for (const child of node.children) {
       await budget();
-      await walk(child, nodeId, false, hasMesh || nodeId !== effectiveParentId ? undefined : boneAttach, passDirectArmInfo);
+      await walk(child, nextParentId, false, hasMesh || nodeId !== effectiveParentId ? undefined : boneAttach, passDirectArmInfo);
     }
   };
 
@@ -1931,6 +2163,16 @@ async function bakeUniformScaleIntoHierarchy(
         for (let i = 0; i < pos.length; i++) {
           pos[i] *= s;
           if ((i & 16383) === 0 && i > 0) await budget();
+        }
+      }
+      if (o.mesh?.skinBindInvs?.length) {
+        const bindInvs = o.mesh.skinBindInvs;
+        const slots = Math.floor(bindInvs.length / 16);
+        for (let slot = 0; slot < slots; slot++) {
+          const base = slot * 16;
+          bindInvs[base + 12] *= s;
+          bindInvs[base + 13] *= s;
+          bindInvs[base + 14] *= s;
         }
       }
       if (o.armature?.bones?.length) {

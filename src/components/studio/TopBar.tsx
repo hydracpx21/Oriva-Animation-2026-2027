@@ -12,6 +12,8 @@ import type { TKey } from '../../i18n';
 import { Brand } from '../ui/Brand';
 import { Modal } from '../ui/controls';
 import { openAboutLegal } from '../../data/aboutLegalDocs';
+import { useCollab } from '../../store/collabStore';
+import { CollabAvatar } from './CollabPanel';
 import type { ToolId, Workspace } from '../../types';
 
 const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
@@ -69,7 +71,7 @@ interface Props {
   onRenderImage: () => void;
   onOpenExportDialog?: () => void;
   onAddImage2D?: () => void;
-  onOpenExtensions?: (tab: 'extensions' | 'mcp') => void;
+  onOpenExtensions?: (tab: 'extensions' | 'collab') => void;
   isEditorFullscreen?: boolean;
   onToggleFullscreen?: () => void;
 }
@@ -81,6 +83,11 @@ export function TopBar({
 }: Props) {
   const t = useT();
   const setSettingsOpen = useSettings((s) => s.setOpen);
+  const collabTeam = useCollab((s) => s.team);
+  const collabStatus = useCollab((s) => s.status);
+  const collabMemberId = useCollab((s) => s.memberId);
+  const isCollabOwner = Boolean(collabTeam && collabTeam.ownerId === collabMemberId);
+  const pendingReqCount = isCollabOwner ? (collabTeam?.pendingCount ?? collabTeam?.pendingRequests.length ?? 0) : 0;
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
   const setWorkspace = useStudio((s) => s.setWorkspace);
@@ -566,9 +573,9 @@ export function TopBar({
             <Row label="Animação" icon={bottomTab === 'anim' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
             <Row label="Editor de Shader" icon={bottomTab === 'shader' ? PrismIcons.Check : PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
             <div className="menu-sep" />
-            <div className="menu-title">Integrations</div>
-            <Row label="Extensions & Plugins" icon={PrismIcons.Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
-            <Row label="MCP (External Tools)" icon={PrismIcons.Plug} onClick={() => run(() => onOpenExtensions?.('mcp'))} />
+            <div className="menu-title">Integrações</div>
+            <Row label="Plugins" icon={PrismIcons.Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
+            <Row label="Colaboração Online" icon={PrismIcons.Persons} onClick={() => run(() => onOpenExtensions?.('collab'))} />
           </>
         );
       case 'help':
@@ -614,6 +621,54 @@ export function TopBar({
         <span className="topbar-strip-spacer" aria-hidden="true" />
 
         <div className="topbar-strip-actions">
+          <div className="topbar-collab-group" role="group" aria-label="Plugins e Colaboração">
+            <button
+              type="button"
+              className="topbar-tool-btn"
+              title="Plugins"
+              onClick={() => onOpenExtensions?.('extensions')}
+            >
+              <PrismIcons.Puzzle size={12} />
+              <span className="tb-hide-md">Plugins</span>
+            </button>
+            <button
+              type="button"
+              className={`topbar-tool-btn${collabStatus === 'connected' ? ' is-online' : collabStatus === 'reconnecting' || collabStatus === 'waiting_approval' ? ' is-warn' : ''}`}
+              title={
+                collabTeam
+                  ? `Colaboração Online · ${collabTeam.onlineCount}/${collabTeam.maxMembers} online · Código ${collabTeam.inviteCode}`
+                  : 'Colaboração Online'
+              }
+              onClick={() => onOpenExtensions?.('collab')}
+            >
+              <span className={`collab-dot is-${collabStatus}`} aria-hidden="true" />
+              <PrismIcons.Persons size={12} />
+              <span className="tb-hide-md">Colaboração</span>
+              {pendingReqCount > 0 && (
+                <span className="collab-req-badge" title={`${pendingReqCount} solicitação(ões) pendente(s)`}>
+                  {pendingReqCount}
+                </span>
+              )}
+            </button>
+            {collabTeam && collabTeam.members.length > 0 && (
+              <button
+                type="button"
+                className="collab-avatar-stack"
+                title={collabTeam.members.map((m) => `${m.nick}${m.online ? '' : ' (offline)'}`).join(', ')}
+                onClick={() => onOpenExtensions?.('collab')}
+              >
+                {collabTeam.members.slice(0, 10).map((m) => (
+                  <CollabAvatar
+                    key={m.id}
+                    name={m.nick}
+                    color={m.color}
+                    offline={!m.online}
+                    title={`${m.nick}${m.role === 'owner' ? ' (Owner)' : ''}${m.online ? ' · Online' : ' · Offline'}`}
+                  />
+                ))}
+              </button>
+            )}
+          </div>
           {!is2d && (
             <button
               type="button"

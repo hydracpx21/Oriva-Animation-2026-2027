@@ -931,11 +931,21 @@ html[data-mobile-device="true"] .studio.studio-mobile .mod-head {
 html[data-mobile-device="true"] .studio.studio-mobile .mod-title {
   font-size: 12px;
 }
-html[data-mobile-device="true"] .studio.studio-mobile .mod-head .mini {
+html[data-mobile-device="true"] .studio.studio-mobile .mod-head .mini,
+html[data-mobile-device="true"] .studio.studio-mobile .audio-track-row .mini,
+html[data-mobile-device="true"] .studio.studio-mobile .dialogue-row .mini,
+html[data-mobile-device="true"] .studio.studio-mobile .viseme-cue-item .mini,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-comp-row .mini,
+html[data-mobile-device="true"] .studio.studio-mobile .tl-label .mini {
   width: 26px;
   height: 26px;
 }
-html[data-mobile-device="true"] .studio.studio-mobile .mod-head .mini svg {
+html[data-mobile-device="true"] .studio.studio-mobile .mod-head .mini svg,
+html[data-mobile-device="true"] .studio.studio-mobile .audio-track-row .mini svg,
+html[data-mobile-device="true"] .studio.studio-mobile .dialogue-row .mini svg,
+html[data-mobile-device="true"] .studio.studio-mobile .viseme-cue-item .mini svg,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-comp-row .mini svg,
+html[data-mobile-device="true"] .studio.studio-mobile .tl-label .mini svg {
   width: 14px;
   height: 14px;
 }

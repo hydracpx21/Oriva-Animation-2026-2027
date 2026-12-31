@@ -3,7 +3,6 @@ import { useStudio } from '../../store/studioStore';
 import { useClock } from '../../store/useClock';
 import { usePlayMode } from '../../store/playMode';
 import { audioEngine } from '../../engine/audio/audioEngine';
-import { mcpManager } from '../../engine/mcp/mcpClient';
 import { renderFarm } from '../../engine/render/renderFarm';
 import { getViewportRenderer } from '../../engine/render/bridge';
 import { hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
@@ -170,17 +169,6 @@ export function useStudioServices(options: {
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
   }, []);
-
-  useEffect(() => {
-    if (!authUserId) {
-      mcpManager.stopServerBridge();
-      return;
-    }
-    mcpManager.startServerBridge();
-    return () => {
-      mcpManager.stopServerBridge();
-    };
-  }, [authUserId]);
 
   useEffect(() => {
     renderFarm.setLocalRenderer(async (w, h, f) => {

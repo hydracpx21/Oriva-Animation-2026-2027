@@ -24,6 +24,8 @@ export interface MeshData {
   skinIndices?: number[];
   /** Optional imported skin weights, four floats per vertex. */
   skinWeights?: number[];
+  /** Optional exact per-mesh inverse bind matrices (16 floats per skinBoneId, column-major, armature space). */
+  skinBindInvs?: number[];
   /** Optional face indices hidden non-destructively in Edit mode / Viewport. */
   hiddenFaces?: number[];
 }
@@ -1135,47 +1137,14 @@ export interface DialogueLine {
 }
 
 /* ------------------------------------------------------------------ */
-/* MCP & Extensions                                                    */
+/* Extensions & Plugins                                                */
 /* ------------------------------------------------------------------ */
-
-export type McpTransport = 'http' | 'websocket';
-
-export type McpPermission =
-  | 'projects:read'
-  | 'scene:read'
-  | 'scene:write'
-  | 'timeline:control'
-  | 'audio:read'
-  | 'physics:write'
-  | 'style:write'
-  | 'ai:invoke'
-  | 'network:external';
-
-export interface McpServerConfig {
-  id: ID;
-  name: string;
-  url: string;
-  transport: McpTransport;
-  token?: string;
-  enabled: boolean;
-  autoConnect: boolean;
-  permissions?: McpPermission[];
-  authorizedAt?: number | null;
-  authorizedOrigin?: string | null;
-}
-
-export interface McpToolInfo {
-  name: string;
-  description?: string;
-  inputSchema?: Record<string, any>;
-}
 
 export type ExtensionPermission =
   | 'scene:read'
   | 'scene:write'
   | 'timeline:control'
   | 'audio:read'
-  | 'mcp:call'
   | 'network:webhook'
   | 'ui:notify';
 

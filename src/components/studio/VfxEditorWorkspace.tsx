@@ -456,21 +456,24 @@ export function VfxEditorWorkspace() {
           <div className="flex border-b border-[var(--line)] text-[11px] font-medium">
             <button
               type="button"
-              className={`flex-1 py-2 text-center ${leftTab === 'layers' ? 'border-b-2 border-[var(--accent)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'}`}
+              className={`btn ghost small${leftTab === 'layers' ? ' active' : ''}`}
+              style={{ flex: 1, borderRadius: 0 }}
               onClick={() => setLeftTab('layers')}
             >
               Camadas ({effectData.layers.length})
             </button>
             <button
               type="button"
-              className={`flex-1 py-2 text-center ${leftTab === 'bursts' ? 'border-b-2 border-[var(--accent)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'}`}
+              className={`btn ghost small${leftTab === 'bursts' ? ' active' : ''}`}
+              style={{ flex: 1, borderRadius: 0 }}
               onClick={() => setLeftTab('bursts')}
             >
               Bursts ({effectData.bursts?.length ?? 0})
             </button>
             <button
               type="button"
-              className={`flex-1 py-2 text-center ${leftTab === 'tracks' ? 'border-b-2 border-[var(--accent)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'}`}
+              className={`btn ghost small${leftTab === 'tracks' ? ' active' : ''}`}
+              style={{ flex: 1, borderRadius: 0 }}
               onClick={() => setLeftTab('tracks')}
             >
               Anim ({effectData.tracks?.length ?? 0})
@@ -513,15 +516,15 @@ export function VfxEditorWorkspace() {
                       </div>
                       <button
                         type="button"
-                        className="rounded p-0.5 hover:bg-white/10"
+                        className={`mini${!layer.enabled ? ' is-off' : ''}`}
                         title={layer.enabled ? 'Desativar camada' : 'Ativar camada'}
                         onClick={(e) => { e.stopPropagation(); updateLayer(layer.id, { enabled: !layer.enabled }); }}
                       >
-                        {layer.enabled ? <PrismIcons.Eye size={11} /> : <PrismIcons.EyeSlash size={11} className="opacity-50" />}
+                        {layer.enabled ? <PrismIcons.Eye size={11} /> : <PrismIcons.EyeSlash size={11} />}
                       </button>
                       <button
                         type="button"
-                        className="hidden rounded p-0.5 hover:bg-white/10 group-hover:inline-flex"
+                        className="mini"
                         title="Subir"
                         disabled={idx === 0}
                         onClick={(e) => { e.stopPropagation(); moveLayer(layer.id, -1); }}
@@ -530,7 +533,7 @@ export function VfxEditorWorkspace() {
                       </button>
                       <button
                         type="button"
-                        className="hidden rounded p-0.5 hover:bg-white/10 group-hover:inline-flex"
+                        className="mini"
                         title="Descer"
                         disabled={idx === effectData.layers.length - 1}
                         onClick={(e) => { e.stopPropagation(); moveLayer(layer.id, 1); }}
@@ -539,7 +542,7 @@ export function VfxEditorWorkspace() {
                       </button>
                       <button
                         type="button"
-                        className="hidden rounded p-0.5 hover:bg-white/10 group-hover:inline-flex"
+                        className="mini"
                         title="Duplicar"
                         onClick={(e) => { e.stopPropagation(); duplicateLayer(layer); }}
                       >
@@ -547,7 +550,7 @@ export function VfxEditorWorkspace() {
                       </button>
                       <button
                         type="button"
-                        className="hidden rounded p-0.5 text-rose-400 hover:bg-rose-500/20 group-hover:inline-flex"
+                        className="mini is-danger danger-hover"
                         title="Remover"
                         onClick={(e) => { e.stopPropagation(); removeLayer(layer.id); }}
                       >
@@ -574,7 +577,7 @@ export function VfxEditorWorkspace() {
                 <div key={b.id} className="rounded border border-[var(--line)] bg-[#131824] p-2 space-y-1.5 text-[11px]">
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-amber-300 flex items-center gap-1"><PrismIcons.Bolt size={11} /> Burst</span>
-                    <button type="button" className="text-rose-400 hover:text-rose-300" onClick={() => removeBurst(b.id)}>
+                    <button type="button" className="mini is-danger danger-hover" title="Remover burst" onClick={() => removeBurst(b.id)}>
                       <PrismIcons.Trash size={11} />
                     </button>
                   </div>
@@ -641,7 +644,7 @@ export function VfxEditorWorkspace() {
                         <option key={p.value} value={p.value}>{p.label}</option>
                       ))}
                     </select>
-                    <button type="button" className="text-rose-400 hover:text-rose-300" onClick={() => removeTrack(tr.id)}>
+                    <button type="button" className="mini is-danger danger-hover" title="Remover trilha" onClick={() => removeTrack(tr.id)}>
                       <PrismIcons.Trash size={11} />
                     </button>
                   </div>
@@ -685,7 +688,7 @@ export function VfxEditorWorkspace() {
                           <option value="smooth">Suave</option>
                           <option value="step">Step</option>
                         </select>
-                        <button type="button" className="text-rose-400" onClick={() => removeKeyframe(tr, kf.id)}>
+                        <button type="button" className="mini is-danger danger-hover" title="Remover keyframe" onClick={() => removeKeyframe(tr, kf.id)}>
                           <PrismIcons.Xmark size={10} />
                         </button>
                       </div>
@@ -721,21 +724,24 @@ export function VfxEditorWorkspace() {
           <div className="flex border-b border-[var(--line)] text-[11px] font-medium">
             <button
               type="button"
-              className={`flex flex-1 items-center justify-center gap-1 py-2 ${rightTab === 'props' ? 'border-b-2 border-[var(--accent)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'}`}
+              className={`btn ghost small${rightTab === 'props' ? ' active' : ''}`}
+              style={{ flex: 1, borderRadius: 0 }}
               onClick={() => setRightTab('props')}
             >
               <PrismIcons.Sliders size={11} /> Parâmetros
             </button>
             <button
               type="button"
-              className={`flex flex-1 items-center justify-center gap-1 py-2 ${rightTab === 'shader' ? 'border-b-2 border-[var(--accent)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'}`}
+              className={`btn ghost small${rightTab === 'shader' ? ' active' : ''}`}
+              style={{ flex: 1, borderRadius: 0 }}
               onClick={() => setRightTab('shader')}
             >
               <PrismIcons.Droplet size={11} /> GLSL
             </button>
             <button
               type="button"
-              className={`flex flex-1 items-center justify-center gap-1 py-2 ${rightTab === 'script' ? 'border-b-2 border-[var(--accent)] text-[var(--text)]' : 'text-[var(--muted)] hover:text-[var(--text)]'}`}
+              className={`btn ghost small${rightTab === 'script' ? ' active' : ''}`}
+              style={{ flex: 1, borderRadius: 0 }}
               onClick={() => setRightTab('script')}
             >
               <PrismIcons.Code size={11} /> Script
@@ -962,7 +968,8 @@ export function VfxEditorWorkspace() {
                         {selectedLayer.colorStops.length > 1 && (
                           <button
                             type="button"
-                            className="text-rose-400"
+                            className="mini is-danger danger-hover"
+                            title="Remover cor"
                             onClick={() => {
                               const stops = selectedLayer.colorStops.filter((_, i) => i !== idx);
                               updateLayer(selectedLayer.id, { colorStops: stops });

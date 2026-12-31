@@ -19,6 +19,7 @@ export interface BoneRT {
 
 export interface SkinRT {
   weights: SkinWeights;
+  bindInvs?: THREE.Matrix4[];
   source: MeshData;
   sig: string;
   exprPositions: Float32Array | null;
@@ -297,8 +298,16 @@ export function buildSkin(mesh: MeshData, armature: ArmatureData, influences: nu
       indices.push(vi);
       weights.push(sum > 0 ? vw.map((w) => w / sum) : vw);
     }
+    let bindInvs: THREE.Matrix4[] | undefined;
+    if (mesh.skinBindInvs && mesh.skinBindInvs.length === mesh.skinBoneIds.length * 16) {
+      bindInvs = [];
+      for (let b = 0; b < mesh.skinBoneIds.length; b++) {
+        bindInvs.push(new THREE.Matrix4().fromArray(mesh.skinBindInvs, b * 16));
+      }
+    }
     return {
       weights: { boneIds: [...mesh.skinBoneIds], indices, weights, restWorld: [] },
+      bindInvs,
       source: mesh,
       sig: '',
       exprPositions: null,
@@ -365,6 +374,7 @@ export function deformSkin(
     _skinMatPool.push(new THREE.Matrix4());
   }
   const boneMats: Array<Float32Array | ArrayLike<number> | null> = new Array(boneCount);
+  let anyMatrixMoved = false;
   for (let bi = 0; bi < boneCount; bi++) {
     const boneId = boneIds[bi];
     const rt = arm.bones.get(boneId);
@@ -374,17 +384,44 @@ export function deformSkin(
       continue;
     }
     const outM = _skinMatPool[bi];
-    _boneDelta.multiplyMatrices(relM, rt.restWorldInv);
+    const invBind = skin.bindInvs?.[bi] ?? rt.restWorldInv;
+    _boneDelta.multiplyMatrices(relM, invBind);
     if (useMeshSpace && meshToArm) {
       outM.multiplyMatrices(_armToMesh, _boneDelta).multiply(meshToArm);
     } else {
       outM.copy(_boneDelta);
     }
-    boneMats[bi] = outM.elements;
+    const e = outM.elements;
+    if (
+      !anyMatrixMoved && (
+        Math.abs(e[0] - 1) > 1e-4 || Math.abs(e[5] - 1) > 1e-4 || Math.abs(e[10] - 1) > 1e-4 ||
+        Math.abs(e[12]) > 1e-4 || Math.abs(e[13]) > 1e-4 || Math.abs(e[14]) > 1e-4 ||
+        Math.abs(e[1]) > 1e-4 || Math.abs(e[2]) > 1e-4 || Math.abs(e[4]) > 1e-4 ||
+        Math.abs(e[6]) > 1e-4 || Math.abs(e[8]) > 1e-4 || Math.abs(e[9]) > 1e-4
+      )
+    ) {
+      anyMatrixMoved = true;
+    }
+    boneMats[bi] = e;
   }
+  const hasActiveExpr =
+    Math.abs(sm) > 1e-4 || Math.abs(fr) > 1e-4 || Math.abs(bl) > 1e-4 ||
+    Math.abs(jo) > 1e-4 || Math.abs(br) > 1e-4 || Math.abs(sq) > 1e-4;
   const src = skin.exprPositions;
   const count = Math.min(Math.floor(src.length / 3), target.count);
   const out = target.array as Float32Array;
+  if (!anyMatrixMoved && !hasActiveExpr) {
+    let copied = false;
+    for (let i = 0; i < count * 3; i++) {
+      if (Math.abs(out[i] - src[i]) > 1e-5) {
+        out.set(src.subarray(0, count * 3));
+        target.needsUpdate = true;
+        copied = true;
+        break;
+      }
+    }
+    return copied;
+  }
   const allIndices = skin.weights.indices;
   const allWeights = skin.weights.weights;
   for (let v = 0; v < count; v++) {
@@ -408,6 +445,10 @@ export function deformSkin(
       applied += w;
     }
     if (applied > 1e-5 && Number.isFinite(ox) && Number.isFinite(oy) && Number.isFinite(oz)) {
+      if (Math.abs(applied - 1) > 1e-4) {
+        const inv = 1 / applied;
+        ox *= inv; oy *= inv; oz *= inv;
+      }
       out[v3] = ox; out[v3 + 1] = oy; out[v3 + 2] = oz;
     } else {
       out[v3] = x; out[v3 + 1] = y; out[v3 + 2] = z;

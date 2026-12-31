@@ -170,7 +170,7 @@ button { cursor: pointer; }
 }
 
 .os-select-menu {
-  position: fixed; z-index: 600;
+  position: fixed; z-index: 1500;
   display: flex; flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--line-strong);
@@ -685,6 +685,16 @@ input[type="range"]::-moz-range-thumb {
 .object-row:hover .row-actions,
 .object-row.selected .row-actions,
 .object-row .row-actions.pinned { opacity: 1; }
+.mini {
+  width: 22px; height: 22px; flex: none;
+  display: inline-grid; place-items: center;
+  border-radius: 5px; color: var(--muted); background: transparent;
+  border: 1px solid transparent; padding: 0; cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.mini:hover { background: var(--panel-3); color: var(--text); border-color: var(--line); }
+.mini.active { background: var(--accent-soft); color: var(--accent-fg); border-color: var(--accent-line); }
+.mini svg { display: block; flex: none; }
 .collection-row .mini,
 .object-row .mini,
 .mod-head .mini,
@@ -701,6 +711,8 @@ input[type="range"]::-moz-range-thumb {
 .mini.is-locked { color: #f2be5c !important; }
 .mini.danger-hover:hover { background: rgba(255, 93, 108, 0.16) !important; color: #ff9aa3 !important; }
 .mini:disabled { opacity: 0.25; pointer-events: none; }
+.mini.is-danger { color: #ff8a96; }
+.mini.is-danger:hover { background: rgba(255, 93, 108, 0.16); color: #ffb3ba; border-color: rgba(255, 93, 108, 0.3); }
 .outliner-drop {
   outline: 1px dashed rgba(139, 124, 255, 0.65);
   background: rgba(139, 124, 255, 0.12) !important;
@@ -1472,6 +1484,21 @@ input[type="range"]::-moz-range-thumb {
 }
 .viseme-cue-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 5px;
+}
+.audio-track-row .mini,
+.dialogue-row .mini,
+.viseme-cue-item .mini {
+  width: 24px; height: 24px;
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text-2);
+}
+.audio-track-row .mini:hover,
+.dialogue-row .mini:hover,
+.viseme-cue-item .mini:hover {
+  background: var(--panel-3);
+  border-color: var(--line-strong);
+  color: var(--text);
 }
 .viseme-cue-item {
   display: flex; align-items: center; gap: 4px; padding: 4px 6px;

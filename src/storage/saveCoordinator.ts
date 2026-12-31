@@ -59,8 +59,13 @@ async function runSave(includeAll: boolean): Promise<SaveRunResult> {
       const thumb = await captureThumbnail(640, 360).catch(() => undefined);
       const meta = await saveProject(targetProject, thumb);
       useStudio.getState().markSaved(targetRevision, meta.updatedAt);
+      const { useCollab } = await import('../store/collabStore');
+      const collab = useCollab.getState();
+      if (collab.team && collab.token && collab.canLocalSave()) {
+        await collab.saveProjectToCloud(false);
+      }
       useStudio.getState().log(
-        includeAll ? 'Tudo salvo (projeto, arquivos e configurações).' : 'Projeto salvo no disco.',
+        includeAll ? 'Tudo salvo (projeto, arquivos e configurações).' : 'Projeto salvo com segurança.',
       );
       extensionManager.emitEvent('onSave', { projectId: targetProject.id, name: targetProject.name });
       savedProject = true;

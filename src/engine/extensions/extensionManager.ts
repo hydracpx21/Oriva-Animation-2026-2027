@@ -7,7 +7,6 @@ import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { notify } from '../../store/toastStore';
-import { mcpManager } from '../mcp/mcpClient';
 
 const STORAGE_KEY = 'orvia_extensions_v2';
 
@@ -16,7 +15,6 @@ export const PERMISSION_LABELS: Record<ExtensionPermission, string> = {
   'scene:write': 'Modificar cena e objetos',
   'timeline:control': 'Controlar timeline e keyframes',
   'audio:read': 'Ler áudios e diálogos',
-  'mcp:call': 'Executar ferramentas MCP',
   'network:webhook': 'Enviar requisições webhook (HTTP)',
   'ui:notify': 'Exibir notificações no console',
 };
@@ -40,7 +38,7 @@ export function validateExtensionManifest(raw: any): { ok: true; manifest: Exten
   if (!name) return { ok: false, error: 'Informe o nome da extensão.' };
 
   const allowedPerms: ExtensionPermission[] = [
-    'scene:read', 'scene:write', 'timeline:control', 'audio:read', 'mcp:call', 'network:webhook', 'ui:notify',
+    'scene:read', 'scene:write', 'timeline:control', 'audio:read', 'network:webhook', 'ui:notify',
   ];
   const permissions: ExtensionPermission[] = Array.isArray(raw.permissions)
     ? raw.permissions.filter((p: any) => allowedPerms.includes(p))
@@ -317,19 +315,6 @@ class ExtensionManager {
       case 'getDialogues':
         requirePerm('audio:read');
         return p?.dialogues ?? [];
-      case 'callMcp': {
-        requirePerm('mcp:call');
-        const targetServer = String(args[0] || 'orvia-local');
-        const granted = ext.manifest.permissions.filter((p) =>
-          p === 'scene:read' || p === 'scene:write' || p === 'timeline:control' || p === 'audio:read',
-        );
-        return mcpManager.callTool(
-          targetServer,
-          String(args[1]),
-          args[2] ?? {},
-          targetServer === 'orvia-local' ? { grantedPermissions: granted } : undefined,
-        );
-      }
       case 'notify':
         requirePerm('ui:notify');
         this.log(ext.manifest.name, String(args[0] ?? ''), 'info', true);
@@ -381,7 +366,6 @@ class ExtensionManager {
             addKeyframe: (id, paths) => call('addKeyframe', id, paths),
             playPause: (action) => call('playPause', action),
             getDialogues: () => call('getDialogues'),
-            callMcp: (serverId, tool, args) => call('callMcp', serverId, tool, args),
             notify: (message) => call('notify', message),
           };
           try {

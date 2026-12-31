@@ -9,7 +9,9 @@ import { NativeMobileHud } from './NativeMobileHud';
 import { Ui2DOverlay } from './Ui2DOverlay';
 import { ViewportZoomBar } from './ViewportZoomBar';
 import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContextMenu';
+import { CollabViewportOverlay } from './CollabViewportOverlay';
 import { useStudio } from '../../store/studioStore';
+import { useCollab } from '../../store/collabStore';
 import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import type { MeshData, SelectionState, TerrainBrushTool, ToolId, Ui2DKind, Vec3 } from '../../types';
@@ -153,9 +155,39 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     if (!canvasRef.current) return;
     const r = new EditorRenderer(canvasRef.current, {
       onSelect: (ids, additive) => useStudio.getState().setSelection(ids, additive),
-      onTransformCommit: (id, t) => useStudio.getState().setTransform(id, t, false),
-      onMultiTransformCommit: (updates) => useStudio.getState().setMultiTransforms(updates),
-      onTransformStart: () => useStudio.getState().pushHistory(),
+      onTransformCommit: (id, t) => {
+        const collab = useCollab.getState();
+        if (collab.team && !collab.canLocalEdit()) {
+          show('Sem permissão de edição nesta equipe.', { variant: 'warning' });
+        } else {
+          useStudio.getState().setTransform(id, t, false);
+        }
+        collab.releaseLock(id);
+        collab.setLocalActiveDragObjects([]);
+      },
+      onMultiTransformCommit: (updates) => {
+        const collab = useCollab.getState();
+        if (collab.team && !collab.canLocalEdit()) {
+          show('Sem permissão de edição nesta equipe.', { variant: 'warning' });
+        } else {
+          useStudio.getState().setMultiTransforms(updates);
+        }
+        for (const u of updates) collab.releaseLock(u.id);
+        collab.setLocalActiveDragObjects([]);
+      },
+      onTransformStart: () => {
+        const collab = useCollab.getState();
+        const selectedIds = useStudio.getState().selection.objectIds;
+        if (collab.team) {
+          if (!collab.canLocalEdit()) {
+            show('Modo somente leitura: o Owner não liberou edição.', { variant: 'warning' });
+            return;
+          }
+          collab.setLocalActiveDragObjects(selectedIds);
+          for (const id of selectedIds) collab.acquireLock(id);
+        }
+        useStudio.getState().pushHistory();
+      },
       onBoneSelect: (objectId, boneId) => {
         useStudio.getState().setSelection([objectId]);
         useStudio.getState().setBone(boneId);
@@ -738,6 +770,37 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       }
     }
     const drag = dragRef.current;
+    const collabState = useCollab.getState();
+    if (collabState.team && collabState.status === 'connected') {
+      const rect = containerRef.current?.getBoundingClientRect();
+      const cursorScreen: [number, number] | null = rect && rect.width > 0 && rect.height > 0
+        ? [
+            Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
+            Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+          ]
+        : null;
+      const cursor3d = st.project?.engineMode === '2d'
+        ? undefined
+        : r.pickGroundOrSurface(e.clientX, e.clientY);
+      const actionLabel = drag?.kind === 'sculpt'
+        ? 'Esculpindo'
+        : drag?.kind === 'terrain'
+          ? 'Terreno'
+          : drag?.kind === 'pose'
+            ? 'Posando'
+            : drag?.kind === 'edit'
+              ? 'Editando malha'
+              : r.isGizmoDragging()
+                ? 'Transformando'
+                : undefined;
+      collabState.sendPresence({
+        cursorScreen,
+        cursor3d: cursor3d ?? null,
+        mode: st.mode,
+        tool: st.tool,
+        ...(actionLabel ? { actionLabel } : {}),
+      });
+    }
     if (!drag) return;
     if (drag.kind === 'marquee') {
       setMarquee({ x1: drag.startX, y1: drag.startY, x2: e.clientX, y2: e.clientY });
@@ -943,6 +1006,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       {(cameraView || (playStatus !== 'stopped' && Boolean(validPlayCamera))) && project && (
         <CameraGuides project={project} framingOnly={playStatus !== 'stopped'} />
       )}
+      {playStatus === 'stopped' && <CollabViewportOverlay rendererRef={rendererRef} />}
       <div className="viewport-overlay">
 
         {playStatus === 'stopped' && mode === 'object' && !is2d && (

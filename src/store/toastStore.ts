@@ -39,8 +39,8 @@ function inferTitle(message: string, variant: ToastVariant): string {
   if (m.includes('importad')) return 'Importação concluída';
   if (m.includes('renderizad')) return 'Render concluído';
   if (m.includes('impulso')) return 'Física em tempo real';
-  if (m.includes('extensão') || m.includes('plugin')) return 'Extensões';
-  if (m.includes('mcp')) return 'MCP';
+  if (m.includes('extensão') || m.includes('plugin')) return 'Plugins';
+  if (m.includes('equipe') || m.includes('colabora')) return 'Colaboração';
   if (m.includes('webhook')) return 'Webhook';
   if (m.includes('keyframe')) return 'Animação';
   if (m.includes('adicionad') || m.includes('criad')) return 'Cena atualizada';

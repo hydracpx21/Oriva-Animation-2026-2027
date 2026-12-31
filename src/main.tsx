@@ -9,6 +9,7 @@ import './styles/auth-browser.css';
 import './styles/orvia-fs.css';
 import './styles/ui2d.css';
 import './styles/extensions-mcp.css';
+import './styles/collab.css';
 import './styles/export-dialog.css';
 import './styles/color-wheel.css';
 import './styles/motion.css';

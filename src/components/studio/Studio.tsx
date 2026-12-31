@@ -44,7 +44,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   const isPlayingUi = playStatus !== 'stopped';
   const [showRender, setShowRender] = useState(false);
   const [showExport, setShowExport] = useState(false);
-  const [extModalTab, setExtModalTab] = useState<'extensions' | 'mcp' | null>(null);
+  const [extModalTab, setExtModalTab] = useState<'extensions' | 'collab' | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
   const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('minimized');

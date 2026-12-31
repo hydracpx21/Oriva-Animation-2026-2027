@@ -343,6 +343,7 @@ export function cloneMeshData(m: MeshData): MeshData {
   if (m.skinBoneIds) out.skinBoneIds = [...m.skinBoneIds];
   if (m.skinIndices) out.skinIndices = [...m.skinIndices];
   if (m.skinWeights) out.skinWeights = [...m.skinWeights];
+  if (m.skinBindInvs) out.skinBindInvs = [...m.skinBindInvs];
   if (m.hiddenFaces?.length) out.hiddenFaces = [...m.hiddenFaces];
   return out;
 }
@@ -384,6 +385,7 @@ export function transformMesh(m: MeshData, pos: Vec3, rot: Vec3, scale: Vec3): M
   if (m.skinBoneIds) out.skinBoneIds = [...m.skinBoneIds];
   if (m.skinIndices && m.skinIndices.length === vCount * 4) out.skinIndices = [...m.skinIndices];
   if (m.skinWeights && m.skinWeights.length === vCount * 4) out.skinWeights = [...m.skinWeights];
+  if (m.skinBindInvs) out.skinBindInvs = [...m.skinBindInvs];
   if (m.hiddenFaces?.length) out.hiddenFaces = [...m.hiddenFaces];
 
   const invSx = Math.abs(scale[0]) > 1e-6 ? 1 / scale[0] : 1;
