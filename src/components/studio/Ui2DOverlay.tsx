@@ -3,6 +3,7 @@ import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { engineEvents } from '../../engine/core/EventBus';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../../engine/camera/cinematic';
+import { resolveEngineMode, resolveHudSourceObjects } from '../../engine/scene/modeIsolation';
 import { computeAdaptiveUiFrame, UI2D_DEFAULT_VIEW } from '../../engine/scene/ui2dSync';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import type { SceneObject, Ui2DAnchorPreset, Ui2DData, Ui2DKind } from '../../types';
@@ -182,6 +183,9 @@ export function Ui2DOverlay() {
     return () => ro.disconnect();
   }, []);
 
+  const engineMode = resolveEngineMode(project);
+  const is3dMode = engineMode === '3d';
+
   const aspectRatio = useMemo(() => {
     if (!project) return null;
     if (!isPlaying && !cameraView) return null;
@@ -195,17 +199,29 @@ export function Ui2DOverlay() {
     [layerSize.w, layerSize.h, aspectRatio],
   );
 
+  const hudResolvedAll = useMemo(
+    () => resolveHudSourceObjects(project, { ignoreHudEnabled: true }),
+    [project],
+  );
+
+  const hasSelectedHudNode = useMemo(
+    () => !isPlaying && selection.objectIds.some((id) => hudResolvedAll.objects.some((o) => o.id === id)),
+    [isPlaying, selection.objectIds, hudResolvedAll.objects],
+  );
+
+  const hudVisible = Boolean(project && (engineMode === '2d' || project.hudEnabled !== false || hasSelectedHudNode || isPlaying));
+
   const uiNodes = useMemo(() => {
-    if (!project) return [] as SceneObject[];
-    const colVis = new Map(project.collections.map((c) => [c.id, c.visible]));
-    return project.objects.filter((o) => {
+    if (!project || !hudVisible) return [] as SceneObject[];
+    const colVis = hudResolvedAll.collectionVisibility;
+    return hudResolvedAll.objects.filter((o) => {
       if (!o.ui2d) return false;
       if (isMobileOnlyUiKind(o.ui2d.kind)) return false;
       if (!(colVis.get(o.collectionId) ?? true)) return false;
       const ov = isPlaying ? ui2dOverrides[o.id] : undefined;
       return ov?.visible !== undefined ? ov.visible : o.visible;
     });
-  }, [project, isPlaying, ui2dOverrides]);
+  }, [project, hudVisible, hudResolvedAll, isPlaying, ui2dOverrides]);
 
   const byParent = useMemo(() => {
     const map = new Map<string, SceneObject[]>();
@@ -223,7 +239,7 @@ export function Ui2DOverlay() {
   }, [uiNodes]);
 
   if (!project) return null;
-  if (isPlaying && !resolveValidPlayCamera(project, project.activeCameraId)) return null;
+  if (isPlaying && is3dMode && !resolveValidPlayCamera(project, project.activeCameraId)) return null;
   if (uiNodes.length === 0) return null;
 
   const beginDrag = (
@@ -535,10 +551,11 @@ export function Ui2DOverlay() {
   };
 
   const roots = byParent.get('__root__') ?? [];
+  const isEditingHudIn3d = !isPlaying && is3dMode;
   return (
     <div ref={layerRef} className={`ui2d-layer${isPlaying ? ' is-playing' : ''}`}>
       <div
-        className="ui2d-stage"
+        className={`ui2d-stage${isEditingHudIn3d ? ' is-hud-in-3d' : ''}`}
         style={{
           left: frame.left,
           top: frame.top,
@@ -548,6 +565,11 @@ export function Ui2DOverlay() {
           transformOrigin: 'top left',
         }}
       >
+        {isEditingHudIn3d && (
+          <div className="ui2d-hud-frame-tag">
+            HUD 2D{hudResolvedAll.sourceSceneName ? ` · ${hudResolvedAll.sourceSceneName}` : ''}
+          </div>
+        )}
         {roots.map((obj) => renderNode(obj, false))}
       </div>
     </div>

@@ -10,6 +10,7 @@ import {
   ASPECT_OPTIONS, GUIDE_OPTIONS, aspectValue, effectiveRenderSize, fitAspect, focalToFov,
   fovToFocal, objectWorldCenter, resolveCamera, shutterLabel, type CameraMoveKind,
 } from '../../engine/camera/cinematic';
+import { getAvailable2DScenes, resolveHudScene, resolveHudSourceObjects } from '../../engine/scene/modeIsolation';
 import { Field, NumberField, Section, SelectField, SliderField, ToggleRow, Vec3Field } from '../ui/controls';
 
 const SHUTTERS = [1 / 24, 1 / 30, 1 / 48, 1 / 50, 1 / 60, 1 / 100, 1 / 125, 1 / 250, 1 / 500, 1 / 1000, 1 / 2000];
@@ -44,6 +45,10 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
   const addCameraMotion = useStudio((s) => s.addCameraMotion);
   const aimCameraAt = useStudio((s) => s.aimCameraAt);
   const updateRender = useStudio((s) => s.updateRender);
+  const setHudScene = useStudio((s) => s.setHudScene);
+  const setHudEnabled = useStudio((s) => s.setHudEnabled);
+  const createNewScene = useStudio((s) => s.createNewScene);
+  const switchScene = useStudio((s) => s.switchScene);
   const [duration, setDuration] = useState(48);
 
   const deg = (r: number) => (r * 180) / Math.PI;
@@ -51,8 +56,15 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
 
   const cam = useMemo(() => resolveCamera(obj.camera), [obj.camera]);
   const isActive = project.activeCameraId === obj.id;
+  const is2d = project.engineMode === '2d';
+  const available2DScenes = useMemo(() => getAvailable2DScenes(project), [project]);
+  const linkedHudScene = useMemo(() => resolveHudScene(project), [project]);
+  const hudCount = useMemo(
+    () => resolveHudSourceObjects(project, { ignoreHudEnabled: true }).objects.length,
+    [project],
+  );
   const focusTarget = project.objects.find((o) => o.id === cam.focusObjectId) ?? null;
-  const viewTargets = project.objects.filter((o) => o.id !== obj.id && o.kind !== 'camera');
+  const viewTargets = project.objects.filter((o) => o.id !== obj.id && o.kind !== 'camera' && !o.ui2d && !o.isSprite2d);
   const renderSize = effectiveRenderSize(project, cam);
   const aspect = aspectValue(cam.aspect);
 
@@ -248,6 +260,58 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
         </button>
         <div className="cam-hint">Render efetivo: {renderSize.width} × {renderSize.height} px</div>
       </Section>
+
+      {!is2d && (
+        <Section title="HUD 2D sobre Câmera">
+          <ToggleRow
+            label="Exibir HUD sobre câmera"
+            hint="Renderiza elementos 2D como camada HUD na viewport 3D e Play Mode"
+            on={project.hudEnabled !== false}
+            onChange={(v) => setHudEnabled(v)}
+          />
+          <Field label="Cena 2D (HUD)">
+            <SelectField
+              value={linkedHudScene?.id ?? ''}
+              onChange={(v) => setHudScene(v || null)}
+              options={[
+                { value: '', label: 'Nenhuma cena 2D vinculada' },
+                ...available2DScenes.map((sc) => ({ value: sc.id, label: sc.name })),
+              ]}
+            />
+          </Field>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn small"
+              style={{ flex: 1 }}
+              onClick={() => createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true })}
+            >
+              + Nova Cena 2D (HUD)
+            </button>
+            {linkedHudScene && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => switchScene(linkedHudScene.id)}
+              >
+                Abrir Cena 2D
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn small primary"
+            style={{ width: '100%' }}
+            onClick={() => {
+              setActiveCamera(obj.id);
+              setCameraView(true);
+              setHudEnabled(true);
+            }}
+          >
+            <Camera size={12} /> Visualizar Câmera + HUD ({hudCount})
+          </button>
+        </Section>
+      )}
 
       <Section title="Movimento cinematográfico">
         <div className="row between">

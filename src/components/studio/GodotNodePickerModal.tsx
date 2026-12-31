@@ -171,7 +171,7 @@ export function GodotNodePickerModal({
           <input
             autoFocus
             className="orvia-picker-input"
-            placeholder={is2d ? 'Pesquisar recursos 2D (Godot 4)...' : 'Pesquisar recursos 3D (Godot 4)...'}
+            placeholder={is2d ? 'Pesquisar recursos 2D...' : 'Pesquisar recursos 3D...'}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />

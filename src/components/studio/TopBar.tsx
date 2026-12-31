@@ -136,6 +136,8 @@ export function TopBar({
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
   const addUi2D = useStudio((s) => s.addUi2D);
+  const addHudElement = useStudio((s) => s.addHudElement);
+  const createNewScene = useStudio((s) => s.createNewScene);
   const addGodotNode = useStudio((s) => s.addGodotNode);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
@@ -422,13 +424,13 @@ export function TopBar({
                 <Row label="Hair" icon={Wind} onClick={() => run(addHair)} />
                 <Row label="Outline3D (Contorno)" icon={SquareDashed} onClick={() => run(() => addGodotNode('3d:Outline3D'))} />
                 <div className="menu-sep" />
-                <div className="menu-title">2D &amp; Interface UI</div>
-                <Row label="Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
-                <Row label="Label (Texto 2D)" icon={Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />
-                <Row label="Button (Botão 2D)" icon={Square} onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))} />
-                <Row label="ProgressBar (2D)" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
-                <Row label="TextureRect (Imagem UI)" icon={ImageIcon} onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))} />
-                <Row label="Panel (Painel 2D)" icon={LayoutDashboard} onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))} />
+                <div className="menu-title">HUD · Canvas 2D</div>
+                <Row label="Label (Texto HUD)" icon={Plus} onClick={() => run(() => addHudElement('label', selection.objectIds[0] ?? null))} />
+                <Row label="Button (Botão HUD)" icon={Square} onClick={() => run(() => addHudElement('button', selection.objectIds[0] ?? null))} />
+                <Row label="ProgressBar (Barra HUD)" icon={SlidersHorizontal} onClick={() => run(() => addHudElement('progress_bar', selection.objectIds[0] ?? null))} />
+                <Row label="TextureRect (Imagem HUD)" icon={ImageIcon} onClick={() => run(() => addHudElement('texture_rect', selection.objectIds[0] ?? null))} />
+                <Row label="Panel (Painel HUD)" icon={LayoutDashboard} onClick={() => run(() => addHudElement('panel', selection.objectIds[0] ?? null))} />
+                <Row label="Nova Cena 2D (HUD)" icon={Layers} onClick={() => run(() => createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true }))} />
               </>
             )}
           </>
@@ -535,7 +537,9 @@ export function TopBar({
             {activeCameraId && (
               <Row label="Pré-visualizar câmera" icon={cameraView ? Check : Camera} onClick={() => run(() => setCameraView(!cameraView))} />
             )}
-            <Row label="Orthographic view" kbd="5" icon={orthographic ? Check : Square} onClick={() => run(() => setOrthographic(!orthographic))} />
+            {!is2d && (
+              <Row label="Orthographic view" kbd="5" icon={orthographic ? Check : Square} onClick={() => run(() => setOrthographic(!orthographic))} />
+            )}
             <Row label="Overlays" icon={showOverlays ? Check : Eye} onClick={() => run(() => setShowOverlays(!showOverlays))} />
             <Row label="Floor grid" icon={showGrid ? Check : Grid2x2} onClick={() => run(() => setShowGrid(!showGrid))} />
             <Row label="Visible collision shapes" icon={showColliders ? Check : Box} onClick={() => run(() => setShowColliders(!showColliders))} />

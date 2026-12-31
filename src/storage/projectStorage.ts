@@ -1,5 +1,5 @@
-import type { Project, ProjectMeta } from '../types';
-import { safeFileName } from '../lib/utils';
+import type { CollectionData, Project, ProjectMeta } from '../types';
+import { safeFileName, uid } from '../lib/utils';
 import { resolveCamera } from '../engine/camera/cinematic';
 import { normalizeLightData } from '../engine/render/lightingUtils';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
@@ -614,36 +614,58 @@ export function normalizeProject(raw: any): Project {
     expressionSlots: Array.isArray(raw.expressionSlots) ? raw.expressionSlots : undefined,
     compositor: raw.compositor ?? undefined,
     engineMode: raw.engineMode === '2d' ? '2d' : '3d',
+    hudSceneId: typeof raw.hudSceneId === 'string' ? raw.hudSceneId : (raw.hudSceneId === null ? null : undefined),
+    hudEnabled: typeof raw.hudEnabled === 'boolean' ? raw.hudEnabled : true,
     blueprints: Array.isArray(raw.blueprints) ? raw.blueprints : [],
     exportPresets: Array.isArray(raw.exportPresets) ? raw.exportPresets : undefined,
     vcs: raw.vcs === 'none' ? 'none' : 'git',
     projectPath: typeof raw.projectPath === 'string' ? raw.projectPath : undefined,
+    preserveOriginalFolders: Boolean(raw.preserveOriginalFolders),
     projectFolders: Array.isArray(raw.projectFolders)
-      ? raw.projectFolders.filter((f: string) => {
-          const head = String(f).replace(/\\/g, '/').split('/').filter(Boolean)[0]?.toLowerCase() ?? '';
-          return !['scripts', 'cenas', 'modelos', 'sprites', 'blueprints', 'texturas', 'audio'].includes(head);
-        })
+      ? (raw.preserveOriginalFolders
+          ? raw.projectFolders.map((f: string) => String(f)).filter(Boolean)
+          : raw.projectFolders.filter((f: string) => {
+              const head = String(f).replace(/\\/g, '/').split('/').filter(Boolean)[0]?.toLowerCase() ?? '';
+              return !['scripts', 'cenas', 'modelos', 'sprites', 'blueprints', 'texturas', 'audio'].includes(head);
+            }))
       : [],
   };
   for (const m of p.materials) {
     m.style = normalizeMaterialStyle(m.style);
   }
-  for (const o of p.objects) {
-    if ((o as any).script !== undefined) delete (o as any).script;
-    if (!o.transform) o.transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
-    if (!o.modifiers) o.modifiers = [];
-    if (!p.collections.find((c) => c.id === o.collectionId)) o.collectionId = p.collections[0].id;
-    if (o.kind === 'camera') o.camera = resolveCamera(o.camera);
-    if (o.kind === 'light') o.light = normalizeLightData(o.light);
-    if (o.motionStyle) o.motionStyle = normalizeObjectMotionStyle(o.motionStyle);
-  }
-  for (const o of p.objects) {
-    if (!o.ui2d) continue;
-    const [px, py, pz] = o.transform.position;
-    const isUnsetPos = Math.abs(px) < 1e-5 && Math.abs(py) < 1e-5 && Math.abs(pz) < 1e-5;
-    const hasNonOriginUi = o.ui2d.anchor !== 'center' || (o.ui2d.offsetX ?? 0) !== 0 || (o.ui2d.offsetY ?? 0) !== 0;
-    if (isUnsetPos && hasNonOriginUi) {
-      syncUi2DToTransform(o, p.objects, UI2D_DEFAULT_VIEW, true);
+  const normalizeSceneObjects = (objs: any[], cols: CollectionData[]) => {
+    for (const o of objs) {
+      if ((o as any).script !== undefined) delete (o as any).script;
+      if (!o.transform) o.transform = { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] };
+      if (!o.modifiers) o.modifiers = [];
+      if (cols.length && !cols.find((c) => c.id === o.collectionId)) o.collectionId = cols[0].id;
+      if (o.kind === 'camera') o.camera = resolveCamera(o.camera);
+      if (o.kind === 'light') o.light = normalizeLightData(o.light);
+      if (o.motionStyle) o.motionStyle = normalizeObjectMotionStyle(o.motionStyle);
+    }
+    for (const o of objs) {
+      if (!o.ui2d) continue;
+      const [px, py, pz] = o.transform.position;
+      const isUnsetPos = Math.abs(px) < 1e-5 && Math.abs(py) < 1e-5 && Math.abs(pz) < 1e-5;
+      const hasNonOriginUi = o.ui2d.anchor !== 'center' || (o.ui2d.offsetX ?? 0) !== 0 || (o.ui2d.offsetY ?? 0) !== 0;
+      if (isUnsetPos && hasNonOriginUi) {
+        syncUi2DToTransform(o, objs, UI2D_DEFAULT_VIEW, true);
+      }
+    }
+  };
+  normalizeSceneObjects(p.objects, p.collections);
+  if (Array.isArray(p.scenes)) {
+    for (const sc of p.scenes) {
+      sc.engineMode = sc.engineMode === '2d' ? '2d' : '3d';
+      sc.hudEnabled = typeof sc.hudEnabled === 'boolean' ? sc.hudEnabled : true;
+      if (sc.hudSceneId !== null && typeof sc.hudSceneId !== 'string') {
+        sc.hudSceneId = undefined;
+      }
+      if (!Array.isArray(sc.objects)) sc.objects = [];
+      if (!Array.isArray(sc.collections) || !sc.collections.length) {
+        sc.collections = [{ id: uid('col_'), name: 'Cena', visible: true, color: sc.engineMode === '2d' ? '#35d6c8' : '#8b7cff' }];
+      }
+      normalizeSceneObjects(sc.objects, sc.collections);
     }
   }
   if (!p.objects.find((o) => o.id === p.activeCameraId && o.kind === 'camera')) {

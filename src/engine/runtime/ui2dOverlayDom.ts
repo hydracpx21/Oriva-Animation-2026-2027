@@ -1,6 +1,7 @@
 import type { Project, SceneObject, Ui2DData, Ui2DKind } from '../../types';
 import { engineEvents } from '../core/EventBus';
 import { computeAdaptiveUiFrame, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
+import { resolveHudSourceObjects } from '../scene/modeIsolation';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { clearAllMobileControls } from '../input/mobileControlsState';
 
@@ -184,7 +185,8 @@ export class StandaloneUi2DOverlay {
   }
 
   private findTarget(idOrName: string): SceneObject | undefined {
-    return this.project.objects.find((o) => (o.id === idOrName || o.name === idOrName) && Boolean(o.ui2d));
+    const hudAll = resolveHudSourceObjects(this.project, { ignoreHudEnabled: true }).objects;
+    return hudAll.find((o) => (o.id === idOrName || o.name === idOrName) && Boolean(o.ui2d));
   }
 
   private effectiveData(obj: SceneObject): { d: Ui2DData; visible: boolean } | null {
@@ -289,11 +291,11 @@ export class StandaloneUi2DOverlay {
     if (!stage) return;
     stage.innerHTML = '';
 
-    const colVis = new Map(this.project.collections.map((c) => [c.id, c.visible]));
-    const nodes = this.project.objects.filter((o) => {
+    const hudData = resolveHudSourceObjects(this.project);
+    const nodes = hudData.objects.filter((o) => {
       if (!o.ui2d) return false;
       if (isMobileOnlyUiKind(o.ui2d.kind)) return false;
-      if (!(colVis.get(o.collectionId) ?? true)) return false;
+      if (!(hudData.collectionVisibility.get(o.collectionId) ?? true)) return false;
       const eff = this.effectiveData(o);
       return Boolean(eff?.visible);
     });

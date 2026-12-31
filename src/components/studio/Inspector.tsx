@@ -16,7 +16,13 @@ import { deg, rad } from '../../lib/utils';
 import { applyHandPose, boneLabel, HAND_POSES } from '../../engine/rig/humanoid';
 import { MODIFIER_LABELS } from '../../engine/modifiers/modifiers';
 import { computeMeshBounds } from '../../engine/edit/meshOps';
-import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import {
+  findObjectInProjectOrHud,
+  filterObjectsForMode,
+  getAvailable2DScenes,
+  resolveEngineMode,
+  resolveHudScene,
+} from '../../engine/scene/modeIsolation';
 import { createBlankTerrainData } from '../../engine/terrain/TerrainSystem';
 import { DEFAULT_CUSTOM_FRAGMENT_SHADER, DEFAULT_CUSTOM_VERTEX_SHADER } from '../../engine/materials/nodegraph';
 import { SUPPORTED_SKYBOX_ACCEPT, computeObjectsWorldBounds, importSkyboxFiles } from '../../engine/io/modelIO';
@@ -48,6 +54,7 @@ import {
 import { CameraInspector } from './CameraInspector';
 import { StyleInspector } from './StyleInspector';
 import { Ui2DInspectorSection } from './Ui2DInspectorSection';
+import { UI2D_KIND_LABELS } from './Ui2DOverlay';
 import { GodotNodeInspectorSection } from './GodotNodeInspectorSection';
 import { useT } from '../../i18n/useT';
 import {
@@ -207,9 +214,24 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
     () => filterObjectsForMode(project?.objects ?? [], engineMode),
     [project?.objects, engineMode],
   );
-  const obj = useMemo(
-    () => project?.objects.find((o) => o.id === selection.objectIds[0] && isObjectCompatibleWithMode(o, engineMode, project.objects)) ?? null,
-    [project, selection.objectIds, engineMode],
+  const foundObj = useMemo(
+    () => findObjectInProjectOrHud(project, selection.objectIds[0]),
+    [project, selection.objectIds],
+  );
+  const obj = foundObj?.obj ?? null;
+  const rawFoundObj = useMemo(
+    () => (foundObj ? (foundObj.allObjects.find((x) => x.id === foundObj.obj.id) ?? foundObj.obj) : null),
+    [foundObj],
+  );
+  const isHudTarget = Boolean(
+    obj && (obj.ui2d || (foundObj?.sceneId && foundObj.sceneId !== project?.activeSceneId)),
+  );
+  const hasNativeUi2d = Boolean(rawFoundObj?.ui2d);
+  const hudCollections = useMemo(
+    () => (foundObj?.sceneId
+      ? (project?.scenes?.find((sc) => sc.id === foundObj.sceneId)?.collections ?? project?.collections ?? [])
+      : (project?.collections ?? [])),
+    [project, foundObj?.sceneId],
   );
   const material = useMemo(
     () => project?.materials.find((m) => m.id === (activeMaterialId ?? project.materials[0]?.id)) ?? null,
@@ -333,7 +355,13 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
         <span className="spacer" />
         {obj && (
           <span className={`inspector-kind-label kind-${obj.kind}`}>
-            {KIND_LABELS[obj.kind]}
+            {isHudTarget && obj.ui2d
+              ? `HUD · ${UI2D_KIND_LABELS[obj.ui2d.kind]}`
+              : obj.isSprite2d
+                ? 'Sprite 2D'
+                : is2d && obj.kind === 'camera'
+                  ? 'Câmera 2D'
+                  : KIND_LABELS[obj.kind]}
           </span>
         )}
       </div>
@@ -385,8 +413,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             <Box size={22} className="empty-icon" />
             <p>
               Nenhum objeto selecionado.<br />
-              Selecione na hierarquia ou no viewport. Use <b>Adicionar</b> para criar malhas,
-              luzes, câmeras, esqueletos e sistemas de simulação.
+              {is2d
+                ? <>Selecione na hierarquia ou no Canvas 2D. Use <b>Adicionar</b> para criar controles HUD, sprites 2D, câmeras e luzes.</>
+                : <>Selecione na hierarquia ou no viewport. Use <b>Adicionar</b> para criar malhas, luzes, câmeras, esqueletos ou elementos HUD.</>}
             </p>
           </div>
         ) : (
@@ -403,8 +432,14 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   onChange={(e) => updateObject(obj.id, { name: e.target.value }, true)}
                 />
                 <span className="inspector-hero-sub">
-                  {KIND_LABELS[obj.kind]}
-                  {obj.kind === 'mesh' && obj.mesh && (
+                  {isHudTarget && obj.ui2d
+                    ? `HUD 2D · ${UI2D_KIND_LABELS[obj.ui2d.kind]}`
+                    : obj.isSprite2d
+                      ? 'Sprite 2D'
+                      : is2d && obj.kind === 'camera'
+                        ? 'Câmera 2D'
+                        : KIND_LABELS[obj.kind]}
+                  {!obj.isSprite2d && obj.kind === 'mesh' && obj.mesh && (
                     <>
                       <span aria-hidden="true"> · </span>
                       {Math.round(obj.mesh.positions.length / 3).toLocaleString('pt-BR')} verts
@@ -440,7 +475,44 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </div>
             </div>
 
-            {obj.ui2d && <Ui2DInspectorSection obj={obj} />}
+            {!is2d && isHudTarget && (
+              <div className="inspector-hud-banner">
+                <div>
+                  <div style={{ fontWeight: 650 }}>HUD · Canvas 2D</div>
+                  <div className="inspector-hud-banner-sub">
+                    {foundObj?.sceneName ? `Origem: ${foundObj.sceneName}` : 'Camada HUD sobre a câmera 3D'}
+                  </div>
+                </div>
+                {foundObj?.sceneId && (
+                  <button
+                    type="button"
+                    className="btn tiny"
+                    onClick={() => useStudio.getState().switchScene(foundObj.sceneId!)}
+                  >
+                    Abrir Cena 2D
+                  </button>
+                )}
+              </div>
+            )}
+
+            {hasNativeUi2d && <Ui2DInspectorSection obj={obj} />}
+            {!hasNativeUi2d && !is2d && isHudTarget && obj.isSprite2d && (
+              <Section title="Sprite 2D no HUD">
+                <div className="inspector-subtle-note">
+                  Este Sprite 2D pertence à cena 2D vinculada ({foundObj?.sceneName ?? 'HUD 2D'}) e é exibido como elemento HUD sobre a câmera 3D.
+                </div>
+                {foundObj?.sceneId && (
+                  <button
+                    type="button"
+                    className="btn small"
+                    style={{ width: '100%' }}
+                    onClick={() => useStudio.getState().switchScene(foundObj.sceneId!)}
+                  >
+                    Editar Sprite na Cena 2D
+                  </button>
+                )}
+              </Section>
+            )}
             {obj.godotNode && <GodotNodeInspectorSection obj={obj} />}
 
             <Section title="Relação & Hierarquia">
@@ -448,7 +520,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 <SelectField
                   value={obj.collectionId}
                   onChange={(v) => updateObject(obj.id, { collectionId: v })}
-                  options={project.collections.map((c) => ({ value: c.id, label: c.name, swatch: c.color }))}
+                  options={hudCollections.map((c) => ({ value: c.id, label: c.name, swatch: c.color }))}
                 />
               </Field>
               <Field label="Pai">
@@ -457,13 +529,18 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   onChange={(v) => useStudio.getState().setParent(obj.id, v || null)}
                   options={[
                     { value: '', label: 'Nenhum' },
-                    ...modeObjects
-                      .filter((o) => o.id !== obj.id)
-                      .map((o) => ({ value: o.id, label: o.name, hint: o.isSprite2d ? 'Sprite 2D' : KIND_LABELS[o.kind] })),
+                    ...(isHudTarget
+                      ? (foundObj?.allObjects ?? []).filter((o) => o.id !== obj.id && Boolean(o.ui2d || o.isSprite2d))
+                      : modeObjects.filter((o) => o.id !== obj.id)
+                    ).map((o) => ({
+                      value: o.id,
+                      label: o.name,
+                      hint: o.ui2d ? UI2D_KIND_LABELS[o.ui2d.kind] : o.isSprite2d ? 'Sprite 2D' : KIND_LABELS[o.kind],
+                    })),
                   ]}
                 />
               </Field>
-              {!is2d && obj.kind !== 'armature' && (() => {
+              {!is2d && !isHudTarget && obj.kind !== 'armature' && (() => {
                 const armList = project.objects.filter((o) => o.kind === 'armature' && o.armature?.bones.length);
                 if (!armList.length) return null;
                 const boundArm = armList.find((a) => a.id === obj.boneAttachment?.armatureId) ?? armList[0];
@@ -512,89 +589,165 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   </>
                 );
               })()}
-              <div className="row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn small"
-                  style={{ flex: 1 }}
-                  title="Duplica este objeto e toda a hierarquia filha/acessórios"
-                  onClick={() => duplicateHierarchy([obj.id])}
-                >
-                  <CopyPlus size={11} /> Duplicar Hierarquia
-                </button>
-                <button
-                  type="button"
-                  className="btn small danger"
-                  title="Remove apenas este nó e promove os filhos"
-                  onClick={() => deleteObjectKeepChildren(obj.id)}
-                >
-                  <Trash2 size={11} /> Só este
-                </button>
-              </div>
-            </Section>
-
-            <Section title="Transform" right={<KeyBtn path="position" />}>
-              <Field label="Posição"><Vec3Field value={obj.transform.position} step={0.05} onChange={(v) => setT({ position: v })} /></Field>
-              <Field label="Rotação"><Vec3Field value={[deg(obj.transform.rotation[0]), deg(obj.transform.rotation[1]), deg(obj.transform.rotation[2])]} step={1} precision={1} onChange={(v) => setT({ rotation: [rad(v[0]), rad(v[1]), rad(v[2])] })} /></Field>
-              <Field label="Escala">
-                <div className="inspector-scale-row">
-                  <Vec3Field
-                    value={obj.transform.scale}
-                    step={0.01}
-                    minDecimals={1}
-                    onChange={(v) => {
-                      if (!scaleLocked) {
-                        setT({ scale: v });
-                        return;
-                      }
-                      const prev = obj.transform.scale;
-                      const changedIdx = [0, 1, 2].find((i) => Math.abs(v[i] - prev[i]) > 1e-6);
-                      if (changedIdx === undefined) {
-                        setT({ scale: v });
-                        return;
-                      }
-                      const ratio = prev[changedIdx] !== 0 ? v[changedIdx] / prev[changedIdx] : 1;
-                      const next: Vec3 = [
-                        changedIdx === 0 ? v[0] : (prev[0] !== 0 ? prev[0] * ratio : v[changedIdx]),
-                        changedIdx === 1 ? v[1] : (prev[1] !== 0 ? prev[1] * ratio : v[changedIdx]),
-                        changedIdx === 2 ? v[2] : (prev[2] !== 0 ? prev[2] * ratio : v[changedIdx]),
-                      ];
-                      setT({ scale: next });
-                    }}
-                  />
+              {!isHudTarget && (
+                <div className="row" style={{ gap: 6 }}>
                   <button
                     type="button"
-                    className={`inspector-scale-lock${scaleLocked ? ' active' : ''}`}
-                    title={scaleLocked ? 'Escala proporcional ativada' : 'Escala livre por eixo'}
-                    aria-pressed={scaleLocked}
-                    onClick={() => setScaleLocked((l) => !l)}
+                    className="btn small"
+                    style={{ flex: 1 }}
+                    title="Duplica este objeto e toda a hierarquia filha/acessórios"
+                    onClick={() => duplicateHierarchy([obj.id])}
                   >
-                    {scaleLocked ? <Link2 size={11} /> : <Unlink2 size={11} />}
+                    <CopyPlus size={11} /> Duplicar Hierarquia
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small danger"
+                    title="Remove apenas este nó e promove os filhos"
+                    onClick={() => deleteObjectKeepChildren(obj.id)}
+                  >
+                    <Trash2 size={11} /> Só este
                   </button>
                 </div>
-              </Field>
-              {!is2d && obj.kind !== 'light' && obj.kind !== 'camera' && (() => {
-                let dims: Vec3 | null = null;
-                if (obj.kind === 'terrain' && obj.terrain) {
-                  dims = [
-                    Math.abs(obj.terrain.width * obj.transform.scale[0]),
-                    Math.abs(obj.terrain.maxHeight * obj.transform.scale[1]),
-                    Math.abs(obj.terrain.depth * obj.transform.scale[2]),
-                  ];
-                } else {
-                  const sub = collectObjectSubtree(project.objects, obj.id);
-                  const wb = computeObjectsWorldBounds(sub);
-                  if (wb.hasGeometry) dims = wb.size;
-                }
-                if (!dims) return null;
-                return (
-                  <div className="row between" style={{ fontSize: 10.5, color: 'var(--muted)', paddingTop: 2 }}>
-                    <span>Dimensões (m)</span>
-                    <b style={{ color: 'var(--text)' }}>{formatDimensionsMeters(dims)}</b>
-                  </div>
-                );
-              })()}
+              )}
             </Section>
+
+            {isHudTarget && hasNativeUi2d ? (
+              <Section title="Transformação 2D (HUD)">
+                <Field label="Rotação Z (°)">
+                  <NumberField
+                    value={deg(obj.transform.rotation[2])}
+                    step={1}
+                    precision={1}
+                    onChange={(v) => setT({ rotation: [0, 0, rad(v)] })}
+                  />
+                </Field>
+                <div className="pro-two-col">
+                  <Field label="Escala X">
+                    <NumberField
+                      value={obj.transform.scale[0]}
+                      step={0.05}
+                      min={0.05}
+                      onChange={(v) => setT({ scale: [Math.max(0.05, v), obj.transform.scale[1], 1] })}
+                    />
+                  </Field>
+                  <Field label="Escala Y">
+                    <NumberField
+                      value={obj.transform.scale[1]}
+                      step={0.05}
+                      min={0.05}
+                      onChange={(v) => setT({ scale: [obj.transform.scale[0], Math.max(0.05, v), 1] })}
+                    />
+                  </Field>
+                </div>
+              </Section>
+            ) : is2d || isHudTarget ? (
+              <Section title="Transformação 2D" right={<KeyBtn path="position" />}>
+                <div className="pro-two-col">
+                  <Field label="Posição X">
+                    <NumberField
+                      value={obj.transform.position[0]}
+                      step={0.05}
+                      onChange={(v) => setT({ position: [v, obj.transform.position[1], obj.transform.position[2]] })}
+                    />
+                  </Field>
+                  <Field label="Posição Y">
+                    <NumberField
+                      value={obj.transform.position[1]}
+                      step={0.05}
+                      onChange={(v) => setT({ position: [obj.transform.position[0], v, obj.transform.position[2]] })}
+                    />
+                  </Field>
+                </div>
+                <Field label="Rotação Z (°)">
+                  <NumberField
+                    value={deg(obj.transform.rotation[2])}
+                    step={1}
+                    precision={1}
+                    onChange={(v) => setT({ rotation: [0, 0, rad(v)] })}
+                  />
+                </Field>
+                <div className="pro-two-col">
+                  <Field label="Escala X">
+                    <NumberField
+                      value={obj.transform.scale[0]}
+                      step={0.05}
+                      onChange={(v) => setT({ scale: [v, obj.transform.scale[1], obj.transform.scale[2]] })}
+                    />
+                  </Field>
+                  <Field label="Escala Y">
+                    <NumberField
+                      value={obj.transform.scale[1]}
+                      step={0.05}
+                      onChange={(v) => setT({ scale: [obj.transform.scale[0], v, obj.transform.scale[2]] })}
+                    />
+                  </Field>
+                </div>
+              </Section>
+            ) : (
+              <Section title="Transform" right={<KeyBtn path="position" />}>
+                <Field label="Posição"><Vec3Field value={obj.transform.position} step={0.05} onChange={(v) => setT({ position: v })} /></Field>
+                <Field label="Rotação"><Vec3Field value={[deg(obj.transform.rotation[0]), deg(obj.transform.rotation[1]), deg(obj.transform.rotation[2])]} step={1} precision={1} onChange={(v) => setT({ rotation: [rad(v[0]), rad(v[1]), rad(v[2])] })} /></Field>
+                <Field label="Escala">
+                  <div className="inspector-scale-row">
+                    <Vec3Field
+                      value={obj.transform.scale}
+                      step={0.01}
+                      minDecimals={1}
+                      onChange={(v) => {
+                        if (!scaleLocked) {
+                          setT({ scale: v });
+                          return;
+                        }
+                        const prev = obj.transform.scale;
+                        const changedIdx = [0, 1, 2].find((i) => Math.abs(v[i] - prev[i]) > 1e-6);
+                        if (changedIdx === undefined) {
+                          setT({ scale: v });
+                          return;
+                        }
+                        const ratio = prev[changedIdx] !== 0 ? v[changedIdx] / prev[changedIdx] : 1;
+                        const next: Vec3 = [
+                          changedIdx === 0 ? v[0] : (prev[0] !== 0 ? prev[0] * ratio : v[changedIdx]),
+                          changedIdx === 1 ? v[1] : (prev[1] !== 0 ? prev[1] * ratio : v[changedIdx]),
+                          changedIdx === 2 ? v[2] : (prev[2] !== 0 ? prev[2] * ratio : v[changedIdx]),
+                        ];
+                        setT({ scale: next });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className={`inspector-scale-lock${scaleLocked ? ' active' : ''}`}
+                      title={scaleLocked ? 'Escala proporcional ativada' : 'Escala livre por eixo'}
+                      aria-pressed={scaleLocked}
+                      onClick={() => setScaleLocked((l) => !l)}
+                    >
+                      {scaleLocked ? <Link2 size={11} /> : <Unlink2 size={11} />}
+                    </button>
+                  </div>
+                </Field>
+                {obj.kind !== 'light' && obj.kind !== 'camera' && (() => {
+                  let dims: Vec3 | null = null;
+                  if (obj.kind === 'terrain' && obj.terrain) {
+                    dims = [
+                      Math.abs(obj.terrain.width * obj.transform.scale[0]),
+                      Math.abs(obj.terrain.maxHeight * obj.transform.scale[1]),
+                      Math.abs(obj.terrain.depth * obj.transform.scale[2]),
+                    ];
+                  } else {
+                    const sub = collectObjectSubtree(project.objects, obj.id);
+                    const wb = computeObjectsWorldBounds(sub);
+                    if (wb.hasGeometry) dims = wb.size;
+                  }
+                  if (!dims) return null;
+                  return (
+                    <div className="row between" style={{ fontSize: 10.5, color: 'var(--muted)', paddingTop: 2 }}>
+                      <span>Dimensões (m)</span>
+                      <b style={{ color: 'var(--text)' }}>{formatDimensionsMeters(dims)}</b>
+                    </div>
+                  );
+                })()}
+              </Section>
+            )}
 
             <Section title="Visibility">
               <div className="inspector-vis-row">
@@ -606,7 +759,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </div>
             </Section>
 
-            {!is2d && (
+            {!is2d && !isHudTarget && (
               <Section title="Pivô, Origem &amp; Cursor 3D" defaultOpen={false}>
                 <Field label="Cursor 3D">
                   <Vec3Field value={cursor3d} step={0.05} onChange={(v) => setCursor3d(v)} />
@@ -640,7 +793,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            {!is2d && (() => {
+            {!is2d && !isHudTarget && (() => {
               const armId = obj.kind === 'armature' ? obj.id : obj.skin?.armatureId ?? obj.boneAttachment?.armatureId ?? null;
               const rootOwner = armId ? project.objects.find((o) => o.id === armId) ?? obj : obj;
               const related = project.objects.filter(
@@ -734,7 +887,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               );
             })()}
 
-            {!is2d && obj.kind === 'terrain' && (() => {
+            {!is2d && !isHudTarget && obj.kind === 'terrain' && (() => {
               const t = obj.terrain ?? createBlankTerrainData();
               return (
                 <Section
@@ -769,7 +922,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               );
             })()}
 
-            {!obj.parentId && ['mesh', 'armature', 'empty', 'group', 'terrain'].includes(obj.kind) && (() => {
+            {!isHudTarget && !obj.parentId && ['mesh', 'armature', 'empty', 'group', 'terrain'].includes(obj.kind) && (() => {
               const isFloor = obj.kind === 'terrain' || (obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid'));
               const bodyType: PhysicsBodyType = obj.physics?.bodyType ?? (obj.physics?.isStatic ?? isFloor ? 'static' : 'dynamic');
               const isStatic = bodyType === 'static' || Boolean(obj.physics?.isStatic);
@@ -883,8 +1036,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     onChange={(v) => setObjectPhysics(obj.id, { enabled: v })}
                   />
                   <ToggleRow
-                    label="Mostrar colisores na View 3D"
-                    hint="Contornos estilo Godot 4 no Editor e Runtime"
+                    label={is2d ? 'Mostrar colisores na View 2D' : 'Mostrar colisores na View 3D'}
+                    hint="Contornos de colisão no Editor e Runtime"
                     on={showColliders}
                     onChange={setShowColliders}
                   />
@@ -1403,7 +1556,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            {!is2d && obj.kind === 'mesh' && obj.mesh && !obj.isSprite2d && (() => {
+            {!is2d && !isHudTarget && obj.kind === 'mesh' && obj.mesh && !obj.isSprite2d && (() => {
               const meshBounds = computeMeshBounds(obj.mesh);
               const triCount = obj.mesh.faces.reduce((acc, f) => acc + Math.max(0, f.length - 2), 0);
               const partMat = project.materials.find((m) => m.id === obj.mesh!.materialId) ?? project.materials[0] ?? null;
@@ -1963,75 +2116,123 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               const c = obj.camera!;
               const patchCam = (patch: Partial<typeof c>) =>
                 updateObject(obj.id, { camera: { ...c, ...patch } }, true);
+              const available2D = !is2d ? getAvailable2DScenes(project) : [];
+              const linkedHud = !is2d ? resolveHudScene(project) : null;
               return (
-                <Section title="Câmera 3D" defaultOpen>
-                  <Field label="Projeção">
-                    <SelectField
-                      value={c.projection}
-                      onChange={(v) => patchCam({ projection: v as 'perspective' | 'orthographic' })}
-                      options={[
-                        { value: 'perspective', label: 'Perspective (Perspectiva)' },
-                        { value: 'orthographic', label: 'Orthogonal (Ortográfica)' },
-                      ]}
-                    />
-                  </Field>
-                  {c.projection === 'perspective' ? (
-                    <SliderField
-                      label="FOV"
-                      value={c.fov}
-                      min={5}
-                      max={120}
-                      step={0.5}
-                      format={(v) => `${v.toFixed(1)}°`}
-                      onChange={(v) => patchCam({ fov: v })}
-                    />
-                  ) : (
-                    <SliderField
-                      label="Tamanho ortográfico"
-                      value={c.orthoSize}
-                      min={0.2}
-                      max={120}
-                      step={0.1}
-                      onChange={(v) => patchCam({ orthoSize: v })}
-                    />
+                <>
+                  <Section title={is2d ? 'Câmera 2D' : 'Câmera 3D'} defaultOpen>
+                    {!is2d && (
+                      <Field label="Projeção">
+                        <SelectField
+                          value={c.projection}
+                          onChange={(v) => patchCam({ projection: v as 'perspective' | 'orthographic' })}
+                          options={[
+                            { value: 'perspective', label: 'Perspective (Perspectiva)' },
+                            { value: 'orthographic', label: 'Orthogonal (Ortográfica)' },
+                          ]}
+                        />
+                      </Field>
+                    )}
+                    {!is2d && c.projection === 'perspective' ? (
+                      <SliderField
+                        label="FOV"
+                        value={c.fov}
+                        min={5}
+                        max={120}
+                        step={0.5}
+                        format={(v) => `${v.toFixed(1)}°`}
+                        onChange={(v) => patchCam({ fov: v })}
+                      />
+                    ) : (
+                      <SliderField
+                        label={is2d ? 'Zoom / Área Ortográfica' : 'Tamanho ortográfico'}
+                        value={c.orthoSize}
+                        min={0.2}
+                        max={120}
+                        step={0.1}
+                        onChange={(v) => patchCam({ orthoSize: v })}
+                      />
+                    )}
+                    <Field label="Near Clipping">
+                      <NumberField
+                        value={c.near}
+                        step={0.01}
+                        min={0.001}
+                        precision={3}
+                        onChange={(v) => patchCam({ near: Math.max(0.001, v) })}
+                      />
+                    </Field>
+                    <Field label="Far Clipping">
+                      <NumberField
+                        value={c.far}
+                        step={10}
+                        min={1}
+                        precision={0}
+                        onChange={(v) => patchCam({ far: Math.max(1, v) })}
+                      />
+                    </Field>
+                    <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                      <button
+                        type="button"
+                        className="btn small"
+                        style={{ flex: 1 }}
+                        onClick={() => useStudio.getState().setActiveCamera(obj.id)}
+                      >
+                        {project.activeCameraId === obj.id ? 'Câmera Ativa' : 'Ativar'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small"
+                        style={{ flex: 1 }}
+                        onClick={() => setTab('camera')}
+                      >
+                        <Camera size={12} /> Avançado
+                      </button>
+                    </div>
+                  </Section>
+
+                  {!is2d && (
+                    <Section title="HUD 2D sobre Câmera" defaultOpen>
+                      <ToggleRow
+                        label="Exibir HUD sobre esta câmera"
+                        on={project.hudEnabled !== false}
+                        onChange={(v) => useStudio.getState().setHudEnabled(v)}
+                      />
+                      <Field label="Cena 2D (HUD)">
+                        <SelectField
+                          value={linkedHud?.id ?? ''}
+                          onChange={(v) => useStudio.getState().setHudScene(v || null)}
+                          options={[
+                            { value: '', label: 'Nenhuma cena 2D vinculada' },
+                            ...available2D.map((sc) => ({ value: sc.id, label: sc.name })),
+                          ]}
+                        />
+                      </Field>
+                      <div className="row" style={{ gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn small"
+                          style={{ flex: 1 }}
+                          onClick={() => useStudio.getState().createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true })}
+                        >
+                          + Nova Cena 2D
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small primary"
+                          style={{ flex: 1 }}
+                          onClick={() => {
+                            useStudio.getState().setActiveCamera(obj.id);
+                            setCameraView(true);
+                            useStudio.getState().setHudEnabled(true);
+                          }}
+                        >
+                          Ver Câmera + HUD
+                        </button>
+                      </div>
+                    </Section>
                   )}
-                  <Field label="Near Clipping">
-                    <NumberField
-                      value={c.near}
-                      step={0.01}
-                      min={0.001}
-                      precision={3}
-                      onChange={(v) => patchCam({ near: Math.max(0.001, v) })}
-                    />
-                  </Field>
-                  <Field label="Far Clipping">
-                    <NumberField
-                      value={c.far}
-                      step={10}
-                      min={1}
-                      precision={0}
-                      onChange={(v) => patchCam({ far: Math.max(1, v) })}
-                    />
-                  </Field>
-                  <div className="row" style={{ gap: 6, marginTop: 4 }}>
-                    <button
-                      type="button"
-                      className="btn small"
-                      style={{ flex: 1 }}
-                      onClick={() => useStudio.getState().setActiveCamera(obj.id)}
-                    >
-                      {project.activeCameraId === obj.id ? 'Câmera Ativa' : 'Ativar'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn small"
-                      style={{ flex: 1 }}
-                      onClick={() => setTab('camera')}
-                    >
-                      <Camera size={12} /> Avançado
-                    </button>
-                  </div>
-                </Section>
+                </>
               );
             })()}
 
@@ -2188,7 +2389,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            {(obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty') && (
+            {!isHudTarget && (obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty') && (
               <Section title="Jogador (Play Mode)" defaultOpen={playTargetId === obj.id || obj.kind === 'armature'}>
                 <ToggleRow
                   label="Definir como Jogador Principal"
@@ -2207,7 +2408,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Section>
             )}
 
-            {!is2d && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
+            {!is2d && !isHudTarget && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
               const ai = obj.aiAgent;
               return (
                 <Section title="Agente IA (NavGrid &amp; FSM)" defaultOpen={Boolean(ai?.enabled)}>

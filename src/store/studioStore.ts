@@ -4,9 +4,10 @@ import type {
   ActionData, AIAgentData, AudioClip, BlueprintGraph, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, ID, LightData, LuauScriptAsset, LuauScriptRunContext, MaterialData,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectStyleSettings,
   SceneEntry, SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
-  Ui2DData, Ui2DKind, Vec3, Workspace,
+  Ui2DData, Ui2DKind, Vec3, VfxEffectData, Workspace,
 } from '../types';
 import { createEmptyBlueprint } from '../engine/blueprint/blueprintNodes';
+import { createDefaultVfxData } from '../engine/vfx/vfxEngine';
 import { LUAU_TEMPLATES } from '../engine/luau/luauLanguage';
 import { getViewportRenderer } from '../engine/render/bridge';
 import {
@@ -47,7 +48,7 @@ import {
 } from '../engine/physics/autoPhysics';
 import { clock } from './clock';
 import { notify } from './toastStore';
-import { uploadDiskImage } from '../storage/orviaFsClient';
+import { uploadDiskImage, writeDiskFile } from '../storage/orviaFsClient';
 
 export const PRIMITIVE_LABELS: Record<string, string> = {
   cube: 'Cubo', plane: 'Plano', grid: 'Grade', circle: 'Círculo', cylinder: 'Cilindro',
@@ -96,12 +97,17 @@ interface StudioState {
   blueprintWorkspaceOpen: boolean;
   luauEditorOpen: boolean;
   luauEditorTarget: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null;
+  vfxWorkspaceOpen: boolean;
+  vfxTarget: { kind: 'object'; objectId: ID } | { kind: 'file'; path: string; data: VfxEffectData } | null;
 
   openProject: (project: Project) => void;
   closeProject: () => void;
-  createNewScene: () => void;
+  createNewScene: (mode?: '2d' | '3d', opts?: { name?: string; linkAsHud?: boolean; stayInCurrent?: boolean }) => ID | null;
   switchScene: (sceneId: ID) => void;
   closeSceneTab: (sceneId: ID) => boolean;
+  setHudScene: (sceneId: ID | null) => void;
+  setHudEnabled: (enabled: boolean) => void;
+  addHudElement: (kind: Ui2DKind, parentId?: ID | null) => ID | null;
   markSaved: (savedRevision?: number, savedAt?: number) => void;
   setSaving: (saving: boolean) => void;
   renameProject: (name: string) => void;
@@ -172,6 +178,12 @@ interface StudioState {
   addArmature: () => void;
   addCharacter: () => void;
   addParticles: () => void;
+  addVfx: (opts?: { openEditor?: boolean; name?: string }) => ID | null;
+  updateObjectVfx: (id: ID, patch: Partial<VfxEffectData>, coalesce?: boolean) => void;
+  openVfxEditor: (target?: { kind: 'object'; objectId: ID } | { kind: 'file'; path: string; data: VfxEffectData } | null) => void;
+  closeVfxEditor: () => void;
+  openVfxFileFromDisk: (relPath: string, rawJson: string) => void;
+  updateVfxFileData: (patch: Partial<VfxEffectData>, saveToDiskProjectId?: string) => void;
   addCloth: () => void;
   addHair: () => void;
   addEmpty: () => void;
@@ -319,11 +331,34 @@ let coalesceState = { label: '', time: 0 };
 
 const activeActionOf = (p: Project) => p.actions.find((a) => a.id === p.activeActionId) ?? p.actions[0];
 
-function nextName(project: Project, base: string): string {
-  const names = new Set(project.objects.map((o) => o.name));
+function nextName(project: Project, base: string, extraObjects?: SceneObject[]): string {
+  const names = new Set((extraObjects ?? project.objects).map((o) => o.name));
   let i = 1;
   while (names.has(`${base}.${String(i).padStart(3, '0')}`)) i++;
   return `${base}.${String(i).padStart(3, '0')}`;
+}
+
+function findObjectContainer(
+  proj: Project,
+  id: ID,
+): { objects: SceneObject[]; obj: SceneObject; scene?: SceneEntry } | null {
+  const direct = proj.objects.find((o) => o.id === id);
+  if (direct) return { objects: proj.objects, obj: direct };
+  if (proj.scenes?.length) {
+    if (proj.hudSceneId) {
+      const hudSc = proj.scenes.find((sc) => sc.id === proj.hudSceneId);
+      if (hudSc) {
+        const inHud = hudSc.objects.find((o) => o.id === id);
+        if (inHud) return { objects: hudSc.objects, obj: inHud, scene: hudSc };
+      }
+    }
+    for (const sc of proj.scenes) {
+      if (sc.id === proj.activeSceneId) continue;
+      const found = sc.objects.find((o) => o.id === id);
+      if (found) return { objects: sc.objects, obj: found, scene: sc };
+    }
+  }
+  return null;
 }
 
 function ensureDefaultMaterial(p: Project): MaterialData {
@@ -376,6 +411,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   blueprintWorkspaceOpen: false,
   luauEditorOpen: false,
   luauEditorTarget: null,
+  vfxWorkspaceOpen: false,
+  vfxTarget: null,
 
   openProject: (project) => {
     const action = activeActionOf(project);
@@ -390,14 +427,19 @@ export const useStudio = create<StudioState>((set, get) => ({
           collections: cloneObjectDeep(project.collections),
           activeCameraId: project.activeCameraId ?? null,
           environment: cloneObjectDeep(project.environment),
+          hudSceneId: project.hudSceneId ?? null,
+          hudEnabled: project.hudEnabled ?? true,
         }];
     const initialActiveSceneId = project.activeSceneId && initialScenes.some((sc) => sc.id === project.activeSceneId)
       ? project.activeSceneId
       : initialScenes[0].id;
+    const activeSceneMeta = initialScenes.find((sc) => sc.id === initialActiveSceneId);
     const normalizedProject: Project = {
       ...project,
       scenes: initialScenes,
       activeSceneId: initialActiveSceneId,
+      hudSceneId: project.hudSceneId !== undefined ? project.hudSceneId : (activeSceneMeta?.hudSceneId ?? null),
+      hudEnabled: project.hudEnabled !== undefined ? project.hudEnabled : (activeSceneMeta?.hudEnabled ?? true),
     };
     repairMisalignedColliders(normalizedProject.objects);
     for (const sc of normalizedProject.scenes ?? []) {
@@ -418,59 +460,99 @@ export const useStudio = create<StudioState>((set, get) => ({
       screenMode: false,
       activeCollectionId: normalizedProject.collections[0]?.id ?? null,
       activeMaterialId: normalizedProject.materials[0]?.id ?? null,
-      console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto na Orvia Engine.`],
+      console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto no PRISM ENGINE.`],
     });
   },
-  createNewScene: () => {
+  createNewScene: (mode, opts) => {
     const state = get();
     const project = state.project;
-    if (!project) return;
-    const is2d = project.engineMode === '2d';
+    if (!project) return null;
+    const curIs2d = project.engineMode === '2d';
+    const targetMode: '2d' | '3d' = mode ?? (curIs2d ? '2d' : '3d');
+    const targetIs2d = targetMode === '2d';
     const currentScenes: SceneEntry[] = project.scenes?.length
       ? cloneObjectDeep(project.scenes)
       : [{
           id: project.activeSceneId ?? uid('scn_'),
           name: project.name || 'Cena Principal',
-          engineMode: is2d ? '2d' : '3d',
+          engineMode: curIs2d ? '2d' : '3d',
           objects: cloneObjectDeep(project.objects),
           collections: cloneObjectDeep(project.collections),
           activeCameraId: project.activeCameraId ?? null,
           environment: cloneObjectDeep(project.environment),
+          hudSceneId: project.hudSceneId ?? null,
+          hudEnabled: project.hudEnabled ?? true,
         }];
     const activeId = project.activeSceneId ?? currentScenes[0].id;
     const activeIdx = currentScenes.findIndex((sc) => sc.id === activeId);
     if (activeIdx >= 0) {
       currentScenes[activeIdx] = {
         ...currentScenes[activeIdx],
-        engineMode: is2d ? '2d' : '3d',
+        engineMode: curIs2d ? '2d' : '3d',
         objects: cloneObjectDeep(project.objects),
         collections: cloneObjectDeep(project.collections),
         activeCameraId: project.activeCameraId ?? null,
         environment: cloneObjectDeep(project.environment),
+        hudSceneId: project.hudSceneId ?? null,
+        hudEnabled: project.hudEnabled ?? true,
       };
     }
     const nextCol: CollectionData = {
       id: uid('col_'),
-      name: 'Cena',
+      name: targetIs2d ? 'Cena 2D' : 'Cena 3D',
       visible: true,
-      color: is2d ? '#35d6c8' : '#8b7cff',
+      color: targetIs2d ? '#35d6c8' : '#8b7cff',
     };
-    const nextEnv = is2d
+    const nextEnv = targetIs2d
       ? { ...cloneObjectDeep(DEFAULT_ENVIRONMENT), groundVisible: false, gridVisible: true, fogEnabled: false }
       : cloneObjectDeep(DEFAULT_ENVIRONMENT);
-    let idx = currentScenes.length + 1;
     const existingNames = new Set(currentScenes.map((sc) => sc.name));
-    while (existingNames.has(`Cena ${idx}`)) idx += 1;
+    let nextNameStr = opts?.name?.trim() || '';
+    if (!nextNameStr) {
+      const prefix = targetIs2d ? 'Cena 2D' : 'Cena 3D';
+      let idx = 1;
+      nextNameStr = `${prefix} ${idx}`;
+      while (existingNames.has(nextNameStr)) {
+        idx += 1;
+        nextNameStr = `${prefix} ${idx}`;
+      }
+    } else if (existingNames.has(nextNameStr)) {
+      let idx = 2;
+      while (existingNames.has(`${nextNameStr} ${idx}`)) idx += 1;
+      nextNameStr = `${nextNameStr} ${idx}`;
+    }
     const newScene: SceneEntry = {
       id: uid('scn_'),
-      name: `Cena ${idx}`,
-      engineMode: is2d ? '2d' : '3d',
+      name: nextNameStr,
+      engineMode: targetMode,
       objects: [],
       collections: [nextCol],
       activeCameraId: null,
       environment: nextEnv,
+      hudSceneId: null,
+      hudEnabled: true,
     };
     currentScenes.push(newScene);
+    if (opts?.linkAsHud && !curIs2d && targetIs2d && activeIdx >= 0) {
+      currentScenes[activeIdx].hudSceneId = newScene.id;
+      currentScenes[activeIdx].hudEnabled = true;
+    }
+    if (opts?.stayInCurrent) {
+      const nextProject: Project = {
+        ...project,
+        scenes: currentScenes,
+        hudSceneId: opts?.linkAsHud && !curIs2d && targetIs2d ? newScene.id : project.hudSceneId,
+        hudEnabled: opts?.linkAsHud && !curIs2d && targetIs2d ? true : project.hudEnabled,
+        updatedAt: Date.now(),
+      };
+      set({
+        project: nextProject,
+        revision: state.revision + 1,
+        dirty: true,
+        console: [...state.console.slice(-80), `Nova cena ${targetMode.toUpperCase()} criada: “${newScene.name}”.`],
+      });
+      return newScene.id;
+    }
     const nextProject: Project = {
       ...project,
       scenes: currentScenes,
@@ -480,6 +562,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       activeCameraId: null,
       environment: cloneObjectDeep(nextEnv),
       engineMode: newScene.engineMode,
+      hudSceneId: newScene.hudSceneId ?? null,
+      hudEnabled: newScene.hudEnabled ?? true,
       updatedAt: Date.now(),
     };
     set({
@@ -488,10 +572,15 @@ export const useStudio = create<StudioState>((set, get) => ({
       dirty: true,
       selection: emptySelection(),
       activeCollectionId: nextCol.id,
+      orthographic: targetIs2d,
       cameraView: false,
       mode: 'object',
-      console: [...state.console.slice(-80), `Nova cena criada: “${newScene.name}”.`],
+      workspace: targetIs2d && (state.workspace === 'model' || state.workspace === 'rig' || state.workspace === 'sculpt')
+        ? 'layout'
+        : state.workspace,
+      console: [...state.console.slice(-80), `Nova cena ${targetMode.toUpperCase()} criada: “${newScene.name}”.`],
     });
+    return newScene.id;
   },
   switchScene: (sceneId) => {
     const state = get();
@@ -511,9 +600,12 @@ export const useStudio = create<StudioState>((set, get) => ({
         collections: cloneObjectDeep(project.collections),
         activeCameraId: project.activeCameraId ?? null,
         environment: cloneObjectDeep(project.environment),
+        hudSceneId: project.hudSceneId ?? null,
+        hudEnabled: project.hudEnabled ?? true,
       };
     }
     const target = nextScenes[targetIdx];
+    const targetIs2d = target.engineMode === '2d';
     const nextProject: Project = {
       ...project,
       scenes: nextScenes,
@@ -523,6 +615,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       collections: cloneObjectDeep(target.collections),
       activeCameraId: target.activeCameraId ?? null,
       environment: cloneObjectDeep(target.environment),
+      hudSceneId: target.hudSceneId ?? null,
+      hudEnabled: target.hudEnabled ?? true,
       updatedAt: Date.now(),
     };
     set({
@@ -530,9 +624,12 @@ export const useStudio = create<StudioState>((set, get) => ({
       revision: state.revision + 1,
       selection: emptySelection(),
       activeCollectionId: nextProject.collections[0]?.id ?? null,
-      orthographic: target.engineMode === '2d',
+      orthographic: targetIs2d,
       cameraView: false,
       mode: 'object',
+      workspace: targetIs2d && (state.workspace === 'model' || state.workspace === 'rig' || state.workspace === 'sculpt')
+        ? 'layout'
+        : state.workspace,
     });
   },
   closeSceneTab: (sceneId) => {
@@ -553,18 +650,32 @@ export const useStudio = create<StudioState>((set, get) => ({
           collections: cloneObjectDeep(project.collections),
           activeCameraId: project.activeCameraId ?? null,
           environment: cloneObjectDeep(project.environment),
+          hudSceneId: project.hudSceneId ?? null,
+          hudEnabled: project.hudEnabled ?? true,
         };
       }
       nextScenes.splice(idx, 1);
+      for (const sc of nextScenes) {
+        if (sc.hudSceneId === sceneId) sc.hudSceneId = null;
+      }
       set({
-        project: { ...project, scenes: nextScenes, updatedAt: Date.now() },
+        project: {
+          ...project,
+          scenes: nextScenes,
+          hudSceneId: project.hudSceneId === sceneId ? null : project.hudSceneId,
+          updatedAt: Date.now(),
+        },
         revision: state.revision + 1,
         dirty: true,
       });
       return true;
     }
     nextScenes.splice(idx, 1);
+    for (const sc of nextScenes) {
+      if (sc.hudSceneId === sceneId) sc.hudSceneId = null;
+    }
     const nextActive = nextScenes[Math.min(idx, nextScenes.length - 1)];
+    const nextIs2d = nextActive.engineMode === '2d';
     const nextProject: Project = {
       ...project,
       scenes: nextScenes,
@@ -574,6 +685,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       collections: cloneObjectDeep(nextActive.collections),
       activeCameraId: nextActive.activeCameraId ?? null,
       environment: cloneObjectDeep(nextActive.environment),
+      hudSceneId: nextActive.hudSceneId ?? null,
+      hudEnabled: nextActive.hudEnabled ?? true,
       updatedAt: Date.now(),
     };
     set({
@@ -582,12 +695,29 @@ export const useStudio = create<StudioState>((set, get) => ({
       dirty: true,
       selection: emptySelection(),
       activeCollectionId: nextProject.collections[0]?.id ?? null,
-      orthographic: nextActive.engineMode === '2d',
+      orthographic: nextIs2d,
       cameraView: false,
       mode: 'object',
+      workspace: nextIs2d && (state.workspace === 'model' || state.workspace === 'rig' || state.workspace === 'sculpt')
+        ? 'layout'
+        : state.workspace,
     });
     return true;
   },
+  setHudScene: (sceneId) => get().mutate('Vincular HUD 2D', (proj) => {
+    proj.hudSceneId = sceneId;
+    if (sceneId) proj.hudEnabled = true;
+    const activeSc = proj.scenes?.find((sc) => sc.id === proj.activeSceneId);
+    if (activeSc) {
+      activeSc.hudSceneId = sceneId;
+      if (sceneId) activeSc.hudEnabled = true;
+    }
+  }),
+  setHudEnabled: (enabled) => get().mutate(enabled ? 'Exibir HUD 2D' : 'Ocultar HUD 2D', (proj) => {
+    proj.hudEnabled = enabled;
+    const activeSc = proj.scenes?.find((sc) => sc.id === proj.activeSceneId);
+    if (activeSc) activeSc.hudEnabled = enabled;
+  }),
   closeProject: () => {
     clock.pause();
     set({
@@ -661,6 +791,9 @@ export const useStudio = create<StudioState>((set, get) => ({
     const action = activeActionOf(prev);
     if (action) clock.setRange(action.frameStart, action.frameEnd);
     const ids = new Set(prev.objects.map((o) => o.id));
+    for (const sc of prev.scenes ?? []) {
+      for (const o of sc.objects) ids.add(o.id);
+    }
     const sel = get().selection;
     if (sel.objectIds.some((id) => !ids.has(id))) set({ selection: { ...sel, objectIds: sel.objectIds.filter((id) => ids.has(id)) } });
   },
@@ -807,17 +940,17 @@ export const useStudio = create<StudioState>((set, get) => ({
   log: (msg) => set({ console: [`${new Date().toLocaleTimeString('pt-BR')}  ${msg}`, ...get().console].slice(0, 200) }),
 
   updateObject: (id, patch, coalesce) => get().mutate('Editar objeto', (p) => {
-    const obj = p.objects.find((o) => o.id === id);
-    if (obj) Object.assign(obj, patch);
+    const found = findObjectContainer(p, id);
+    if (found) Object.assign(found.obj, patch);
   }, coalesce),
 
   setTransform: (id, t, coalesce = true) => {
     get().mutate('Transformar', (p) => {
-      const obj = p.objects.find((o) => o.id === id);
-      if (!obj) return;
-      obj.transform = t;
-      if (obj.ui2d) {
-        syncTransformToUi2D(obj, t, p.objects, getLiveUi2DViewportSize());
+      const found = findObjectContainer(p, id);
+      if (!found) return;
+      found.obj.transform = t;
+      if (found.obj.ui2d) {
+        syncTransformToUi2D(found.obj, t, found.objects, getLiveUi2DViewportSize());
       }
       if (get().autoKey) {
         const action = activeActionOf(p);
@@ -859,6 +992,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   addPrimitive: (kind, atPosition?: Vec3) => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Objetos 3D não são permitidos em cenas 2D. Alterne ou crie uma cena 3D.', {
+        title: 'Contexto 2D ativo',
+        variant: 'warning',
+      });
+      return;
+    }
     const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -883,6 +1023,24 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!p) return null;
     const def = getGodotNodeDef(nodeId);
     if (!def) return null;
+    const curMode = resolveEngineMode(p);
+    if (curMode === '2d' && def.mode === '3d') {
+      notify(`"${def.className}" é um nó 3D e não pode ser inserido em uma cena 2D.`, {
+        title: 'Contexto 2D ativo',
+        variant: 'warning',
+      });
+      return null;
+    }
+    if (curMode === '3d' && def.mode === '2d') {
+      if (def.builder.type === 'ui2d') {
+        return get().addHudElement(def.builder.uiKind, options?.parentId ?? null);
+      }
+      notify(`"${def.className}" é um recurso de cena 2D. Crie ou abra uma Cena 2D (ou adicione controles ao HUD 2D).`, {
+        title: 'Contexto 3D ativo',
+        variant: 'warning',
+      });
+      return null;
+    }
     const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -907,6 +1065,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   addTerrain: (atPosition?: Vec3, opts?: Partial<Omit<TerrainData, 'heights'>>) => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Terrenos 3D não são permitidos em cenas 2D.', { title: 'Contexto 2D ativo', variant: 'warning' });
+      return;
+    }
     const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -984,23 +1146,37 @@ export const useStudio = create<StudioState>((set, get) => ({
   addLight: (type) => {
     const p = get().project;
     if (!p) return;
-    const lightLabel = type === 'directional' ? 'Sol' : type === 'spot' ? 'Spot' : type === 'area' ? 'Área' : type === 'ambient' ? 'Ambiente' : 'Ponto';
+    const is2d = resolveEngineMode(p) === '2d';
+    const lightLabel = is2d ? 'Luz 2D' : (type === 'directional' ? 'Sol' : type === 'spot' ? 'Spot' : type === 'area' ? 'Área' : type === 'ambient' ? 'Ambiente' : 'Ponto');
     get().mutate('Adicionar luz', (proj) => {
       const obj = baseObject('light', nextName(proj, lightLabel), p.collections[0]?.id ?? '');
-      const pos: Vec3 = type === 'directional'
-        ? [4.5, 6.5, 4.5]
-        : type === 'spot'
-          ? [2.8, 4.2, 2.8]
-          : type === 'area'
-            ? [2.6, 2.8, 3.0]
-            : type === 'ambient'
-              ? [0, 3.2, 0]
-              : [2.2, 3.0, 2.2];
+      const pos: Vec3 = is2d
+        ? [0, 0, 2]
+        : type === 'directional'
+          ? [4.5, 6.5, 4.5]
+          : type === 'spot'
+            ? [2.8, 4.2, 2.8]
+            : type === 'area'
+              ? [2.6, 2.8, 3.0]
+              : type === 'ambient'
+                ? [0, 3.2, 0]
+                : [2.2, 3.0, 2.2];
       obj.transform.position = pos;
-      if (type === 'directional' || type === 'spot' || type === 'area') {
+      if (!is2d && (type === 'directional' || type === 'spot' || type === 'area')) {
         obj.transform.rotation = aimDirectionRotation(pos, [0, 0.8, 0]);
       }
-      obj.light = normalizeLightData({ type });
+      obj.light = normalizeLightData({ type: is2d ? 'point' : type });
+      if (is2d) {
+        obj.godotNode = {
+          id: '2d:PointLight2D',
+          className: 'PointLight2D',
+          mode: '2d',
+          category: 'Node2D / Iluminação & Sombras 2D',
+          inheritance: ['Node', 'CanvasItem', 'Node2D', 'Light2D', 'PointLight2D'],
+          description: 'Luz pontual radial 2D com energia e sombra.',
+          iconKey: 'light',
+        };
+      }
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
@@ -1019,32 +1195,46 @@ export const useStudio = create<StudioState>((set, get) => ({
   addCamera: (variant) => {
     const p = get().project;
     if (!p) return;
-    const isXr = variant === 'xrcamera3d';
-    const baseLabel = isXr ? 'XRCamera3D' : variant === 'camera3d' ? 'Camera3D' : 'Câmera';
-    get().mutate(isXr ? 'Adicionar XRCamera3D' : 'Adicionar câmera', (proj) => {
+    const is2d = resolveEngineMode(p) === '2d';
+    const isXr = !is2d && variant === 'xrcamera3d';
+    const baseLabel = is2d ? 'Camera2D' : isXr ? 'XRCamera3D' : variant === 'camera3d' ? 'Camera3D' : 'Câmera';
+    get().mutate(is2d ? 'Adicionar Camera2D' : isXr ? 'Adicionar XRCamera3D' : 'Adicionar câmera', (proj) => {
       const obj = baseObject('camera', nextName(proj, baseLabel), p.collections[0]?.id ?? '');
-      obj.transform.position = isXr ? [0, 1.65, 3.8] : [3.5, 2.2, 4.5];
+      obj.transform.position = is2d ? [0, 0, 10] : isXr ? [0, 1.65, 3.8] : [3.5, 2.2, 4.5];
       obj.camera = resolveCamera({
-        projection: 'perspective',
+        projection: is2d ? 'orthographic' : 'perspective',
         fov: isXr ? 90 : 40,
-        near: isXr ? 0.05 : 0.1,
+        near: is2d ? 0.1 : isXr ? 0.05 : 0.1,
         far: isXr ? 1000 : 500,
-        orthoSize: 4,
+        orthoSize: is2d ? 3.2 : 4,
         dofEnabled: false,
         dofFocus: 5,
         dofAperture: 2.8,
         xrEnabled: isXr,
         ipdMm: 63,
-        guides: isXr ? 'center' : 'thirds',
+        guides: isXr || is2d ? 'center' : 'thirds',
       });
+      if (is2d) {
+        obj.godotNode = {
+          id: '2d:Camera2D',
+          className: 'Camera2D',
+          mode: '2d',
+          category: 'Node2D / Câmeras & Visibilidade 2D',
+          inheritance: ['Node', 'CanvasItem', 'Node2D', 'Camera2D'],
+          description: 'Câmera principal 2D com zoom, limites e suavização.',
+          iconKey: 'camera',
+        };
+      }
       proj.objects.push(obj);
       proj.activeCameraId = obj.id;
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
     notify(
-      isXr
-        ? 'XRCamera3D adicionada (estéreo XR, IPD 63 mm) e definida como ativa.'
-        : `${baseLabel} adicionada e definida como ativa.`,
+      is2d
+        ? 'Camera2D ortográfica adicionada e definida como ativa.'
+        : isXr
+          ? 'XRCamera3D adicionada (estéreo XR, IPD 63 mm) e definida como ativa.'
+          : `${baseLabel} adicionada e definida como ativa.`,
       { title: isXr ? 'XRCamera3D adicionada' : 'Câmera adicionada', variant: 'success' },
     );
   },
@@ -1061,6 +1251,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   addArmature: () => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Armaduras 3D não são permitidas em cenas 2D.', { title: 'Contexto 2D ativo', variant: 'warning' });
+      return;
+    }
     get().mutate('Adicionar esqueleto', (proj) => {
       const obj = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       obj.armature = createHumanoidArmature();
@@ -1074,6 +1268,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   addCharacter: () => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Personagens 3D não são permitidos em cenas 2D.', { title: 'Contexto 2D ativo', variant: 'warning' });
+      return;
+    }
     get().mutate('Adicionar personagem base', (proj) => {
       const mat = ensureDefaultMaterial(proj);
       const armature = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
@@ -1094,23 +1292,140 @@ export const useStudio = create<StudioState>((set, get) => ({
   addParticles: () => {
     const p = get().project;
     if (!p) return;
-    get().mutate('Adicionar partículas', (proj) => {
-      const obj = baseObject('particles', nextName(proj, 'Partículas'), p.collections[0]?.id ?? '');
-      obj.transform.position = [0, 1.2, 0];
+    const is2d = resolveEngineMode(p) === '2d';
+    get().mutate(is2d ? 'Adicionar partículas 2D' : 'Adicionar partículas', (proj) => {
+      const obj = baseObject('particles', nextName(proj, is2d ? 'Partículas 2D' : 'Partículas'), p.collections[0]?.id ?? '');
+      obj.transform.position = is2d ? [0, 0, 0] : [0, 1.2, 0];
       obj.particles = {
         count: 600, lifetime: 2.4, rate: 240, speed: 1.2, spread: 0.6, gravity: 0.8,
         size: 0.05, sizeEnd: 0.01, color: '#ffd27a', colorEnd: '#ff5d6c', emitter: 'sphere',
         radius: 0.25, seed: Math.floor(Math.random() * 1000),
       };
+      if (is2d) {
+        obj.godotNode = {
+          id: '2d:CPUParticles2D',
+          className: 'CPUParticles2D',
+          mode: '2d',
+          category: 'Node2D / Partículas & Efeitos 2D',
+          inheritance: ['Node', 'CanvasItem', 'Node2D', 'CPUParticles2D'],
+          description: 'Sistema de partículas 2D compatível com todos os dispositivos.',
+          iconKey: 'fx',
+        };
+      }
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
     notify('Sistema de partículas adicionado à cena.', { title: 'Efeito adicionado', variant: 'success' });
   },
 
+  addVfx: (opts) => {
+    const p = get().project;
+    if (!p) return null;
+    const is2d = resolveEngineMode(p) === '2d';
+    let createdId: ID | null = null;
+    get().mutate('Adicionar efeito VFX', (proj) => {
+      const name = nextName(proj, opts?.name || (is2d ? 'Efeito VFX 2D' : 'Efeito VFX'));
+      const obj = baseObject('vfx', name, proj.collections[0]?.id ?? p.collections[0]?.id ?? '');
+      obj.transform.position = is2d ? [0, 0, 0] : [0, 1.0, 0];
+      obj.vfx = createDefaultVfxData(name);
+      if (is2d) {
+        obj.isSprite2d = true;
+      }
+      proj.objects.push(obj);
+      createdId = obj.id;
+      set({
+        selection: { ...emptySelection(), objectIds: [obj.id] },
+        ...(opts?.openEditor !== false
+          ? { vfxTarget: { kind: 'object', objectId: obj.id }, vfxWorkspaceOpen: true }
+          : {}),
+      });
+    });
+    notify(
+      opts?.openEditor !== false
+        ? 'Efeito VFX criado — Cena VFX separada aberta para edição manual.'
+        : 'Efeito VFX adicionado à cena.',
+      { title: 'VFX', variant: 'success' },
+    );
+    return createdId;
+  },
+
+  updateObjectVfx: (id, patch, coalesce = false) => {
+    get().mutate('Editar efeito VFX', (proj) => {
+      const found = findObjectContainer(proj, id);
+      if (!found) return;
+      const base = found.obj.vfx ?? createDefaultVfxData(found.obj.name);
+      found.obj.vfx = { ...base, ...patch };
+    }, coalesce);
+  },
+
+  openVfxEditor: (target) => {
+    if (target) {
+      set({ vfxTarget: target, vfxWorkspaceOpen: true });
+      return;
+    }
+    const st = get();
+    const p = st.project;
+    if (!p) return;
+    const selVfx = st.selection.objectIds.length
+      ? p.objects.find((o) => o.id === st.selection.objectIds[0] && o.kind === 'vfx')
+      : undefined;
+    if (selVfx) {
+      set({ vfxTarget: { kind: 'object', objectId: selVfx.id }, vfxWorkspaceOpen: true });
+      return;
+    }
+    const firstVfx = p.objects.find((o) => o.kind === 'vfx');
+    if (firstVfx) {
+      set({ vfxTarget: { kind: 'object', objectId: firstVfx.id }, vfxWorkspaceOpen: true });
+      return;
+    }
+    st.addVfx({ openEditor: true });
+  },
+
+  closeVfxEditor: () => set({ vfxWorkspaceOpen: false }),
+
+  openVfxFileFromDisk: (relPath, rawJson) => {
+    let data: VfxEffectData;
+    try {
+      const parsed = JSON.parse(rawJson);
+      const fallback = createDefaultVfxData(relPath.split('/').pop()?.replace(/\.ovfx$/i, '') || 'Efeito VFX');
+      data = {
+        ...fallback,
+        ...(parsed && typeof parsed === 'object' ? parsed : {}),
+        assetPath: relPath,
+        layers: Array.isArray(parsed?.layers) && parsed.layers.length ? parsed.layers : fallback.layers,
+        bursts: Array.isArray(parsed?.bursts) ? parsed.bursts : [],
+        tracks: Array.isArray(parsed?.tracks) ? parsed.tracks : [],
+      };
+    } catch {
+      data = {
+        ...createDefaultVfxData(relPath.split('/').pop()?.replace(/\.ovfx$/i, '') || 'Efeito VFX'),
+        assetPath: relPath,
+      };
+    }
+    set({ vfxTarget: { kind: 'file', path: relPath, data }, vfxWorkspaceOpen: true });
+  },
+
+  updateVfxFileData: (patch, saveToDiskProjectId) => {
+    const cur = get().vfxTarget;
+    if (!cur || cur.kind !== 'file') return;
+    const nextData: VfxEffectData = { ...cur.data, ...patch };
+    set({ vfxTarget: { kind: 'file', path: cur.path, data: nextData } });
+    if (saveToDiskProjectId) {
+      void writeDiskFile(
+        saveToDiskProjectId,
+        cur.path,
+        JSON.stringify({ format: '.ovfx', version: 1, ...nextData }, null, 2),
+      );
+    }
+  },
+
   addCloth: () => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Simulação de tecido 3D não é permitida em cenas 2D.', { title: 'Contexto 2D ativo', variant: 'warning' });
+      return;
+    }
     get().mutate('Adicionar tecido', (proj) => {
       const obj = baseObject('cloth', nextName(proj, 'Tecido'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.9, 0];
@@ -1127,6 +1442,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   addHair: () => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '2d') {
+      notify('Sistema de cabelo 3D não é permitido em cenas 2D.', { title: 'Contexto 2D ativo', variant: 'warning' });
+      return;
+    }
     get().mutate('Adicionar cabelo', (proj) => {
       const obj = baseObject('hair', nextName(proj, 'Cabelo'), p.collections[0]?.id ?? '');
       obj.transform.position = [0, 1.74, 0];
@@ -1233,23 +1552,38 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!p || !ids.size) return;
     let removedCount = 0;
     get().mutate('Excluir', (proj) => {
-      const remove = new Set(ids);
-      let changed = true;
-      while (changed) {
-        changed = false;
-        for (const o of proj.objects) {
-          if (o.parentId && remove.has(o.parentId) && !remove.has(o.id)) { remove.add(o.id); changed = true; }
+      const lists: SceneObject[][] = [proj.objects];
+      if (proj.hudSceneId) {
+        const hudSc = proj.scenes?.find((sc) => sc.id === proj.hudSceneId);
+        if (hudSc && hudSc.objects !== proj.objects) lists.push(hudSc.objects);
+      }
+      const totalRemove = new Set<ID>();
+      for (const list of lists) {
+        const localRemove = new Set<ID>([...ids].filter((id) => list.some((o) => o.id === id)));
+        if (!localRemove.size) continue;
+        let changed = true;
+        while (changed) {
+          changed = false;
+          for (const o of list) {
+            if (o.parentId && localRemove.has(o.parentId) && !localRemove.has(o.id)) {
+              localRemove.add(o.id);
+              changed = true;
+            }
+          }
+        }
+        for (const rid of localRemove) totalRemove.add(rid);
+        const filtered = list.filter((o) => !localRemove.has(o.id));
+        list.length = 0;
+        list.push(...filtered);
+        for (const o of list) {
+          if (o.skin && localRemove.has(o.skin.armatureId)) o.skin = undefined;
+          if (o.boneAttachment && localRemove.has(o.boneAttachment.armatureId)) o.boneAttachment = undefined;
         }
       }
-      removedCount = remove.size;
-      proj.objects = proj.objects.filter((o) => !remove.has(o.id));
-      for (const o of proj.objects) {
-        if (o.skin && remove.has(o.skin.armatureId)) o.skin = undefined;
-        if (o.boneAttachment && remove.has(o.boneAttachment.armatureId)) o.boneAttachment = undefined;
-      }
-      for (const action of proj.actions) action.tracks = action.tracks.filter((t) => !remove.has(t.targetId));
+      removedCount = totalRemove.size;
+      for (const action of proj.actions) action.tracks = action.tracks.filter((t) => !totalRemove.has(t.targetId));
       const remainingCams = proj.objects.filter((o) => o.kind === 'camera');
-      const nextActiveCam = proj.activeCameraId && !remove.has(proj.activeCameraId)
+      const nextActiveCam = proj.activeCameraId && !totalRemove.has(proj.activeCameraId)
         ? proj.activeCameraId
         : (remainingCams[0]?.id ?? null);
       proj.activeCameraId = nextActiveCam;
@@ -1258,24 +1592,31 @@ export const useStudio = create<StudioState>((set, get) => ({
         ...(remainingCams.length === 0 ? { cameraView: false } : {}),
       });
     });
-    get().log('Objetos excluídos.');
-    notify(`${removedCount} objeto(s) removido(s) da cena.`, { title: 'Objeto removido', variant: 'warning' });
+    if (removedCount > 0) {
+      get().log('Objetos excluídos.');
+      notify(`${removedCount} objeto(s) removido(s) da cena.`, { title: 'Objeto removido', variant: 'warning' });
+    }
   },
 
   deleteObjectKeepChildren: (id) => {
     const p = get().project;
     if (!p) return;
-    const target = p.objects.find((o) => o.id === id);
-    if (!target) return;
+    const targetInfo = findObjectContainer(p, id);
+    if (!targetInfo) return;
+    const targetName = targetInfo.obj.name;
     get().mutate('Remover componente preservando hierarquia', (proj) => {
-      const t = proj.objects.find((o) => o.id === id);
-      if (!t) return;
-      for (const o of proj.objects) {
+      const found = findObjectContainer(proj, id);
+      if (!found) return;
+      const list = found.objects;
+      const t = found.obj;
+      for (const o of list) {
         if (o.parentId === t.id) o.parentId = t.parentId;
         if (o.skin?.armatureId === t.id) o.skin = undefined;
         if (o.boneAttachment?.armatureId === t.id) o.boneAttachment = undefined;
       }
-      proj.objects = proj.objects.filter((o) => o.id !== id);
+      const nextList = list.filter((o) => o.id !== id);
+      list.length = 0;
+      list.push(...nextList);
       for (const action of proj.actions) action.tracks = action.tracks.filter((tr) => tr.targetId !== id);
       const remainingCams = proj.objects.filter((o) => o.kind === 'camera');
       if (proj.activeCameraId === id) {
@@ -1287,25 +1628,27 @@ export const useStudio = create<StudioState>((set, get) => ({
         ...(remainingCams.length === 0 ? { cameraView: false } : {}),
       });
     });
-    notify(`Componente "${target.name}" removido sem desmontar filhos.`, { title: 'Componente removido', variant: 'info' });
+    notify(`Componente "${targetName}" removido sem desmontar filhos.`, { title: 'Componente removido', variant: 'info' });
   },
 
   setParent: (id, parentId) => get().mutate('Reagrupar', (p) => {
     if (id === parentId) return;
+    const found = findObjectContainer(p, id);
+    if (!found) return;
+    const list = found.objects;
+    if (parentId && !list.some((o) => o.id === parentId)) return;
     let cur = parentId;
     while (cur) {
       if (cur === id) return;
-      cur = p.objects.find((o) => o.id === cur)?.parentId ?? null;
+      cur = list.find((o) => o.id === cur)?.parentId ?? null;
     }
-    const obj = p.objects.find((o) => o.id === id);
-    if (obj) {
-      obj.parentId = parentId;
-      if (obj.boneAttachment && obj.boneAttachment.armatureId !== parentId) {
-        obj.boneAttachment = undefined;
-      }
-      if (obj.ui2d) {
-        syncUi2DToTransform(obj, p.objects, getLiveUi2DViewportSize(), true);
-      }
+    const obj = found.obj;
+    obj.parentId = parentId;
+    if (obj.boneAttachment && obj.boneAttachment.armatureId !== parentId) {
+      obj.boneAttachment = undefined;
+    }
+    if (obj.ui2d) {
+      syncUi2DToTransform(obj, list, getLiveUi2DViewportSize(), true);
     }
   }),
 
@@ -1328,16 +1671,19 @@ export const useStudio = create<StudioState>((set, get) => ({
 
   reorderObject: (id, targetId, position = 'before') => get().mutate('Reordenar hierarquia', (p) => {
     if (id === targetId) return;
-    const fromIdx = p.objects.findIndex((o) => o.id === id);
+    const found = findObjectContainer(p, id);
+    if (!found) return;
+    const list = found.objects;
+    const fromIdx = list.findIndex((o) => o.id === id);
     if (fromIdx < 0) return;
-    const [item] = p.objects.splice(fromIdx, 1);
-    let toIdx = p.objects.findIndex((o) => o.id === targetId);
+    const [item] = list.splice(fromIdx, 1);
+    let toIdx = list.findIndex((o) => o.id === targetId);
     if (toIdx < 0) {
-      p.objects.push(item);
+      list.push(item);
       return;
     }
     if (position === 'after') toIdx += 1;
-    p.objects.splice(toIdx, 0, item);
+    list.splice(toIdx, 0, item);
   }),
 
   isolateObjects: (ids) => get().mutate('Isolar seleção', (p) => {
@@ -1375,17 +1721,17 @@ export const useStudio = create<StudioState>((set, get) => ({
   }),
 
   setCollection: (id, collectionId) => get().mutate('Mover para coleção', (p) => {
-    const obj = p.objects.find((o) => o.id === id);
-    if (obj) obj.collectionId = collectionId;
+    const found = findObjectContainer(p, id);
+    if (found) found.obj.collectionId = collectionId;
   }),
 
   toggleVisible: (id) => get().mutate('Visibilidade', (p) => {
-    const obj = p.objects.find((o) => o.id === id);
-    if (obj) obj.visible = !obj.visible;
+    const found = findObjectContainer(p, id);
+    if (found) found.obj.visible = !found.obj.visible;
   }),
   toggleLock: (id) => get().mutate('Bloqueio', (p) => {
-    const obj = p.objects.find((o) => o.id === id);
-    if (obj) obj.locked = !obj.locked;
+    const found = findObjectContainer(p, id);
+    if (found) found.obj.locked = !found.obj.locked;
   }),
   togglePhysics: (id) => get().mutate('Corpo rígido', (p) => {
     const obj = p.objects.find((o) => o.id === id);
@@ -2558,15 +2904,25 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().importIntoTarget({ objects, materials, textures, actions }, { mode: 'root' });
   },
 
-  importIntoTarget: (payload, options) => get().mutate('Importar / anexar modelo 3D', (p) => {
-    const { objects, materials, textures = [], actions = [] } = payload;
-    const mode = options?.mode ?? 'root';
-    const targetId = options?.targetObjectId ?? null;
-    const colId = options?.collectionId && p.collections.some((c) => c.id === options.collectionId)
-      ? options.collectionId
-      : (get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
-        ? get().activeCollectionId!
-        : p.collections[0]?.id ?? '');
+  importIntoTarget: (payload, options) => {
+    const cur = get().project;
+    if (!cur) return;
+    if (resolveEngineMode(cur) === '2d' && payload.objects.some((o) => (o.kind === 'mesh' && !o.isSprite2d) || o.kind === 'armature' || o.kind === 'terrain')) {
+      notify('Modelos 3D não podem ser importados em uma cena 2D. Alterne ou crie uma cena 3D.', {
+        title: 'Contexto 2D ativo',
+        variant: 'warning',
+      });
+      return;
+    }
+    get().mutate('Importar / anexar modelo 3D', (p) => {
+      const { objects, materials, textures = [], actions = [] } = payload;
+      const mode = options?.mode ?? 'root';
+      const targetId = options?.targetObjectId ?? null;
+      const colId = options?.collectionId && p.collections.some((c) => c.id === options.collectionId)
+        ? options.collectionId
+        : (get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+          ? get().activeCollectionId!
+          : p.collections[0]?.id ?? '');
 
     if (mode === 'replace' && targetId) {
       const target = p.objects.find((o) => o.id === targetId);
@@ -2629,12 +2985,13 @@ export const useStudio = create<StudioState>((set, get) => ({
       clock.setRange(actions[0].frameStart, actions[0].frameEnd);
     }
     const primaryId = roots.find((r) => r.kind === 'armature')?.id ?? roots[0]?.id ?? objects[0]?.id;
-    set({
-      selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
-      activeMaterialId: materials[0]?.id ?? get().activeMaterialId,
-      ...(get().shading === 'wireframe' ? { shading: 'material' } : {}),
+      set({
+        selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
+        activeMaterialId: materials[0]?.id ?? get().activeMaterialId,
+        ...(get().shading === 'wireframe' ? { shading: 'material' } : {}),
+      });
     });
-  }),
+  },
   setTrackInterpolation: (trackIds, interp) => get().mutate('Interpolação', (p) => {
     const action = activeActionOf(p);
     if (!action) return;
@@ -2731,6 +3088,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       proj.engineMode = engineMode;
       proj.environment.groundVisible = false;
       proj.environment.gridVisible = true;
+      const activeSc = proj.scenes?.find((sc) => sc.id === proj.activeSceneId);
+      if (activeSc) activeSc.engineMode = engineMode;
     });
     const curWs = get().workspace;
     const nextWs: Workspace = is2d && (curWs === 'model' || curWs === 'rig' || curWs === 'sculpt') ? 'layout' : curWs;
@@ -2740,14 +3099,46 @@ export const useStudio = create<StudioState>((set, get) => ({
       mode: 'object',
       workspace: nextWs,
       modelBrowserOpen: false,
+      selection: emptySelection(),
     });
     getViewportRenderer()?.setView(is2d ? 'front' : 'perspective');
-    get().log(`Visualização alterada para ${is2d ? '2D (Ortográfico XY)' : '3D (Perspectiva XYZ)'} mantendo todos os objetos sincronizados.`);
+    get().log(`Contexto da cena alterado para ${is2d ? '2D (Canvas / Sprites)' : '3D (Espaço XYZ)'}.`);
   },
 
   addImageSprite: (name, dataUrl, width, height, atPosition) => {
     const p = get().project;
     if (!p) return;
+    if (resolveEngineMode(p) === '3d') {
+      const cleanName = name.replace(/\.[^/.]+$/, '').trim() || 'Imagem HUD';
+      const createdId = get().addHudElement('texture_rect');
+      if (createdId) {
+        get().mutate(`Imagem HUD ${cleanName}`, (proj) => {
+          const texId = uid('tex_');
+          proj.textures.push({
+            id: texId,
+            name,
+            dataUrl,
+            width: width || 512,
+            height: height || 512,
+            flipY: true,
+          });
+          const found = findObjectContainer(proj, createdId);
+          if (found?.obj.ui2d) {
+            found.obj.name = cleanName;
+            found.obj.ui2d.textureId = texId;
+            if (width > 0 && height > 0) {
+              const aspect = width / height;
+              const baseH = 140;
+              found.obj.ui2d.width = Math.max(40, Math.round(baseH * aspect));
+              found.obj.ui2d.height = baseH;
+            }
+          }
+        });
+        notify(`Imagem "${cleanName}" adicionada ao HUD 2D sobre a cena 3D.`, { title: 'HUD 2D atualizado', variant: 'success' });
+        void uploadDiskImage(p.id, name, dataUrl, 'Textures').catch(() => {});
+      }
+      return;
+    }
     const colId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -2891,6 +3282,9 @@ export const useStudio = create<StudioState>((set, get) => ({
       },
     };
     const preset = defaults[kind];
+    if (resolveEngineMode(p) === '3d') {
+      return get().addHudElement(kind, parentId);
+    }
     const colId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
       ? get().activeCollectionId!
       : p.collections[0]?.id ?? '';
@@ -2909,11 +3303,136 @@ export const useStudio = create<StudioState>((set, get) => ({
     return createdId || null;
   },
 
+  addHudElement: (kind, parentId = null) => {
+    const p = get().project;
+    if (!p) return null;
+    if (isMobileOnlyUiKind(kind)) return null;
+    if (resolveEngineMode(p) === '2d') {
+      return get().addUi2D(kind, parentId);
+    }
+    const defaults: Record<Ui2DKind, { label: string; data: Ui2DData }> = {
+      label: {
+        label: 'Label',
+        data: { kind: 'label', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 220, height: 36, zIndex: 10, opacity: 1, text: 'Texto', fontSize: 18, fontWeight: 600, textColor: '#f3f5ff', textAlign: 'left', bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0, borderRadius: 0 },
+      },
+      button: {
+        label: 'Button',
+        data: { kind: 'button', anchor: 'top_left', offsetX: 32, offsetY: 84, width: 168, height: 42, zIndex: 10, opacity: 1, text: 'Botão', fontSize: 14, fontWeight: 600, textColor: '#ffffff', textAlign: 'center', bgColor: '#4f46e5', borderColor: '#818cf8', borderWidth: 1, borderRadius: 8 },
+      },
+      progress_bar: {
+        label: 'ProgressBar',
+        data: { kind: 'progress_bar', anchor: 'top_left', offsetX: 32, offsetY: 144, width: 240, height: 24, zIndex: 10, opacity: 1, value: 65, min: 0, max: 100, showPercentage: true, fillColor: '#22c55e', bgColor: '#1e2433', borderColor: '#374151', borderWidth: 1, borderRadius: 6, textColor: '#f8fafc', fontSize: 12 },
+      },
+      texture_rect: {
+        label: 'TextureRect',
+        data: { kind: 'texture_rect', anchor: 'top_left', offsetX: 32, offsetY: 188, width: 160, height: 120, zIndex: 5, opacity: 1, textureId: p.textures[0]?.id ?? null, objectFit: 'contain', bgColor: 'rgba(255,255,255,0.04)', borderColor: '#334155', borderWidth: 1, borderRadius: 6 },
+      },
+      color_rect: {
+        label: 'ColorRect',
+        data: { kind: 'color_rect', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 180, height: 100, zIndex: 1, opacity: 0.9, bgColor: '#2563eb', borderColor: 'transparent', borderWidth: 0, borderRadius: 0 },
+      },
+      panel: {
+        label: 'Panel',
+        data: { kind: 'panel', anchor: 'center', offsetX: 0, offsetY: 0, width: 320, height: 200, zIndex: 2, opacity: 0.96, bgColor: 'rgba(15, 20, 32, 0.88)', borderColor: 'rgba(148, 163, 184, 0.35)', borderWidth: 1, borderRadius: 12, padding: 14 },
+      },
+      vbox: {
+        label: 'VBoxContainer',
+        data: { kind: 'vbox', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 240, height: 220, zIndex: 5, opacity: 1, separation: 8, padding: 8, alignItems: 'stretch', justifyContent: 'start', bgColor: 'rgba(99,102,241,0.06)', borderColor: 'rgba(129,140,248,0.35)', borderWidth: 1, borderRadius: 8 },
+      },
+      hbox: {
+        label: 'HBoxContainer',
+        data: { kind: 'hbox', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 340, height: 72, zIndex: 5, opacity: 1, separation: 8, padding: 8, alignItems: 'center', justifyContent: 'start', bgColor: 'rgba(14,165,233,0.06)', borderColor: 'rgba(56,189,248,0.35)', borderWidth: 1, borderRadius: 8 },
+      },
+      grid: {
+        label: 'GridContainer',
+        data: { kind: 'grid', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 300, height: 200, zIndex: 5, opacity: 1, columns: 2, separation: 8, padding: 8, bgColor: 'rgba(16,185,129,0.06)', borderColor: 'rgba(52,211,153,0.35)', borderWidth: 1, borderRadius: 8 },
+      },
+      center: {
+        label: 'CenterContainer',
+        data: { kind: 'center', anchor: 'full_rect', offsetX: 0, offsetY: 0, width: 320, height: 220, zIndex: 4, opacity: 1, padding: 12, bgColor: 'transparent', borderColor: 'rgba(148,163,184,0.28)', borderWidth: 1, borderRadius: 6 },
+      },
+      margin: {
+        label: 'MarginContainer',
+        data: { kind: 'margin', anchor: 'full_rect', offsetX: 0, offsetY: 0, width: 320, height: 220, zIndex: 4, opacity: 1, padding: 20, bgColor: 'transparent', borderColor: 'rgba(251,191,36,0.35)', borderWidth: 1, borderRadius: 6 },
+      },
+      line_edit: {
+        label: 'LineEdit',
+        data: { kind: 'line_edit', anchor: 'top_left', offsetX: 32, offsetY: 200, width: 220, height: 38, zIndex: 10, opacity: 1, text: '', placeholder: 'Digite aqui...', fontSize: 13, textColor: '#f1f5f9', bgColor: '#0f172a', borderColor: '#475569', borderWidth: 1, borderRadius: 6, padding: 10 },
+      },
+      check_box: {
+        label: 'CheckBox',
+        data: { kind: 'check_box', anchor: 'top_left', offsetX: 32, offsetY: 252, width: 180, height: 32, zIndex: 10, opacity: 1, text: 'Ativado', checked: false, fontSize: 13, textColor: '#e2e8f0', fillColor: '#6366f1', bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0, borderRadius: 4 },
+      },
+      slider: {
+        label: 'HSlider',
+        data: { kind: 'slider', anchor: 'top_left', offsetX: 32, offsetY: 296, width: 220, height: 32, zIndex: 10, opacity: 1, value: 50, min: 0, max: 100, fillColor: '#6366f1', bgColor: '#1e293b', borderWidth: 0, borderRadius: 999 },
+      },
+    };
+    const preset = defaults[kind];
+    let createdId = '';
+    get().mutate(`Adicionar HUD · ${preset.label}`, (proj) => {
+      if (!proj.scenes?.length) {
+        proj.scenes = [{
+          id: proj.activeSceneId ?? uid('scn_'),
+          name: proj.name || 'Cena Principal',
+          engineMode: '3d',
+          objects: cloneObjectDeep(proj.objects),
+          collections: cloneObjectDeep(proj.collections),
+          activeCameraId: proj.activeCameraId ?? null,
+          environment: cloneObjectDeep(proj.environment),
+          hudSceneId: proj.hudSceneId ?? null,
+          hudEnabled: proj.hudEnabled ?? true,
+        }];
+        proj.activeSceneId = proj.scenes[0].id;
+      }
+      let hudScene = proj.hudSceneId
+        ? proj.scenes.find((sc) => sc.id === proj.hudSceneId && sc.engineMode === '2d')
+        : undefined;
+      if (!hudScene) {
+        const hudCol: CollectionData = { id: uid('col_'), name: 'HUD 2D', visible: true, color: '#35d6c8' };
+        const existingNames = new Set(proj.scenes.map((sc) => sc.name));
+        let hudName = 'HUD 2D';
+        let idx = 2;
+        while (existingNames.has(hudName)) hudName = `HUD 2D ${idx++}`;
+        hudScene = {
+          id: uid('scn_'),
+          name: hudName,
+          engineMode: '2d',
+          objects: [],
+          collections: [hudCol],
+          activeCameraId: null,
+          environment: { ...cloneObjectDeep(DEFAULT_ENVIRONMENT), groundVisible: false, gridVisible: true, fogEnabled: false },
+          hudSceneId: null,
+          hudEnabled: true,
+        };
+        proj.scenes.push(hudScene);
+      }
+      proj.hudSceneId = hudScene.id;
+      proj.hudEnabled = true;
+      const activeSc = proj.scenes.find((sc) => sc.id === proj.activeSceneId);
+      if (activeSc) {
+        activeSc.hudSceneId = hudScene.id;
+        activeSc.hudEnabled = true;
+      }
+      const hudColId = hudScene.collections[0]?.id ?? '';
+      const obj = baseObject('empty', nextName(proj, preset.label, hudScene.objects), hudColId);
+      obj.parentId = parentId && hudScene.objects.some((o) => o.id === parentId) ? parentId : null;
+      obj.ui2d = { ...preset.data };
+      obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
+      hudScene.objects.push(obj);
+      syncUi2DToTransform(obj, hudScene.objects, getLiveUi2DViewportSize(), false);
+      createdId = obj.id;
+      set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
+    });
+    get().log(`Elemento HUD 2D adicionado sobre a cena 3D: ${preset.label}`);
+    return createdId || null;
+  },
+
   updateUi2D: (id, patch, coalesce = false) => {
     get().mutate('Editar controle UI 2D', (proj) => {
-      const obj = proj.objects.find((o) => o.id === id);
-      if (!obj || !obj.ui2d) return;
-      obj.ui2d = { ...obj.ui2d, ...patch };
+      const found = findObjectContainer(proj, id);
+      if (!found || !found.obj.ui2d) return;
+      found.obj.ui2d = { ...found.obj.ui2d, ...patch };
       const layoutChanged =
         patch.anchor !== undefined ||
         patch.offsetX !== undefined ||
@@ -2927,7 +3446,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         patch.alignItems !== undefined ||
         patch.justifyContent !== undefined;
       if (layoutChanged) {
-        syncUi2DToTransform(obj, proj.objects, getLiveUi2DViewportSize(), true);
+        syncUi2DToTransform(found.obj, found.objects, getLiveUi2DViewportSize(), true);
       }
     }, coalesce);
   },
@@ -3011,13 +3530,16 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   attachBlueprintToObject: (objectId) => {
-    const obj = get().project?.objects.find((o) => o.id === objectId);
-    if (!obj) return;
+    const pNow = get().project;
+    if (!pNow) return;
+    const foundNow = findObjectContainer(pNow, objectId);
+    if (!foundNow) return;
+    const obj = foundNow.obj;
     if (!obj.blueprint) {
       const bpName = `BP_${obj.name.replace(/[^\p{L}\p{N}_]+/gu, '_')}`;
       const created = createEmptyBlueprint(bpName, obj.id);
       get().mutate('Adicionar Blueprint ao objeto', (p) => {
-        const target = p.objects.find((o) => o.id === objectId);
+        const target = findObjectContainer(p, objectId)?.obj;
         if (target) target.blueprint = created;
       });
     }
@@ -3026,13 +3548,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   updateObjectBlueprint: (objectId, updater, coalesce = true) => get().mutate('Editar Blueprint do objeto', (p) => {
-    const target = p.objects.find((o) => o.id === objectId);
+    const target = findObjectContainer(p, objectId)?.obj;
     if (target?.blueprint) updater(target.blueprint);
   }, coalesce),
 
   removeObjectBlueprint: (objectId) => {
     get().mutate('Remover Blueprint do objeto', (p) => {
-      const target = p.objects.find((o) => o.id === objectId);
+      const target = findObjectContainer(p, objectId)?.obj;
       if (target) delete target.blueprint;
     });
     const st = get();
@@ -3059,7 +3581,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const tpl = LUAU_TEMPLATES.find((t) => t.id === (opts?.templateId ?? 'basic')) ?? LUAU_TEMPLATES[0];
     const existingCount = target.kind === 'project'
       ? (project.luauScripts?.length ?? 0)
-      : (project.objects.find((o) => o.id === target.objectId)?.luauScripts?.length ?? 0);
+      : (findObjectContainer(project, target.objectId)?.obj.luauScripts?.length ?? 0);
     const scriptName = (opts?.name ?? `${tpl.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${existingCount + 1}.luau`).trim();
     const asset: LuauScriptAsset = {
       id: uid('luau_'),
@@ -3076,7 +3598,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         if (!p.luauScripts) p.luauScripts = [];
         p.luauScripts.push(asset);
       } else {
-        const obj = p.objects.find((o) => o.id === target.objectId);
+        const obj = findObjectContainer(p, target.objectId)?.obj;
         if (!obj) return;
         if (!obj.luauScripts) obj.luauScripts = [];
         obj.luauScripts.push(asset);
@@ -3096,7 +3618,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().mutate('Editar script Luau', (p) => {
       const list = target.kind === 'project'
         ? p.luauScripts
-        : p.objects.find((o) => o.id === target.objectId)?.luauScripts;
+        : findObjectContainer(p, target.objectId)?.obj.luauScripts;
       const sc = list?.find((s) => s.id === scriptId);
       if (sc) Object.assign(sc, patch);
     }, coalesce);
@@ -3107,7 +3629,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       if (target.kind === 'project') {
         p.luauScripts = (p.luauScripts ?? []).filter((s) => s.id !== scriptId);
       } else {
-        const obj = p.objects.find((o) => o.id === target.objectId);
+        const obj = findObjectContainer(p, target.objectId)?.obj;
         if (obj?.luauScripts) {
           obj.luauScripts = obj.luauScripts.filter((s) => s.id !== scriptId);
         }
@@ -3141,7 +3663,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const clean = tag.trim();
     if (!clean) return;
     get().mutate('Adicionar tag', (p) => {
-      const obj = p.objects.find((o) => o.id === objectId);
+      const obj = findObjectContainer(p, objectId)?.obj;
       if (!obj) return;
       if (!obj.tags) obj.tags = [];
       if (!obj.tags.includes(clean)) obj.tags.push(clean);
@@ -3149,7 +3671,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   removeObjectTag: (objectId, tag) => get().mutate('Remover tag', (p) => {
-    const obj = p.objects.find((o) => o.id === objectId);
+    const obj = findObjectContainer(p, objectId)?.obj;
     if (!obj || !obj.tags) return;
     obj.tags = obj.tags.filter((t) => t !== tag);
   }),

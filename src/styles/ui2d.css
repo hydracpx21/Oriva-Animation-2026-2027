@@ -19,6 +19,28 @@
   pointer-events: none;
 }
 
+.ui2d-stage.is-hud-in-3d {
+  outline: 1px dashed rgba(53, 214, 200, 0.42);
+  outline-offset: -1px;
+  box-shadow: inset 0 0 0 1px rgba(10, 16, 28, 0.35);
+}
+
+.ui2d-hud-frame-tag {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(11, 18, 30, 0.72);
+  border: 1px solid rgba(53, 214, 200, 0.32);
+  color: #8af3e8;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+  z-index: 2;
+}
+
 .ui2d-node {
   position: relative;
   box-sizing: border-box;

@@ -18,6 +18,7 @@ import type {
   Vec3,
 } from '../../types';
 import { baseObject, createEmptyProject, createMeshObject, defaultMaterial, uid } from '../../lib/utils';
+import { bytesToBase64Async, createFrameBudget, yieldToMainThread } from '../../lib/asyncYield';
 import { createPrimitive } from '../geometry/meshData';
 import { importModelFiles } from './modelIO';
 
@@ -27,7 +28,7 @@ import { importModelFiles } from './modelIO';
 
 export interface PreservedProjectFile {
   path: string;
-  kind: 'text' | 'image';
+  kind: 'text' | 'image' | 'binary';
   text?: string;
   dataUrl?: string;
 }
@@ -55,14 +56,17 @@ export interface ExternalProjectImportResult {
 /* File Detection Helpers                                              */
 /* ------------------------------------------------------------------ */
 
-const MAX_EXTRACTED_FILES = 1500;
-const MAX_SINGLE_FILE_BYTES = 40 * 1024 * 1024;
-const MAX_TEXT_SAVE_BYTES = 2 * 1024 * 1024;
-const MAX_IMAGE_SAVE_BYTES = 12 * 1024 * 1024;
+const MAX_EXTRACTED_FILES = 2500;
+const MAX_SINGLE_FILE_BYTES = 48 * 1024 * 1024;
+const MAX_TEXT_SAVE_BYTES = 3 * 1024 * 1024;
+const MAX_IMAGE_SAVE_BYTES = 24 * 1024 * 1024;
+const MAX_BINARY_SAVE_BYTES = 40 * 1024 * 1024;
 
 const MODEL_EXT_RE = /\.(glb|gltf|obj|fbx|stl|dae|ply|3mf)$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg)$/i;
-const TEXT_PRESERVE_RE = /\.(tscn|tres|escn|gd|cs|gdshader|shader|cfg|godot|import|json|txt|md|xml|yaml|yml|toml|ini|csv|luau|lua|glsl|wgsl|mtl|srt)$/i;
+const AUDIO_EXT_RE = /\.(wav|ogg|mp3)$/i;
+const FONT_EXT_RE = /\.(ttf|otf|woff2?)$/i;
+const TEXT_PRESERVE_RE = /\.(tscn|tres|escn|gd|cs|gdshader|shader|cfg|json|txt|md|xml|yaml|yml|toml|ini|csv|luau|lua|glsl|wgsl|mtl|srt|gltf|obj|dae)$/i;
 const SKIP_DIR_RE = /(?:^|\/)(?:\.godot|\.import|\.git|__MACOSX|node_modules)(?:\/|$)/i;
 
 export function isZipFile(file: File): boolean {
@@ -71,13 +75,13 @@ export function isZipFile(file: File): boolean {
 
 export function isExternalSceneOrProjectFile(file: File): boolean {
   const lower = file.name.toLowerCase();
-  return lower === 'project.godot' || lower.endsWith('.tscn') || lower.endsWith('.tres') || lower.endsWith('.zip');
+  return lower === 'project.godot' || lower.endsWith('.tscn') || lower.endsWith('.tres') || lower.endsWith('.escn') || lower.endsWith('.zip');
 }
 
 export function isExternalProjectBundle(files: File[]): boolean {
   return files.some((f) => {
     const lower = f.name.toLowerCase();
-    return lower === 'project.godot' || lower.endsWith('.tscn');
+    return lower === 'project.godot' || lower.endsWith('.tscn') || lower.endsWith('.tres') || lower.endsWith('.escn');
   });
 }
 
@@ -116,15 +120,24 @@ function mimeForImagePath(p: string): string {
   return 'image/jpeg';
 }
 
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    const slice = bytes.subarray(i, Math.min(i + chunk, bytes.length));
-    binary += String.fromCharCode(...slice);
-  }
-  return btoa(binary);
+function mimeForAudioPath(p: string): string {
+  const lower = p.toLowerCase();
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  return 'audio/mpeg';
 }
+
+function mimeForBinaryPath(p: string): string {
+  const lower = p.toLowerCase();
+  if (lower.endsWith('.glb')) return 'model/gltf-binary';
+  if (lower.endsWith('.ttf')) return 'font/ttf';
+  if (lower.endsWith('.otf')) return 'font/otf';
+  if (lower.endsWith('.woff2')) return 'font/woff2';
+  if (lower.endsWith('.woff')) return 'font/woff';
+  return 'application/octet-stream';
+}
+
+// Chunked base64 helper lives in src/lib/asyncYield.ts (bytesToBase64Async)
 
 function rgbToHex(r: number, g: number, b: number): string {
   const toByte = (v: number) => {
@@ -391,7 +404,9 @@ function parseProjectConfig(text: string): ParsedProjectConfig {
 
   const clearParsed = parseColor(rendering['environment/defaults/default_clear_color']);
   const mainRaw = unquote(app['run/main_scene']);
-  const mainScene = mainRaw ? normalizeSafePath(mainRaw.replace(/^res:\/\//i, '')) : null;
+  const mainScene = mainRaw
+    ? (/^uid:\/\//i.test(mainRaw) ? mainRaw : (normalizeSafePath(mainRaw.replace(/^res:\/\//i, '')) ?? null))
+    : null;
 
   const inputActions: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(input)) {
@@ -449,6 +464,7 @@ interface ParsedExtResource {
 
 interface ParsedTresResource {
   type: string;
+  uid?: string;
   extResources: Map<string, ParsedExtResource>;
   subResources: Map<string, ParsedSubResource>;
   props: Record<string, string>;
@@ -456,6 +472,7 @@ interface ParsedTresResource {
 
 interface ParsedSceneDoc {
   path: string;
+  uid?: string;
   extResources: Map<string, ParsedExtResource>;
   subResources: Map<string, ParsedSubResource>;
   nodes: SectionBlock[];
@@ -467,11 +484,13 @@ function parseTresText(text: string, filePath: string): ParsedTresResource {
   const extResources = new Map<string, ParsedExtResource>();
   const subResources = new Map<string, ParsedSubResource>();
   let type = '';
+  let docUid: string | undefined;
   let props: Record<string, string> = {};
 
   for (const s of sections) {
     if (s.headerType === 'gd_resource') {
       type = s.attrs.type ?? '';
+      docUid = s.attrs.uid;
     } else if (s.headerType === 'ext_resource') {
       const id = s.attrs.id ?? '';
       if (id) {
@@ -488,7 +507,7 @@ function parseTresText(text: string, filePath: string): ParsedTresResource {
       props = s.props;
     }
   }
-  return { type, extResources, subResources, props };
+  return { type, uid: docUid, extResources, subResources, props };
 }
 
 function parseTscnText(text: string, filePath: string): ParsedSceneDoc {
@@ -497,9 +516,12 @@ function parseTscnText(text: string, filePath: string): ParsedSceneDoc {
   const extResources = new Map<string, ParsedExtResource>();
   const subResources = new Map<string, ParsedSubResource>();
   const nodes: SectionBlock[] = [];
+  let docUid: string | undefined;
 
   for (const s of sections) {
-    if (s.headerType === 'ext_resource') {
+    if (s.headerType === 'gd_scene') {
+      docUid = s.attrs.uid;
+    } else if (s.headerType === 'ext_resource') {
       const id = s.attrs.id ?? '';
       if (id) {
         extResources.set(id, {
@@ -515,7 +537,7 @@ function parseTscnText(text: string, filePath: string): ParsedSceneDoc {
       nodes.push(s);
     }
   }
-  return { path: filePath, extResources, subResources, nodes };
+  return { path: filePath, uid: docUid, extResources, subResources, nodes };
 }
 
 function detectModeFromScene(doc: ParsedSceneDoc | null, allScenes: ParsedSceneDoc[]): '2d' | '3d' {
@@ -654,11 +676,15 @@ export async function importExternalProjectFiles(
   // 1. Collect all virtual files (from .zip archive or folder/multi-file list)
   const rawVirtual: VirtualFile[] = [];
 
+  const budget = createFrameBudget(10);
   if (inputFiles.length === 1 && isZipFile(inputFiles[0])) {
     report('Extraindo arquivo compactado…');
+    await yieldToMainThread();
     const zip = await JSZip.loadAsync(inputFiles[0]);
     const zipEntries = Object.values(zip.files).filter((e) => !e.dir);
-    for (const entry of zipEntries) {
+    for (let i = 0; i < zipEntries.length; i++) {
+      const entry = zipEntries[i];
+      if ((i & 31) === 0) await budget();
       if (rawVirtual.length >= MAX_EXTRACTED_FILES) {
         warnings.push(`Limite de ${MAX_EXTRACTED_FILES} arquivos atingido; arquivos excedentes ignorados.`);
         break;
@@ -674,7 +700,9 @@ export async function importExternalProjectFiles(
       });
     }
   } else {
-    for (const file of inputFiles) {
+    for (let i = 0; i < inputFiles.length; i++) {
+      const file = inputFiles[i];
+      if ((i & 15) === 0) await budget();
       if (rawVirtual.length >= MAX_EXTRACTED_FILES) {
         warnings.push(`Limite de ${MAX_EXTRACTED_FILES} arquivos atingido.`);
         break;
@@ -752,24 +780,48 @@ export async function importExternalProjectFiles(
         inputActions: {},
       };
 
-  // 3. Parse all .tres and .tscn files in memory
+  // 3. Parse all .tres, .tscn, .escn, and uid mappings in memory
   report('Analisando cenas e recursos…');
   const tresMap = new Map<string, ParsedTresResource>();
   const sceneMap = new Map<string, ParsedSceneDoc>();
+  const uidToPath = new Map<string, string>();
 
   for (const relPath of vfs.keys()) {
+    await budget();
     const lower = relPath.toLowerCase();
     if (lower.endsWith('.tres')) {
       const txt = await readText(relPath);
-      if (txt) tresMap.set(relPath, parseTresText(txt, relPath));
-    } else if (lower.endsWith('.tscn')) {
+      if (txt) {
+        const parsed = parseTresText(txt, relPath);
+        tresMap.set(relPath, parsed);
+        if (parsed.uid) uidToPath.set(parsed.uid, relPath);
+      }
+    } else if (lower.endsWith('.tscn') || lower.endsWith('.escn')) {
       const txt = await readText(relPath);
-      if (txt) sceneMap.set(relPath, parseTscnText(txt, relPath));
+      if (txt) {
+        const parsed = parseTscnText(txt, relPath);
+        sceneMap.set(relPath, parsed);
+        if (parsed.uid) uidToPath.set(parsed.uid, relPath);
+      }
+    } else if (lower.endsWith('.import')) {
+      const txt = await readText(relPath);
+      if (txt) {
+        const uidM = /uid="(uid:\/\/[^"]+)"/i.exec(txt);
+        const srcM = /source_file="res:\/\/([^"]+)"/i.exec(txt);
+        if (uidM && srcM) {
+          const cleanSrc = normalizeSafePath(srcM[1]);
+          if (cleanSrc) uidToPath.set(uidM[1], cleanSrc);
+        }
+      }
     }
   }
 
+  const resolvedMainScenePath = config.mainScene
+    ? (/^uid:\/\//i.test(config.mainScene) ? (uidToPath.get(config.mainScene) ?? null) : config.mainScene)
+    : null;
+
   const mainSceneDoc =
-    (config.mainScene && sceneMap.get(config.mainScene))
+    (resolvedMainScenePath && sceneMap.get(resolvedMainScenePath))
     || Array.from(sceneMap.values())[0]
     || null;
   const engineMode = detectModeFromScene(mainSceneDoc, Array.from(sceneMap.values()));
@@ -782,16 +834,18 @@ export async function importExternalProjectFiles(
   );
   project.physics.gravity = config.gravity;
   if (config.clearColor) {
-    project.environment.background = 'color';
+    project.environment.background = 'solid';
     project.environment.colorA = config.clearColor;
   }
   project.collections = [];
   project.objects = [];
   project.materials = [];
   project.textures = [];
+  project.audioClips = [];
+  project.preserveOriginalFolders = true;
 
-  // 5. Load all images/textures & preserve text/scripts/configs in res://
-  report('Importando texturas e preservando arquivos…');
+  // 5. Load all images, audio, models, fonts & preserve exact original folder hierarchy in res://
+  report('Importando recursos e preservando estrutura de pastas…');
   const preservedFiles: PreservedProjectFile[] = [];
   const textureIdByPath = new Map<string, ID>();
   const textureAssetByPath = new Map<string, TextureAsset>();
@@ -805,14 +859,31 @@ export async function importExternalProjectFiles(
     }
   };
 
+  let preservedCounter = 0;
+  const totalVfs = vfs.size;
   for (const relPath of vfs.keys()) {
-    ensureFolder(relPath);
+    preservedCounter++;
+    if ((preservedCounter & 3) === 0) {
+      await budget();
+      report(`Preservando arquivos (${preservedCounter}/${totalVfs})…`);
+    }
     const lower = relPath.toLowerCase();
+    // Keep config contents at root Projeto.cfg without injecting phantom Config/ folders
+    if (lower === 'project.godot') {
+      if (configText !== null && configText.length <= MAX_TEXT_SAVE_BYTES) {
+        preservedFiles.push({ path: 'Projeto.cfg', kind: 'text', text: configText });
+      }
+      continue;
+    }
+    if (lower.endsWith('.import')) continue;
+    ensureFolder(relPath);
+
     if (IMAGE_EXT_RE.test(lower)) {
       const bytes = await readBytes(relPath);
       if (!bytes || bytes.byteLength > MAX_IMAGE_SAVE_BYTES) continue;
       const mime = mimeForImagePath(lower);
-      const dataUrl = `data:${mime};base64,${bytesToBase64(bytes)}`;
+      const b64 = await bytesToBase64Async(bytes);
+      const dataUrl = `data:${mime};base64,${b64}`;
       preservedFiles.push({ path: relPath, kind: 'image', dataUrl });
       const dims = await new Promise<{ w: number; h: number }>((resolve) => {
         const img = new Image();
@@ -830,6 +901,30 @@ export async function importExternalProjectFiles(
       project.textures.push(texAsset);
       textureIdByPath.set(relPath, texAsset.id);
       textureAssetByPath.set(relPath, texAsset);
+    } else if (AUDIO_EXT_RE.test(lower)) {
+      const bytes = await readBytes(relPath);
+      if (!bytes || bytes.byteLength > MAX_BINARY_SAVE_BYTES) continue;
+      const mime = mimeForAudioPath(lower);
+      const b64 = await bytesToBase64Async(bytes);
+      const dataUrl = `data:${mime};base64,${b64}`;
+      preservedFiles.push({ path: relPath, kind: 'binary', dataUrl });
+      project.audioClips.push({
+        id: uid('aud_'),
+        name: relPath.split('/').pop() ?? relPath,
+        dataUrl,
+        duration: 0,
+        mimeType: mime,
+        peaks: [],
+        startFrame: 0,
+        offsetSec: 0,
+        volume: 1,
+        muted: false,
+        loop: false,
+        track: 0,
+        fadeIn: 0,
+        fadeOut: 0,
+        category: 'sfx',
+      });
     } else if (TEXT_PRESERVE_RE.test(lower)) {
       const txt = await readText(relPath);
       if (txt !== null && txt.length <= MAX_TEXT_SAVE_BYTES) {
@@ -838,13 +933,21 @@ export async function importExternalProjectFiles(
           scriptsPreserved++;
         }
       }
+    } else if (MODEL_EXT_RE.test(lower) || FONT_EXT_RE.test(lower)) {
+      const bytes = await readBytes(relPath);
+      if (bytes && bytes.byteLength <= MAX_BINARY_SAVE_BYTES) {
+        const mime = mimeForBinaryPath(lower);
+        const b64 = await bytesToBase64Async(bytes);
+        const dataUrl = `data:${mime};base64,${b64}`;
+        preservedFiles.push({ path: relPath, kind: 'binary', dataUrl });
+      }
     }
   }
 
-  // Save parsed input actions into Config/Input.cfg.json so controls carry over
+  // Save parsed input actions into root Input.cfg.json (preserving exact directory layout)
   if (Object.keys(config.inputActions).length > 0) {
     preservedFiles.push({
-      path: 'Config/Input.cfg.json',
+      path: 'Input.cfg.json',
       kind: 'text',
       text: JSON.stringify({ actions: config.inputActions }, null, 2),
     });
@@ -932,7 +1035,7 @@ export async function importExternalProjectFiles(
     if (!mainBytes) return out;
     const baseDir = modelPath.includes('/') ? modelPath.slice(0, modelPath.lastIndexOf('/')) : '';
     const name = modelPath.split('/').pop() ?? modelPath;
-    out.push(new File([mainBytes], name));
+    out.push(new File([mainBytes.slice()], name));
     // Include companion .bin / .mtl / textures from the same folder for .gltf/.obj
     if (/\.(gltf|obj|dae)$/i.test(modelPath)) {
       for (const rel of vfs.keys()) {
@@ -941,7 +1044,7 @@ export async function importExternalProjectFiles(
         if (dir !== baseDir) continue;
         if (/\.(bin|mtl|png|jpe?g|webp)$/i.test(rel)) {
           const cb = await readBytes(rel);
-          if (cb) out.push(new File([cb], rel.split('/').pop() ?? rel));
+          if (cb) out.push(new File([cb.slice()], rel.split('/').pop() ?? rel));
         }
       }
     }
@@ -976,7 +1079,8 @@ export async function importExternalProjectFiles(
       }
       const idSet = new Set(imported.objects.map((o) => o.id));
       const roots = imported.objects.filter((o) => !o.parentId || !idSet.has(o.parentId));
-      const wrapper = baseObject(overrideName || modelPath.split('/').pop()?.replace(/\.[^.]+$/, '') || 'Modelo', 'group', colId, parentId);
+      const wrapper = baseObject('group', overrideName || modelPath.split('/').pop()?.replace(/\.[^.]+$/, '') || 'Modelo', colId);
+      wrapper.parentId = parentId;
       wrapper.transform = transform;
       project.objects.push(wrapper);
       for (const o of imported.objects) {
@@ -997,7 +1101,7 @@ export async function importExternalProjectFiles(
   const applyEnvironmentProps = (props: Record<string, string>, subResources: Map<string, ParsedSubResource>) => {
     const bgCol = parseColor(props.background_color);
     if (bgCol) {
-      project.environment.background = 'color';
+      project.environment.background = 'solid';
       project.environment.colorA = bgCol.hex;
     }
     if (props.background_mode && parseNumber(props.background_mode, 0) === 2) {
@@ -1142,8 +1246,8 @@ export async function importExternalProjectFiles(
       // Resolve node type into real PRISM SceneObject
       let obj: SceneObject | null = null;
 
-      // MeshInstance3D / CSG primitives
-      if (rawType === 'MeshInstance3D' || /^CSG(Box|Sphere|Cylinder|Torus)3D$/.test(rawType)) {
+      // MeshInstance3D / MultiMeshInstance3D / CSG primitives / external 3D model mesh
+      if (rawType === 'MeshInstance3D' || rawType === 'MultiMeshInstance3D' || /^CSG(Box|Sphere|Cylinder|Torus)3D$/.test(rawType)) {
         let meshSpec: ReturnType<typeof mapMeshPrimitive> = null;
         if (rawType.startsWith('CSG')) {
           meshSpec = mapMeshPrimitive(rawType, n.props);
@@ -1154,7 +1258,14 @@ export async function importExternalProjectFiles(
           else {
             const meshExtRef = extractExtResourceId(n.props.mesh);
             const meshExt = meshExtRef ? doc.extResources.get(meshExtRef) : null;
-            if (meshExt && tresMap.has(meshExt.path)) {
+            if (meshExt && MODEL_EXT_RE.test(meshExt.path) && vfs.has(meshExt.path)) {
+              const wrapper = await instantiateModelIntoCollection(meshExt.path, colId, parentObjId, transform, name);
+              if (wrapper) {
+                nodePathToId.set(relKey, wrapper.id);
+                nodePathToObj.set(relKey, wrapper);
+                continue;
+              }
+            } else if (meshExt && tresMap.has(meshExt.path)) {
               const tres = tresMap.get(meshExt.path)!;
               meshSpec = mapMeshPrimitive(tres.type, tres.props);
             }
@@ -1178,7 +1289,7 @@ export async function importExternalProjectFiles(
         }
 
         if (meshSpec) {
-          obj = createMeshObject(name, meshSpec.primitive, meshSpec.mesh, colId, matId);
+          obj = createMeshObject({ ...meshSpec.mesh, primitive: meshSpec.primitive }, name, colId, matId);
           obj.parentId = parentObjId;
           if (meshSpec.sizeScale) {
             transform.scale = [
@@ -1193,7 +1304,8 @@ export async function importExternalProjectFiles(
 
       // Cameras
       if (!obj && (rawType === 'Camera3D' || rawType === 'Camera2D')) {
-        obj = baseObject(name, 'camera', colId, parentObjId);
+        obj = baseObject('camera', name, colId);
+        obj.parentId = parentObjId;
         obj.transform = transform;
         const projInt = parseNumber(n.props.projection, 0);
         const cam: CameraData = {
@@ -1214,7 +1326,8 @@ export async function importExternalProjectFiles(
 
       // Lights
       if (!obj && (rawType === 'DirectionalLight3D' || rawType === 'OmniLight3D' || rawType === 'SpotLight3D' || rawType === 'DirectionalLight2D' || rawType === 'PointLight2D')) {
-        obj = baseObject(name, 'light', colId, parentObjId);
+        obj = baseObject('light', name, colId);
+        obj.parentId = parentObjId;
         obj.transform = transform;
         const col = parseColor(n.props.light_color ?? n.props.color)?.hex ?? '#ffffff';
         const energy = Math.max(0, parseNumber(n.props.light_energy ?? n.props.energy, 1));
@@ -1237,8 +1350,8 @@ export async function importExternalProjectFiles(
         };
       }
 
-      // 2D Sprite
-      if (!obj && rawType === 'Sprite2D') {
+      // 2D / 3D Sprite
+      if (!obj && (rawType === 'Sprite2D' || rawType === 'Sprite3D' || rawType === 'AnimatedSprite2D')) {
         const texRef = extractExtResourceId(n.props.texture);
         const texExt = texRef ? doc.extResources.get(texRef) : null;
         const texAsset = texExt ? textureAssetByPath.get(texExt.path) : null;
@@ -1247,15 +1360,19 @@ export async function importExternalProjectFiles(
         mat.transparent = true;
         mat.doubleSided = true;
         project.materials.push(mat);
-        const w = texAsset ? texAsset.width * 0.01 : 1;
-        const h = texAsset ? texAsset.height * 0.01 : 1;
+        const is3dSprite = rawType === 'Sprite3D';
+        const pxSize = parseNumber(n.props.pixel_size, 0.01);
+        const w = texAsset ? texAsset.width * (is3dSprite ? pxSize : 0.01) : 1;
+        const h = texAsset ? texAsset.height * (is3dSprite ? pxSize : 0.01) : 1;
         const mesh = createPrimitive('plane', { size: 1 });
-        obj = createMeshObject(name, 'plane', mesh, colId, mat.id);
-        obj.isSprite2d = true;
+        obj = createMeshObject({ ...mesh, primitive: 'plane' }, name, colId, mat.id);
+        obj.isSprite2d = !is3dSprite;
         obj.parentId = parentObjId;
         obj.transform = {
           position: transform.position,
-          rotation: [Math.PI * 0.5, transform.rotation[1], transform.rotation[2]],
+          rotation: is3dSprite
+            ? [transform.rotation[0] + Math.PI * 0.5, transform.rotation[1], transform.rotation[2]]
+            : [Math.PI * 0.5, transform.rotation[1], transform.rotation[2]],
           scale: [transform.scale[0] * w, 1, transform.scale[1] * h],
         };
       }
@@ -1263,7 +1380,8 @@ export async function importExternalProjectFiles(
       // 2D UI Controls
       const uiKind = !obj ? mapUi2DKind(rawType) : null;
       if (!obj && uiKind) {
-        obj = baseObject(name, 'empty', colId, parentObjId);
+        obj = baseObject('empty', name, colId);
+        obj.parentId = parentObjId;
         obj.transform = transform;
         const left = parseNumber(n.props.offset_left, 0);
         const top = parseNumber(n.props.offset_top, 0);
@@ -1292,14 +1410,15 @@ export async function importExternalProjectFiles(
 
       // Fallback structural node (Group / Physics body / Node3D / Node2D / Node)
       if (!obj) {
-        const isPhysicsBody = /^(StaticBody|RigidBody|CharacterBody|Area)(3D|2D)$/.test(rawType);
+        const isPhysicsBody = /^(StaticBody|RigidBody|CharacterBody|AnimatableBody|VehicleBody|Area)(3D|2D)$/.test(rawType);
         const kind: ObjectKind = rawType.endsWith('3D') || rawType.endsWith('2D') ? 'group' : 'empty';
-        obj = baseObject(name, kind, colId, parentObjId);
+        obj = baseObject(kind, name, colId);
+        obj.parentId = parentObjId;
         obj.transform = transform;
         if (isPhysicsBody) {
-          const bodyType: PhysicsBodyType = rawType.startsWith('RigidBody')
+          const bodyType: PhysicsBodyType = rawType.startsWith('RigidBody') || rawType.startsWith('VehicleBody')
             ? 'dynamic'
-            : rawType.startsWith('CharacterBody')
+            : rawType.startsWith('CharacterBody') || rawType.startsWith('AnimatableBody')
               ? 'kinematic'
               : 'static';
           obj.physics = {
@@ -1310,6 +1429,15 @@ export async function importExternalProjectFiles(
             gravity: bodyType === 'dynamic',
           };
         }
+      }
+
+      if (n.attrs.groups) {
+        try {
+          const parsedGroups = JSON.parse(n.attrs.groups);
+          if (Array.isArray(parsedGroups) && parsedGroups.length) {
+            obj.tags = parsedGroups.map(String);
+          }
+        } catch { /* ignore malformed groups attribute */ }
       }
 
       obj.visible = parseBool(n.props.visible, true);
@@ -1327,6 +1455,7 @@ export async function importExternalProjectFiles(
   }
 
   for (let i = 0; i < orderedScenes.length; i++) {
+    await budget();
     const s = orderedScenes[i];
     const colName = s.path.split('/').pop()?.replace(/\.tscn$/i, '') || `Cena_${i + 1}`;
     const colId = uid('col_');
@@ -1347,6 +1476,7 @@ export async function importExternalProjectFiles(
   // 10. Import standalone 3D models inside the project that were not directly instanced in a scene
   const primaryColId = project.collections[0].id;
   for (const relPath of vfs.keys()) {
+    await budget();
     if (!MODEL_EXT_RE.test(relPath) || importedModelPaths.has(relPath)) continue;
     report(`Importando modelo ${relPath.split('/').pop()}…`);
     await instantiateModelIntoCollection(relPath, primaryColId, null, {
@@ -1358,7 +1488,7 @@ export async function importExternalProjectFiles(
 
   // Ensure scene has basic camera/light if empty 3D scene imported
   if (engineMode === '3d' && !project.objects.some((o) => o.kind === 'light')) {
-    const sun = baseObject('Sol_Padrao', 'light', primaryColId, null);
+    const sun = baseObject('light', 'Sol_Padrao', primaryColId);
     sun.transform = { position: [12, 18, 10], rotation: [-0.75, 0.55, 0], scale: [1, 1, 1] };
     sun.light = {
       type: 'directional',

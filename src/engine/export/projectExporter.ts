@@ -2,6 +2,7 @@ import JSZip from 'jszip';
 import type { ExportPlatform, ExportPreset, Project } from '../../types';
 import { downloadBlob, safeFileName, uid } from '../../lib/utils';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
+import { filterObjectsForMode, resolveEngineMode, resolveHudSourceObjects } from '../scene/modeIsolation';
 
 export const ANDROID_PERMISSIONS = [
   { id: 'android.permission.INTERNET', label: 'Internet (rede e multiplayer)' },
@@ -264,7 +265,9 @@ function dataUrlToBytes(dataUrl: string): Uint8Array | null {
 function buildRuntimeSceneSummary(project: Project) {
   const matColor = new Map<string, string>();
   for (const m of project.materials) matColor.set(m.id, m.color);
-  const objects = project.objects
+  const engineMode = resolveEngineMode(project);
+  const modeObjects = filterObjectsForMode(project.objects, engineMode);
+  const objects = modeObjects
     .filter((o) => o.visible !== false && ((o.kind === 'mesh' && o.mesh) || (o.kind === 'terrain' && o.terrain)))
     .map((o) => {
       if (o.kind === 'terrain' && o.terrain) {
@@ -333,7 +336,7 @@ function buildRuntimeSceneSummary(project: Project) {
       };
     });
 
-  const cameras = project.objects
+  const cameras = modeObjects
     .filter((o) => o.kind === 'camera')
     .map((o) => ({
       id: o.id,
@@ -343,7 +346,7 @@ function buildRuntimeSceneSummary(project: Project) {
       fov: o.camera?.fov ?? 50,
     }));
 
-  const lights = project.objects
+  const lights = modeObjects
     .filter((o) => o.kind === 'light')
     .map((o) => ({
       id: o.id,
@@ -352,7 +355,7 @@ function buildRuntimeSceneSummary(project: Project) {
       intensity: o.light?.intensity ?? 2,
     }));
 
-  const particles = project.objects
+  const particles = modeObjects
     .filter((o) => o.kind === 'particles')
     .map((o) => ({
       id: o.id,
@@ -363,13 +366,17 @@ function buildRuntimeSceneSummary(project: Project) {
       active: true,
     }));
 
-  const playerObj = project.objects.find((o) =>
+  const playerObj = modeObjects.find((o) =>
     o.tags?.includes('player') || /player|jogador|hero|char/i.test(o.name),
-  ) ?? project.objects.find((o) => o.physics?.enabled && !o.physics?.isStatic);
+  ) ?? modeObjects.find((o) => o.physics?.enabled && !o.physics?.isStatic);
+
+  const hudData = resolveHudSourceObjects(project);
+  const hudOnlyObjects = hudData.objects.filter((ho) => !modeObjects.some((mo) => mo.id === ho.id));
+  const scriptOwners = [...modeObjects, ...hudOnlyObjects];
 
   const blueprints = [
     ...(project.blueprints ?? []).filter((b) => b?.enabled),
-    ...project.objects
+    ...scriptOwners
       .filter((o) => o.visible !== false && o.blueprint?.enabled)
       .map((o) => ({ ...o.blueprint!, targetObjectId: o.blueprint!.targetObjectId || o.id })),
   ];
@@ -378,7 +385,7 @@ function buildRuntimeSceneSummary(project: Project) {
     ...(project.luauScripts ?? []).filter((s) => s?.enabled).map((s) => ({
       id: s.id, name: s.name, source: s.source, runContext: s.runContext, targetObjectId: s.targetObjectId,
     })),
-    ...project.objects.flatMap((o) =>
+    ...scriptOwners.flatMap((o) =>
       o.visible === false
         ? []
         : (o.luauScripts ?? [])
@@ -393,9 +400,8 @@ function buildRuntimeSceneSummary(project: Project) {
     ),
   ];
 
-  const colVis = new Map(project.collections.map((c) => [c.id, c.visible]));
-  const uiNodes = project.objects
-    .filter((o) => Boolean(o.ui2d) && !isMobileOnlyUiKind(o.ui2d?.kind) && (colVis.get(o.collectionId) ?? true))
+  const uiNodes = hudData.objects
+    .filter((o) => Boolean(o.ui2d) && !isMobileOnlyUiKind(o.ui2d?.kind) && (hudData.collectionVisibility.get(o.collectionId) ?? true))
     .map((o) => ({
       id: o.id,
       name: o.name,

@@ -82,6 +82,7 @@ export function ViewportContextMenu({
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
   const addGodotNode = useStudio((s) => s.addGodotNode);
+  const addHudElement = useStudio((s) => s.addHudElement);
   const setSelection = useStudio((s) => s.setSelection);
   const setMode = useStudio((s) => s.setMode);
   const setSelectMode = useStudio((s) => s.setSelectMode);
@@ -315,6 +316,17 @@ export function ViewportContextMenu({
                 <button type="button" className="vp-ctx-item" onClick={() => setSection('sim')}>
                   <Boxes size={13} /> <span>Simulação</span> <ChevronRight size={12} className="vp-ctx-arrow" />
                 </button>
+                <div className="vp-ctx-sep" />
+                <div className="vp-ctx-label">HUD · Canvas 2D</div>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addHudElement('label'))}>
+                  <Plus size={13} /> <span>HUD Texto (Label)</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addHudElement('button'))}>
+                  <Plus size={13} /> <span>HUD Botão (Button)</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addHudElement('progress_bar'))}>
+                  <Plus size={13} /> <span>HUD Barra (ProgressBar)</span>
+                </button>
               </>
             )}
           </div>
@@ -398,7 +410,7 @@ export function ViewportContextMenu({
                     <Focus size={13} /> <span>Focar na câmera</span> <kbd>F</kbd>
                   </button>
                   <button type="button" className="vp-ctx-item" onClick={() => run(moveSelectionToCursor)}>
-                    <Crosshair size={13} /> <span>Mover para o Cursor 3D</span>
+                    <Crosshair size={13} /> <span>{is2d ? 'Mover para o Cursor 2D' : 'Mover para o Cursor 3D'}</span>
                   </button>
                 </>
               )}
@@ -410,11 +422,11 @@ export function ViewportContextMenu({
           {/* Safety & Protection */}
           <div className="vp-ctx-group">
             <button type="button" className="vp-ctx-item" onClick={() => run(() => setCursor3d(worldPoint))}>
-              <Crosshair size={13} /> <span>Posicionar Cursor 3D aqui</span>
+              <Crosshair size={13} /> <span>{is2d ? 'Posicionar Cursor 2D aqui' : 'Posicionar Cursor 3D aqui'}</span>
             </button>
             {hasSelection && (
               <button type="button" className="vp-ctx-item" onClick={() => run(() => snapCursorToSelection())}>
-                <Crosshair size={13} /> <span>Cursor 3D na seleção</span>
+                <Crosshair size={13} /> <span>{is2d ? 'Cursor 2D na seleção' : 'Cursor 3D na seleção'}</span>
               </button>
             )}
             <button type="button" className="vp-ctx-item" onClick={() => run(onToggleOrbitLock)}>

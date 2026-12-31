@@ -9,9 +9,7 @@ import {
   FileCode2,
   FileJson,
   FilePlus2,
-  Folder,
   FolderInput,
-  FolderOpen,
   FolderPlus,
   Image as ImageIcon,
   Layers,
@@ -94,11 +92,11 @@ const FILE_TEMPLATES = [
   { label: '.txt', suffix: '.txt', sample: 'notas.txt' },
 ];
 
-function entryIcon(entry: OrviaFsEntry, isOpen: boolean) {
+function entryIcon(entry: OrviaFsEntry, _isOpen: boolean) {
   if (entry.kind === 'folder') {
     return (
-      <span className={`ofs-ico ${isOpen ? 'folder-open' : 'folder'}`} aria-hidden="true">
-        {isOpen ? <FolderOpen size={13} /> : <Folder size={13} />}
+      <span className="ofs-folder-emoji" aria-hidden="true">
+        📁
       </span>
     );
   }
@@ -107,16 +105,20 @@ function entryIcon(entry: OrviaFsEntry, isOpen: boolean) {
   }
   switch (entry.ext) {
     case '.oscene':
+    case '.tscn':
+    case '.escn':
       return <span className="ofs-ico scene"><Layers size={13} /></span>;
     case '.omodel':
     case '.glb':
     case '.gltf':
     case '.obj':
     case '.fbx':
+    case '.stl':
       return <span className="ofs-ico model"><Box size={13} /></span>;
     case '.osprite':
       return <span className="ofs-ico sprite"><ImageIcon size={13} /></span>;
     case '.omat':
+    case '.tres':
       return <span className="ofs-ico material"><Palette size={13} /></span>;
     case '.obp':
       return <span className="ofs-ico blueprint"><Workflow size={13} /></span>;
@@ -126,6 +128,7 @@ function entryIcon(entry: OrviaFsEntry, isOpen: boolean) {
     case '.jpeg':
     case '.webp':
     case '.gif':
+    case '.svg':
       return <span className="ofs-ico texture"><ImageIcon size={13} /></span>;
     case '.oaudio':
     case '.mp3':
@@ -137,6 +140,12 @@ function entryIcon(entry: OrviaFsEntry, isOpen: boolean) {
       return <span className="ofs-ico config"><FileJson size={13} /></span>;
     case '.js':
     case '.ts':
+    case '.gd':
+    case '.cs':
+    case '.gdshader':
+    case '.shader':
+    case '.luau':
+    case '.lua':
     case '.txt':
     case '.md':
       return <span className="ofs-ico file"><FileCode2 size={13} /></span>;
@@ -552,7 +561,19 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       }
     }
 
-    if (entry.ext === '.omodel' || entry.ext === '.osprite') {
+    if (entry.ext === '.omodel' || /\.(glb|gltf|obj|fbx|stl|dae|ply)$/i.test(entry.ext)) {
+      if (is2d) {
+        notify('Modelos 3D pertencem a cenas 3D. Alterne ou crie uma cena 3D para abrir este recurso.');
+        return;
+      }
+      const obj = project.objects.find((o) => slugMatches(entry.name, o.name));
+      if (obj) {
+        setSelection([obj.id]);
+        return;
+      }
+    }
+
+    if (entry.ext === '.osprite') {
       const obj = project.objects.find((o) => slugMatches(entry.name, o.name));
       if (obj) {
         setSelection([obj.id]);
@@ -681,6 +702,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setError(null);
     try {
       // 1. Native 3D model pipeline (supports multi-file glTF+bin+textures / obj+mtl)
+      if (modelFiles.length > 0 && is2d) {
+        notify('Modelos 3D não podem ser inseridos em cenas 2D. Alterne para uma cena 3D.');
+      }
       if (modelFiles.length > 0 && !is2d) {
         const st = useStudio.getState();
         const colId = st.activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
@@ -1263,7 +1287,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   className={`ofs-folder-opt${moveDest === '' ? ' active' : ''}`}
                   onClick={() => setMoveDest('')}
                 >
-                  <span className="ofs-ico folder" aria-hidden="true"><Folder size={13} /></span> res:// (raiz)
+                  <span className="ofs-folder-emoji" aria-hidden="true">📁</span> res:// (raiz)
                 </button>
                 {allFolders
                   .filter((f) => f !== moveEntry.path && !f.startsWith(`${moveEntry.path}/`))
@@ -1274,7 +1298,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                       className={`ofs-folder-opt${moveDest === folder ? ' active' : ''}`}
                       onClick={() => setMoveDest(folder)}
                     >
-                      <span className="ofs-ico folder" aria-hidden="true"><Folder size={13} /></span> res://{folder}/
+                      <span className="ofs-folder-emoji" aria-hidden="true">📁</span> res://{folder}/
                     </button>
                   ))}
               </div>

@@ -3,9 +3,8 @@ import {
   Copy, Cpu, Download, FolderOpen, GitBranch, Globe, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Smartphone, Trash2, Upload, X,
   AlertTriangle, Box, Check, Heart, Layers,
 } from 'lucide-react';
-import type { GameStyleId, Project, ProjectMeta, RenderSettings } from '../types';
-import { formatTime, safeFileName } from '../lib/utils';
-import { GAME_STYLE_CATALOG, createGameProject } from '../engine/scene/gameTemplates';
+import type { Project, ProjectMeta, RenderSettings } from '../types';
+import { createEmptyProject, formatTime, safeFileName } from '../lib/utils';
 import {
   deleteProject, duplicateProject, exportProjectFile, getStorageFolderName,
   listProjects, loadProject, placeholderThumbnail, processHdProjectImage, saveProject,
@@ -54,7 +53,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
   const [name, setName] = useState('');
   const [rendererQuality, setRendererQuality] = useState<RenderSettings['quality']>('boa');
   const [projectMode, setProjectMode] = useState<'3d' | '2d'>('3d');
-  const [gameStyle, setGameStyle] = useState<GameStyleId>('empty');
   const [createFolderToggle, setCreateFolderToggle] = useState(true);
   const [vcs, setVcs] = useState<'git' | 'none'>('git');
   const [creating, setCreating] = useState(false);
@@ -96,7 +94,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       setName('Novo Projeto');
       setRendererQuality('boa');
       setProjectMode('3d');
-      setGameStyle('empty');
       setCreateFolderToggle(true);
       setVcs('git');
       setFolderMsg(null);
@@ -126,10 +123,9 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
     setCreating(true);
     try {
       const slug = safeFileName(trimmed);
-      const basePath = folder || localFallbackLabel || 'Documentos';
+      const basePath = folder || localFallbackLabel || 'Documentos/PrismProjects';
       const resolvedPath = createFolderToggle ? `${basePath}/${slug}` : basePath;
-      const project = createGameProject(
-        projectMode === '2d' ? 'empty' : gameStyle,
+      const project = createEmptyProject(
         trimmed,
         { quality: rendererQuality },
         projectMode,
@@ -344,28 +340,28 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           ? `/${folder}`
           : localFallbackLabel
             ? `/${localFallbackLabel}`
-            : '/Documentos/OrviaProjects';
+            : '/Documentos/PrismProjects';
         const resolvedPath = createFolderToggle ? `${basePath}/${fileSlug}` : basePath;
         const rendererMethods = [
           {
             id: 'final' as const,
             title: 'Avançado+',
-            target: 'Desktop e consoles · Alta fidelidade',
-            detail: 'Sombras completas, reflexos PBR e pós-processamento para cenas exigentes.',
+            target: 'Desktop · Alta fidelidade',
+            detail: 'Pipeline PBR completo com sombras em tempo real, reflexos e pós-processamento.',
             Icon: Cpu,
           },
           {
             id: 'boa' as const,
             title: 'Mobile',
-            target: 'Desktop e mobile · Equilibrado',
-            detail: 'Desempenho consistente em computadores e dispositivos móveis atuais.',
+            target: 'Desktop e Mobile · Equilibrado',
+            detail: 'Renderizador otimizado para computadores e dispositivos móveis modernos.',
             Icon: Smartphone,
           },
           {
             id: 'rascunho' as const,
             title: 'Compatibilidade',
-            target: 'Web e hardware leve · Rápido',
-            detail: 'Baixo consumo gráfico, ideal para navegadores, jogos 2D e projetos ágeis.',
+            target: 'Web e Hardware Leve · Rápido',
+            detail: 'Renderização leve e imediata para navegadores, 2D e dispositivos básicos.',
             Icon: Globe,
           },
         ];
@@ -382,8 +378,8 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
             <div className="np-dialog">
               <div className="np-head">
                 <div className="np-head-left">
-                  <h2 id="np-create-title">Novo projeto</h2>
-                  <p className="np-subtitle">Configure o destino, o modo e o método de renderização.</p>
+                  <h2 id="np-create-title">Criar novo projeto</h2>
+                  <p className="np-subtitle">Projeto limpo configurado com nome, diretório, modo, renderizador e versionamento.</p>
                 </div>
                 <button
                   type="button"
@@ -403,16 +399,16 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                 }}
               >
                 <div className="np-grid">
-                  {/* Left Column: Project Identity & Options */}
+                  {/* Left Column: Project Identity, Directory, Mode & Version Control */}
                   <div className="np-col">
                     <div className="np-field">
-                      <label htmlFor="np-project-name" className="np-label">Nome</label>
+                      <label htmlFor="np-project-name" className="np-label">Nome do projeto</label>
                       <input
                         id="np-project-name"
                         className="np-input"
                         type="text"
                         autoFocus
-                        placeholder="Ex.: Cena Principal"
+                        placeholder="Ex.: MeuProjeto"
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                       />
@@ -420,7 +416,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
 
                     <div className="np-field">
                       <div className="np-label-row">
-                        <label htmlFor="np-project-path" className="np-label">Destino</label>
+                        <label htmlFor="np-project-path" className="np-label">Diretório do projeto</label>
                         <button
                           type="button"
                           role="switch"
@@ -428,7 +424,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                           className="np-switch-row"
                           onClick={() => setCreateFolderToggle((v) => !v)}
                         >
-                          <span>Criar subpasta</span>
+                          <span>Criar pasta</span>
                           <span className={`np-switch${createFolderToggle ? ' on' : ''}`}>
                             <span className="np-switch-thumb" />
                           </span>
@@ -452,20 +448,20 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                           className="btn"
                           style={{ height: 38, flex: 'none' }}
                           onClick={chooseFolder}
-                          title="Selecionar pasta de destino"
+                          title="Selecionar diretório de destino"
                         >
                           <FolderOpen size={14} aria-hidden="true" />
-                          <span>Escolher</span>
+                          <span>Procurar</span>
                         </button>
                       </div>
                       <span className={`np-hint${!trimmedName ? ' is-warn' : ''}`}>
                         {!trimmedName
-                          ? 'Informe um nome válido para continuar.'
+                          ? 'Informe um nome válido para o projeto.'
                           : folderMsg
                             ? folderMsg
                             : folder
-                              ? `Salvo na pasta conectada “${folder}”.`
-                              : 'Salvo no armazenamento local de projetos.'}
+                              ? `Armazenamento conectado: ${folder}`
+                              : 'Diretório local gerenciado pela PRISM ENGINE.'}
                       </span>
                     </div>
 
@@ -497,7 +493,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                       </div>
 
                       <div className="np-field">
-                        <span className="np-label">Versionamento</span>
+                        <span className="np-label">Controle de versão</span>
                         <div className="np-segmented" role="radiogroup" aria-label="Controle de versão">
                           <button
                             type="button"
@@ -523,11 +519,11 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                     </div>
                   </div>
 
-                  {/* Right Column: Redesigned Method Selection */}
+                  {/* Right Column: Renderer Selection */}
                   <div className="np-col">
                     <div className="np-field">
-                      <span className="np-label">Método de renderização</span>
-                      <div className="np-methods" role="radiogroup" aria-label="Método de renderização">
+                      <span className="np-label">Renderizador</span>
+                      <div className="np-methods" role="radiogroup" aria-label="Renderizador">
                         {rendererMethods.map(({ id, title, target, detail, Icon }) => {
                           const active = rendererQuality === id;
                           return (
@@ -560,38 +556,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                   </div>
                 </div>
 
-                {projectMode === '3d' && (
-                  <div className="np-styles-wrap">
-                    <span className="np-label">Estilo de jogo (modelo real com cena, câmera, física e Luau)</span>
-                    <div className="np-styles-grid" role="radiogroup" aria-label="Estilo de jogo">
-                      {GAME_STYLE_CATALOG.map((item) => {
-                        const active = gameStyle === item.id;
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            className={`np-style-card${active ? ' active' : ''}`}
-                            onClick={() => setGameStyle(item.id)}
-                          >
-                            <span className="np-style-head">
-                              <span
-                                className="np-style-dot"
-                                style={{ background: item.accent }}
-                                aria-hidden="true"
-                              />
-                              <b>{item.label}</b>
-                              <span className="np-style-tag">{item.tag}</span>
-                            </span>
-                            <span className="np-style-desc">{item.shortDesc}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
                 <div className="np-footer">
                   <span className="np-footer-path" title={resolvedPath}>{resolvedPath}</span>
                   <div className="np-footer-actions">
@@ -607,7 +571,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                       className="btn primary"
                       disabled={!trimmedName || creating}
                     >
-                      {creating ? 'Criando…' : 'Criar projeto'}
+                      {creating ? 'Criando…' : 'Criar e editar'}
                     </button>
                   </div>
                 </div>

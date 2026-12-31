@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import {
   ArrowLeft, ArrowUp, Box, ChevronRight, Copy, Download, FileCode, FileImage,
-  FileJson, FileText, Folder, FolderOpen, FolderPlus, Grid2x2, HardDrive, Layers,
+  FileJson, FileText, FolderPlus, Grid2x2, HardDrive, Layers,
   List, Package, Search, Trash2, Upload, X,
 } from 'lucide-react';
 import type { AssetLibraryItem, Project, ProjectMeta } from '../../types';
@@ -420,12 +420,66 @@ export function OrviaFileBrowser({
     return imported;
   };
 
+  const collectDroppedFiles = async (dt: DataTransfer): Promise<File[]> => {
+    const items = dt.items ? Array.from(dt.items) : [];
+    const entryItems = items
+      .map((it) => (typeof (it as any).webkitGetAsEntry === 'function' ? (it as any).webkitGetAsEntry() : null))
+      .filter(Boolean);
+
+    if (!entryItems.length) {
+      return dt.files ? Array.from(dt.files) : [];
+    }
+
+    const out: File[] = [];
+    const readDirBatch = (reader: any): Promise<any[]> => new Promise((resolve) => {
+      try {
+        reader.readEntries((batch: any[]) => resolve(batch || []), () => resolve([]));
+      } catch {
+        resolve([]);
+      }
+    });
+
+    const walk = async (entry: any, prefix: string) => {
+      if (out.length >= 1500 || !entry) return;
+      if (entry.isFile) {
+        await new Promise<void>((resolve) => {
+          entry.file((file: File) => {
+            const rel = prefix ? `${prefix}/${file.name}` : file.name;
+            try {
+              Object.defineProperty(file, 'webkitRelativePath', { value: rel, configurable: true });
+            } catch { /* fallback if non-configurable */ }
+            out.push(file);
+            resolve();
+          }, () => resolve());
+        });
+      } else if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
+        while (out.length < 1500) {
+          const batch = await readDirBatch(reader);
+          if (!batch.length) break;
+          for (const child of batch) {
+            await walk(child, nextPrefix);
+          }
+        }
+      }
+    };
+
+    for (const entry of entryItems) {
+      await walk(entry, '');
+    }
+    return out.length ? out : (dt.files ? Array.from(dt.files) : []);
+  };
+
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDragging(false);
-    if (e.dataTransfer.files?.length) {
-      void importFilesList(e.dataTransfer.files);
-    }
+    void (async () => {
+      const collected = await collectDroppedFiles(e.dataTransfer);
+      if (collected.length) {
+        await importFilesList(collected);
+      }
+    })();
   };
 
   const openFileEntry = async (entry: FolderEntry) => {
@@ -673,7 +727,7 @@ export function OrviaFileBrowser({
         <input
           ref={osFileRef}
           type="file"
-          accept=".json,.over.json,.zip,.tscn,.tres,.godot,application/json,application/zip"
+          accept=".json,.over.json,.zip,.tscn,.tres,.escn,.godot,application/json,application/zip"
           multiple
           hidden
           onChange={(e) => {
@@ -809,7 +863,7 @@ export function OrviaFileBrowser({
                 className={section === 'folder' ? 'active' : ''}
                 onClick={() => switchSection('folder')}
               >
-                <FolderOpen size={14} aria-hidden="true" />
+                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
                 <span>{connectedRootName || 'Pasta Local'}</span>
               </button>
               <button
@@ -833,7 +887,7 @@ export function OrviaFileBrowser({
 
             <div className="ov-fb-side-foot">
               <button type="button" className="btn small" onClick={() => void connectFolder()}>
-                <FolderOpen size={13} aria-hidden="true" />
+                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
                 <span>{hasConnectedFolder ? 'Trocar pasta' : 'Conectar pasta'}</span>
               </button>
               {fallbackRoot && (
@@ -857,7 +911,7 @@ export function OrviaFileBrowser({
             ) : section === 'projects' ? (
               visibleProjects.length === 0 ? (
                 <div className="ov-fb-empty">
-                  <FolderOpen size={28} strokeWidth={1.4} aria-hidden="true" />
+                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                   <b>Nenhum projeto encontrado</b>
                   <span>Crie um novo projeto ou importe um arquivo .over.json.</span>
                 </div>
@@ -977,12 +1031,12 @@ export function OrviaFileBrowser({
             ) : section === 'folder' ? (
               !hasConnectedFolder ? (
                 <div className="ov-fb-empty">
-                  <FolderOpen size={28} strokeWidth={1.4} aria-hidden="true" />
+                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                   <b>Nenhuma pasta local conectada</b>
                   <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local da PRISM ENGINE para organizar e abrir seus projetos.</span>
                   <div className="ov-fb-empty-actions">
                     <button type="button" className="btn primary small" onClick={() => void connectFolder()}>
-                      <FolderOpen size={13} aria-hidden="true" /> Conectar pasta
+                      <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Conectar pasta
                     </button>
                     <button type="button" className="btn small" onClick={() => setShowCreateLocal((v) => !v)}>
                       <FolderPlus size={13} /> Criar pasta local
@@ -1012,7 +1066,7 @@ export function OrviaFileBrowser({
                 </div>
               ) : dirError ? (
                 <div className="ov-fb-empty">
-                  <FolderOpen size={28} strokeWidth={1.4} aria-hidden="true" />
+                  <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                   <b>Acesso pendente</b>
                   <span>{dirError}</span>
                   <div className="ov-fb-empty-actions">
@@ -1029,7 +1083,7 @@ export function OrviaFileBrowser({
                   {fallbackRoot && (
                     <div className="ov-fb-folder-bar">
                       <span className="ov-fb-folder-bar-label">
-                        <FolderOpen size={13} aria-hidden="true" /> {activeFolderName}
+                        <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> {activeFolderName}
                       </span>
                       <div className="ov-fb-folder-bar-actions">
                         <button type="button" className="btn tiny" onClick={() => setShowCreateLocal((v) => !v)}>
@@ -1063,7 +1117,7 @@ export function OrviaFileBrowser({
                   )}
                   {visibleEntries.length === 0 ? (
                     <div className="ov-fb-empty">
-                      <Folder size={28} strokeWidth={1.4} aria-hidden="true" />
+                      <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                       <b>Pasta vazia</b>
                       <span>Adicione arquivos .over.json, modelos 3D ou imagens nesta pasta local.</span>
                       {fallbackRoot && (
@@ -1087,7 +1141,7 @@ export function OrviaFileBrowser({
                           >
                             <div className="ov-fb-entry-icon">
                               {entry.kind === 'directory' ? (
-                                <Folder size={28} strokeWidth={1.5} aria-hidden="true" />
+                                <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                               ) : (
                                 <Icon size={28} strokeWidth={1.5} />
                               )}
@@ -1119,7 +1173,7 @@ export function OrviaFileBrowser({
                           >
                             <span className="ov-fb-row-name">
                               {entry.kind === 'directory' ? (
-                                <Folder size={14} aria-hidden="true" />
+                                <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span>
                               ) : (
                                 <Icon size={14} />
                               )}
@@ -1196,7 +1250,7 @@ export function OrviaFileBrowser({
                       <Upload size={13} /> Selecionar arquivo ou .zip
                     </button>
                     <button type="button" className="btn small" onClick={() => osFolderRef.current?.click()}>
-                      <FolderOpen size={13} aria-hidden="true" /> Importar pasta do projeto
+                      <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Importar pasta do projeto
                     </button>
                   </div>
                 )}

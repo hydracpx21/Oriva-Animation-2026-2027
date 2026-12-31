@@ -4,11 +4,17 @@ import {
   Eye, EyeOff, File, FileAudio, FileCode2, Flame, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
   Sun, Trash2, Unlock, Upload, Wind, X,
 } from 'lucide-react';
-import type { ObjectKind, SceneObject } from '../../types';
+import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
-import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import {
+  filterObjectsForMode,
+  getAvailable2DScenes,
+  resolveEngineMode,
+  resolveHudScene,
+  resolveHudSourceObjects,
+} from '../../engine/scene/modeIsolation';
 import { fetchProjectTree, subscribeProjectFs, type OrviaFsEntry } from '../../storage/orviaFsClient';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { GodotNodePickerModal } from './GodotNodePickerModal';
@@ -69,12 +75,19 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const openLuauEditor = useStudio((s) => s.openLuauEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addGodotNode = useStudio((s) => s.addGodotNode);
+  const setHudScene = useStudio((s) => s.setHudScene);
+  const setHudEnabled = useStudio((s) => s.setHudEnabled);
+  const addHudElement = useStudio((s) => s.addHudElement);
+  const createNewScene = useStudio((s) => s.createNewScene);
+  const switchScene = useStudio((s) => s.switchScene);
   const playTargetId = usePlayMode((s) => s.targetId);
 
   const [leftTab, setLeftTab] = useState<'scene' | 'import'>('scene');
   const [search, setSearch] = useState('');
   const [importSearch, setImportSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
+  const [showHudQuickAdd, setShowHudQuickAdd] = useState(false);
+  const [hudCollapsed, setHudCollapsed] = useState(false);
   const [diskFiles, setDiskFiles] = useState<OrviaFsEntry[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [editingCol, setEditingCol] = useState<string | null>(null);
@@ -123,6 +136,17 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
     [project?.objects, engineMode],
   );
   const objectIdSet = useMemo(() => new Set(objects.map((o) => o.id)), [objects]);
+  const hudData = useMemo(
+    () => (is2d ? null : resolveHudSourceObjects(project, { ignoreHudEnabled: true })),
+    [is2d, project],
+  );
+  const hudObjects = useMemo(
+    () => (hudData?.objects ?? []).filter((o) => !isMobileOnlyUiKind(o.ui2d?.kind)),
+    [hudData],
+  );
+  const hudIdSet = useMemo(() => new Set(hudObjects.map((o) => o.id)), [hudObjects]);
+  const available2DScenes = useMemo(() => getAvailable2DScenes(project), [project]);
+  const linkedHudScene = useMemo(() => resolveHudScene(project), [project]);
   const isFiltering = Boolean(search.trim());
 
   const importedItems = useMemo(() => {
@@ -134,7 +158,19 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
       onClick: () => void;
     }> = [];
     for (const o of objects) {
-      if (!o.parentId && (o.kind === 'mesh' || o.kind === 'group' || o.kind === 'armature')) {
+      if (is2d) {
+        if (o.isSprite2d) {
+          list.push({
+            id: `obj:${o.id}`,
+            name: o.name,
+            kind: 'texture',
+            onClick: () => {
+              setSelection([o.id]);
+              setLeftTab('scene');
+            },
+          });
+        }
+      } else if (!o.parentId && (o.kind === 'mesh' || o.kind === 'group' || o.kind === 'armature')) {
         list.push({
           id: `obj:${o.id}`,
           name: o.name,
@@ -183,12 +219,13 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           : /\.(mp3|wav|ogg|m4a|flac)$/.test(ext) ? 'audio'
             : /\.(luau|lua|ts|js|json|oscript)$/.test(ext) ? 'script'
               : 'file';
+      if (is2d && kind === 'model') continue;
       list.push({
         id: `disk:${f.path}`,
         name: f.name,
         kind,
         onClick: () => {
-          if (kind === 'model' && onImportModel) setModelBrowserOpen(true);
+          if (!is2d && kind === 'model' && onImportModel) setModelBrowserOpen(true);
         },
       });
     }
@@ -216,6 +253,13 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
       return true;
     });
   }, [objects, search]);
+
+  const filteredHud = useMemo(() => {
+    if (is2d) return [];
+    const q = search.trim().toLowerCase();
+    if (!q) return hudObjects;
+    return hudObjects.filter((o) => o.name.toLowerCase().includes(q) || (o.ui2d?.kind ?? '').toLowerCase().includes(q));
+  }, [is2d, hudObjects, search]);
 
   if (!project) return null;
 
@@ -270,8 +314,8 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
     (window as any).__overDragId = undefined;
   };
 
-  const renderTree = (obj: SceneObject, depth: number): React.ReactNode => {
-    const children = isFiltering ? [] : objects.filter((o) => o.parentId === obj.id);
+  const renderTree = (obj: SceneObject, depth: number, list: SceneObject[] = objects): React.ReactNode => {
+    const children = isFiltering ? [] : list.filter((o) => o.parentId === obj.id);
     const hasBones = !isFiltering && obj.kind === 'armature' && (obj.armature?.bones.length ?? 0) > 0;
     const showBones = hasBones && expandedBonesArm.has(obj.id);
     const hasChildren = children.length > 0 || hasBones;
@@ -400,7 +444,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
 
         {!isCollapsed && (children.length > 0 || showBones) && (
           <div className="tree-children">
-            {children.map((c) => renderTree(c, depth + 1))}
+            {children.map((c) => renderTree(c, depth + 1, list))}
           {showBones && obj.armature?.bones.map((bone) => {
             const boneSelected = selected && selection.boneId === bone.id;
             const dropKey = `${obj.id}:${bone.id}`;
@@ -598,9 +642,19 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
 
           <div className="panel-body outliner-body">
             {isFiltering ? (
-              filtered.length ? (
+              filtered.length || filteredHud.length ? (
                 <div className="outliner-flat-list">
                   {filtered.map((o) => renderTree(o, 0))}
+                  {!is2d && filteredHud.length > 0 && (
+                    <div className="outliner-hud-section">
+                      <div className="outliner-hud-head">
+                        <LayoutGrid size={12} />
+                        <span className="outliner-hud-title">HUD · Canvas 2D</span>
+                        <span className="col-count">{filteredHud.length}</span>
+                      </div>
+                      {filteredHud.map((o) => renderTree(o, 0, hudObjects))}
+                    </div>
+                  )}
                 </div>
               ) : (
                 <div className="empty-note outliner-empty">
@@ -705,7 +759,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                     <div className="collection-row">
                       <span className="tree-caret empty" />
                       <Box size={12} className="col-folder-icon" />
-                      <span className="col-name">Modelos</span>
+                      <span className="col-name">{is2d ? 'Elementos 2D' : 'Modelos'}</span>
                       <span className="col-count">{orphanedByCollection.length}</span>
                     </div>
                     <div className="collection-items">
@@ -714,6 +768,116 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                   </div>
                 )}
 
+                {!is2d && (
+                  <div className="outliner-hud-section">
+                    <div
+                      className="outliner-hud-head"
+                      onClick={() => setHudCollapsed((c) => !c)}
+                      title="Camada HUD 2D renderizada sobre a câmera 3D"
+                    >
+                      <button
+                        type="button"
+                        className="tree-caret"
+                        onClick={(e) => { e.stopPropagation(); setHudCollapsed((c) => !c); }}
+                      >
+                        {hudCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                      </button>
+                      <LayoutGrid size={12} style={{ color: 'var(--accent-2)', flex: 'none' }} />
+                      <span className="outliner-hud-title">HUD · Canvas 2D</span>
+                      <span className="col-count">{hudObjects.length}</span>
+                      <button
+                        type="button"
+                        className="mini"
+                        title="Adicionar controle HUD 2D"
+                        onClick={(e) => { e.stopPropagation(); setShowHudQuickAdd((v) => !v); }}
+                      >
+                        <Plus size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`mini col-eye${project.hudEnabled === false ? ' is-off' : ''}`}
+                        title={project.hudEnabled === false ? 'Exibir HUD sobre a câmera 3D' : 'Ocultar HUD na viewport 3D'}
+                        onClick={(e) => { e.stopPropagation(); setHudEnabled(project.hudEnabled === false); }}
+                      >
+                        {project.hudEnabled === false ? <EyeOff size={11} /> : <Eye size={11} />}
+                      </button>
+                    </div>
+
+                    {!hudCollapsed && (
+                      <div className="outliner-hud-body">
+                        <div className="outliner-hud-link-row">
+                          <select
+                            className="outliner-hud-select"
+                            aria-label="Cena 2D vinculada ao HUD"
+                            value={linkedHudScene?.id ?? ''}
+                            onChange={(e) => {
+                              const v = e.target.value;
+                              if (v === '__new__') {
+                                createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true });
+                              } else {
+                                setHudScene(v || null);
+                              }
+                            }}
+                          >
+                            <option value="">Sem cena 2D vinculada</option>
+                            {available2DScenes.map((sc) => (
+                              <option key={sc.id} value={sc.id}>{sc.name}</option>
+                            ))}
+                            <option value="__new__">+ Nova Cena 2D (HUD)</option>
+                          </select>
+                          {linkedHudScene && (
+                            <button
+                              type="button"
+                              className="btn tiny"
+                              title={`Abrir ${linkedHudScene.name} no editor 2D`}
+                              onClick={() => switchScene(linkedHudScene.id)}
+                            >
+                              2D
+                            </button>
+                          )}
+                        </div>
+
+                        {showHudQuickAdd && (
+                          <div className="outliner-hud-quick">
+                            {([
+                              ['label', 'Texto'],
+                              ['button', 'Botão'],
+                              ['progress_bar', 'Barra'],
+                              ['texture_rect', 'Imagem'],
+                              ['panel', 'Painel'],
+                              ['vbox', 'Lista'],
+                            ] as Array<[Ui2DKind, string]>).map(([kind, label]) => (
+                              <button
+                                key={kind}
+                                type="button"
+                                className="btn tiny"
+                                onClick={() => {
+                                  const selParent = hudIdSet.has(selection.objectIds[0] ?? '') ? selection.objectIds[0] : null;
+                                  addHudElement(kind, selParent);
+                                  setShowHudQuickAdd(false);
+                                }}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {hudObjects.length > 0 ? (
+                          <div className="collection-items">
+                            {hudObjects
+                              .filter((o) => !o.parentId || !hudIdSet.has(o.parentId))
+                              .map((o) => renderTree(o, 1, hudObjects))}
+                          </div>
+                        ) : (
+                          <div className="outliner-hud-empty">
+                            Vincule uma cena 2D ou clique em + para criar o HUD sobre a câmera.
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               </>
             )}
 
@@ -721,7 +885,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               <div className="empty-note outliner-empty">
                 Cena {is2d ? '2D' : '3D'} vazia.
                 <br />
-                {is2d ? 'Adicione um sprite 2D, câmera ou luz.' : 'Adicione um objeto, modelo ou personagem 3D.'}
+                {is2d ? 'Adicione controles HUD, sprites 2D, câmera ou luz.' : 'Adicione um objeto, câmera ou personagem 3D.'}
               </div>
             )}
           </div>

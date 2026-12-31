@@ -89,7 +89,7 @@ export function ViewportHeaderBar({
   const closeSceneTab = useStudio((s) => s.closeSceneTab);
   const sceneTabs = project?.scenes?.length
     ? project.scenes
-    : [{ id: 'default', name: project?.name || '(vazio)' }];
+    : [{ id: 'default', name: project?.name || '(vazio)', engineMode: project?.engineMode === '2d' ? '2d' : '3d' }];
   const activeSceneId = project?.activeSceneId ?? sceneTabs[0]?.id;
 
   const engineMode = project?.engineMode === '2d' ? '2d' : '3d';
@@ -104,16 +104,21 @@ export function ViewportHeaderBar({
     ?? project?.objects.find((o) => o.kind === 'camera')?.id
     ?? null;
 
-  const [popOpen, setPopOpen] = useState<'transform' | 'view' | null>(null);
+  const [popOpen, setPopOpen] = useState<'transform' | 'view' | 'newScene' | null>(null);
   const [popPos, setPopPos] = useState<{ top: number; left: number } | null>(null);
   const transformBtnRef = useRef<HTMLButtonElement>(null);
   const viewBtnRef = useRef<HTMLButtonElement>(null);
+  const addSceneBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('.menu-pop-portal')) return;
-      if (transformBtnRef.current?.contains(target) || viewBtnRef.current?.contains(target)) return;
+      if (
+        transformBtnRef.current?.contains(target)
+        || viewBtnRef.current?.contains(target)
+        || addSceneBtnRef.current?.contains(target)
+      ) return;
       setPopOpen(null);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -130,12 +135,12 @@ export function ViewportHeaderBar({
     };
   }, []);
 
-  const togglePop = (which: 'transform' | 'view') => {
+  const togglePop = (which: 'transform' | 'view' | 'newScene') => {
     if (popOpen === which) {
       setPopOpen(null);
       return;
     }
-    const el = which === 'transform' ? transformBtnRef.current : viewBtnRef.current;
+    const el = which === 'transform' ? transformBtnRef.current : which === 'view' ? viewBtnRef.current : addSceneBtnRef.current;
     if (el) {
       const r = el.getBoundingClientRect();
       const width = 236;
@@ -162,23 +167,27 @@ export function ViewportHeaderBar({
 
   return (
     <div className="vp-header-chrome">
-      {/* Scene Tab Bar (Godot 4-style multi-scene tabs) */}
+      {/* Scene Tab Bar */}
       <div className="vp-scene-tabs">
         <div className="vp-scene-tabs-scroll" role="tablist" aria-label="Cenas abertas">
           {sceneTabs.map((sc) => {
             const isActiveTab = sc.id === activeSceneId;
+            const tabMode = sc.engineMode === '2d' ? '2d' : '3d';
+            const isLinkedHud = !is2d && project?.hudSceneId === sc.id;
             return (
               <div
                 key={sc.id}
                 role="tab"
                 aria-selected={isActiveTab}
                 className={`vp-scene-tab${isActiveTab ? ' active' : ''}`}
-                title={sc.name}
+                title={`${sc.name} (${tabMode.toUpperCase()})${isLinkedHud ? ' · HUD ativo nesta cena 3D' : ''}`}
                 onClick={() => {
                   if (!isActiveTab && project?.scenes?.length) switchScene(sc.id);
                 }}
               >
+                <span className={`vp-scene-tab-badge is-${tabMode}`}>{tabMode.toUpperCase()}</span>
                 <span className="vp-scene-tab-name">{sc.name}</span>
+                {isLinkedHud && <span className="vp-scene-tab-hud">HUD</span>}
                 <button
                   type="button"
                   className="vp-scene-tab-close"
@@ -195,11 +204,12 @@ export function ViewportHeaderBar({
             );
           })}
           <button
+            ref={addSceneBtnRef}
             type="button"
             className="vp-scene-tab-add"
-            title="Nova cena (Godot 4)"
+            title="Nova cena (3D ou 2D / HUD)"
             aria-label="Criar nova cena"
-            onClick={() => createNewScene()}
+            onClick={() => togglePop('newScene')}
           >
             <Plus size={12} />
           </button>
@@ -275,7 +285,7 @@ export function ViewportHeaderBar({
             <button
               type="button"
               className="vp-it-btn"
-              title="Levar Cursor 3D para seleção"
+              title={is2d ? 'Levar Cursor 2D para seleção' : 'Levar Cursor 3D para seleção'}
               onClick={() => snapCursorToSelection()}
             >
               <Crosshair size={12} />
@@ -314,7 +324,7 @@ export function ViewportHeaderBar({
             <button
               type="button"
               className={`vp-it-btn${showColliders ? ' active' : ''}`}
-              title={showColliders ? 'Ocultar colisores (Godot 4)' : 'Mostrar colisores (Godot 4)'}
+              title={showColliders ? 'Ocultar colisores' : 'Mostrar colisores'}
               onClick={() => setShowColliders(!showColliders)}
               style={showColliders ? { color: '#14d8b4' } : undefined}
             >
@@ -394,7 +404,7 @@ export function ViewportHeaderBar({
               onClick={() => { setPivotMode(p.value); setPopOpen(null); }}
             >
               {pivotMode === p.value ? <Check size={13} /> : <span style={{ width: 13 }} />}
-              <span>{p.label}</span>
+              <span>{is2d && p.value === 'cursor' ? 'Cursor 2D' : p.label}</span>
             </button>
           ))}
           <div className="menu-sep" />
@@ -480,6 +490,50 @@ export function ViewportHeaderBar({
               <span>Projeção ortográfica</span>
               <span className="kbd">5</span>
             </button>
+          )}
+        </div>,
+        document.body,
+      )}
+
+      {/* Nova Cena Popover */}
+      {popOpen === 'newScene' && popPos && createPortal(
+        <div
+          className="menu-pop menu-pop-portal"
+          role="menu"
+          style={{ position: 'fixed', top: popPos.top, left: popPos.left, width: 224 }}
+        >
+          <div className="menu-title">Nova Cena</div>
+          <button
+            type="button"
+            className="menu-row"
+            onClick={() => { createNewScene('3d'); setPopOpen(null); }}
+          >
+            <Box size={13} />
+            <span>Cena 3D</span>
+          </button>
+          <button
+            type="button"
+            className="menu-row"
+            onClick={() => { createNewScene('2d'); setPopOpen(null); }}
+          >
+            <Square size={13} />
+            <span>Cena 2D</span>
+          </button>
+          {!is2d && (
+            <>
+              <div className="menu-sep" />
+              <button
+                type="button"
+                className="menu-row"
+                onClick={() => {
+                  createNewScene('2d', { name: 'HUD 2D', linkAsHud: true });
+                  setPopOpen(null);
+                }}
+              >
+                <Square size={13} />
+                <span>Cena 2D vinculada como HUD</span>
+              </button>
+            </>
           )}
         </div>,
         document.body,

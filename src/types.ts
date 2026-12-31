@@ -45,7 +45,7 @@ export interface ModifierData {
 
 export type ObjectKind =
   | 'mesh' | 'empty' | 'light' | 'camera' | 'armature'
-  | 'group' | 'particles' | 'cloth' | 'hair' | 'terrain';
+  | 'group' | 'particles' | 'vfx' | 'cloth' | 'hair' | 'terrain';
 
 export interface Transform {
   position: Vec3;
@@ -150,6 +150,127 @@ export interface ParticleData {
   emitter: 'point' | 'sphere' | 'box' | 'disc';
   radius: number;
   seed: number;
+}
+
+export type VfxBlendMode = 'additive' | 'normal' | 'screen' | 'multiply';
+export type VfxParticleShape = 'soft' | 'spark' | 'ring' | 'star' | 'smoke' | 'slash' | 'diamond';
+export type VfxEmitterShape = 'point' | 'sphere' | 'box' | 'disc' | 'cone' | 'ring';
+export type VfxMeshShape = 'ring' | 'sphere' | 'cone' | 'cylinder' | 'slash_arc' | 'icosphere';
+export type VfxLayerKind = 'particles' | 'ribbon' | 'mesh' | 'shader_quad';
+
+export interface VfxCurvePoint {
+  t: number; // 0..1 normalized lifetime
+  v: number; // scalar multiplier
+}
+
+export interface VfxColorStop {
+  t: number; // 0..1 normalized lifetime
+  color: string;
+  alpha: number; // 0..1
+}
+
+export interface VfxBurstEvent {
+  id: ID;
+  time: number; // seconds inside timeline [0..duration]
+  count: number;
+  layerId: ID | 'all';
+  repeat?: number;
+  interval?: number;
+}
+
+export type VfxKeyframeProperty =
+  | 'emissionRate'
+  | 'scale'
+  | 'speed'
+  | 'intensity'
+  | 'opacity'
+  | 'posX'
+  | 'posY'
+  | 'posZ'
+  | 'rotY'
+  | 'rotZ';
+
+export interface VfxKeyframe {
+  id: ID;
+  time: number;
+  value: number;
+  interp: 'linear' | 'smooth' | 'step';
+}
+
+export interface VfxKeyframeTrack {
+  id: ID;
+  layerId: ID | 'root';
+  property: VfxKeyframeProperty;
+  keys: VfxKeyframe[];
+}
+
+export interface VfxLayer {
+  id: ID;
+  name: string;
+  kind: VfxLayerKind;
+  enabled: boolean;
+  blendMode: VfxBlendMode;
+  // Spatial offset relative to VFX root
+  offset: Vec3;
+  rotation: Vec3;
+  // Particles & general timing
+  maxParticles: number;
+  emissionRate: number;
+  lifetime: number;
+  lifetimeVariance: number;
+  emitterShape: VfxEmitterShape;
+  emitterRadius: number;
+  emitterAngle: number;
+  speed: number;
+  speedVariance: number;
+  spread: number;
+  gravity: number;
+  drag: number;
+  turbulence: number;
+  turbulenceFreq: number;
+  vortex: number;
+  sizeStart: number;
+  sizeEnd: number;
+  stretchFactor: number;
+  spinSpeed: number;
+  particleShape: VfxParticleShape;
+  colorStops: VfxColorStop[];
+  sizeCurve: VfxCurvePoint[];
+  alphaCurve: VfxCurvePoint[];
+  // Ribbon / trail properties
+  trailLength: number;
+  trailWidth: number;
+  orbitRadius: number;
+  orbitSpeed: number;
+  // Animated VFX Mesh properties
+  meshShape: VfxMeshShape;
+  wireframe: boolean;
+  scaleStart: number;
+  scaleEnd: number;
+  rotSpeed: Vec3;
+  // Manual GLSL Shader programming (used directly in shader_quad & mesh shader layers)
+  shaderEnabled: boolean;
+  vertexShader: string;
+  fragmentShader: string;
+  shaderColorA: string;
+  shaderColorB: string;
+  shaderIntensity: number;
+  shaderNoiseScale: number;
+  shaderScrollSpeed: number;
+}
+
+export interface VfxEffectData {
+  id: ID;
+  name: string;
+  assetPath?: string;
+  playing: boolean;
+  loop: boolean;
+  duration: number;
+  playbackSpeed: number;
+  layers: VfxLayer[];
+  bursts: VfxBurstEvent[];
+  tracks: VfxKeyframeTrack[];
+  programCode?: string;
 }
 
 export interface ClothData {
@@ -297,6 +418,7 @@ export interface SceneObject {
   camera?: CameraData;
   armature?: ArmatureData;
   particles?: ParticleData;
+  vfx?: VfxEffectData;
   cloth?: ClothData;
   hair?: HairData;
   terrain?: TerrainData;
@@ -827,6 +949,8 @@ export interface SceneEntry {
   collections: CollectionData[];
   activeCameraId?: ID | null;
   environment: EnvironmentData;
+  hudSceneId?: ID | null;
+  hudEnabled?: boolean;
 }
 
 export type GameStyleId =
@@ -860,6 +984,8 @@ export interface Project {
   collections: CollectionData[];
   scenes?: SceneEntry[];
   activeSceneId?: ID;
+  hudSceneId?: ID | null;
+  hudEnabled?: boolean;
   materials: MaterialData[];
   textures: TextureAsset[];
   actions: ActionData[];
@@ -881,6 +1007,7 @@ export interface Project {
   vcs?: 'git' | 'none';
   projectPath?: string;
   projectFolders?: string[];
+  preserveOriginalFolders?: boolean;
 }
 
 export type ExportPlatform = 'windows' | 'linux' | 'android' | 'ios' | 'macos' | 'web';

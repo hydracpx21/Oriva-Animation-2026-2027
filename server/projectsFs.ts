@@ -41,27 +41,8 @@ const PROJECTS_ROOT = path.resolve(DATA_ROOT, 'projects');
 const SETTINGS_FILE = path.resolve(DATA_ROOT, 'settings.json');
 const PROJECT_FULL_CACHE_REL = '.orvia-cache/project.full.json';
 
-const DEFAULT_FOLDERS_3D = [
-  'Scenes',
-  'Models',
-  'Materials',
-  'Blueprints',
-  'Textures',
-  'Audio',
-  'Prefabs',
-  'Config',
-];
-
-const DEFAULT_FOLDERS_2D = [
-  'Scenes',
-  'Sprites',
-  'Materials',
-  'Blueprints',
-  'Textures',
-  'Audio',
-  'Prefabs',
-  'Config',
-];
+const LEGACY_SCAFFOLD_REMOVED = true;
+void LEGACY_SCAFFOLD_REMOVED;
 
 const PROTECTED_ROOT_FILES = new Set(['Projeto.orvia']);
 
@@ -372,19 +353,14 @@ function materializeProject(
   options: { thumbnail?: string; icon?: string; ownerId?: string | null },
 ): OrviaProjectManifest {
   const engineMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
-  const defaultFolders = engineMode === '2d' ? DEFAULT_FOLDERS_2D : DEFAULT_FOLDERS_3D;
+  const preserveOriginal = Boolean(project.preserveOriginalFolders);
 
   fs.mkdirSync(projectDir, { recursive: true });
-  for (const folder of defaultFolders) {
-    fs.mkdirSync(resolveInsideProject(projectDir, folder), { recursive: true });
-  }
 
-  // Also ensure any non-legacy custom projectFolders exist physically on disk
-  pruneEmptyLegacyFolders(projectDir);
   const customFolders = Array.isArray(project.projectFolders) ? project.projectFolders : [];
   for (const f of customFolders) {
     if (typeof f === 'string' && f.trim()) {
-      if (isLegacyAliasPath(f)) continue;
+      if (!preserveOriginal && isLegacyAliasPath(f)) continue;
       try {
         const cleanParts = f.replace(/\\/g, '/').split('/').filter(Boolean).map(sanitizeSegment);
         if (cleanParts.length) {
@@ -401,193 +377,168 @@ function materializeProject(
   const textures = Array.isArray(project.textures) ? project.textures as Array<Record<string, unknown>> : [];
   const audioClips = Array.isArray(project.audioClips) ? project.audioClips as Array<Record<string, unknown>> : [];
 
-  // 1. Write real scene files (.oscene) preserving full object properties & components
   const writtenScenes: string[] = [];
-  for (const col of collections) {
-    const colId = String(col.id ?? '');
-    const colName = sanitizeSlug(String(col.name ?? 'Principal'), 'Principal');
-    const rel = `Scenes/${colName}.oscene`;
-    const sceneObjects = objects.filter((o) => o.collectionId === colId);
-    const payload = {
-      format: '.oscene',
-      version: 1,
-      id: colId,
-      name: col.name ?? colName,
-      visible: col.visible !== false,
-      locked: Boolean(col.locked),
-      color: col.color ?? null,
-      objectCount: sceneObjects.length,
-      objects: sceneObjects.map((o) => ({
-        ...o,
-        materialId: o.materialId ?? null,
-        hasBlueprint: Boolean(o.blueprint),
-      })),
-    };
-    ensureFileWritten(resolveInsideProject(projectDir, rel), JSON.stringify(payload, null, 2));
-    writtenScenes.push(`res://${rel}`);
-  }
-  if (writtenScenes.length === 0) {
-    const rel = 'Scenes/Principal.oscene';
-    ensureFileWritten(
-      resolveInsideProject(projectDir, rel),
-      JSON.stringify({ format: '.oscene', version: 1, name: 'Principal', objects: [] }, null, 2),
-    );
-    writtenScenes.push(`res://${rel}`);
-  }
 
-  // 2. Write real model / sprite files (.omodel / .osprite) with full component data
-  for (const obj of objects) {
-    const objName = sanitizeSlug(String(obj.name ?? obj.id ?? 'Objeto'), 'Objeto');
-    if (obj.isSprite2d) {
-      const rel = `Sprites/${objName}.osprite`;
+  // Only materialize synthetic internal folders when NOT preserving an imported tree
+  // AND the project actually contains user scene/asset content.
+  const hasRealContent =
+    objects.length > 0
+    || materials.length > 0
+    || textures.length > 0
+    || blueprints.length > 0
+    || audioClips.length > 0;
+
+  if (!preserveOriginal && hasRealContent) {
+    pruneEmptyLegacyFolders(projectDir);
+
+    // 1. Write scene files (.oscene) when scene has objects or multiple collections
+    for (const col of collections) {
+      const colId = String(col.id ?? '');
+      const colName = sanitizeSlug(String(col.name ?? 'Principal'), 'Principal');
+      const sceneObjects = objects.filter((o) => o.collectionId === colId);
+      if (sceneObjects.length === 0 && collections.length <= 1) continue;
+      const rel = `Scenes/${colName}.oscene`;
+      const payload = {
+        format: '.oscene',
+        version: 1,
+        id: colId,
+        name: col.name ?? colName,
+        visible: col.visible !== false,
+        locked: Boolean(col.locked),
+        color: col.color ?? null,
+        objectCount: sceneObjects.length,
+        objects: sceneObjects.map((o) => ({
+          ...o,
+          materialId: o.materialId ?? null,
+          hasBlueprint: Boolean(o.blueprint),
+        })),
+      };
+      ensureFileWritten(resolveInsideProject(projectDir, rel), JSON.stringify(payload, null, 2));
+      writtenScenes.push(`res://${rel}`);
+    }
+
+    // 2. Write model / sprite / vfx / blueprint files
+    for (const obj of objects) {
+      const objName = sanitizeSlug(String(obj.name ?? obj.id ?? 'Objeto'), 'Objeto');
+      if (obj.kind === 'vfx' && obj.vfx) {
+        const rel = `VFX/${objName}.ovfx`;
+        ensureFileWritten(
+          resolveInsideProject(projectDir, rel),
+          JSON.stringify({ format: '.ovfx', version: 1, ...(obj.vfx as Record<string, unknown>) }, null, 2),
+        );
+      } else if (obj.isSprite2d) {
+        const rel = `Sprites/${objName}.osprite`;
+        ensureFileWritten(
+          resolveInsideProject(projectDir, rel),
+          JSON.stringify({
+            format: '.osprite',
+            version: 1,
+            id: obj.id,
+            name: obj.name,
+            transform: obj.transform,
+            sprite: obj.sprite ?? null,
+            visible: obj.visible !== false,
+            tags: obj.tags ?? [],
+            physics: obj.physics ?? null,
+            collider: obj.collider ?? null,
+            colliders: obj.colliders ?? null,
+          }, null, 2),
+        );
+      } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
+        const rel = `Models/${objName}.omodel`;
+        ensureFileWritten(
+          resolveInsideProject(projectDir, rel),
+          JSON.stringify({
+            format: '.omodel',
+            version: 1,
+            id: obj.id,
+            name: obj.name,
+            kind: obj.kind,
+            primitive: obj.primitive ?? null,
+            transform: obj.transform,
+            materialId: obj.materialId ?? null,
+            mesh: obj.mesh ?? null,
+            armature: obj.armature ?? null,
+            modifiers: obj.modifiers ?? [],
+            physics: obj.physics ?? null,
+            collider: obj.collider ?? null,
+            colliders: obj.colliders ?? null,
+            tags: obj.tags ?? [],
+            vertexCount: Array.isArray((obj.mesh as { positions?: unknown[] } | undefined)?.positions)
+              ? Math.floor(((obj.mesh as { positions: unknown[] }).positions.length) / 3)
+              : 0,
+          }, null, 2),
+        );
+      }
+      if (obj.blueprint && typeof obj.blueprint === 'object') {
+        const bp = obj.blueprint as Record<string, unknown>;
+        const bpName = sanitizeSlug(String(bp.name ?? `BP_${objName}`), 'Blueprint');
+        const rel = `Blueprints/${bpName}.obp`;
+        ensureFileWritten(
+          resolveInsideProject(projectDir, rel),
+          JSON.stringify({ format: '.obp', version: 1, scope: 'object', objectId: obj.id, ...bp }, null, 2),
+        );
+      }
+    }
+
+    // 3. Write real material files (.omat)
+    for (const mat of materials) {
+      const matName = sanitizeSlug(String(mat.name ?? mat.id ?? 'Material'), 'Material');
+      const rel = `Materials/${matName}.omat`;
       ensureFileWritten(
         resolveInsideProject(projectDir, rel),
-        JSON.stringify({
-          format: '.osprite',
-          version: 1,
-          id: obj.id,
-          name: obj.name,
-          transform: obj.transform,
-          sprite: obj.sprite ?? null,
-          visible: obj.visible !== false,
-          tags: obj.tags ?? [],
-          physics: obj.physics ?? null,
-          collider: obj.collider ?? null,
-          colliders: obj.colliders ?? null,
-        }, null, 2),
-      );
-    } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
-      const rel = `Models/${objName}.omodel`;
-      ensureFileWritten(
-        resolveInsideProject(projectDir, rel),
-        JSON.stringify({
-          format: '.omodel',
-          version: 1,
-          id: obj.id,
-          name: obj.name,
-          kind: obj.kind,
-          primitive: obj.primitive ?? null,
-          transform: obj.transform,
-          materialId: obj.materialId ?? null,
-          mesh: obj.mesh ?? null,
-          armature: obj.armature ?? null,
-          modifiers: obj.modifiers ?? [],
-          physics: obj.physics ?? null,
-          collider: obj.collider ?? null,
-          colliders: obj.colliders ?? null,
-          tags: obj.tags ?? [],
-          vertexCount: Array.isArray((obj.mesh as { positions?: unknown[] } | undefined)?.positions)
-            ? Math.floor(((obj.mesh as { positions: unknown[] }).positions.length) / 3)
-            : 0,
-        }, null, 2),
+        JSON.stringify({ format: '.omat', version: 1, ...mat }, null, 2),
       );
     }
-    if (obj.blueprint && typeof obj.blueprint === 'object') {
-      const bp = obj.blueprint as Record<string, unknown>;
-      const bpName = sanitizeSlug(String(bp.name ?? `BP_${objName}`), 'Blueprint');
+
+    // 4. Write real visual scripting Blueprint files (.obp)
+    for (const bp of blueprints) {
+      const bpName = sanitizeSlug(String(bp.name ?? bp.id ?? 'Blueprint'), 'Blueprint');
       const rel = `Blueprints/${bpName}.obp`;
       ensureFileWritten(
         resolveInsideProject(projectDir, rel),
-        JSON.stringify({ format: '.obp', version: 1, scope: 'object', objectId: obj.id, ...bp }, null, 2),
+        JSON.stringify({ format: '.obp', version: 1, scope: 'project', ...bp }, null, 2),
       );
     }
-  }
 
-  // 3. Write real material files (.omat)
-  for (const mat of materials) {
-    const matName = sanitizeSlug(String(mat.name ?? mat.id ?? 'Material'), 'Material');
-    const rel = `Materials/${matName}.omat`;
-    ensureFileWritten(
-      resolveInsideProject(projectDir, rel),
-      JSON.stringify({ format: '.omat', version: 1, ...mat }, null, 2),
-    );
-  }
+    // 5. Write real texture metadata / image files
+    for (const tex of textures) {
+      const texName = sanitizeSlug(String(tex.name ?? tex.id ?? 'Textura'), 'Textura');
+      const dataUrl = typeof tex.dataUrl === 'string' ? tex.dataUrl : '';
+      const extMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.exec(dataUrl);
+      if (extMatch) {
+        const ext = extMatch[1] === 'jpeg' ? 'jpg' : extMatch[1];
+        const base = texName.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
+        writeBinaryDataUrl(resolveInsideProject(projectDir, `Textures/${base}.${ext}`), dataUrl);
+      } else {
+        ensureFileWritten(
+          resolveInsideProject(projectDir, `Textures/${texName}.otex`),
+          JSON.stringify({ format: '.otex', version: 1, id: tex.id, name: tex.name, width: tex.width, height: tex.height }, null, 2),
+        );
+      }
+    }
 
-  // 4. Write real visual scripting Blueprint files (.obp)
-  for (const bp of blueprints) {
-    const bpName = sanitizeSlug(String(bp.name ?? bp.id ?? 'Blueprint'), 'Blueprint');
-    const rel = `Blueprints/${bpName}.obp`;
-    ensureFileWritten(
-      resolveInsideProject(projectDir, rel),
-      JSON.stringify({ format: '.obp', version: 1, scope: 'project', ...bp }, null, 2),
-    );
-  }
-
-  // 5. Write real texture metadata / image files
-  for (const tex of textures) {
-    const texName = sanitizeSlug(String(tex.name ?? tex.id ?? 'Textura'), 'Textura');
-    const dataUrl = typeof tex.dataUrl === 'string' ? tex.dataUrl : '';
-    const extMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.exec(dataUrl);
-    if (extMatch) {
-      const ext = extMatch[1] === 'jpeg' ? 'jpg' : extMatch[1];
-      const base = texName.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
-      writeBinaryDataUrl(resolveInsideProject(projectDir, `Textures/${base}.${ext}`), dataUrl);
-    } else {
+    // 6. Write real audio clip descriptor files
+    for (const clip of audioClips) {
+      const clipName = sanitizeSlug(String(clip.name ?? clip.id ?? 'Audio'), 'Audio');
       ensureFileWritten(
-        resolveInsideProject(projectDir, `Textures/${texName}.otex`),
-        JSON.stringify({ format: '.otex', version: 1, id: tex.id, name: tex.name, width: tex.width, height: tex.height }, null, 2),
+        resolveInsideProject(projectDir, `Audio/${clipName}.oaudio`),
+        JSON.stringify({
+          format: '.oaudio',
+          version: 1,
+          id: clip.id,
+          name: clip.name,
+          duration: clip.duration ?? 0,
+          volume: clip.volume ?? 1,
+        }, null, 2),
       );
     }
   }
 
-  // 6. Write real audio clip descriptor files
-  for (const clip of audioClips) {
-    const clipName = sanitizeSlug(String(clip.name ?? clip.id ?? 'Audio'), 'Audio');
-    ensureFileWritten(
-      resolveInsideProject(projectDir, `Audio/${clipName}.oaudio`),
-      JSON.stringify({
-        format: '.oaudio',
-        version: 1,
-        id: clip.id,
-        name: clip.name,
-        duration: clip.duration ?? 0,
-        volume: clip.volume ?? 1,
-      }, null, 2),
-    );
-  }
-
-  // 7. Write real configuration files preserving all project settings
+  // 7. Cache full authoritative project snapshot + cover / icon images inside .orvia-cache (hidden from user file tree)
   const updatedAt = typeof project.updatedAt === 'number' && Number.isFinite(project.updatedAt)
     ? project.updatedAt
     : Date.now();
-  const engineCfgPath = resolveInsideProject(projectDir, 'Config/Engine.cfg.json');
-  ensureFileWritten(
-    engineCfgPath,
-    JSON.stringify({
-      engine: 'ORVIA ENGINE',
-      format: '.orvia',
-      mode: engineMode,
-      render: project.render ?? {},
-      environment: project.environment ?? {},
-      physics: project.physics ?? {},
-      style: project.style ?? {},
-      compositor: project.compositor ?? null,
-      exportPresets: project.exportPresets ?? [],
-      vcs: project.vcs ?? 'git',
-      fps: (project.render as { fps?: number } | undefined)?.fps ?? project.fps ?? 60,
-      updatedAt,
-    }, null, 2),
-  );
-
-  const inputCfgPath = resolveInsideProject(projectDir, 'Config/Input.cfg.json');
-  if (!fs.existsSync(inputCfgPath)) {
-    ensureFileWritten(
-      inputCfgPath,
-      JSON.stringify({
-        actions: {
-          move_forward: ['KeyW', 'ArrowUp'],
-          move_back: ['KeyS', 'ArrowDown'],
-          move_left: ['KeyA', 'ArrowLeft'],
-          move_right: ['KeyD', 'ArrowRight'],
-          jump: ['Space'],
-          interact: ['KeyE'],
-          sprint: ['ShiftLeft'],
-        },
-      }, null, 2),
-    );
-  }
-
-  // 8. Cache full authoritative project snapshot + cover / icon images inside .orvia-cache
   const fullProjectSnapshot = { ...project, updatedAt };
   ensureFileWritten(
     resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL),
@@ -606,7 +557,7 @@ function materializeProject(
     writeBinaryDataUrl(resolveInsideProject(projectDir, '.orvia-cache/icon.png'), options.icon);
   }
 
-  // 9. Preserve ownerId if manifest already exists
+  // 8. Preserve ownerId if manifest already exists
   const manifestPath = resolveInsideProject(projectDir, 'Projeto.orvia');
   let existingOwner: string | null | undefined = options.ownerId;
   if (fs.existsSync(manifestPath)) {
@@ -616,6 +567,10 @@ function materializeProject(
     } catch { /* overwrite malformed */ }
   }
 
+  const persistedFolders = scanTree(projectDir, projectDir)
+    .filter((e) => e.kind === 'folder')
+    .map((e) => e.path);
+
   const manifest: OrviaProjectManifest = {
     format: '.orvia',
     version: 1,
@@ -623,14 +578,14 @@ function materializeProject(
     id: String(project.id),
     name: String(project.name ?? 'Novo Projeto'),
     engineMode,
-    mainScene: writtenScenes[0],
+    mainScene: writtenScenes[0] ?? 'res://Projeto.orvia',
     createdAt: typeof project.createdAt === 'number' ? project.createdAt : updatedAt,
     updatedAt,
     ownerId: existingOwner ?? null,
     objectCount: objects.length,
     render: stripLargeDataUrls(project.render),
     environment: stripLargeDataUrls(project.environment),
-    folders: defaultFolders,
+    folders: persistedFolders,
   };
   ensureFileWritten(manifestPath, JSON.stringify(manifest, null, 2));
   return manifest;
@@ -823,6 +778,75 @@ export function createProjectsFsRouter(): Router {
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao salvar imagem no projeto.' });
+    }
+  });
+
+  // Upload any binary asset (3D models, audio, images, fonts) preserving exact path
+  router.post('/:id/upload-binary', (req: Request, res: Response) => {
+    if (!isValidCsrfOrigin(req)) {
+      res.status(403).json({ error: 'Origem inválida.' });
+      return;
+    }
+    try {
+      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const rawPath = String(req.body?.path ?? '').trim();
+      const dataUrl = String(req.body?.dataUrl ?? '');
+      if (!rawPath) {
+        res.status(400).json({ error: 'Caminho de destino obrigatório.' });
+        return;
+      }
+      const target = resolveInsideProject(projectDir, rawPath);
+      if (isProtectedPath(projectDir, target)) {
+        res.status(403).json({ error: 'Este caminho está protegido pelo sistema.' });
+        return;
+      }
+      const comma = dataUrl.indexOf(',');
+      const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.length > 48 * 1024 * 1024) {
+        res.status(413).json({ error: 'Arquivo binário excede o limite de 48 MB.' });
+        return;
+      }
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, buf, { mode: 0o644 });
+      res.status(201).json({
+        path: toPosixRelative(projectDir, target),
+        size: buf.length,
+        entries: scanTree(projectDir, projectDir),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao salvar arquivo binário.' });
+    }
+  });
+
+  // Serve raw binary/asset bytes directly from disk for thumbnails & previews
+  router.get('/:id/raw', (req: Request, res: Response) => {
+    try {
+      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const rawPath = String(req.query.path ?? '');
+      const target = resolveInsideProject(projectDir, rawPath);
+      if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+        res.status(404).end();
+        return;
+      }
+      const ext = path.extname(target).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        '.png': 'image/png',
+        '.jpg': 'image/jpeg',
+        '.jpeg': 'image/jpeg',
+        '.webp': 'image/webp',
+        '.gif': 'image/gif',
+        '.svg': 'image/svg+xml',
+        '.glb': 'model/gltf-binary',
+        '.gltf': 'model/gltf+json',
+        '.mp3': 'audio/mpeg',
+        '.wav': 'audio/wav',
+        '.ogg': 'audio/ogg',
+      };
+      res.setHeader('Content-Type', mimeMap[ext] ?? 'application/octet-stream');
+      res.sendFile(target);
+    } catch {
+      res.status(400).end();
     }
   });
 

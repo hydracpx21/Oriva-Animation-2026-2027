@@ -15,6 +15,8 @@ import type {
   SceneObject, SkyboxData, TextureAsset, Track, Transform, Vec3,
 } from '../../types';
 import { baseObject, defaultMaterial, uid } from '../../lib/utils';
+import { createFrameBudget, isCompactMobileDevice, yieldToMainThread } from '../../lib/asyncYield';
+import { runWithImportProgress } from '../../store/importProgressStore';
 import { bakeModelToEquirectangular360, loadEquirectangularTexture } from '../render/skyboxBaker';
 import { detectImportUnitScale, uniformScaleForTargetHeight } from '../scene/worldUnits';
 
@@ -577,13 +579,13 @@ function isIdentityTransform(t: Transform): boolean {
     && t.scale.every((v) => Math.abs(v - 1) < 1e-7);
 }
 
-function geometryToMeshData(
+async function geometryToMeshData(
   geometry: THREE.BufferGeometry,
   start = 0,
   count = -1,
   skeleton?: THREE.Skeleton,
   boneIdMap?: Map<THREE.Bone, ID>,
-): MeshData | null {
+): Promise<MeshData | null> {
   const pos = geometry.getAttribute('position');
   if (!pos) return null;
   const uv = geometry.getAttribute('uv') ?? geometry.getAttribute('uv1');
@@ -675,7 +677,10 @@ function geometryToMeshData(
     return next;
   };
 
+  const budget = createFrameBudget(10);
+  let iter = 0;
   for (let i = begin; i + 2 < end; i += 3) {
+    if ((++iter & 2047) === 0) await budget();
     const a = index ? index.getX(i) : i;
     const b = index ? index.getX(i + 1) : i + 1;
     const c = index ? index.getX(i + 2) : i + 2;
@@ -708,11 +713,11 @@ interface MeshPart {
   materialIndex: number;
 }
 
-function meshParts(
+async function meshParts(
   geometry: THREE.BufferGeometry,
   skeleton?: THREE.Skeleton,
   boneIdMap?: Map<THREE.Bone, ID>,
-): MeshPart[] {
+): Promise<MeshPart[]> {
   const index = geometry.getIndex();
   const total = index ? index.count : geometry.getAttribute('position')?.count ?? 0;
   const groups = geometry.groups.length
@@ -720,13 +725,14 @@ function meshParts(
     : [{ start: 0, count: total, materialIndex: 0 }];
   const parts: MeshPart[] = [];
   for (const group of groups) {
-    const data = geometryToMeshData(geometry, group.start, group.count, skeleton, boneIdMap);
+    const data = await geometryToMeshData(geometry, group.start, group.count, skeleton, boneIdMap);
     if (data) parts.push({ data, materialIndex: group.materialIndex ?? 0 });
   }
   return parts;
 }
 
-const MAX_IMPORT_TEX_DIM = 2048;
+const MAX_IMPORT_TEX_DIM_DESKTOP = 2048;
+const MAX_IMPORT_TEX_DIM_MOBILE = 1024;
 const ORM_NAME_RE = /(^|[_\-. /\\])(orm|arm|mrao|occlusionroughnessmetallic)([_\-. /\\]|$)/i;
 
 export function unpackOrmChannels(rgba: Uint8ClampedArray): {
@@ -756,7 +762,8 @@ function drawTextureToCanvas(tex: THREE.Texture): { canvas: HTMLCanvasElement; w
   const rawH = image.height || image.videoHeight || image.naturalHeight || 0;
   if (!rawW || !rawH) return null;
 
-  const scale = Math.min(1, MAX_IMPORT_TEX_DIM / Math.max(rawW, rawH));
+  const maxDim = isCompactMobileDevice() ? MAX_IMPORT_TEX_DIM_MOBILE : MAX_IMPORT_TEX_DIM_DESKTOP;
+  const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
   const width = Math.max(1, Math.round(rawW * scale));
   const height = Math.max(1, Math.round(rawH * scale));
   const canvas = document.createElement('canvas');
@@ -1635,7 +1642,7 @@ async function buildImportedModel(
           }
         }
       }
-      const parts = meshParts(
+      const parts = await meshParts(
         sourceGeo,
         isSkinned ? sm.skeleton : undefined,
         isSkinned ? boneIdByBone : undefined,
@@ -1705,7 +1712,9 @@ async function buildImportedModel(
       }
     }
 
+    const budget = createFrameBudget(10);
     for (const child of node.children) {
+      await budget();
       await walk(child, nodeId, false, hasMesh || nodeId !== effectiveParentId ? undefined : boneAttach, passDirectArmInfo);
     }
   };
@@ -1867,14 +1876,15 @@ function collectSubtreeIds(objects: SceneObject[], rootId: string): Set<string> 
  * morph targets, child local positions, bone rest poses, inverse bind translations,
  * and animation translation tracks so imported roots always enter with `scale = [1, 1, 1]`.
  */
-function bakeUniformScaleIntoHierarchy(
+async function bakeUniformScaleIntoHierarchy(
   objects: SceneObject[],
   actions: ActionData[],
   scaleFactor: number,
-) {
+): Promise<void> {
   const ids = new Set(objects.map((o) => o.id));
   const roots = objects.filter((o) => !o.parentId || !ids.has(o.parentId));
   const byId = new Map(objects.map((o) => [o.id, o]));
+  const budget = createFrameBudget(10);
 
   for (const r of roots) {
     const [rx, ry, rz] = r.transform.scale;
@@ -1915,7 +1925,10 @@ function bakeUniformScaleIntoHierarchy(
       }
       if (o.mesh?.positions.length) {
         const pos = o.mesh.positions;
-        for (let i = 0; i < pos.length; i++) pos[i] *= s;
+        for (let i = 0; i < pos.length; i++) {
+          pos[i] *= s;
+          if ((i & 16383) === 0 && i > 0) await budget();
+        }
       }
       if (o.armature?.bones?.length) {
         for (const b of o.armature.bones) {
@@ -1963,14 +1976,14 @@ function bakeUniformScaleIntoHierarchy(
   }
 }
 
-function applyImportOptions(
+async function applyImportOptions(
   objects: SceneObject[],
   options?: ModelImportOptions,
   sourceFormat = '',
   sourceFileName = '',
   actions: ActionData[] = [],
   materialNames: string[] = [],
-) {
+): Promise<void> {
   const effective: ModelImportOptions = {
     unitScale: 1,
     autoNormalizeScale: false,
@@ -2009,7 +2022,7 @@ function applyImportOptions(
     }
   }
 
-  bakeUniformScaleIntoHierarchy(objects, actions, scaleFactor);
+  await bakeUniformScaleIntoHierarchy(objects, actions, scaleFactor);
 
   const ids = new Set(objects.map((o) => o.id));
   const roots = objects.filter((o) => !o.parentId || !ids.has(o.parentId));
@@ -2102,10 +2115,11 @@ export async function importParsedModel(
   options?: ModelImportOptions,
 ): Promise<{ objects: SceneObject[]; materials: MaterialData[]; textures: TextureAsset[]; actions: ActionData[] }> {
   // Use SkeletonUtils.clone so SkinnedMesh skeletons remain bound to cloned bones
+  await yieldToMainThread();
   const cloned = SkeletonUtils.clone(scene);
   const res = await buildImportedModel(cloned, fileName, collectionId, animations);
   const ext = fileName.split('.').pop() ?? '';
-  applyImportOptions(res.objects, options, ext, fileName, res.actions, res.materials.map((m) => m.name));
+  await applyImportOptions(res.objects, options, ext, fileName, res.actions, res.materials.map((m) => m.name));
   return res;
 }
 
@@ -2115,11 +2129,20 @@ export async function importModelFiles(
   options?: ModelImportOptions,
 ): Promise<{ objects: SceneObject[]; materials: MaterialData[]; textures: TextureAsset[]; actions: ActionData[] }> {
   if (!files.length) throw new Error('Nenhum arquivo selecionado.');
-  const parsed = await parseThreeObjectFromFiles(files);
-  const res = await buildImportedModel(parsed.scene, parsed.primaryFile.name, collectionId, parsed.animations);
-  const ext = parsed.primaryFile.name.split('.').pop() ?? '';
-  applyImportOptions(res.objects, options, ext, parsed.primaryFile.name, res.actions, res.materials.map((m) => m.name));
-  return res;
+  return runWithImportProgress('Importando modelo 3D', async (report) => {
+    const label = files[0]?.name || 'modelo';
+    report(`Decodificando ${label}…`, 20);
+    await yieldToMainThread();
+    const parsed = await parseThreeObjectFromFiles(files);
+    report('Processando malhas, materiais e texturas…', 55);
+    await yieldToMainThread();
+    const res = await buildImportedModel(parsed.scene, parsed.primaryFile.name, collectionId, parsed.animations);
+    report('Ajustando escala e hierarquia…', 85);
+    const ext = parsed.primaryFile.name.split('.').pop() ?? '';
+    await applyImportOptions(res.objects, options, ext, parsed.primaryFile.name, res.actions, res.materials.map((m) => m.name));
+    report('Finalizando…', 100);
+    return res;
+  });
 }
 
 export async function importModelFile(

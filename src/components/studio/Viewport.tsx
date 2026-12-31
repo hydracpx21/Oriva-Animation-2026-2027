@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
-  ArrowUpFromLine, Box, Camera, Minimize2, Mountain, Play, Pause, Square, Upload,
+  ArrowUpFromLine, Box, Camera, ChevronDown, Eye, EyeOff, Layers, Minimize2, Mountain, Play, Pause, Plus, Square, Upload,
 } from 'lucide-react';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
@@ -14,14 +14,17 @@ import { ORVIA_DRAG_PRIMITIVE_MIME, ViewportContextMenu } from './ViewportContex
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
-import type { MeshData, SelectionState, TerrainBrushTool, ToolId, Vec3 } from '../../types';
+import type { MeshData, SelectionState, TerrainBrushTool, ToolId, Ui2DKind, Vec3 } from '../../types';
 import { cloneMeshData } from '../../engine/geometry/meshData';
 import {
   selectedVertsForEdges, selectedVertsForFaces, transformVertices,
 } from '../../engine/edit/meshOps';
 import { sculptMesh, type SculptBrush } from '../../engine/sculpt/sculpt';
 import { SUPPORTED_MODEL_ACCEPT, importModelFiles } from '../../engine/io/modelIO';
-import { isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import {
+  getAvailable2DScenes, isObjectCompatibleWithMode, resolveEngineMode,
+  resolveHudScene, resolveHudSourceObjects,
+} from '../../engine/scene/modeIsolation';
 import { resolveValidPlayCamera } from '../../engine/camera/cinematic';
 import { isMobileControlsAllowed, useIsMobileDevice } from '../../lib/uiMode';
 import { clearAllMobileControls } from '../../engine/input/mobileControlsState';
@@ -102,6 +105,8 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const playKeysRef = useRef<Set<string>>(new Set());
   const ctxMenuOpenRef = useRef(false);
   ctxMenuOpenRef.current = Boolean(ctxMenu);
+  const [hudPopOpen, setHudPopOpen] = useState(false);
+  const hudPopRef = useRef<HTMLDivElement>(null);
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
   const isMobileDev = useIsMobileDevice();
@@ -124,6 +129,25 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     if (selectedObj?.kind === 'camera') return selectedObj.id;
     return sceneCameras[0]?.id ?? null;
   }, [sceneCameras, selectedObj, validPlayCamera]);
+  const hudScene = useMemo(() => resolveHudScene(project), [project]);
+  const available2dScenes = useMemo(() => getAvailable2DScenes(project), [project]);
+  const hudSourceAll = useMemo(() => resolveHudSourceObjects(project, { ignoreHudEnabled: true }), [project]);
+  const hudHasNodes = hudSourceAll.objects.length > 0;
+  const hudEnabled = project?.hudEnabled !== false;
+  const hudNodeSelected = useMemo(
+    () => selection.objectIds.some((id) => hudSourceAll.objects.some((o) => o.id === id)),
+    [selection.objectIds, hudSourceAll.objects],
+  );
+
+  useEffect(() => {
+    if (!hudPopOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (hudPopRef.current?.contains(e.target as Node)) return;
+      setHudPopOpen(false);
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, [hudPopOpen]);
 
   useEffect(() => {
     if (cameraView && sceneCameras.length === 0) {
@@ -338,9 +362,18 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     if (!p) return;
     const imageFiles = arr.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name));
     const modelFiles = arr.filter((f) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3ds|mtl|bin)$/i.test(f.name));
-    if (resolveEngineMode(p) === '2d' && imageFiles.length > 0 && modelFiles.length === 0) {
-      handleImage2dFilesAt(imageFiles, dropWorldPoint);
-      return;
+    if (resolveEngineMode(p) === '2d') {
+      if (modelFiles.length > 0) {
+        show('Modelos 3D não são permitidos em cenas 2D. Alterne ou crie uma cena 3D.', {
+          title: 'Contexto 2D ativo',
+          variant: 'warning',
+        });
+        return;
+      }
+      if (imageFiles.length > 0) {
+        handleImage2dFilesAt(imageFiles, dropWorldPoint);
+        return;
+      }
     }
     if (imageFiles.length > 0 && modelFiles.length === 0) {
       const hitObj = hitObjectId ? p.objects.find((o) => o.id === hitObjectId && o.kind === 'mesh' && !o.isSprite2d) : null;
@@ -833,7 +866,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       onDragOver={(e) => {
         if (
           e.dataTransfer.types.includes('Files')
-          || e.dataTransfer.types.includes(ORVIA_DRAG_PRIMITIVE_MIME)
+          || (!is2d && e.dataTransfer.types.includes(ORVIA_DRAG_PRIMITIVE_MIME))
         ) {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
@@ -854,6 +887,13 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
         const worldPoint = r.pickGroundOrSurface(e.clientX, e.clientY);
         const primitive = e.dataTransfer.getData(ORVIA_DRAG_PRIMITIVE_MIME);
         if (primitive) {
+          if (is2d) {
+            show('Objetos 3D não são permitidos em cenas 2D. Alterne ou crie uma cena 3D.', {
+              title: 'Contexto 2D ativo',
+              variant: 'warning',
+            });
+            return;
+          }
           useStudio.getState().addPrimitive(primitive, worldPoint);
           return;
         }
@@ -892,7 +932,10 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
           e.target.value = '';
         }}
       />
-      {project && ((is2d && playStatus === 'stopped') || (playStatus !== 'stopped' && Boolean(validPlayCamera))) && <Ui2DOverlay />}
+      {project && (
+        (playStatus === 'stopped' && (is2d || (hudHasNodes && (hudEnabled || hudNodeSelected))))
+        || (playStatus !== 'stopped' && (is2d || Boolean(validPlayCamera)))
+      ) && <Ui2DOverlay />}
       {project && playStatus === 'stopped' && !is2d && showMobileHud && (
         <NativeMobileHud active={!isMobileStudio ? isMobileControlsAllowed() : true} />
       )}
@@ -940,6 +983,101 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
                 <span>Pré-visualizar</span>
               </button>
             )}
+            <div className="vp-hud-wrap" ref={hudPopRef}>
+              <button
+                type="button"
+                className={`vp-persp-pill vp-hud-pill${(hudHasNodes && hudEnabled) ? ' is-active' : ''}`}
+                aria-expanded={hudPopOpen}
+                title="Gerenciar e editar HUD 2D sobre a cena e câmera 3D"
+                onClick={() => setHudPopOpen((v) => !v)}
+              >
+                <Layers size={11} />
+                <span>{hudScene ? `HUD · ${hudScene.name}` : 'HUD 2D'}</span>
+                <ChevronDown size={10} />
+              </button>
+              {hudPopOpen && (
+                <div className="vp-hud-pop" onPointerDown={(e) => e.stopPropagation()}>
+                  <div className="vp-hud-pop-head">
+                    <span>HUD (Canvas 2D sobre 3D)</span>
+                    <button
+                      type="button"
+                      className="vp-hud-eye-btn"
+                      title={hudEnabled ? 'Ocultar HUD na viewport 3D' : 'Exibir HUD na viewport 3D'}
+                      onClick={() => useStudio.getState().setHudEnabled(!hudEnabled)}
+                    >
+                      {hudEnabled ? <Eye size={12} /> : <EyeOff size={12} />}
+                      <span>{hudEnabled ? 'Visível' : 'Oculto'}</span>
+                    </button>
+                  </div>
+                  <label className="vp-hud-field">
+                    <span>Cena 2D vinculada</span>
+                    <select
+                      value={hudScene?.id ?? ''}
+                      onChange={(e) => {
+                        const val = e.target.value || null;
+                        useStudio.getState().setHudScene(val);
+                      }}
+                    >
+                      <option value="">Nenhuma cena 2D vinculada</option>
+                      {available2dScenes.map((sc) => (
+                        <option key={sc.id} value={sc.id}>{sc.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="vp-hud-pop-actions">
+                    <button
+                      type="button"
+                      className="btn tiny"
+                      onClick={() => {
+                        useStudio.getState().createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true });
+                        show('Cena 2D criada e vinculada como HUD desta cena 3D.', { variant: 'success' });
+                      }}
+                    >
+                      <Plus size={11} /> Nova Cena 2D (HUD)
+                    </button>
+                    {sceneCameras.length > 0 && activeCameraId && (
+                      <button
+                        type="button"
+                        className={`btn tiny${cameraView ? ' active' : ''}`}
+                        onClick={() => {
+                          const st = useStudio.getState();
+                          st.setHudEnabled(true);
+                          st.setActiveCamera(activeCameraId);
+                          rendererRef.current?.setCameraPipEnabled(false);
+                          st.setCameraView(!cameraView);
+                          setHudPopOpen(false);
+                        }}
+                      >
+                        <Camera size={11} /> {cameraView ? 'Sair da Câmera' : 'Ver na Câmera 3D'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="vp-hud-quick-title">Adicionar controle ao HUD 2D</div>
+                  <div className="vp-hud-quick-grid">
+                    {([
+                      ['label', 'Texto (Label)'],
+                      ['button', 'Botão'],
+                      ['progress_bar', 'Barra Vida'],
+                      ['panel', 'Painel'],
+                      ['texture_rect', 'Imagem'],
+                      ['vbox', 'VBox'],
+                    ] as Array<[Ui2DKind, string]>).map(([kind, label]) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        className="btn tiny"
+                        onClick={() => {
+                          useStudio.getState().addHudElement(kind);
+                          setHudPopOpen(false);
+                        }}
+                      >
+                        + {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

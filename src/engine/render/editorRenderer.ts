@@ -16,6 +16,7 @@ import { LuauRuntime, type LuauDebugSnapshot } from '../luau/LuauRuntime';
 import { audioEngine } from '../audio/audioEngine';
 import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
 import { computeAdaptiveUiFrame, resolveUi2DRect, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
+import { resolveHudSourceObjects } from '../scene/modeIsolation';
 import { renderUi2DToCanvas } from './ui2dTexture';
 import { PostPipeline, detectSoftwareGl } from './PostPipeline';
 import { engineProfiler } from '../core/Profiler';
@@ -2038,25 +2039,30 @@ export class EditorRenderer {
         this.shakeTimeLeft = Math.max(this.shakeTimeLeft, dur);
       },
       setUiText: (id, text) => {
-        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        const hudAll = resolveHudSourceObjects(proj, { ignoreHudEnabled: true }).objects;
+        const target = hudAll.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
         if (target) usePlayMode.getState().setUi2DOverride(target.id, { text });
       },
       setUiValue: (id, value) => {
-        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        const hudAll = resolveHudSourceObjects(proj, { ignoreHudEnabled: true }).objects;
+        const target = hudAll.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
         if (target) usePlayMode.getState().setUi2DOverride(target.id, { value });
       },
       setUiVisible: (id, visible) => {
-        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        const hudAll = resolveHudSourceObjects(proj, { ignoreHudEnabled: true }).objects;
+        const target = hudAll.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
         if (target) usePlayMode.getState().setUi2DOverride(target.id, { visible });
       },
       getUiText: (id) => {
-        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        const hudAll = resolveHudSourceObjects(proj, { ignoreHudEnabled: true }).objects;
+        const target = hudAll.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
         if (!target?.ui2d) return '';
         const ov = usePlayMode.getState().ui2dOverrides[target.id];
         return ov?.text ?? target.ui2d.text ?? '';
       },
       getUiValue: (id) => {
-        const target = proj.objects.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
+        const hudAll = resolveHudSourceObjects(proj, { ignoreHudEnabled: true }).objects;
+        const target = hudAll.find((o) => (o.id === id || o.name === id) && Boolean(o.ui2d));
         if (!target?.ui2d) return 0;
         const ov = usePlayMode.getState().ui2dOverrides[target.id];
         return ov?.value ?? target.ui2d.value ?? 0;
@@ -2415,8 +2421,9 @@ export class EditorRenderer {
     const glCanvas = this.renderer.domElement;
     const comp = this.project?.compositor;
     const hasComp = Boolean(comp && hasActiveCompositor(comp));
-    const uiNodes = (this.project?.objects ?? []).filter(
-      (o) => Boolean(o.ui2d) && o.visible && !isMobileOnlyUiKind(o.ui2d?.kind),
+    const hudData = resolveHudSourceObjects(this.project);
+    const uiNodes = hudData.objects.filter(
+      (o) => Boolean(o.ui2d) && o.visible && (hudData.collectionVisibility.get(o.collectionId) ?? true) && !isMobileOnlyUiKind(o.ui2d?.kind),
     );
     if (!hasComp && uiNodes.length === 0) return glCanvas;
 
@@ -2452,7 +2459,7 @@ export class EditorRenderer {
       const scratch = document.createElement('canvas');
       const drawTree = (obj: typeof uiNodes[number], originX: number, originY: number) => {
         if (!obj.ui2d) return;
-        const rect = resolveUi2DRect(obj, this.project!.objects, viewSize);
+        const rect = resolveUi2DRect(obj, hudData.objects, viewSize);
         if (!rect) return;
         const left = originX + (rect.centerX - rect.width * 0.5);
         const top = originY + (rect.centerY - rect.height * 0.5);
@@ -2523,8 +2530,9 @@ export class EditorRenderer {
       height: Math.max(2, Math.floor(rawSized.height / 2) * 2),
     };
     await this.runtime.waitForAssets();
-    const hasUiOverlay = Boolean(
-      this.project?.objects.some((o) => Boolean(o.ui2d) && o.visible && !isMobileOnlyUiKind(o.ui2d?.kind)),
+    const hudCheck = resolveHudSourceObjects(this.project);
+    const hasUiOverlay = hudCheck.objects.some(
+      (o) => Boolean(o.ui2d) && o.visible && (hudCheck.collectionVisibility.get(o.collectionId) ?? true) && !isMobileOnlyUiKind(o.ui2d?.kind),
     );
     const useComp = Boolean((this.project?.compositor && hasActiveCompositor(this.project.compositor)) || hasUiOverlay);
     if (this.project?.compositor && hasActiveCompositor(this.project.compositor)) {

@@ -103,7 +103,7 @@ export function Ui2DInspectorSection({ obj }: { obj: SceneObject }) {
         )}
       </Section>
 
-      <Section title="Layout & Âncoras (Godot 4)">
+      <Section title="Layout & Âncoras">
         <Field label="Âncora">
           <SelectField
             value={d.anchor}

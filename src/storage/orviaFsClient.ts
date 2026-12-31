@@ -122,29 +122,7 @@ interface LocalFsProjectRecord {
   files: Record<string, LocalFsFileRecord>;
 }
 
-const DEFAULT_FOLDERS_3D = [
-  'Scenes',
-  'Models',
-  'Materials',
-  'Blueprints',
-  'Textures',
-  'Audio',
-  'Prefabs',
-  'Config',
-];
-
-const DEFAULT_FOLDERS_2D = [
-  'Scenes',
-  'Sprites',
-  'Materials',
-  'Blueprints',
-  'Textures',
-  'Audio',
-  'Prefabs',
-  'Config',
-];
-
-const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.glb', '.fbx', '.mp3', '.wav', '.ogg']);
+const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.glb', '.fbx', '.stl', '.mp3', '.wav', '.ogg', '.ttf', '.otf', '.woff', '.woff2']);
 
 function openFsDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -320,9 +298,9 @@ function materializeLocalProject(
   existing: LocalFsProjectRecord | null,
 ): LocalFsProjectRecord {
   const engineMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
-  const defaultFolders = engineMode === '2d' ? DEFAULT_FOLDERS_2D : DEFAULT_FOLDERS_3D;
+  const preserveOriginal = Boolean(project.preserveOriginalFolders);
   const now = project.updatedAt || Date.now();
-  const foldersSet = new Set<string>([...(existing?.folders ?? []), ...defaultFolders]);
+  const foldersSet = new Set<string>(existing?.folders ?? []);
   for (const f of project.projectFolders ?? []) {
     const clean = normalizeRelPath(f);
     if (clean) foldersSet.add(clean);
@@ -343,137 +321,120 @@ function materializeLocalProject(
   const audioClips = Array.isArray(project.audioClips) ? project.audioClips : [];
 
   const writtenScenes: string[] = [];
-  for (const col of collections) {
-    const colName = sanitizeSlug(col.name || 'Principal', 'Principal');
-    const rel = `Scenes/${colName}.oscene`;
-    const sceneObjects = objects.filter((o) => o.collectionId === col.id);
-    putText(rel, JSON.stringify({
-      format: '.oscene',
-      version: 1,
-      id: col.id,
-      name: col.name ?? colName,
-      visible: col.visible !== false,
-      objectCount: sceneObjects.length,
-      objects: sceneObjects.map((o) => ({
-        id: o.id,
-        name: o.name,
-        kind: o.kind,
-        materialId: o.mesh?.materialId ?? null,
-        hasBlueprint: Boolean(o.blueprint),
-      })),
-    }, null, 2));
-    writtenScenes.push(`res://${rel}`);
-  }
-  if (!writtenScenes.length) {
-    const rel = 'Scenes/Principal.oscene';
-    putText(rel, JSON.stringify({ format: '.oscene', version: 1, name: 'Principal', objects: [] }, null, 2));
-    writtenScenes.push(`res://${rel}`);
-  }
+  const hasRealContent =
+    objects.length > 0
+    || materials.length > 0
+    || textures.length > 0
+    || blueprints.length > 0
+    || audioClips.length > 0;
 
-  for (const obj of objects) {
-    const objName = sanitizeSlug(obj.name || obj.id || 'Objeto', 'Objeto');
-    if (obj.isSprite2d) {
-      putText(`Sprites/${objName}.osprite`, JSON.stringify({
-        format: '.osprite',
+  if (!preserveOriginal && hasRealContent) {
+    for (const col of collections) {
+      const colName = sanitizeSlug(col.name || 'Principal', 'Principal');
+      const sceneObjects = objects.filter((o) => o.collectionId === col.id);
+      if (sceneObjects.length === 0 && collections.length <= 1) continue;
+      const rel = `Scenes/${colName}.oscene`;
+      putText(rel, JSON.stringify({
+        format: '.oscene',
         version: 1,
-        id: obj.id,
-        name: obj.name,
-        transform: obj.transform,
-        materialId: obj.mesh?.materialId ?? null,
-        ui2d: obj.ui2d ?? null,
-        visible: obj.visible !== false,
+        id: col.id,
+        name: col.name ?? colName,
+        visible: col.visible !== false,
+        objectCount: sceneObjects.length,
+        objects: sceneObjects.map((o) => ({
+          id: o.id,
+          name: o.name,
+          kind: o.kind,
+          materialId: o.mesh?.materialId ?? null,
+          hasBlueprint: Boolean(o.blueprint),
+        })),
       }, null, 2));
-    } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
-      putText(`Models/${objName}.omodel`, JSON.stringify({
-        format: '.omodel',
+      writtenScenes.push(`res://${rel}`);
+    }
+
+    for (const obj of objects) {
+      const objName = sanitizeSlug(obj.name || obj.id || 'Objeto', 'Objeto');
+      if (obj.kind === 'vfx' && obj.vfx) {
+        putText(`VFX/${objName}.ovfx`, JSON.stringify({ format: '.ovfx', version: 1, ...obj.vfx }, null, 2));
+      } else if (obj.isSprite2d) {
+        putText(`Sprites/${objName}.osprite`, JSON.stringify({
+          format: '.osprite',
+          version: 1,
+          id: obj.id,
+          name: obj.name,
+          transform: obj.transform,
+          materialId: obj.mesh?.materialId ?? null,
+          ui2d: obj.ui2d ?? null,
+          visible: obj.visible !== false,
+        }, null, 2));
+      } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
+        putText(`Models/${objName}.omodel`, JSON.stringify({
+          format: '.omodel',
+          version: 1,
+          id: obj.id,
+          name: obj.name,
+          kind: obj.kind,
+          primitive: obj.mesh?.primitive ?? null,
+          transform: obj.transform,
+          materialId: obj.mesh?.materialId ?? null,
+          vertexCount: obj.mesh?.positions ? Math.floor(obj.mesh.positions.length / 3) : 0,
+        }, null, 2));
+      }
+      if (obj.blueprint) {
+        const bpName = sanitizeSlug(obj.blueprint.name || `BP_${objName}`, 'Blueprint');
+        putText(`Blueprints/${bpName}.obp`, JSON.stringify({
+          format: '.obp',
+          version: 1,
+          scope: 'object',
+          objectId: obj.id,
+          ...obj.blueprint,
+        }, null, 2));
+      }
+    }
+
+    for (const mat of materials) {
+      const matName = sanitizeSlug(mat.name || mat.id || 'Material', 'Material');
+      putText(`Materials/${matName}.omat`, JSON.stringify({ format: '.omat', version: 1, ...mat }, null, 2));
+    }
+
+    for (const bp of blueprints) {
+      const bpName = sanitizeSlug(bp.name || bp.id || 'Blueprint', 'Blueprint');
+      putText(`Blueprints/${bpName}.obp`, JSON.stringify({ format: '.obp', version: 1, scope: 'project', ...bp }, null, 2));
+    }
+
+    for (const tex of textures) {
+      const texName = sanitizeSlug(tex.name || tex.id || 'Textura', 'Textura');
+      const dataUrl = typeof tex.dataUrl === 'string' ? tex.dataUrl : '';
+      const extMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.exec(dataUrl);
+      if (extMatch) {
+        const ext = extMatch[1] === 'jpeg' ? 'jpg' : extMatch[1];
+        const base = texName.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
+        const rel = `Textures/${base}.${ext}`;
+        ensureParentFolders(foldersSet, rel);
+        files[rel] = { content: dataUrl, binary: true, size: Math.floor(dataUrl.length * 0.75), mtimeMs: now };
+      } else {
+        putText(`Textures/${texName}.otex`, JSON.stringify({
+          format: '.otex',
+          version: 1,
+          id: tex.id,
+          name: tex.name,
+          width: tex.width,
+          height: tex.height,
+        }, null, 2));
+      }
+    }
+
+    for (const clip of audioClips) {
+      const clipName = sanitizeSlug(clip.name || clip.id || 'Audio', 'Audio');
+      putText(`Audio/${clipName}.oaudio`, JSON.stringify({
+        format: '.oaudio',
         version: 1,
-        id: obj.id,
-        name: obj.name,
-        kind: obj.kind,
-        primitive: obj.mesh?.primitive ?? null,
-        transform: obj.transform,
-        materialId: obj.mesh?.materialId ?? null,
-        vertexCount: obj.mesh?.positions ? Math.floor(obj.mesh.positions.length / 3) : 0,
+        id: clip.id,
+        name: clip.name,
+        duration: clip.duration ?? 0,
+        volume: clip.volume ?? 1,
       }, null, 2));
     }
-    if (obj.blueprint) {
-      const bpName = sanitizeSlug(obj.blueprint.name || `BP_${objName}`, 'Blueprint');
-      putText(`Blueprints/${bpName}.obp`, JSON.stringify({
-        format: '.obp',
-        version: 1,
-        scope: 'object',
-        objectId: obj.id,
-        ...obj.blueprint,
-      }, null, 2));
-    }
-  }
-
-  for (const mat of materials) {
-    const matName = sanitizeSlug(mat.name || mat.id || 'Material', 'Material');
-    putText(`Materials/${matName}.omat`, JSON.stringify({ format: '.omat', version: 1, ...mat }, null, 2));
-  }
-
-  for (const bp of blueprints) {
-    const bpName = sanitizeSlug(bp.name || bp.id || 'Blueprint', 'Blueprint');
-    putText(`Blueprints/${bpName}.obp`, JSON.stringify({ format: '.obp', version: 1, scope: 'project', ...bp }, null, 2));
-  }
-
-  for (const tex of textures) {
-    const texName = sanitizeSlug(tex.name || tex.id || 'Textura', 'Textura');
-    const dataUrl = typeof tex.dataUrl === 'string' ? tex.dataUrl : '';
-    const extMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.exec(dataUrl);
-    if (extMatch) {
-      const ext = extMatch[1] === 'jpeg' ? 'jpg' : extMatch[1];
-      const base = texName.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
-      const rel = `Textures/${base}.${ext}`;
-      ensureParentFolders(foldersSet, rel);
-      files[rel] = { content: dataUrl, binary: true, size: Math.floor(dataUrl.length * 0.75), mtimeMs: now };
-    } else {
-      putText(`Textures/${texName}.otex`, JSON.stringify({
-        format: '.otex',
-        version: 1,
-        id: tex.id,
-        name: tex.name,
-        width: tex.width,
-        height: tex.height,
-      }, null, 2));
-    }
-  }
-
-  for (const clip of audioClips) {
-    const clipName = sanitizeSlug(clip.name || clip.id || 'Audio', 'Audio');
-    putText(`Audio/${clipName}.oaudio`, JSON.stringify({
-      format: '.oaudio',
-      version: 1,
-      id: clip.id,
-      name: clip.name,
-      duration: clip.duration ?? 0,
-      volume: clip.volume ?? 1,
-    }, null, 2));
-  }
-
-  putText('Config/Engine.cfg.json', JSON.stringify({
-    engine: 'ORVIA ENGINE',
-    format: '.orvia',
-    mode: engineMode,
-    render: project.render ?? {},
-    physics: project.physics ?? {},
-    vcs: project.vcs ?? 'git',
-    updatedAt: now,
-  }, null, 2));
-
-  if (!files['Config/Input.cfg.json']) {
-    putText('Config/Input.cfg.json', JSON.stringify({
-      actions: {
-        move_forward: ['KeyW', 'ArrowUp'],
-        move_back: ['KeyS', 'ArrowDown'],
-        move_left: ['KeyA', 'ArrowLeft'],
-        move_right: ['KeyD', 'ArrowRight'],
-        jump: ['Space'],
-        interact: ['KeyE'],
-        sprint: ['ShiftLeft'],
-      },
-    }, null, 2));
   }
 
   const manifest: OrviaProjectManifest = {
@@ -483,11 +444,11 @@ function materializeLocalProject(
     id: project.id,
     name: project.name || 'Novo Projeto',
     engineMode,
-    mainScene: writtenScenes[0],
+    mainScene: writtenScenes[0] ?? 'res://Projeto.orvia',
     createdAt: project.createdAt || now,
     updatedAt: now,
     ownerId: existing?.manifest?.ownerId ?? null,
-    folders: defaultFolders,
+    folders: Array.from(foldersSet),
   };
   putText('Projeto.orvia', JSON.stringify(manifest, null, 2));
 
@@ -510,24 +471,18 @@ async function ensureLocalRecord(projectId: string): Promise<LocalFsProjectRecor
     id: projectId,
     name: 'Projeto',
     engineMode: '3d',
-    mainScene: 'res://Scenes/Principal.oscene',
+    mainScene: 'res://Projeto.orvia',
     createdAt: now,
     updatedAt: now,
     ownerId: null,
-    folders: DEFAULT_FOLDERS_3D,
+    folders: [],
   };
   const record: LocalFsProjectRecord = {
     projectId,
     manifest,
-    folders: [...DEFAULT_FOLDERS_3D],
+    folders: [],
     files: {
       'Projeto.orvia': { content: JSON.stringify(manifest, null, 2), binary: false, size: 120, mtimeMs: now },
-      'Scenes/Principal.oscene': {
-        content: JSON.stringify({ format: '.oscene', version: 1, name: 'Principal', objects: [] }, null, 2),
-        binary: false,
-        size: 64,
-        mtimeMs: now,
-      },
     },
   };
   await putLocalFsRecord(record);
@@ -573,33 +528,113 @@ export async function syncProjectToDisk(
   }
 }
 
-export interface PreservedFsFile {
-  path: string;
-  kind: 'text' | 'image';
-  text?: string;
-  dataUrl?: string;
+export async function uploadDiskBinary(
+  projectId: string,
+  relPath: string,
+  dataUrl: string,
+): Promise<{ path: string; entries: OrviaFsEntry[] }> {
+  const clean = normalizeRelPath(relPath);
+  if (!clean) throw new Error('Caminho inválido.');
+
+  const localUpload = async () => {
+    const rec = await ensureLocalRecord(projectId);
+    const set = new Set(rec.folders);
+    ensureParentFolders(set, clean);
+    rec.folders = Array.from(set);
+    rec.files[clean] = {
+      content: dataUrl,
+      binary: true,
+      size: Math.floor(dataUrl.length * 0.75),
+      mtimeMs: Date.now(),
+    };
+    rec.manifest.updatedAt = Date.now();
+    await putLocalFsRecord(rec);
+    const entries = buildLocalTree(rec);
+    emitTree(projectId, entries);
+    return { path: clean, entries };
+  };
+
+  if (isStandaloneApp()) return localUpload();
+
+  try {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/upload-binary`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: headers(true),
+      body: JSON.stringify({ path: clean, dataUrl }),
+    });
+    const data = await parseJson<{ path: string; entries: OrviaFsEntry[] }>(res);
+    // Keep IndexedDB mirror populated for offline thumbnails/reads
+    await localUpload().catch(() => {});
+    emitTree(projectId, data.entries);
+    return data;
+  } catch {
+    return localUpload();
+  }
+}
+
+export async function readDiskBinaryUrl(projectId: string, relPath: string): Promise<string | null> {
+  const clean = normalizeRelPath(relPath);
+  if (!clean) return null;
+  const rec = await getLocalFsRecord(projectId);
+  const local = rec?.files[clean];
+  if (local?.content && local.content.startsWith('data:')) {
+    return local.content;
+  }
+  if (!isStandaloneApp()) {
+    return `/api/projects/${encodeURIComponent(projectId)}/raw?path=${encodeURIComponent(clean)}`;
+  }
+  return null;
+}
+
+export async function readDiskBinaryArrayBuffer(projectId: string, relPath: string): Promise<ArrayBuffer | null> {
+  const clean = normalizeRelPath(relPath);
+  if (!clean) return null;
+  const rec = await getLocalFsRecord(projectId);
+  const local = rec?.files[clean];
+  if (local?.content && local.content.startsWith('data:')) {
+    const comma = local.content.indexOf(',');
+    if (comma >= 0) {
+      const raw = atob(local.content.slice(comma + 1));
+      const arr = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+      return arr.buffer;
+    }
+  }
+  if (!isStandaloneApp()) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/raw?path=${encodeURIComponent(clean)}`, {
+      credentials: 'include',
+      headers: headers(false),
+    });
+    if (res.ok) return res.arrayBuffer();
+  }
+  return null;
 }
 
 /**
  * Batch-persists imported external project files at their exact relative `res://` paths
- * in the PRISM ENGINE virtual filesystem (IndexedDB + best-effort server disk sync).
+ * in the PRISM ENGINE virtual filesystem (IndexedDB + server disk sync), yielding
+ * cooperatively so large projects never freeze PC or mobile.
  */
 export async function preserveImportedProjectFiles(
   projectId: string,
   project: Project,
   files: PreservedFsFile[],
+  onProgress?: (done: number, total: number) => void,
 ): Promise<OrviaFsEntry[]> {
+  project.preserveOriginalFolders = true;
   await syncProjectToDisk(project);
   const rec = await ensureLocalRecord(projectId);
   const foldersSet = new Set<string>(rec.folders);
   const now = Date.now();
 
   const cleanList: Array<{ rel: string; file: PreservedFsFile }> = [];
-  for (const file of files) {
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
     const rel = normalizeRelPath(file.path);
     if (!rel || rel === 'Projeto.orvia') continue;
     ensureParentFolders(foldersSet, rel);
-    if (file.kind === 'image' && file.dataUrl) {
+    if ((file.kind === 'image' || file.kind === 'binary') && file.dataUrl) {
       rec.files[rel] = {
         content: file.dataUrl,
         binary: true,
@@ -616,6 +651,9 @@ export async function preserveImportedProjectFiles(
       };
       cleanList.push({ rel, file });
     }
+    if (i % 40 === 39) {
+      await new Promise((r) => setTimeout(r, 0));
+    }
   }
 
   rec.folders = Array.from(foldersSet);
@@ -624,22 +662,23 @@ export async function preserveImportedProjectFiles(
   const entries = buildLocalTree(rec);
   emitTree(projectId, entries);
 
-  if (!isStandaloneApp() && cleanList.length > 0 && cleanList.length <= 200) {
-    const concurrency = 6;
+  if (!isStandaloneApp() && cleanList.length > 0) {
+    const concurrency = 4;
+    let done = 0;
     for (let i = 0; i < cleanList.length; i += concurrency) {
       const batch = cleanList.slice(i, i + concurrency);
       await Promise.allSettled(
         batch.map(async ({ rel, file }) => {
-          if (file.kind === 'image' && file.dataUrl) {
-            const slash = rel.lastIndexOf('/');
-            const folder = slash === -1 ? 'Textures' : rel.slice(0, slash);
-            const name = slash === -1 ? rel : rel.slice(slash + 1);
-            await uploadDiskImage(projectId, name, file.dataUrl, folder);
+          if ((file.kind === 'image' || file.kind === 'binary') && file.dataUrl) {
+            await uploadDiskBinary(projectId, rel, file.dataUrl);
           } else if (file.kind === 'text' && typeof file.text === 'string') {
             await writeDiskFile(projectId, rel, file.text);
           }
+          done++;
         }),
       );
+      onProgress?.(Math.min(cleanList.length, done), cleanList.length);
+      await new Promise((r) => setTimeout(r, 0));
     }
   }
 
@@ -1113,8 +1152,23 @@ export function defaultTemplateForExtension(name: string): string {
   if (ext === '.oscene') {
     return JSON.stringify({ format: '.oscene', version: 1, name: base, objects: [] }, null, 2);
   }
+  if (ext === '.ovfx') {
+    return JSON.stringify({
+      format: '.ovfx',
+      version: 1,
+      id: `vfx_${Date.now()}`,
+      name: base || 'Novo VFX',
+      playing: true,
+      loop: true,
+      duration: 2.5,
+      playbackSpeed: 1,
+      layers: [],
+      bursts: [],
+      tracks: [],
+    }, null, 2);
+  }
   if (ext === '.omat') {
-    return JSON.stringify({ format: '.omat', version: 1, name: base, color: '#cbd5e1', metalness: 0.1, roughness: 0.6 }, null, 2);
+    return JSON.stringify({ format: '.omat', version: 1, name: base, color: '#cbd5e1', metallic: 0.1, roughness: 0.6 }, null, 2);
   }
   if (ext === '.obp') {
     return JSON.stringify({ format: '.obp', version: 1, name: base, enabled: true, nodes: [], links: [], variables: [], functions: [] }, null, 2);
