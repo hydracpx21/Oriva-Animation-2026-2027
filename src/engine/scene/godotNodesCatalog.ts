@@ -24,7 +24,7 @@ export type GodotNodeBuilder =
   | {
       type: 'mesh';
       primitive:
-        | 'cube' | 'plane' | 'grid' | 'circle' | 'cylinder' | 'cone'
+        | 'cube' | 'plane' | 'grid' | 'checker_ground' | 'circle' | 'cylinder' | 'cone'
         | 'sphere' | 'icosphere' | 'torus' | 'capsule' | 'prism' | 'quad' | 'wedge' | 'arch' | 'ring';
       scale?: [number, number, number];
       color?: string;
@@ -371,6 +371,7 @@ export const GODOT_3D_NODES: GodotNodeDef[] = [
   n3('CubeMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CubeMesh'], 'Cubo 3D sólido padrão com material PBR.', 'node3d', { type: 'mesh', primitive: 'cube', color: '#cbd5e1' }, { sizeX: 1, sizeY: 1, sizeZ: 1 }, undefined, 'Cubo', 'cubo cube bloco box'),
   n3('BoxMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'BoxMesh'], 'Caixa / cubo paramétrico 3D.', 'node3d', { type: 'mesh', primitive: 'cube', color: '#cbd5e1' }, { sizeX: 1, sizeY: 1, sizeZ: 1 }, undefined, 'Caixa / Cubo', 'caixa cubo cube box'),
   n3('PlaneMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'PlaneMesh'], 'Plano subdividido 3D para pisos e superfícies.', 'node3d', { type: 'mesh', primitive: 'plane', color: '#64748b', physics: { enabled: false, isStatic: true } }, { size: 4 }, undefined, 'Plano', 'plano plane chao piso'),
+  n3('CheckerGround3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CheckerGround'], 'Plano de chão quadriculado finito (200×200 m) estilo Unity, selecionável e editável na hierarquia e no Inspector.', 'node3d', { type: 'mesh', primitive: 'checker_ground', color: '#ffffff', roughness: 0.88, metallic: 0, physics: { enabled: false, isStatic: true, colliderShape: 'plane' } }, { size: 200, tileSize: 1 }, undefined, 'Chão Quadriculado', 'chao quadriculado unity checker floor ground piso grade referencia 200'),
   n3('GridMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'GridMesh'], 'Malha em grade horizontal subdividida 3D.', 'node3d', { type: 'mesh', primitive: 'grid', color: '#475569', physics: { enabled: false, isStatic: true } }, { subdivisions: 8 }, undefined, 'Grade', 'grade grid malha'),
   n3('CircleMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'CircleMesh'], 'Círculo / disco geométrico plano 3D.', 'node3d', { type: 'mesh', primitive: 'circle', color: '#cbd5e1' }, { radius: 1, segments: 32 }, undefined, 'Círculo', 'circulo circle disco'),
   n3('SphereMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'SphereMesh'], 'Esfera UV suave para modelagem e colisões visuais.', 'node3d', { type: 'mesh', primitive: 'sphere', color: '#e2e8f0' }, { radius: 0.5, rings: 18 }, undefined, 'Esfera', 'esfera sphere bola'),

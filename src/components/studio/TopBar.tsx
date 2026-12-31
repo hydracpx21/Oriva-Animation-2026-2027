@@ -403,6 +403,7 @@ export function TopBar({
                 <div className="menu-title">Meshes</div>
                 <Row label="Cube" icon={PrismIcons.Cube} onClick={() => run(() => addPrimitive('cube'))} />
                 <Row label="Plane" icon={PrismIcons.LayoutCells} onClick={() => run(() => addPrimitive('plane'))} />
+                <Row label="Chão Quadriculado" icon={PrismIcons.LayoutCells} onClick={() => run(() => addPrimitive('checker_ground'))} />
                 <Row label="Grid" icon={PrismIcons.LayoutCells} onClick={() => run(() => addPrimitive('grid'))} />
                 <Row label="Circle" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('circle'))} />
                 <Row label="Sphere" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('sphere'))} />

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { PrismIcons } from './ui/PrismIcons';
 import type { Project, ProjectMeta, RenderSettings } from '../types';
 import { createEmptyProject, formatTime, safeFileName } from '../lib/utils';
+import { createCheckerGroundObject } from '../engine/geometry/checkerGround';
 import {
   deleteProject, duplicateProject, exportProjectFile, getStorageFolderName,
   listProjects, loadProject, placeholderThumbnail, processHdProjectImage, saveProject,
@@ -129,6 +130,9 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         projectMode,
         { vcs, projectPath: resolvedPath },
       );
+      if (projectMode === '3d' && project.collections[0]) {
+        project.objects.push(createCheckerGroundObject(project, project.collections[0].id));
+      }
       await saveProject(project, placeholderThumbnail(project.name, projectMode));
       setShowNew(false);
       const origin = document.querySelector<HTMLElement>('.pm-top-new')?.getBoundingClientRect() ?? null;

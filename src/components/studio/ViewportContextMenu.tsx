@@ -32,6 +32,7 @@ const PRIMITIVE_ITEMS: Array<{ id: string; label: string; icon: any }> = [
   { id: 'cylinder', label: 'Cilindro', icon: PrismIcons.Shapes3 },
   { id: 'cone', label: 'Cone', icon: PrismIcons.Terrain },
   { id: 'plane', label: 'Plano', icon: PrismIcons.LayoutCells },
+  { id: 'checker_ground', label: 'Chão Quadriculado', icon: PrismIcons.LayoutCells },
   { id: 'torus', label: 'Toro', icon: PrismIcons.Refresh },
   { id: 'grid', label: 'Grade', icon: PrismIcons.LayoutCells },
 ];

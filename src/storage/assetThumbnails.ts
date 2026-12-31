@@ -8,6 +8,53 @@ import { createConfiguredGLTFLoader } from '../engine/io/gltfHelpers';
 import { toBufferGeometry } from '../engine/geometry/meshData';
 import type { MaterialData, SceneObject, TextureAsset, VfxEffectData } from '../types';
 import { readDiskBinaryArrayBuffer, readDiskBinaryUrl } from './orviaFsClient';
+import { isStandaloneApp } from '../lib/appRuntime';
+
+const EMPTY_TEX_DATA_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=';
+const IMAGE_URI_RE = /\.(png|jpe?g|webp|gif|bmp|avif|tga)$/i;
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+function resolveRelativeDiskPath(baseRelPath: string, rawUri: string): string {
+  const cleanBase = baseRelPath.replace(/\\/g, '/').replace(/^\/+/, '');
+  const dirParts = cleanBase.split('/').slice(0, -1);
+  const rawClean = safeDecode(rawUri.split('?')[0].split('#')[0]).replace(/\\/g, '/');
+  const uriParts = rawClean.split('/');
+  const resolved = rawClean.startsWith('/') ? [] : [...dirParts];
+  for (const part of uriParts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      if (resolved.length > 0) resolved.pop();
+    } else {
+      resolved.push(part);
+    }
+  }
+  return resolved.join('/');
+}
+
+function buildDiskModelManager(projectId: string, relPath: string): THREE.LoadingManager {
+  const manager = new THREE.LoadingManager();
+  manager.setURLModifier((rawUrl) => {
+    if (/^(data:|blob:|https?:)/i.test(rawUrl)) return rawUrl;
+    if (isStandaloneApp()) {
+      const cleanUri = rawUrl.split('?')[0].split('#')[0];
+      return IMAGE_URI_RE.test(cleanUri) ? EMPTY_TEX_DATA_URL : rawUrl;
+    }
+    const resolved = resolveRelativeDiskPath(relPath, rawUrl);
+    if (!resolved) {
+      const cleanUri = rawUrl.split('?')[0].split('#')[0];
+      return IMAGE_URI_RE.test(cleanUri) ? EMPTY_TEX_DATA_URL : rawUrl;
+    }
+    return `/api/projects/${encodeURIComponent(projectId)}/raw?path=${encodeURIComponent(resolved)}`;
+  });
+  return manager;
+}
 
 const THUMB_DIM = 96;
 const MAX_CACHE_ENTRIES = 260;
@@ -402,15 +449,16 @@ export async function renderDiskModelFileThumbnail(
       const buf = await readDiskBinaryArrayBuffer(projectId, relPath);
       if (!buf || buf.byteLength > 28 * 1024 * 1024) return null; // Skip giant >28MB un-indexed raw preview reads if needed
       const lower = relPath.toLowerCase();
+      const manager = buildDiskModelManager(projectId, relPath);
       let root: THREE.Object3D | null = null;
       if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
-        const loader = createConfiguredGLTFLoader();
+        const loader = createConfiguredGLTFLoader(manager);
         const gltf = await loader.parseAsync(buf, '');
         root = gltf.scene;
       } else if (lower.endsWith('.obj')) {
-        root = new OBJLoader().parse(new TextDecoder().decode(buf));
+        root = new OBJLoader(manager).parse(new TextDecoder().decode(buf));
       } else if (lower.endsWith('.fbx')) {
-        root = new FBXLoader().parse(buf, '');
+        root = new FBXLoader(manager).parse(buf, '');
       } else if (lower.endsWith('.stl')) {
         const geo = new STLLoader().parse(buf);
         geo.computeVertexNormals();

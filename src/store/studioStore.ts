@@ -19,6 +19,13 @@ import { isMobileOnlyUiKind } from '../lib/uiMode';
 import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectStyle } from '../engine/style/animationStyle';
 import { cloneMeshData, createPrimitive, getVertex, visibleVertices } from '../engine/geometry/meshData';
 import {
+  CHECKER_GROUND_SIZE,
+  CHECKER_GROUND_TILE_REPEAT,
+  createCheckerGroundMaterial,
+  createCheckerGroundMesh,
+  createCheckerGroundObject,
+} from '../engine/geometry/checkerGround';
+import {
   bakeMatrixIntoMesh, bevelFaces, computeMeshBounds, deleteEdges, deleteFaces, deleteVertices, edgesForFaces,
   extrudeFaces, facesTouchingEdges, facesTouchingVertices, fillHoles, flipFaces, generateBoxUvs, hideFaces,
   hideUnselectedFaces, insetFaces, loopCut, mergeSelected, normalizeUvs, recalculateNormalsOutward,
@@ -61,7 +68,7 @@ import { notify } from './toastStore';
 import { uploadDiskImage, writeDiskFile } from '../storage/orviaFsClient';
 
 export const PRIMITIVE_LABELS: Record<string, string> = {
-  cube: 'Cubo', plane: 'Plano', grid: 'Grade', circle: 'Círculo', cylinder: 'Cilindro',
+  cube: 'Cubo', plane: 'Plano', checker_ground: 'Chão Quadriculado', grid: 'Grade', circle: 'Círculo', cylinder: 'Cilindro',
   cone: 'Cone', sphere: 'Esfera', icosphere: 'Icoesfera', torus: 'Toro', capsule: 'Cápsula',
 };
 
@@ -478,11 +485,21 @@ export const useStudio = create<StudioState>((set, get) => ({
     const activeSceneMeta = initialScenes.find((sc) => sc.id === initialActiveSceneId);
     const normalizedProject: Project = {
       ...project,
-      scenes: initialScenes,
+      materials: cloneObjectDeep(project.materials),
+      textures: cloneObjectDeep(project.textures),
+      scenes: cloneObjectDeep(initialScenes),
       activeSceneId: initialActiveSceneId,
       hudSceneId: project.hudSceneId !== undefined ? project.hudSceneId : (activeSceneMeta?.hudSceneId ?? null),
       hudEnabled: project.hudEnabled !== undefined ? project.hudEnabled : (activeSceneMeta?.hudEnabled ?? true),
     };
+    if (!is2d && normalizedProject.objects.length === 0 && normalizedProject.collections[0]) {
+      const groundObj = createCheckerGroundObject(normalizedProject, normalizedProject.collections[0].id);
+      normalizedProject.objects.push(groundObj);
+      const actIdx = normalizedProject.scenes!.findIndex((sc) => sc.id === initialActiveSceneId);
+      if (actIdx >= 0 && normalizedProject.scenes![actIdx].objects.length === 0) {
+        normalizedProject.scenes![actIdx].objects.push(cloneObjectDeep(groundObj));
+      }
+    }
     repairMisalignedColliders(normalizedProject.objects);
     for (const sc of normalizedProject.scenes ?? []) {
       repairMisalignedColliders(sc.objects);
@@ -563,11 +580,18 @@ export const useStudio = create<StudioState>((set, get) => ({
       while (existingNames.has(`${nextNameStr} ${idx}`)) idx += 1;
       nextNameStr = `${nextNameStr} ${idx}`;
     }
+    const nextMaterials = cloneObjectDeep(project.materials);
+    const nextTextures = cloneObjectDeep(project.textures);
+    const nextObjects: SceneObject[] = [];
+    if (!targetIs2d) {
+      const tempProj = { ...project, materials: nextMaterials, textures: nextTextures };
+      nextObjects.push(createCheckerGroundObject(tempProj, nextCol.id));
+    }
     const newScene: SceneEntry = {
       id: uid('scn_'),
       name: nextNameStr,
       engineMode: targetMode,
-      objects: [],
+      objects: nextObjects,
       collections: [nextCol],
       activeCameraId: null,
       environment: nextEnv,
@@ -582,6 +606,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (opts?.stayInCurrent) {
       const nextProject: Project = {
         ...project,
+        materials: nextMaterials,
+        textures: nextTextures,
         scenes: currentScenes,
         hudSceneId: opts?.linkAsHud && !curIs2d && targetIs2d ? newScene.id : project.hudSceneId,
         hudEnabled: opts?.linkAsHud && !curIs2d && targetIs2d ? true : project.hudEnabled,
@@ -597,9 +623,11 @@ export const useStudio = create<StudioState>((set, get) => ({
     }
     const nextProject: Project = {
       ...project,
+      materials: nextMaterials,
+      textures: nextTextures,
       scenes: currentScenes,
       activeSceneId: newScene.id,
-      objects: [],
+      objects: cloneObjectDeep(nextObjects),
       collections: [cloneObjectDeep(nextCol)],
       activeCameraId: null,
       environment: cloneObjectDeep(nextEnv),
@@ -1071,9 +1099,17 @@ export const useStudio = create<StudioState>((set, get) => ({
     const label = PRIMITIVE_LABELS[kind] ?? kind;
     get().mutate(`Adicionar ${label}`, (proj) => {
       const objName = nextName(proj, PRIMITIVE_LABELS[kind] ?? 'Objeto');
-      const mat = createCleanObjectMaterial(proj, `${objName} Mat`);
-      const mesh = createPrimitive(kind);
-      const obj = createMeshObject({ ...mesh, primitive: kind as any }, objName, collectionId, mat.id);
+      const isChecker = kind === 'checker_ground';
+      const mat = isChecker
+        ? createCheckerGroundMaterial(proj, `${objName} Mat`, CHECKER_GROUND_TILE_REPEAT)
+        : createCleanObjectMaterial(proj, `${objName} Mat`);
+      const mesh = isChecker ? createCheckerGroundMesh(CHECKER_GROUND_SIZE, 1) : createPrimitive(kind);
+      const obj = createMeshObject(
+        { ...mesh, primitive: (isChecker ? 'plane' : kind) as any },
+        objName,
+        collectionId,
+        mat.id,
+      );
       obj.transform.position = atPosition
         ? [atPosition[0], atPosition[1], atPosition[2]]
         : [0, 0, 0];

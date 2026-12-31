@@ -170,24 +170,46 @@ function safeDecodeURIComponent(value: string): string {
   }
 }
 
+const MISSING_IMAGE_FALLBACK_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=';
+const EXTERNAL_IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|tga)$/i;
+
 function buildCompanionManager(files: File[]) {
   const blobUrls: string[] = [];
   const lookup = new Map<string, string>();
+  const register = (key: string, url: string) => {
+    if (!key) return;
+    const norm = key.replace(/\\/g, '/').toLowerCase();
+    const base = norm.split('/').pop() ?? norm;
+    lookup.set(norm, url);
+    lookup.set(safeDecodeURIComponent(norm), url);
+    lookup.set(base, url);
+    lookup.set(safeDecodeURIComponent(base), url);
+  };
   for (const f of files) {
     const url = URL.createObjectURL(f);
     blobUrls.push(url);
-    const full = f.name.replace(/\\/g, '/').toLowerCase();
-    const base = full.split('/').pop() ?? full;
-    lookup.set(full, url);
-    lookup.set(base, url);
-    lookup.set(safeDecodeURIComponent(base), url);
+    register(f.name, url);
+    const rel = (f as File & { webkitRelativePath?: string }).webkitRelativePath;
+    if (rel) register(rel, url);
   }
   const manager = new THREE.LoadingManager();
   manager.setURLModifier((rawUrl) => {
     if (/^(data:|blob:|https?:)/i.test(rawUrl)) return rawUrl;
-    const clean = rawUrl.split('?')[0].replace(/\\/g, '/').toLowerCase();
+    const noQuery = rawUrl.split('?')[0].split('#')[0];
+    const clean = noQuery.replace(/\\/g, '/').toLowerCase();
+    const cleanDecoded = safeDecodeURIComponent(clean);
     const base = clean.split('/').pop() ?? clean;
-    return lookup.get(clean) ?? lookup.get(base) ?? lookup.get(safeDecodeURIComponent(base)) ?? rawUrl;
+    const baseDecoded = safeDecodeURIComponent(base);
+    const hit =
+      lookup.get(clean) ??
+      lookup.get(cleanDecoded) ??
+      lookup.get(base) ??
+      lookup.get(baseDecoded);
+    if (hit) return hit;
+    if (EXTERNAL_IMAGE_EXT_RE.test(cleanDecoded)) {
+      return MISSING_IMAGE_FALLBACK_URL;
+    }
+    return rawUrl;
   });
   return {
     manager,

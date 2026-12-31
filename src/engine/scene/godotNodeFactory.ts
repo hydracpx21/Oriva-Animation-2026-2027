@@ -11,6 +11,12 @@ import type {
 } from '../../types';
 import { baseObject, createMeshObject, defaultMaterial, uid } from '../../lib/utils';
 import { createPrimitive, orientOutward, torus } from '../geometry/meshData';
+import {
+  CHECKER_GROUND_SIZE,
+  CHECKER_GROUND_TILE_REPEAT,
+  createCheckerGroundMaterial,
+  createCheckerGroundMesh,
+} from '../geometry/checkerGround';
 import { createHumanoidArmature } from '../rig/humanoid';
 import { resolveCamera } from '../camera/cinematic';
 import { normalizeLightData } from '../render/lightingUtils';
@@ -112,10 +118,11 @@ function createArchMesh(radius = 0.9, thickness = 0.28, depth = 0.6, segments = 
 
 function buildGodotMesh(
   primitive:
-    | 'cube' | 'plane' | 'grid' | 'circle' | 'cylinder' | 'cone'
+    | 'cube' | 'plane' | 'grid' | 'checker_ground' | 'circle' | 'cylinder' | 'cone'
     | 'sphere' | 'icosphere' | 'torus' | 'capsule' | 'prism' | 'quad' | 'wedge' | 'arch' | 'ring',
 ): MeshData {
   switch (primitive) {
+    case 'checker_ground': return createCheckerGroundMesh(CHECKER_GROUND_SIZE, 1);
     case 'prism': return createPrismMesh();
     case 'wedge': return createWedgeMesh();
     case 'quad': return createQuadMesh();
@@ -306,14 +313,18 @@ export function instantiateGodotNodeInProject(
 
   if (b.type === 'mesh') {
     const mesh = buildGodotMesh(b.primitive);
-    const mat = createTintedMaterial(proj, `Mat · ${def.className}`, b.color ?? '#cbd5e1', {
-      roughness: b.roughness,
-      metallic: b.metallic,
-      wireframe: b.wireframe,
-    });
+    const mat = b.primitive === 'checker_ground'
+      ? createCheckerGroundMaterial(proj, `${name} Mat`, CHECKER_GROUND_TILE_REPEAT)
+      : createTintedMaterial(proj, `Mat · ${def.className}`, b.color ?? '#cbd5e1', {
+          roughness: b.roughness,
+          metallic: b.metallic,
+          wireframe: b.wireframe,
+        });
     const primKey = (['cube', 'plane', 'grid', 'circle', 'cylinder', 'cone', 'sphere', 'icosphere', 'torus', 'capsule'].includes(b.primitive)
       ? b.primitive
-      : 'custom') as any;
+      : b.primitive === 'checker_ground'
+        ? 'plane'
+        : 'custom') as any;
     obj = createMeshObject({ ...mesh, primitive: primKey }, name, collectionId, mat.id);
     if (b.scale) obj.transform.scale = [...b.scale];
     obj.transform.position = options?.atPosition

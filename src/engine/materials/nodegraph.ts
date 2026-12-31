@@ -709,8 +709,10 @@ export function compileMaterial(
             }
           }
           loaded.needsUpdate = true;
+          if (loaded.source) loaded.source.needsUpdate = true;
           for (const c of pendingClones) {
             c.image = loaded.image;
+            if (c.source) c.source.needsUpdate = true;
             c.needsUpdate = true;
           }
           pendingClones.length = 0;
@@ -744,7 +746,12 @@ export function compileMaterial(
         mat.textureWrap === 'clamp' ||
         (isTransparent && !mat.textureWrap && repX <= 1.001 && repY <= 1.001);
       clone.wrapS = clone.wrapT = useClamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-      if (clone.image) {
+      const imgEl = clone.image as HTMLImageElement | undefined;
+      const isReady = Boolean(imgEl) && (typeof HTMLImageElement !== 'undefined' && imgEl instanceof HTMLImageElement
+        ? imgEl.complete && imgEl.naturalWidth > 0
+        : true);
+      if (isReady) {
+        if (clone.source) clone.source.needsUpdate = true;
         clone.needsUpdate = true;
       } else if (Array.isArray(tex.userData.__pendingClones)) {
         (tex.userData.__pendingClones as THREE.Texture[]).push(clone);
