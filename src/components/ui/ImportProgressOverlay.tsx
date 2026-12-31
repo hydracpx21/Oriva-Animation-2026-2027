@@ -1,5 +1,5 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
+import { PrismIcons } from './PrismIcons';
 import { useImportProgress } from '../../store/importProgressStore';
 
 export function ImportProgressOverlay() {
@@ -15,7 +15,7 @@ export function ImportProgressOverlay() {
       aria-live="polite"
     >
       <div className="flex items-center gap-2.5">
-        <Loader2 size={16} className="shrink-0 animate-spin text-[#4da3ff]" />
+        <PrismIcons.Refresh size={16} className="shrink-0 animate-spin text-[#4da3ff]" />
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2 text-xs font-semibold">
             <span className="truncate">{active.label}</span>

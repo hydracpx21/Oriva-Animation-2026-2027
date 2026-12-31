@@ -567,7 +567,7 @@ export function Ui2DOverlay() {
       >
         {isEditingHudIn3d && (
           <div className="ui2d-hud-frame-tag">
-            HUD 2D{hudResolvedAll.sourceSceneName ? ` · ${hudResolvedAll.sourceSceneName}` : ''}
+            {hudResolvedAll.sourceSceneName ? `Overlay · ${hudResolvedAll.sourceSceneName}` : 'Overlay 2D'}
           </div>
         )}
         {roots.map((obj) => renderNode(obj, false))}

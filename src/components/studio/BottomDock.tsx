@@ -1,7 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ChevronUp, Clapperboard, Minus, X,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { AnimationEditorPanel } from './AnimationEditorPanel';
 import { Timeline } from './Timeline';
@@ -12,8 +10,8 @@ import { ProfilerPanel } from './ProfilerPanel';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 
-const TABS: ReadonlyArray<{ id: 'anim'; labelKey: TKey; icon: typeof Clapperboard }> = [
-  { id: 'anim', labelKey: 'dockAnim', icon: Clapperboard },
+const TABS: ReadonlyArray<{ id: 'anim'; labelKey: TKey; icon: typeof PrismIcons.Filmstrip }> = [
+  { id: 'anim', labelKey: 'dockAnim', icon: PrismIcons.Filmstrip },
 ];
 
 export function BottomDock({
@@ -111,7 +109,7 @@ export function BottomDock({
                 aria-label="Expandir painel"
                 onClick={onExpand}
               >
-                <ChevronUp size={13} />
+                <PrismIcons.ChevronUp size={13} />
               </button>
             )
           ) : (
@@ -123,7 +121,7 @@ export function BottomDock({
                 aria-label="Minimizar painel"
                 onClick={onMinimize}
               >
-                <Minus size={13} />
+                <PrismIcons.Minus size={13} />
               </button>
             )
           )}
@@ -135,7 +133,7 @@ export function BottomDock({
               aria-label="Fechar painel"
               onClick={onClose}
             >
-              <X size={13} />
+              <PrismIcons.Xmark size={13} />
             </button>
           )}
         </div>

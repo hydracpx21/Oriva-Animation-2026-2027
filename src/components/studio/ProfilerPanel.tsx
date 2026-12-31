@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Cpu, Layers } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { engineProfiler, type ProfilerSnapshot } from '../../engine/core/Profiler';
 
 export function ProfilerPanel() {
@@ -36,7 +36,7 @@ export function ProfilerPanel() {
         <div className="profiler-card">
           <div className="profiler-card-head">
             <span className="profiler-card-title">
-              <Activity size={12} style={{ color: 'var(--accent-2)' }} /> Desempenho
+              <PrismIcons.ChartLine size={12} style={{ color: 'var(--accent-2)' }} /> Desempenho
             </span>
             <span className="mono profiler-fps" style={{ color: fpsColor }}>
               {snap.fps} FPS · {snap.frameTimeMs.toFixed(1)} ms
@@ -57,7 +57,7 @@ export function ProfilerPanel() {
         <div className="profiler-card">
           <div className="profiler-card-head">
             <span className="profiler-card-title">
-              <Cpu size={12} style={{ color: 'var(--accent-2)' }} /> Subsistemas CPU (ms)
+              <PrismIcons.Cpu size={12} style={{ color: 'var(--accent-2)' }} /> Subsistemas CPU (ms)
             </span>
             <span className="mono profiler-sub-budget">16.67 ms</span>
           </div>
@@ -80,7 +80,7 @@ export function ProfilerPanel() {
         <div className="profiler-card">
           <div className="profiler-card-head">
             <span className="profiler-card-title">
-              <Layers size={12} style={{ color: 'var(--accent-2)' }} /> WebGL &amp; Memória
+              <PrismIcons.Layers size={12} style={{ color: 'var(--accent-2)' }} /> WebGL &amp; Memória
             </span>
           </div>
           <div className="inspector-stat-pair">

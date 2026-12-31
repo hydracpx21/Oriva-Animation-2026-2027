@@ -1,30 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Box,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  File,
-  FileAudio,
-  FileCode2,
-  FileJson,
-  FilePlus2,
-  FolderInput,
-  FolderPlus,
-  Image as ImageIcon,
-  Layers,
-  Lock,
-  Package,
-  Palette,
-  Pencil,
-  RefreshCw,
-  Save,
-  Search,
-  Trash2,
-  Upload,
-  Workflow,
-  X,
-} from 'lucide-react';
+import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PrismFileIcon, PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { notify } from '../../store/toastStore';
 import { resolveEngineMode } from '../../engine/scene/modeIsolation';
@@ -46,10 +21,19 @@ import {
   renameDiskEntry,
   subscribeProjectFs,
   syncProjectToDisk,
-  uploadDiskImage,
+  uploadDiskBinary,
   writeDiskFile,
 } from '../../storage/orviaFsClient';
+import {
+  renderDiskModelFileThumbnail,
+  renderImageThumbnail,
+  renderMaterialThumbnail,
+  renderVfxThumbnail,
+  resolveDiskImageThumbnail,
+  useAssetThumbnail,
+} from '../../storage/assetThumbnails';
 import { registerSaveParticipant } from '../../storage/saveCoordinator';
+import type { Project } from '../../types';
 
 interface Props {
   compact?: boolean;
@@ -80,12 +64,65 @@ const DEFAULT_EXPANDED = new Set([
   'Scenes',
   'Models',
   'Sprites',
+  'VFX',
   'Materials',
   'Blueprints',
 ]);
 
+const ROOT_FS_ENTRY: OrviaFsEntry = {
+  name: 'res://',
+  path: '',
+  kind: 'folder',
+  size: 0,
+  mtimeMs: 0,
+  ext: '',
+  protected: false,
+};
+
+const FAVS_KEY_PREFIX = 'prism_fs_favs_';
+const LONG_PRESS_MS = 450;
+const LONG_PRESS_MOVE_PX = 8;
+
+function readFavorites(projectId: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${FAVS_KEY_PREFIX}${projectId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeFavorites(projectId: string, favs: string[]) {
+  try {
+    localStorage.setItem(`${FAVS_KEY_PREFIX}${projectId}`, JSON.stringify(favs));
+  } catch { /* ignore storage errors */ }
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error(`Falha ao ler "${file.name}".`));
+    reader.readAsDataURL(file);
+  });
+}
+
+function findEntryByPath(list: OrviaFsEntry[], target: string): OrviaFsEntry | null {
+  for (const e of list) {
+    if (e.path === target) return e;
+    if (e.children?.length) {
+      const hit = findEntryByPath(e.children, target);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
 const FILE_TEMPLATES = [
   { label: '.oscene', suffix: '.oscene', sample: 'NovaCena.oscene' },
+  { label: '.ovfx', suffix: '.ovfx', sample: 'NovoEfeito.ovfx' },
   { label: '.omat', suffix: '.omat', sample: 'NovoMaterial.omat' },
   { label: '.obp', suffix: '.obp', sample: 'NovoBlueprint.obp' },
   { label: '.json', suffix: '.json', sample: 'dados.json' },
@@ -100,63 +137,90 @@ function entryIcon(entry: OrviaFsEntry, _isOpen: boolean) {
       </span>
     );
   }
-  if (entry.name === 'Projeto.orvia') {
-    return <span className="ofs-ico manifest"><Package size={13} /></span>;
-  }
-  switch (entry.ext) {
-    case '.oscene':
-    case '.tscn':
-    case '.escn':
-      return <span className="ofs-ico scene"><Layers size={13} /></span>;
-    case '.omodel':
-    case '.glb':
-    case '.gltf':
-    case '.obj':
-    case '.fbx':
-    case '.stl':
-      return <span className="ofs-ico model"><Box size={13} /></span>;
-    case '.osprite':
-      return <span className="ofs-ico sprite"><ImageIcon size={13} /></span>;
-    case '.omat':
-    case '.tres':
-      return <span className="ofs-ico material"><Palette size={13} /></span>;
-    case '.obp':
-      return <span className="ofs-ico blueprint"><Workflow size={13} /></span>;
-    case '.otex':
-    case '.png':
-    case '.jpg':
-    case '.jpeg':
-    case '.webp':
-    case '.gif':
-    case '.svg':
-      return <span className="ofs-ico texture"><ImageIcon size={13} /></span>;
-    case '.oaudio':
-    case '.mp3':
-    case '.wav':
-    case '.ogg':
-      return <span className="ofs-ico audio"><FileAudio size={13} /></span>;
-    case '.json':
-    case '.cfg':
-      return <span className="ofs-ico config"><FileJson size={13} /></span>;
-    case '.js':
-    case '.ts':
-    case '.gd':
-    case '.cs':
-    case '.gdshader':
-    case '.shader':
-    case '.luau':
-    case '.lua':
-    case '.txt':
-    case '.md':
-      return <span className="ofs-ico file"><FileCode2 size={13} /></span>;
-    default:
-      return <span className="ofs-ico file"><File size={13} /></span>;
-  }
+  const e = entry.ext.toLowerCase();
+  const cls =
+    entry.name === 'Projeto.orvia' ? 'manifest'
+      : e === '.oscene' || e === '.tscn' || e === '.escn' || e === '.scn' ? 'scene'
+        : e === '.omodel' || e === '.glb' || e === '.gltf' || e === '.obj' || e === '.fbx' || e === '.stl' || e === '.dae' ? 'model'
+          : e === '.osprite' ? 'sprite'
+            : e === '.omat' || e === '.tres' || e === '.res' ? 'material'
+              : e === '.ovfx' ? 'vfx'
+                : e === '.obp' ? 'blueprint'
+                  : e === '.otex' || e === '.png' || e === '.jpg' || e === '.jpeg' || e === '.webp' || e === '.gif' || e === '.svg' || e === '.hdr' || e === '.exr' ? 'texture'
+                    : e === '.oaudio' || e === '.mp3' || e === '.wav' || e === '.ogg' || e === '.flac' ? 'audio'
+                      : e === '.json' || e === '.cfg' || e === '.toml' ? 'config'
+                        : 'file';
+  return (
+    <span className={`ofs-ico ${cls}`}>
+      <PrismFileIcon ext={entry.ext} name={entry.name} size={13} />
+    </span>
+  );
 }
 
 function parentFolderOf(p: string): string {
   const idx = p.lastIndexOf('/');
   return idx === -1 ? '' : p.slice(0, idx);
+}
+
+function FsEntryIconOrThumb({
+  entry,
+  isOpen,
+  project,
+}: {
+  entry: OrviaFsEntry;
+  isOpen: boolean;
+  project: Project;
+}) {
+  const ext = entry.ext.toLowerCase();
+  const isImg = entry.kind === 'file' && /\.(png|jpe?g|webp|gif|svg)$/i.test(ext);
+  const isModel = entry.kind === 'file' && /\.(glb|gltf|obj|fbx|stl|dae|ply)$/i.test(ext);
+  const isMat = entry.kind === 'file' && ext === '.omat';
+  const isVfx = entry.kind === 'file' && ext === '.ovfx';
+
+  const matMatch = isMat ? project.materials.find((m) => slugMatches(entry.name, m.name)) : undefined;
+  const vfxMatch = isVfx ? project.objects.find((o) => o.kind === 'vfx' && o.vfx && slugMatches(entry.name, o.name)) : undefined;
+  const texMatch = isImg ? project.textures.find((t) => slugMatches(entry.name, t.name)) : undefined;
+
+  const cacheKey = useMemo(() => {
+    if (isImg) return texMatch ? `tex:${texMatch.id}` : `dimg:${project.id}:${entry.path}:${entry.size ?? 0}`;
+    if (isModel) return `dmod:${project.id}:${entry.path}:${entry.size ?? 0}`;
+    if (matMatch) return `mat:${matMatch.id}:${matMatch.color}:${matMatch.roughness}:${matMatch.metallic}:${matMatch.textureId ?? ''}`;
+    if (vfxMatch?.vfx) return `vfx:${project.id}:${vfxMatch.id}:${vfxMatch.vfx.layers.length}:${vfxMatch.vfx.layers[0]?.colorStops?.[0]?.color ?? ''}`;
+    return null;
+  }, [isImg, isModel, texMatch, matMatch, vfxMatch, project.id, entry.path, entry.size]);
+
+  const loader = useMemo<(() => Promise<string | null> | string | null) | null>(() => {
+    if (!cacheKey) return null;
+    if (isImg) {
+      return texMatch
+        ? () => renderImageThumbnail(cacheKey, texMatch.dataUrl)
+        : () => resolveDiskImageThumbnail(cacheKey, project.id, entry.path);
+    }
+    if (isModel) {
+      return () => renderDiskModelFileThumbnail(cacheKey, project.id, entry.path);
+    }
+    if (matMatch) {
+      return () => renderMaterialThumbnail(cacheKey, matMatch, project.textures);
+    }
+    if (vfxMatch?.vfx) {
+      const data = vfxMatch.vfx;
+      return () => renderVfxThumbnail(cacheKey, data);
+    }
+    return null;
+  }, [cacheKey, isImg, isModel, texMatch, matMatch, vfxMatch, project.id, entry.path, project.textures]);
+
+  const thumb = useAssetThumbnail(cacheKey, loader);
+
+  if (thumb) {
+    return (
+      <img
+        src={thumb}
+        alt=""
+        className="ofs-thumb-img"
+      />
+    );
+  }
+  return entryIcon(entry, isOpen);
 }
 
 function slugMatches(fileName: string, name: string): boolean {
@@ -214,12 +278,26 @@ function filterTree(entries: OrviaFsEntry[], query: string): OrviaFsEntry[] {
   return out;
 }
 
+function sortTree(entries: OrviaFsEntry[], asc: boolean): OrviaFsEntry[] {
+  const dir = asc ? 1 : -1;
+  return [...entries]
+    .map((e) => (e.kind === 'folder' && e.children ? { ...e, children: sortTree(e.children, asc) } : e))
+    .sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
+      if (a.name === 'Projeto.orvia') return -1;
+      if (b.name === 'Projeto.orvia') return 1;
+      return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' }) * dir;
+    });
+}
+
 export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D }: Props) {
   const project = useStudio((s) => s.project);
   const setSelection = useStudio((s) => s.setSelection);
   const setActiveCollection = useStudio((s) => s.setActiveCollection);
   const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
+  const openVfxEditor = useStudio((s) => s.openVfxEditor);
+  const openVfxFileFromDisk = useStudio((s) => s.openVfxFileFromDisk);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addImageTexture = useStudio((s) => s.addImageTexture);
   const addAudioClip = useStudio((s) => s.addAudioClip);
@@ -227,7 +305,14 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
 
   const [entries, setEntries] = useState<OrviaFsEntry[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
+  const [rootExpanded, setRootExpanded] = useState(true);
+  const [favsExpanded, setFavsExpanded] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>(() => (project?.id ? readFavorites(project.id) : []));
+  const [sortAsc, setSortAsc] = useState(true);
   const [selectedPath, setSelectedPath] = useState<string>('');
+  const [navHistory, setNavHistory] = useState<string[]>(['']);
+  const [navIndex, setNavIndex] = useState(0);
+  const [pathDraft, setPathDraft] = useState('res://');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -259,6 +344,12 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const reqSeqRef = useRef(0);
   const projectRef = useRef(project);
   projectRef.current = project;
+
+  // Long-press (mobile hold) refs
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const ctxOpenedAtRef = useRef(0);
 
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
@@ -313,6 +404,10 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       return;
     }
     setSelectedPath('');
+    setNavHistory(['']);
+    setNavIndex(0);
+    setPathDraft('res://');
+    setFavorites(readFavorites(project.id));
     setCtxMenu(null);
     setRenamingPath(null);
     setCreateMode(null);
@@ -322,6 +417,18 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       if (id === project.id) setEntries(dedupeEntries(nextEntries));
     });
   }, [project?.id, loadTree]);
+
+  useEffect(() => {
+    setPathDraft(selectedPath ? `res://${selectedPath}` : 'res://');
+  }, [selectedPath]);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (!project?.id || !syncSignature) return;
@@ -341,8 +448,11 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
 
   useEffect(() => {
     if (!ctxMenu) return;
-    const close = () => setCtxMenu(null);
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    const close = () => {
+      if (Date.now() - ctxOpenedAtRef.current < 350) return;
+      setCtxMenu(null);
+    };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setCtxMenu(null); };
     window.addEventListener('click', close);
     window.addEventListener('keydown', onKey);
     return () => {
@@ -443,23 +553,111 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
 
   const allFolders = useMemo(() => collectFolders(entries), [entries]);
   const totalCount = useMemo(() => countFsEntries(entries), [entries]);
-  const visibleEntries = useMemo(() => filterTree(entries, search.trim()), [entries, search]);
+  const visibleEntries = useMemo(
+    () => sortTree(filterTree(entries, search.trim()), sortAsc),
+    [entries, search, sortAsc],
+  );
+  const favoriteEntries = useMemo(
+    () => favorites
+      .map((p) => findEntryByPath(entries, p))
+      .filter((e): e is OrviaFsEntry => Boolean(e)),
+    [favorites, entries],
+  );
 
   if (!project) return null;
 
+  const isFavorite = (path: string) => Boolean(path) && favorites.includes(path);
+
+  const toggleFavorite = (path: string) => {
+    if (!path) return;
+    const next = favorites.includes(path)
+      ? favorites.filter((p) => p !== path)
+      : [...favorites, path];
+    setFavorites(next);
+    writeFavorites(project.id, next);
+    if (!favorites.includes(path)) setFavsExpanded(true);
+  };
+
+  const navigateSelect = (path: string) => {
+    setSelectedPath(path);
+    setNavHistory((prev) => {
+      if (prev[navIndex] === path) return prev;
+      const sliced = prev.slice(0, navIndex + 1);
+      sliced.push(path);
+      setNavIndex(sliced.length - 1);
+      return sliced;
+    });
+  };
+
+  const goBack = () => {
+    if (navIndex <= 0) return;
+    const nextIdx = navIndex - 1;
+    setNavIndex(nextIdx);
+    const target = navHistory[nextIdx] ?? '';
+    setSelectedPath(target);
+    if (target) {
+      setRootExpanded(true);
+      const parts = target.split('/');
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        for (let i = 1; i <= parts.length; i++) next.add(parts.slice(0, i).join('/'));
+        return next;
+      });
+    }
+  };
+
+  const goForward = () => {
+    if (navIndex >= navHistory.length - 1) return;
+    const nextIdx = navIndex + 1;
+    setNavIndex(nextIdx);
+    const target = navHistory[nextIdx] ?? '';
+    setSelectedPath(target);
+  };
+
+  const openContextMenuAt = (x: number, y: number, entry: OrviaFsEntry) => {
+    ctxOpenedAtRef.current = Date.now();
+    navigateSelect(entry.path);
+    const clampedX = Math.min(x, window.innerWidth - 216);
+    const clampedY = Math.min(y, window.innerHeight - 280);
+    setCtxMenu({ x: Math.max(8, clampedX), y: Math.max(8, clampedY), entry });
+  };
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  };
+
+  const startLongPress = (e: ReactPointerEvent, entry: OrviaFsEntry) => {
+    if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
+    clearLongPress();
+    const { clientX, clientY } = e;
+    longPressOriginRef.current = { x: clientX, y: clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressOriginRef.current = null;
+      suppressNextClickRef.current = true;
+      try { navigator.vibrate?.(12); } catch { /* ignore */ }
+      openContextMenuAt(clientX, clientY, entry);
+      window.setTimeout(() => { suppressNextClickRef.current = false; }, 450);
+    }, LONG_PRESS_MS);
+  };
+
+  const moveLongPress = (e: ReactPointerEvent) => {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    const dx = e.clientX - origin.x;
+    const dy = e.clientY - origin.y;
+    if (dx * dx + dy * dy > LONG_PRESS_MOVE_PX * LONG_PRESS_MOVE_PX) {
+      clearLongPress();
+    }
+  };
+
   const selectedDir = (): string => {
     if (!selectedPath) return '';
-    const findEntry = (list: OrviaFsEntry[]): OrviaFsEntry | null => {
-      for (const e of list) {
-        if (e.path === selectedPath) return e;
-        if (e.children) {
-          const hit = findEntry(e.children);
-          if (hit) return hit;
-        }
-      }
-      return null;
-    };
-    const found = findEntry(entries);
+    const found = findEntryByPath(entries, selectedPath);
     if (!found) return '';
     return found.kind === 'folder' ? found.path : parentFolderOf(found.path);
   };
@@ -473,8 +671,12 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     });
   };
 
-  const expandAll = () => setExpanded(new Set(allFolders));
+  const expandAll = () => {
+    setRootExpanded(true);
+    setExpanded(new Set(allFolders));
+  };
   const collapseAll = () => setExpanded(new Set());
+  const allExpanded = allFolders.length > 0 && allFolders.every((f) => expanded.has(f));
 
   const handleSyncNow = async () => {
     setSyncing(true);
@@ -498,6 +700,10 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setError(null);
     try {
       const file = await readDiskFile(project.id, entry.path);
+      if (file.ext.toLowerCase() === '.ovfx') {
+        openVfxFileFromDisk(file.path, file.content);
+        return;
+      }
       const isImg = /\.(png|jpe?g|webp|gif|svg)$/i.test(file.ext);
       const texMatch = isImg
         ? project.textures.find((t) => slugMatches(file.name, t.name))
@@ -520,9 +726,13 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   };
 
   const handleOpenEntry = (entry: OrviaFsEntry) => {
-    setSelectedPath(entry.path);
+    navigateSelect(entry.path);
     if (entry.kind === 'folder') {
-      toggleFolder(entry.path);
+      if (!entry.path) {
+        setRootExpanded((v) => !v);
+      } else {
+        toggleFolder(entry.path);
+      }
       return;
     }
     if (entry.protected || entry.name === 'Projeto.orvia') {
@@ -541,6 +751,18 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         openBlueprintEditor({ kind: 'object', objectId: obj.id });
         return;
       }
+    }
+
+    if (entry.ext === '.ovfx') {
+      const vfxObj = project.objects.find((o) => o.kind === 'vfx' && slugMatches(entry.name, o.name));
+      if (vfxObj) {
+        openVfxEditor({ kind: 'object', objectId: vfxObj.id });
+        return;
+      }
+      void readDiskFile(project.id, entry.path)
+        .then((file) => openVfxFileFromDisk(file.path, file.content))
+        .catch(() => setError('Não foi possível abrir o arquivo VFX.'));
+      return;
     }
 
     if (entry.ext === '.oscene') {
@@ -589,6 +811,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setCreateMode(mode);
     setCreateTargetDir(dir);
     setCreateName(mode === 'folder' ? '' : 'NovoArquivo.json');
+    setRootExpanded(true);
     if (dir) {
       setExpanded((prev) => new Set(prev).add(dir));
     }
@@ -604,11 +827,12 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     try {
       if (createMode === 'folder') {
         await createDiskFolder(project.id, fullPath);
+        setRootExpanded(true);
         setExpanded((prev) => new Set(prev).add(fullPath));
       } else {
         await createDiskFile(project.id, fullPath, defaultTemplateForExtension(raw));
       }
-      setSelectedPath(fullPath);
+      navigateSelect(fullPath);
       setCreateMode(null);
       setCreateName('');
     } catch (err) {
@@ -635,7 +859,19 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     try {
       await renameDiskEntry(project.id, renamingPath, nextName);
       const parent = parentFolderOf(renamingPath);
-      setSelectedPath(parent ? `${parent}/${nextName}` : nextName);
+      const renamedTo = parent ? `${parent}/${nextName}` : nextName;
+      navigateSelect(renamedTo);
+      if (favorites.some((f) => f === renamingPath || f.startsWith(`${renamingPath}/`))) {
+        const nextFavs = favorites.map((f) => (
+          f === renamingPath
+            ? renamedTo
+            : f.startsWith(`${renamingPath}/`)
+              ? `${renamedTo}${f.slice(renamingPath.length)}`
+              : f
+        ));
+        setFavorites(nextFavs);
+        writeFavorites(project.id, nextFavs);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao renomear.');
     } finally {
@@ -651,11 +887,24 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setError(null);
     try {
       await moveDiskEntry(project.id, fromPath, targetFolder);
+      setRootExpanded(true);
       if (targetFolder) {
         setExpanded((prev) => new Set(prev).add(targetFolder));
       }
       const baseName = fromPath.split('/').pop() ?? fromPath;
-      setSelectedPath(targetFolder ? `${targetFolder}/${baseName}` : baseName);
+      const movedTo = targetFolder ? `${targetFolder}/${baseName}` : baseName;
+      navigateSelect(movedTo);
+      if (favorites.some((f) => f === fromPath || f.startsWith(`${fromPath}/`))) {
+        const nextFavs = favorites.map((f) => (
+          f === fromPath
+            ? movedTo
+            : f.startsWith(`${fromPath}/`)
+              ? `${movedTo}${f.slice(fromPath.length)}`
+              : f
+        ));
+        setFavorites(nextFavs);
+        writeFavorites(project.id, nextFavs);
+      }
       setMoveEntry(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao mover item.');
@@ -671,7 +920,12 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     try {
       await deleteDiskEntry(project.id, deleteEntry.path);
       if (selectedPath === deleteEntry.path || selectedPath.startsWith(`${deleteEntry.path}/`)) {
-        setSelectedPath('');
+        navigateSelect('');
+      }
+      if (favorites.some((f) => f === deleteEntry.path || f.startsWith(`${deleteEntry.path}/`))) {
+        const nextFavs = favorites.filter((f) => f !== deleteEntry.path && !f.startsWith(`${deleteEntry.path}/`));
+        setFavorites(nextFavs);
+        writeFavorites(project.id, nextFavs);
       }
       setDeleteEntry(null);
     } catch (err) {
@@ -685,27 +939,35 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const handleNativeImport = async (files: FileList | File[], targetFolder?: string) => {
     const allFiles = Array.from(files);
     if (!allFiles.length) return;
+    const destFolder = (targetFolder ?? '').replace(/^\/+|\/+$/g, '');
     const isModelFile = (f: File) => /\.(glb|gltf|obj|fbx|stl|dae|ply|3mf|3ds|mtl|bin)$/i.test(f.name);
     const isSkyboxHdr = (f: File) => /\.(hdr|exr)$/i.test(f.name);
     const isImageFile = (f: File) => (f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|svg)$/i.test(f.name)) && !isSkyboxHdr(f);
     const isAudioFile = (f: File) => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|flac)$/i.test(f.name);
-    const isTextAsset = (f: File) => /\.(oscene|omat|obp|omodel|osprite|otex|oaudio|luau|lua|json|cfg|txt|md|glsl|wgsl|srt)$/i.test(f.name);
+    const isTextAsset = (f: File) => /\.(oscene|ovfx|omat|obp|omodel|osprite|otex|oaudio|luau|lua|json|cfg|txt|md|glsl|wgsl|srt|csv|xml|yaml|yml|ini|toml|js|ts|css|html)$/i.test(f.name);
 
     const modelFiles = allFiles.filter(isModelFile);
     const hdrFiles = allFiles.filter(isSkyboxHdr);
     const imageFiles = allFiles.filter(isImageFile);
     const audioFiles = allFiles.filter(isAudioFile);
     const textFiles = allFiles.filter((f) => !isModelFile(f) && !isSkyboxHdr(f) && !isImageFile(f) && !isAudioFile(f) && isTextAsset(f));
+    const otherFiles = allFiles.filter((f) => !isModelFile(f) && !isSkyboxHdr(f) && !isImageFile(f) && !isAudioFile(f) && !isTextAsset(f));
 
     const summary: string[] = [];
     setBusyAction(true);
     setError(null);
+    setRootExpanded(true);
+    if (destFolder) setExpanded((prev) => new Set(prev).add(destFolder));
     try {
-      // 1. Native 3D model pipeline (supports multi-file glTF+bin+textures / obj+mtl)
+      // 1. Native 3D model pipeline (or raw file save if user is in a 2D scene)
       if (modelFiles.length > 0 && is2d) {
-        notify('Modelos 3D não podem ser inseridos em cenas 2D. Alterne para uma cena 3D.');
-      }
-      if (modelFiles.length > 0 && !is2d) {
+        for (const file of modelFiles) {
+          const dataUrl = await fileToDataUrl(file);
+          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
+          await uploadDiskBinary(project.id, relPath, dataUrl);
+        }
+        summary.push(`${modelFiles.length} arquivo(s) salvo(s) na pasta`);
+      } else if (modelFiles.length > 0) {
         const st = useStudio.getState();
         const colId = st.activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
         const companions = allFiles.filter((f) => isImageFile(f) && modelFiles.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name)));
@@ -716,51 +978,55 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           placeOnFloor: false,
         });
         importIntoTarget(payload, { mode: 'root', collectionId: colId });
-        setExpanded((prev) => new Set(prev).add('Models'));
+        if (destFolder) {
+          for (const file of modelFiles) {
+            const dataUrl = await fileToDataUrl(file);
+            await uploadDiskBinary(project.id, `${destFolder}/${file.name}`, dataUrl);
+          }
+        }
+        setExpanded((prev) => new Set(prev).add(destFolder || 'Models'));
         summary.push(`${payload.objects.length} objeto(s) 3D`);
       }
 
-      // 2. Native HDR / EXR Skybox pipeline
+      // 2. Native HDR / EXR Skybox pipeline (plus exact folder copy if targeted)
       for (const hdr of hdrFiles) {
         const skybox = await importSkyboxFile(hdr);
         useStudio.getState().mutate('Definir skybox oficial', (p) => {
           p.environment.background = 'skybox';
           p.environment.skybox = skybox;
         });
+        if (destFolder) {
+          const dataUrl = await fileToDataUrl(hdr);
+          await uploadDiskBinary(project.id, `${destFolder}/${hdr.name}`, dataUrl);
+        }
         summary.push(`skybox ${skybox.name}`);
       }
 
-      // 3. Native Image / Texture / Sprite pipeline
+      // 3. Images saved to the exact target folder (root res:// or chosen subfolder)
       const standaloneImages = modelFiles.length > 0 && !is2d && modelFiles.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name))
         ? []
         : imageFiles;
       if (standaloneImages.length > 0) {
-        const folder = targetFolder || (is2d ? 'Sprites' : 'Textures');
         for (const file of standaloneImages) {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onload = () => resolve(String(reader.result));
-            reader.onerror = () => reject(new Error('Falha ao ler imagem.'));
-            reader.readAsDataURL(file);
-          });
+          const dataUrl = await fileToDataUrl(file);
+          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
+          await uploadDiskBinary(project.id, relPath, dataUrl);
           const dims = await new Promise<{ w: number; h: number }>((resolve) => {
             const img = new Image();
             img.onload = () => resolve({ w: img.naturalWidth || img.width || 512, h: img.naturalHeight || img.height || 512 });
             img.onerror = () => resolve({ w: 512, h: 512 });
             img.src = dataUrl;
           });
-          await uploadDiskImage(project.id, file.name, dataUrl, folder);
-          if (is2d && folder.toLowerCase().startsWith('sprite')) {
+          if (is2d && destFolder.toLowerCase().startsWith('sprite')) {
             addImageSprite(file.name, dataUrl, dims.w, dims.h);
           } else {
             addImageTexture(file.name, dataUrl, dims.w, dims.h);
           }
         }
-        if (folder) setExpanded((prev) => new Set(prev).add(folder));
         summary.push(`${standaloneImages.length} imagem(ns)`);
       }
 
-      // 4. Native Audio pipeline
+      // 4. Native Audio pipeline (plus exact target folder save)
       if (audioFiles.length > 0) {
         const st = useStudio.getState();
         const startFrame = Math.round(clock.frame);
@@ -775,31 +1041,41 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             existingCount + i,
           );
           addAudioClip(clip);
+          if (destFolder) {
+            const dataUrl = await fileToDataUrl(file);
+            await uploadDiskBinary(project.id, `${destFolder}/${file.name}`, dataUrl);
+          }
         }
-        setExpanded((prev) => new Set(prev).add('Audio'));
+        setExpanded((prev) => new Set(prev).add(destFolder || 'Audio'));
         summary.push(`${audioFiles.length} áudio(s)`);
       }
 
-      // 5. Native Engine / Script / Config files directly into res://
+      // 5. Text / script / engine files directly into target folder
       if (textFiles.length > 0) {
-        const folder = targetFolder || 'Config';
         for (const file of textFiles) {
           const text = await file.text();
-          const relPath = folder ? `${folder}/${file.name}` : file.name;
+          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
           try {
             await createDiskFile(project.id, relPath, text);
           } catch {
             await writeDiskFile(project.id, relPath, text);
           }
         }
-        if (folder) setExpanded((prev) => new Set(prev).add(folder));
         summary.push(`${textFiles.length} arquivo(s)`);
       }
 
+      // 6. Any other file type — saved verbatim as binary into the exact target folder
+      if (otherFiles.length > 0) {
+        for (const file of otherFiles) {
+          const dataUrl = await fileToDataUrl(file);
+          const relPath = destFolder ? `${destFolder}/${file.name}` : file.name;
+          await uploadDiskBinary(project.id, relPath, dataUrl);
+        }
+        summary.push(`${otherFiles.length} arquivo(s)`);
+      }
+
       if (summary.length > 0) {
-        notify(`Importado no projeto: ${summary.join(' · ')}`);
-      } else {
-        notify('Formato não suportado pelo importador nativo da PRISM ENGINE.');
+        notify(`Salvo em res://${destFolder ? `${destFolder}/` : ''}: ${summary.join(' · ')}`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erro ao importar recurso.');
@@ -809,7 +1085,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   };
 
   const openNativeImport = (folder?: string) => {
-    importTargetFolderRef.current = folder ?? (selectedDir() || (is2d ? 'Sprites' : 'Textures'));
+    importTargetFolderRef.current = folder ?? selectedDir();
     nativeImportRef.current?.click();
   };
 
@@ -817,18 +1093,18 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   void onImportModel;
   void onAddImage2D;
 
-  const renderNode = (entry: OrviaFsEntry, depth: number) => {
+  const renderNode = (entry: OrviaFsEntry, depth: number, keyPrefix = '') => {
     const isFolder = entry.kind === 'folder';
     const isOpen = isFolder && (Boolean(search.trim()) || expanded.has(entry.path));
     const isSelected = selectedPath === entry.path;
     const isDropTarget = isFolder && dropTargetPath === entry.path;
     const isDragging = draggingPath === entry.path;
-    const isRenaming = renamingPath === entry.path;
+    const isRenaming = !keyPrefix && renamingPath === entry.path;
     const isManifest = entry.name === 'Projeto.orvia';
     const childCount = isFolder ? (entry.children?.length ?? 0) : 0;
 
     return (
-      <div key={entry.path}>
+      <div key={`${keyPrefix}${entry.path}`}>
         <div
           className={[
             'ofs-row',
@@ -885,7 +1161,18 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
             if (from) void performMove(from, entry.path);
           }}
-          onClick={() => { if (!isRenaming) handleOpenEntry(entry); }}
+          onPointerDown={(e) => { if (!isRenaming) startLongPress(e, entry); }}
+          onPointerMove={moveLongPress}
+          onPointerUp={clearLongPress}
+          onPointerCancel={clearLongPress}
+          onPointerLeave={clearLongPress}
+          onClick={() => {
+            if (suppressNextClickRef.current) {
+              suppressNextClickRef.current = false;
+              return;
+            }
+            if (!isRenaming) handleOpenEntry(entry);
+          }}
           onDoubleClick={() => {
             if (!isFolder && !isRenaming && !entry.protected && entry.name !== 'Projeto.orvia') {
               void openEditorModal(entry);
@@ -893,10 +1180,8 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           }}
           onContextMenu={(e) => {
             e.preventDefault();
-            setSelectedPath(entry.path);
-            const x = Math.min(e.clientX, window.innerWidth - 208);
-            const y = Math.min(e.clientY, window.innerHeight - 240);
-            setCtxMenu({ x: Math.max(8, x), y: Math.max(8, y), entry });
+            e.stopPropagation();
+            openContextMenuAt(e.clientX, e.clientY, entry);
           }}
           title={
             entry.protected
@@ -912,10 +1197,10 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
               toggleFolder(entry.path);
             }}
           >
-            <ChevronRight size={11} />
+            <PrismIcons.ChevronRight size={11} />
           </span>
 
-          {entryIcon(entry, isOpen)}
+          <FsEntryIconOrThumb entry={entry} isOpen={isOpen} project={project} />
 
           {isRenaming ? (
             <input
@@ -939,7 +1224,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             <span className="ofs-name">{entry.name}</span>
           )}
 
-          {entry.protected && <Lock size={10} style={{ color: 'var(--accent-2)', flex: 'none' }} />}
+          {entry.protected && <PrismIcons.Lock size={10} style={{ color: 'var(--accent-2)', flex: 'none' }} />}
 
           {!isRenaming && (
             <>
@@ -955,7 +1240,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                       title="Novo arquivo nesta pasta"
                       onClick={() => startCreate('file', entry.path)}
                     >
-                      <FilePlus2 size={11} />
+                      <PrismIcons.FilePlus size={11} />
                     </button>
                   )}
                   <button
@@ -964,7 +1249,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                     title="Renomear"
                     onClick={() => startRename(entry)}
                   >
-                    <Pencil size={10} />
+                    <PrismIcons.Pencil size={10} />
                   </button>
                   <button
                     type="button"
@@ -972,14 +1257,14 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                     title="Excluir"
                     onClick={() => setDeleteEntry(entry)}
                   >
-                    <Trash2 size={10} />
+                    <PrismIcons.Trash size={10} />
                   </button>
                 </span>
               )}
             </>
           )}
         </div>
-        {isFolder && isOpen && (entry.children ?? []).map((child) => renderNode(child, depth + 1))}
+        {isFolder && isOpen && !keyPrefix && (entry.children ?? []).map((child) => renderNode(child, depth + 1))}
       </div>
     );
   };
@@ -989,29 +1274,118 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       <input
         ref={nativeImportRef}
         type="file"
-        accept="image/*,audio/*,.hdr,.exr,.glb,.gltf,.obj,.fbx,.stl,.dae,.ply,.3mf,.3ds,.mtl,.bin,.oscene,.omat,.obp,.luau,.lua,.json,.cfg,.txt,.md,.glsl,.wgsl,.srt"
         multiple
         hidden
         onChange={(e) => {
           const files = e.target.files;
-          if (files?.length) void handleNativeImport(files, importTargetFolderRef.current || undefined);
+          if (files?.length) void handleNativeImport(files, importTargetFolderRef.current);
           if (nativeImportRef.current) nativeImportRef.current.value = '';
         }}
       />
 
+      {/* Top Navigation Bar (back / forward / res:// path / expand-collapse) */}
+      <div className="ofs-nav-bar">
+        <button
+          type="button"
+          className="ofs-nav-btn"
+          title="Voltar"
+          disabled={navIndex <= 0}
+          onClick={goBack}
+        >
+          <PrismIcons.ArrowLeft size={13} />
+        </button>
+        <button
+          type="button"
+          className="ofs-nav-btn"
+          title="Avançar"
+          disabled={navIndex >= navHistory.length - 1}
+          onClick={goForward}
+        >
+          <PrismIcons.ArrowRight size={13} />
+        </button>
+        <div
+          className={`ofs-path-input-wrap${dropTargetPath === '__path__' ? ' is-drop-target' : ''}`}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'copy';
+              if (dropTargetPath !== '__path__') setDropTargetPath('__path__');
+            }
+          }}
+          onDragLeave={() => {
+            if (dropTargetPath === '__path__') setDropTargetPath(null);
+          }}
+          onDrop={(e) => {
+            if (!e.dataTransfer.files?.length) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setDropTargetPath(null);
+            void handleNativeImport(e.dataTransfer.files, selectedDir());
+          }}
+        >
+          <input
+            className="ofs-path-input"
+            value={pathDraft}
+            aria-label="Caminho do sistema de arquivos"
+            onChange={(e) => setPathDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                const clean = pathDraft.trim().replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+                if (!clean) {
+                  navigateSelect('');
+                  setRootExpanded(true);
+                } else if (findEntryByPath(entries, clean)) {
+                  navigateSelect(clean);
+                  setRootExpanded(true);
+                  setExpanded((prev) => new Set(prev).add(clean));
+                } else {
+                  setPathDraft(selectedPath ? `res://${selectedPath}` : 'res://');
+                  notify('Pasta ou arquivo não encontrado.');
+                }
+              } else if (e.key === 'Escape') {
+                setPathDraft(selectedPath ? `res://${selectedPath}` : 'res://');
+              }
+            }}
+            onBlur={() => setPathDraft(selectedPath ? `res://${selectedPath}` : 'res://')}
+          />
+        </div>
+        <button
+          type="button"
+          className="ofs-nav-btn"
+          title={allExpanded ? 'Recolher pastas' : 'Expandir pastas'}
+          onClick={allExpanded ? collapseAll : expandAll}
+        >
+          {allExpanded ? <PrismIcons.Collapse size={13} /> : <PrismIcons.FolderTree size={13} />}
+        </button>
+      </div>
+
+      {/* Filter & Sort Row */}
       <div className="ofs-search-row">
-        <Search size={11} />
-        <input
-          className="ofs-search-input"
-          placeholder="Filtrar arquivos e pastas…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        {search && (
-          <button type="button" className="ofs-search-clear" onClick={() => setSearch('')} aria-label="Limpar busca">
-            <X size={11} />
-          </button>
-        )}
+        <div className="ofs-search-box">
+          <input
+            className="ofs-search-input"
+            placeholder="Filtrar Arquivos"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {search ? (
+            <button type="button" className="ofs-search-clear" onClick={() => setSearch('')} aria-label="Limpar busca">
+              <PrismIcons.Xmark size={11} />
+            </button>
+          ) : (
+            <span className="ofs-search-ico" aria-hidden="true">
+              <PrismIcons.Search size={12} />
+            </span>
+          )}
+        </div>
+        <button
+          type="button"
+          className="ofs-sort-btn"
+          title={sortAsc ? 'Ordenar Z → A' : 'Ordenar A → Z'}
+          onClick={() => setSortAsc((v) => !v)}
+        >
+          {sortAsc ? <PrismIcons.ArrowDown size={12} /> : <PrismIcons.ArrowUp size={12} />}
+        </button>
       </div>
 
       {createMode && (
@@ -1026,7 +1400,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
               void submitCreate();
             }}
           >
-            {createMode === 'folder' ? <FolderPlus size={12} /> : <FilePlus2 size={12} />}
+            {createMode === 'folder' ? <PrismIcons.FolderPlus size={12} /> : <PrismIcons.FilePlus size={12} />}
             <input
               autoFocus
               value={createName}
@@ -1038,7 +1412,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             />
             <button type="submit" className="btn tiny primary" disabled={busyAction}>Criar</button>
             <button type="button" className="ofs-mini-btn" onClick={() => setCreateMode(null)} aria-label="Cancelar">
-              <X size={11} />
+              <PrismIcons.Xmark size={11} />
             </button>
           </form>
           {createMode === 'file' && (
@@ -1064,7 +1438,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         <div className="ofs-error">
           <span>{error}</span>
           <button type="button" className="ofs-mini-btn" onClick={() => setError(null)} aria-label="Fechar erro">
-            <X size={11} />
+            <PrismIcons.Xmark size={11} />
           </button>
         </div>
       )}
@@ -1088,44 +1462,149 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           setDropTargetPath(null);
           setDraggingPath(null);
           if (e.dataTransfer.files?.length) {
-            void handleNativeImport(e.dataTransfer.files, is2d ? 'Sprites' : 'Textures');
+            void handleNativeImport(e.dataTransfer.files, '');
             return;
           }
           if (e.target !== e.currentTarget) return;
           const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
           if (from) void performMove(from, '');
         }}
+        onContextMenu={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            openContextMenuAt(e.clientX, e.clientY, ROOT_FS_ENTRY);
+          }
+        }}
       >
-        {draggingPath && parentFolderOf(draggingPath) && (
-          <div
-            className={`ofs-root-drop${dropTargetPath === '' ? ' is-drop-target' : ''}`}
-            onDragOver={(e) => {
-              e.preventDefault();
-              if (dropTargetPath !== '') setDropTargetPath('');
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
-              setDropTargetPath(null);
-              setDraggingPath(null);
-              if (from) void performMove(from, '');
-            }}
-          >
-            <FolderInput size={12} /> Soltar na raiz res://
-          </div>
+        {/* Favoritos Section */}
+        <div
+          className="ofs-row is-fav-section"
+          style={{ paddingLeft: 6 }}
+          onClick={() => setFavsExpanded((v) => !v)}
+        >
+          <span className={`ofs-chevron${favsExpanded ? ' open' : favoriteEntries.length === 0 ? ' placeholder' : ''}`}>
+            <PrismIcons.ChevronRight size={11} />
+          </span>
+          <span className="ofs-fav-star" aria-hidden="true">
+            <PrismIcons.Star size={12} />
+          </span>
+          <span className="ofs-name">Favoritos</span>
+          {favoriteEntries.length > 0 && <span className="ofs-meta">{favoriteEntries.length}</span>}
+        </div>
+        {favsExpanded && (
+          favoriteEntries.length > 0
+            ? favoriteEntries.map((fav) => renderNode(fav, 1, 'fav:'))
+            : <div className="ofs-fav-empty">Segure ou clique com o botão direito em um item para favoritar.</div>
         )}
 
-        {visibleEntries.map((entry) => renderNode(entry, 0))}
+        {/* Always-visible res:// Root Folder */}
+        <div
+          className={[
+            'ofs-row is-root',
+            selectedPath === '' ? 'is-selected' : '',
+            dropTargetPath === '' ? 'is-drop-target' : '',
+          ].filter(Boolean).join(' ')}
+          style={{ paddingLeft: 6 }}
+          onDragOver={(e) => {
+            const hasFiles = e.dataTransfer.types.includes('Files');
+            if (hasFiles) {
+              e.preventDefault();
+              e.stopPropagation();
+              e.dataTransfer.dropEffect = 'copy';
+              if (dropTargetPath !== '') setDropTargetPath('');
+              return;
+            }
+            if (!draggingPath || !parentFolderOf(draggingPath)) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            if (dropTargetPath !== '') setDropTargetPath('');
+          }}
+          onDragLeave={() => {
+            if (dropTargetPath === '') setDropTargetPath(null);
+          }}
+          onDrop={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setDropTargetPath(null);
+            setDraggingPath(null);
+            if (e.dataTransfer.files?.length) {
+              void handleNativeImport(e.dataTransfer.files, '');
+              return;
+            }
+            const from = e.dataTransfer.getData('text/orvia-path') || draggingPath;
+            if (from) void performMove(from, '');
+          }}
+          onPointerDown={(e) => startLongPress(e, ROOT_FS_ENTRY)}
+          onPointerMove={moveLongPress}
+          onPointerUp={clearLongPress}
+          onPointerCancel={clearLongPress}
+          onPointerLeave={clearLongPress}
+          onClick={() => {
+            if (suppressNextClickRef.current) {
+              suppressNextClickRef.current = false;
+              return;
+            }
+            navigateSelect('');
+            setRootExpanded((v) => !v);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            openContextMenuAt(e.clientX, e.clientY, ROOT_FS_ENTRY);
+          }}
+          title="res:// — segure ou clique com o botão direito para criar pastas, arquivos ou importar"
+        >
+          <span
+            className={`ofs-chevron${rootExpanded || Boolean(search.trim()) ? ' open' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setRootExpanded((v) => !v);
+            }}
+          >
+            <PrismIcons.ChevronRight size={11} />
+          </span>
+          <span className="ofs-folder-emoji" aria-hidden="true">📁</span>
+          <span className="ofs-name">res://</span>
+          <span className="ofs-meta">{totalCount}</span>
+          <span className="ofs-row-actions" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="ofs-mini-btn"
+              title="Nova pasta em res://"
+              onClick={() => startCreate('folder', '')}
+            >
+              <PrismIcons.FolderPlus size={11} />
+            </button>
+            <button
+              type="button"
+              className="ofs-mini-btn"
+              title="Novo arquivo em res://"
+              onClick={() => startCreate('file', '')}
+            >
+              <PrismIcons.FilePlus size={11} />
+            </button>
+            <button
+              type="button"
+              className="ofs-mini-btn"
+              title="Importar qualquer arquivo para res://"
+              onClick={() => openNativeImport('')}
+            >
+              <PrismIcons.Upload size={11} />
+            </button>
+          </span>
+        </div>
 
-        {!loading && visibleEntries.length === 0 && (
-          <div className="ofs-empty">
-            <span>{search ? 'Nenhum item corresponde à busca.' : 'Estrutura do projeto ainda não gerada.'}</span>
-            {!search && (
-              <button type="button" className="btn small primary" onClick={() => void handleSyncNow()}>
-                Gerar estrutura .orvia
-              </button>
+        {(rootExpanded || Boolean(search.trim())) && (
+          <>
+            {visibleEntries.map((entry) => renderNode(entry, 1))}
+            {!loading && visibleEntries.length === 0 && (
+              <div className="ofs-root-empty">
+                {search
+                  ? 'Nenhum item corresponde à busca.'
+                  : 'Pasta vazia. Segure ou clique com o botão direito em res:// para criar ou importar.'}
+              </div>
             )}
-          </div>
+          </>
         )}
       </div>
 
@@ -1150,34 +1629,56 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           {ctxMenu.entry.kind === 'folder' ? (
             <>
               <button type="button" className="ofs-ctx-item" onClick={() => { startCreate('folder', ctxMenu.entry.path); setCtxMenu(null); }}>
-                <FolderPlus size={13} /> Nova pasta aqui
+                <PrismIcons.FolderPlus size={13} /> Nova pasta aqui
               </button>
               <button type="button" className="ofs-ctx-item" onClick={() => { startCreate('file', ctxMenu.entry.path); setCtxMenu(null); }}>
-                <FilePlus2 size={13} /> Novo arquivo aqui
+                <PrismIcons.FilePlus size={13} /> Novo arquivo aqui
               </button>
               <button type="button" className="ofs-ctx-item" onClick={() => { openNativeImport(ctxMenu.entry.path); setCtxMenu(null); }}>
-                <Upload size={13} /> Importar para esta pasta…
+                <PrismIcons.Upload size={13} /> Importar qualquer arquivo…
               </button>
+              {ctxMenu.entry.path === '' && (
+                <>
+                  <div className="ofs-ctx-sep" />
+                  <button type="button" className="ofs-ctx-item" onClick={() => { expandAll(); setCtxMenu(null); }}>
+                    <PrismIcons.Expand size={13} /> Expandir tudo
+                  </button>
+                  <button type="button" className="ofs-ctx-item" onClick={() => { collapseAll(); setCtxMenu(null); }}>
+                    <PrismIcons.Collapse size={13} /> Recolher tudo
+                  </button>
+                  <button type="button" className="ofs-ctx-item" onClick={() => { void handleSyncNow(); setCtxMenu(null); }}>
+                    <PrismIcons.Refresh size={13} /> Atualizar estrutura
+                  </button>
+                </>
+              )}
+              {ctxMenu.entry.path !== '' && (
+                <button type="button" className="ofs-ctx-item" onClick={() => { toggleFavorite(ctxMenu.entry.path); setCtxMenu(null); }}>
+                  <PrismIcons.Star size={13} /> {isFavorite(ctxMenu.entry.path) ? 'Remover dos Favoritos' : 'Adicionar aos Favoritos'}
+                </button>
+              )}
             </>
           ) : ctxMenu.entry.protected || ctxMenu.entry.name === 'Projeto.orvia' ? (
             <div className="ofs-ctx-locked">
-              <Lock size={12} /> Arquivo principal bloqueado — não pode ser aberto, editado ou executado.
+              <PrismIcons.Lock size={12} /> Arquivo principal bloqueado — não pode ser aberto, editado ou executado.
             </div>
           ) : (
             <>
               <button type="button" className="ofs-ctx-item" onClick={() => { handleOpenEntry(ctxMenu.entry); setCtxMenu(null); }}>
-                <FileCode2 size={13} /> Abrir recurso
+                <PrismIcons.FileCode size={13} /> Abrir recurso
               </button>
               <button type="button" className="ofs-ctx-item" onClick={() => { void openEditorModal(ctxMenu.entry); setCtxMenu(null); }}>
-                <Pencil size={13} /> Editar conteúdo
+                <PrismIcons.Pencil size={13} /> Editar conteúdo
+              </button>
+              <button type="button" className="ofs-ctx-item" onClick={() => { toggleFavorite(ctxMenu.entry.path); setCtxMenu(null); }}>
+                <PrismIcons.Star size={13} /> {isFavorite(ctxMenu.entry.path) ? 'Remover dos Favoritos' : 'Adicionar aos Favoritos'}
               </button>
             </>
           )}
-          {!ctxMenu.entry.protected && (
+          {!ctxMenu.entry.protected && ctxMenu.entry.path !== '' && (
             <>
               <div className="ofs-ctx-sep" />
               <button type="button" className="ofs-ctx-item" onClick={() => { startRename(ctxMenu.entry); setCtxMenu(null); }}>
-                <Pencil size={13} /> Renomear
+                <PrismIcons.Pencil size={13} /> Renomear
               </button>
               <button
                 type="button"
@@ -1188,11 +1689,11 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   setCtxMenu(null);
                 }}
               >
-                <FolderInput size={13} /> Mover para…
+                <PrismIcons.FolderFlows size={13} /> Mover para…
               </button>
               <div className="ofs-ctx-sep" />
               <button type="button" className="ofs-ctx-item danger" onClick={() => { setDeleteEntry(ctxMenu.entry); setCtxMenu(null); }}>
-                <Trash2 size={13} /> Excluir
+                <PrismIcons.Trash size={13} /> Excluir
               </button>
             </>
           )}
@@ -1205,12 +1706,12 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           <div className="ofs-modal" onClick={(e) => e.stopPropagation()}>
             <div className="ofs-modal-head">
               <div className="ofs-modal-title">
-                <FileJson size={15} style={{ color: 'var(--accent-2)' }} />
+                <PrismFileIcon ext={editor.ext} name={editor.name} size={15} />
                 <span>{editor.name}</span>
                 <span className="ofs-modal-sub">res://{editor.path} · {formatFsSize(editor.size)}</span>
               </div>
               <button type="button" className="ofs-mini-btn" onClick={() => setEditor(null)} aria-label="Fechar editor">
-                <X size={14} />
+                <PrismIcons.Xmark size={14} />
               </button>
             </div>
             <div className="ofs-modal-body">
@@ -1258,7 +1759,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   disabled={editor.saving || editor.content === editor.original}
                   onClick={() => void saveEditorFile(false)}
                 >
-                  <Save size={12} /> {editor.saving ? 'Salvando…' : 'Salvar no disco'}
+                  <PrismIcons.Check size={12} /> {editor.saving ? 'Salvando…' : 'Salvar no disco'}
                 </button>
               )}
             </div>
@@ -1272,11 +1773,11 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           <div className="ofs-modal narrow" onClick={(e) => e.stopPropagation()}>
             <div className="ofs-modal-head">
               <div className="ofs-modal-title">
-                <FolderInput size={15} style={{ color: 'var(--accent-2)' }} />
+                <PrismIcons.FolderFlows size={15} style={{ color: 'var(--accent-2)' }} />
                 <span>Mover “{moveEntry.name}”</span>
               </div>
               <button type="button" className="ofs-mini-btn" onClick={() => setMoveEntry(null)} aria-label="Fechar">
-                <X size={14} />
+                <PrismIcons.Xmark size={14} />
               </button>
             </div>
             <div className="ofs-modal-body">
@@ -1324,11 +1825,11 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           <div className="ofs-modal narrow" onClick={(e) => e.stopPropagation()}>
             <div className="ofs-modal-head">
               <div className="ofs-modal-title">
-                <Trash2 size={15} style={{ color: 'var(--danger)' }} />
+                <PrismIcons.Trash size={15} style={{ color: 'var(--danger)' }} />
                 <span>Excluir item do projeto</span>
               </div>
               <button type="button" className="ofs-mini-btn" onClick={() => setDeleteEntry(null)} aria-label="Fechar">
-                <X size={14} />
+                <PrismIcons.Xmark size={14} />
               </button>
             </div>
             <div className="ofs-modal-body">
@@ -1341,7 +1842,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             <div className="ofs-modal-foot">
               <button type="button" className="btn small" onClick={() => setDeleteEntry(null)}>Cancelar</button>
               <button type="button" className="btn small danger" disabled={busyAction} onClick={() => void confirmDelete()}>
-                <Trash2 size={12} /> {busyAction ? 'Excluindo…' : 'Excluir'}
+                <PrismIcons.Trash size={12} /> {busyAction ? 'Excluindo…' : 'Excluir'}
               </button>
             </div>
           </div>

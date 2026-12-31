@@ -1,8 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AudioLines, Download, FileAudio, KeyRound, MessageSquareText, Mic, Plus,
-  Square, Trash2, Upload, Volume2, VolumeX, Play,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
@@ -319,31 +316,31 @@ export function AudioLipSyncPanel() {
       <div className="audio-toolbar">
         <div className="audio-subtabs">
           <button type="button" className={subTab === 'tracks' ? 'active' : ''} onClick={() => setSubTab('tracks')}>
-            <AudioLines size={12} /> Trilhas ({clips.length})
+            <PrismIcons.Bars size={12} /> Trilhas ({clips.length})
           </button>
           <button type="button" className={subTab === 'dialogues' ? 'active' : ''} onClick={() => setSubTab('dialogues')}>
-            <MessageSquareText size={12} /> Diálogos ({dialogues.length})
+            <PrismIcons.Comment size={12} /> Diálogos ({dialogues.length})
           </button>
           <button type="button" className={subTab === 'lipsync' ? 'active' : ''} onClick={() => setSubTab('lipsync')}>
-            <AudioLines size={12} /> Lip Sync
+            <PrismIcons.Bars size={12} /> Lip Sync
           </button>
         </div>
 
         <div className="vsep" style={{ width: 1, height: 18, background: 'var(--line)' }} />
 
         <button type="button" className="btn small" onClick={() => audioInputRef.current?.click()}>
-          <Upload size={12} /> Importar áudio
+          <PrismIcons.Upload size={12} /> Importar áudio
         </button>
         <button
           type="button"
           className={`btn small${recording ? ' danger' : ''}`}
           onClick={() => void toggleRecord()}
         >
-          {recording ? <Square size={11} fill="currentColor" /> : <Mic size={12} />}
+          {recording ? <PrismIcons.Square size={11} fill="currentColor" /> : <PrismIcons.Microphone size={12} />}
           {recording ? 'Parar' : 'Gravar voz'}
         </button>
         <button type="button" className="btn small" onClick={createDialogue}>
-          <Plus size={12} /> Novo diálogo
+          <PrismIcons.Plus size={12} /> Novo diálogo
         </button>
 
         <span style={{ flex: 1 }} />
@@ -361,7 +358,7 @@ export function AudioLipSyncPanel() {
               audioEngine.setMasterMuted(next);
             }}
           >
-            {masterMuted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+            {masterMuted ? <PrismIcons.VolumeSlash size={13} /> : <PrismIcons.Volume size={13} />}
           </button>
           <input
             type="range"
@@ -402,7 +399,7 @@ export function AudioLipSyncPanel() {
         {subTab === 'tracks' && (
           clips.length === 0 ? (
             <div className="empty-note" style={{ padding: '24px 16px' }}>
-              <FileAudio size={20} style={{ opacity: 0.5, marginBottom: 6 }} />
+              <PrismIcons.Music size={20} style={{ opacity: 0.5, marginBottom: 6 }} />
               <div>Nenhum clipe de áudio carregado. Importe MP3/WAV/OGG ou grave voz pelo microfone para sincronizar com a animação.</div>
             </div>
           ) : (
@@ -417,7 +414,7 @@ export function AudioLipSyncPanel() {
                         title="Ouvir clipe"
                         onClick={() => void audioEngine.previewClip(clip)}
                       >
-                        <Play size={10} fill="currentColor" />
+                        <PrismIcons.Play size={10} fill="currentColor" />
                       </button>
                       <button
                         type="button"
@@ -425,7 +422,7 @@ export function AudioLipSyncPanel() {
                         title={clip.muted ? 'Reativar' : 'Silenciar'}
                         onClick={() => updateAudioClip(clip.id, { muted: !clip.muted }, false)}
                       >
-                        {clip.muted ? <VolumeX size={11} /> : <Volume2 size={11} />}
+                        {clip.muted ? <PrismIcons.VolumeSlash size={11} /> : <PrismIcons.Volume size={11} />}
                       </button>
                       <input
                         className="audio-name-input"
@@ -441,7 +438,7 @@ export function AudioLipSyncPanel() {
                           removeAudioClip(clip.id);
                         }}
                       >
-                        <Trash2 size={11} />
+                        <PrismIcons.Trash size={11} />
                       </button>
                     </div>
                     <div className="audio-track-controls">
@@ -495,7 +492,7 @@ export function AudioLipSyncPanel() {
           <div className="dialogue-pane">
             <div className="row" style={{ gap: 6, marginBottom: 6 }}>
               <button type="button" className="btn small" onClick={() => srtInputRef.current?.click()}>
-                <Upload size={11} /> Importar SRT
+                <PrismIcons.Upload size={11} /> Importar SRT
               </button>
               <button
                 type="button"
@@ -506,7 +503,7 @@ export function AudioLipSyncPanel() {
                   flash('Legendas exportadas em .SRT.');
                 }}
               >
-                <Download size={11} /> Exportar SRT
+                <PrismIcons.Download size={11} /> Exportar SRT
               </button>
             </div>
             {dialogues.length === 0 ? (
@@ -589,7 +586,7 @@ export function AudioLipSyncPanel() {
                       title="Abrir no Lip Sync"
                       onClick={(e) => { e.stopPropagation(); setSelectedDlgId(d.id); setSubTab('lipsync'); }}
                     >
-                      <AudioLines size={11} />
+                      <PrismIcons.Bars size={11} />
                     </button>
                     <button
                       type="button"
@@ -597,7 +594,7 @@ export function AudioLipSyncPanel() {
                       title="Excluir fala"
                       onClick={(e) => { e.stopPropagation(); removeDialogue(d.id); }}
                     >
-                      <Trash2 size={11} />
+                      <PrismIcons.Trash size={11} />
                     </button>
                   </div>
                 ))}
@@ -620,10 +617,10 @@ export function AudioLipSyncPanel() {
                   options={dialogues.map((d) => ({ value: d.id, label: `${d.speaker}: ${d.text.slice(0, 26)}` }))}
                 />
                 <button type="button" className="btn small" onClick={() => generateFromText(activeDlg)}>
-                  <MessageSquareText size={11} /> Gerar do texto
+                  <PrismIcons.Comment size={11} /> Gerar do texto
                 </button>
                 <button type="button" className="btn small" onClick={() => generateFromAudio(activeDlg)}>
-                  <AudioLines size={11} /> Detectar do áudio
+                  <PrismIcons.Bars size={11} /> Detectar do áudio
                 </button>
                 <label className="row" style={{ gap: 4, fontSize: 10, color: 'var(--muted)' }} title="Limiar de detecção no áudio">
                   <span>Limiar</span>
@@ -638,7 +635,7 @@ export function AudioLipSyncPanel() {
                   />
                 </label>
                 <button type="button" className="btn small" onClick={() => addCue(activeDlg)}>
-                  <Plus size={11} /> Visema
+                  <PrismIcons.Plus size={11} /> Visema
                 </button>
                 <span style={{ flex: 1 }} />
                 <label className="row" style={{ gap: 4, fontSize: 10, color: 'var(--muted)' }}>
@@ -654,7 +651,7 @@ export function AudioLipSyncPanel() {
                   />
                 </label>
                 <button type="button" className="btn small primary" onClick={() => bakeCues(activeDlg)}>
-                  <KeyRound size={11} /> Aplicar keyframes
+                  <PrismIcons.Key size={11} /> Aplicar keyframes
                 </button>
               </div>
 
@@ -735,7 +732,7 @@ export function AudioLipSyncPanel() {
                         updateDialogue(activeDlg.id, { cues }, false);
                       }}
                     >
-                      <Trash2 size={10} />
+                      <PrismIcons.Trash size={10} />
                     </button>
                   </div>
                 ))}

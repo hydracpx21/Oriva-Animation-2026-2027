@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, KeyRound } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio, activeAction } from '../../../store/studioStore';
 import { notify } from '../../../store/toastStore';
 import { setKeyframe } from '../../../engine/anim/anim';
@@ -163,7 +163,7 @@ export function ProceduralAnimPanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Activity size={14} />
+          <PrismIcons.ChartLine size={14} />
           <b>Regras e parâmetros editáveis</b>
         </div>
         <Field label="Objeto alvo">
@@ -198,7 +198,7 @@ export function ProceduralAnimPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <KeyRound size={14} />
+          <PrismIcons.Diamond size={14} />
           <b>Curva ao vivo e gravação</b>
         </div>
         <canvas ref={canvasRef} width={440} height={160} className="mocap-canvas" />
@@ -209,7 +209,7 @@ export function ProceduralAnimPanel() {
           <Field label="Semente (ruído)"><NumberField value={rule.seed} step={1} onChange={(v) => setRule((r) => ({ ...r, seed: Math.round(v) }))} /></Field>
         </div>
         <button className="btn primary" disabled={!targetId} onClick={bake}>
-          <KeyRound size={13} /> Gravar keyframes na timeline
+          <PrismIcons.Diamond size={13} /> Gravar keyframes na timeline
         </button>
       </div>
     </div>

@@ -366,6 +366,18 @@ function buildRuntimeSceneSummary(project: Project) {
       active: true,
     }));
 
+  const vfxEffects = modeObjects
+    .filter((o) => o.kind === 'vfx' && o.vfx)
+    .map((o) => ({
+      id: o.id,
+      name: o.name,
+      position: [...o.transform.position],
+      rotation: [...o.transform.rotation],
+      scale: [...o.transform.scale],
+      vfx: o.vfx,
+    }));
+  void vfxEffects;
+
   const playerObj = modeObjects.find((o) =>
     o.tags?.includes('player') || /player|jogador|hero|char/i.test(o.name),
   ) ?? modeObjects.find((o) => o.physics?.enabled && !o.physics?.isStatic);

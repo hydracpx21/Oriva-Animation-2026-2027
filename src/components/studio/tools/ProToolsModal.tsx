@@ -1,7 +1,5 @@
 import { useState } from 'react';
-import {
-  Activity, Camera, Crosshair, Layers, Server, Smile, Users, Wind,
-} from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { Modal } from '../../ui/controls';
 import { MotionCapturePanel } from './MotionCapturePanel';
 import { FacialAnimPanel } from './FacialAnimPanel';
@@ -23,14 +21,14 @@ export type ProToolTab =
   | 'farm';
 
 const TABS: Array<{ id: ProToolTab; label: string; icon: any }> = [
-  { id: 'mocap', label: 'Motion Capture', icon: Camera },
-  { id: 'facial', label: 'Facial', icon: Smile },
-  { id: 'procedural', label: 'Procedural', icon: Activity },
-  { id: 'clothHair', label: 'Tecido & Cabelo', icon: Wind },
-  { id: 'crowd', label: 'Multidão', icon: Users },
-  { id: 'tracking', label: 'Camera Tracking', icon: Crosshair },
-  { id: 'compositor', label: 'Compositor', icon: Layers },
-  { id: 'farm', label: 'Render Farm', icon: Server },
+  { id: 'mocap', label: 'Motion Capture', icon: PrismIcons.Camera },
+  { id: 'facial', label: 'Facial', icon: PrismIcons.Smile },
+  { id: 'procedural', label: 'Procedural', icon: PrismIcons.ChartLine },
+  { id: 'clothHair', label: 'Tecido & Cabelo', icon: PrismIcons.MagicWand },
+  { id: 'crowd', label: 'Multidão', icon: PrismIcons.Persons },
+  { id: 'tracking', label: 'Camera Tracking', icon: PrismIcons.Target },
+  { id: 'compositor', label: 'Compositor', icon: PrismIcons.Layers },
+  { id: 'farm', label: 'Render Farm', icon: PrismIcons.Server },
 ];
 
 export function ProToolsModal({ initialTab, onClose }: { initialTab: ProToolTab; onClose: () => void }) {

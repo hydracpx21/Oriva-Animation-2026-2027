@@ -199,7 +199,7 @@ export class EditorRenderer {
     this.canvas = canvas;
     this.callbacks = callbacks;
     const isSw = detectSoftwareGl();
-    this.maxDpr = isSw ? 1 : isMobileDevice() ? 1.5 : 2;
+    this.maxDpr = isSw ? 1 : isMobileDevice() ? 2 : 2.5;
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: !isSw,
@@ -210,16 +210,16 @@ export class EditorRenderer {
     this.renderer.shadowMap.enabled = !isSw;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#4a4e54');
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
-    this.roomEnvTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.roomEnvTarget = pmrem.fromScene(roomEnv, 0.025);
     this.scene.environment = this.roomEnvTarget.texture;
-    this.scene.environmentIntensity = 0.5;
+    this.scene.environmentIntensity = 0.8;
     roomEnv.dispose();
     pmrem.dispose();
 
@@ -1859,7 +1859,7 @@ export class EditorRenderer {
     }
     engineProfiler.addTiming('aiMs', performance.now() - aiT);
 
-    this.runtime.stepSims(simDt, true, false);
+    this.runtime.stepSims(simDt, true, false, camera ?? undefined);
     engineProfiler.addTiming('physicsMs', performance.now() - physT);
 
     // UE5-style Blueprint Visual Scripting runtime
@@ -2086,16 +2086,16 @@ export class EditorRenderer {
       return basePost;
     }
     return {
-      bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? false,
-      bloomStrength: this.bpBloomOverride?.strength ?? basePost?.bloomStrength ?? 0.45,
+      bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? true,
+      bloomStrength: this.bpBloomOverride?.strength ?? basePost?.bloomStrength ?? 0.22,
       bloomRadius: basePost?.bloomRadius ?? 0.35,
-      bloomThreshold: this.bpBloomOverride?.threshold ?? basePost?.bloomThreshold ?? 0.85,
+      bloomThreshold: this.bpBloomOverride?.threshold ?? basePost?.bloomThreshold ?? 1.05,
       toneMapping: this.bpPostFxOverride?.toneMapping ?? basePost?.toneMapping ?? 'aces',
       exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
       fxaaEnabled: this.bpPostFxOverride?.fxaaEnabled ?? basePost?.fxaaEnabled ?? true,
       vignetteStrength: this.bpPostFxOverride?.vignetteStrength ?? basePost?.vignetteStrength ?? 0,
-      contrastBoost: this.bpPostFxOverride?.contrastBoost ?? basePost?.contrastBoost ?? 1,
-      saturationBoost: this.bpPostFxOverride?.saturationBoost ?? basePost?.saturationBoost ?? 1,
+      contrastBoost: this.bpPostFxOverride?.contrastBoost ?? basePost?.contrastBoost ?? 1.04,
+      saturationBoost: this.bpPostFxOverride?.saturationBoost ?? basePost?.saturationBoost ?? 1.06,
       chromaticAberration: this.bpPostFxOverride?.chromaticAberration ?? basePost?.chromaticAberration ?? 0,
     };
   }
@@ -2179,13 +2179,21 @@ export class EditorRenderer {
         this.runtime.applyAnimation(action, clock.frame, this.draggedId);
         engineProfiler.addTiming('animMs', performance.now() - animT);
         const simT = performance.now();
-        this.runtime.stepSims(dt, true, false);
+        this.runtime.stepSims(dt, true, false, view.camera);
         engineProfiler.addTiming('simsMs', performance.now() - simT);
         this.lastFrame = clock.frame;
-      } else if (clock.frame !== this.lastFrame) {
-        this.runtime.applyAnimation(action, clock.frame, this.draggedId);
-        this.runtime.resetSims();
-        this.lastFrame = clock.frame;
+      } else {
+        if (clock.frame !== this.lastFrame) {
+          this.runtime.applyAnimation(action, clock.frame, this.draggedId);
+          this.runtime.resetSims();
+          this.lastFrame = clock.frame;
+        }
+        // Always allow active VFX objects to preview live in the editor viewport
+        for (const rt of this.runtime.runtimes.values()) {
+          if (rt.vfx && rt.group.visible) {
+            rt.vfx.step(dt, view.camera);
+          }
+        }
       }
     }
 

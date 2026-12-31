@@ -1,18 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import {
-  AlertCircle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Copy,
-  Eye,
-  EyeOff,
-  KeyRound,
-  Loader2,
-  Lock,
-  Mail,
-  User,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
 
@@ -23,7 +10,7 @@ interface LoginScreenProps {
 type AuthView = 'login' | 'register' | 'forgot';
 type ForgotStep = 'request' | 'confirm';
 
-const PRISM_LOGO_SRC = '/assets/prism-logo.png';
+const PRISM_LOGO_SRC = '/assets/aistudio/download_e48a30da.webp';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 export function LoginScreen({ onSuccess }: LoginScreenProps) {
@@ -308,7 +295,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                   onClick={() => (forgotStep === 'confirm' ? setForgotStep('request') : switchView('login'))}
                   disabled={loading}
                 >
-                  <ArrowLeft size={14} />
+                  <PrismIcons.ArrowLeft size={14} />
                   <span>{forgotStep === 'confirm' ? 'Alterar e-mail' : 'Voltar para o login'}</span>
                 </button>
 
@@ -326,7 +313,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     <label className="pm-field">
                       <span className="pm-field-label">E-mail</span>
                       <div className="pm-input-wrap">
-                        <Mail size={16} className="pm-input-icon" />
+                        <PrismIcons.Envelope size={16} className="pm-input-icon" />
                         <input
                           ref={emailRef}
                           type="email"
@@ -349,9 +336,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                       {statusText ? (
                         <>
                           {statusTone === 'success' ? (
-                            <Check size={14} className="pm-feedback-icon" />
+                            <PrismIcons.Check size={14} className="pm-feedback-icon" />
                           ) : (
-                            <AlertCircle size={14} className="pm-feedback-icon" />
+                            <PrismIcons.CircleExclamation size={14} className="pm-feedback-icon" />
                           )}
                           <span className="pm-feedback-text">{statusText}</span>
                         </>
@@ -363,7 +350,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                         {loading ? 'Gerando código...' : 'Continuar'}
                       </span>
                       <span className="pm-submit-icon" aria-hidden="true">
-                        {loading ? <Loader2 size={16} className="pm-spin" /> : <ArrowRight size={16} />}
+                        {loading ? <PrismIcons.Refresh size={16} className="pm-spin" /> : <PrismIcons.ArrowRight size={16} />}
                       </span>
                     </button>
                   </form>
@@ -381,7 +368,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                           onClick={handleCopyCode}
                           aria-label="Copiar código de verificação"
                         >
-                          {codeCopied ? <Check size={14} /> : <Copy size={14} />}
+                          {codeCopied ? <PrismIcons.Check size={14} /> : <PrismIcons.Copy size={14} />}
                           <span>{codeCopied ? 'Copiado' : 'Copiar'}</span>
                         </button>
                       </div>
@@ -390,7 +377,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     <label className="pm-field">
                       <span className="pm-field-label">Código de verificação</span>
                       <div className="pm-input-wrap">
-                        <KeyRound size={16} className="pm-input-icon" />
+                        <PrismIcons.Key size={16} className="pm-input-icon" />
                         <input
                           ref={codeRef}
                           type="text"
@@ -410,7 +397,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     <div className="pm-field">
                       <label htmlFor="pm-new-password" className="pm-field-label">Nova senha</label>
                       <div className="pm-input-wrap">
-                        <Lock size={16} className="pm-input-icon" />
+                        <PrismIcons.Lock size={16} className="pm-input-icon" />
                         <input
                           id="pm-new-password"
                           type={showNewPassword ? 'text' : 'password'}
@@ -429,7 +416,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                           onClick={() => setShowNewPassword((v) => !v)}
                           aria-label={showNewPassword ? 'Ocultar nova senha' : 'Mostrar nova senha'}
                         >
-                          {showNewPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                          {showNewPassword ? <PrismIcons.EyeSlash size={15} /> : <PrismIcons.Eye size={15} />}
                         </button>
                       </div>
                     </div>
@@ -437,7 +424,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     <label className="pm-field">
                       <span className="pm-field-label">Confirmar nova senha</span>
                       <div className="pm-input-wrap">
-                        <Lock size={16} className="pm-input-icon" />
+                        <PrismIcons.Lock size={16} className="pm-input-icon" />
                         <input
                           type={showNewPassword ? 'text' : 'password'}
                           name="confirm-password"
@@ -458,9 +445,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                       {statusText ? (
                         <>
                           {statusTone === 'success' ? (
-                            <Check size={14} className="pm-feedback-icon" />
+                            <PrismIcons.Check size={14} className="pm-feedback-icon" />
                           ) : (
-                            <AlertCircle size={14} className="pm-feedback-icon" />
+                            <PrismIcons.CircleExclamation size={14} className="pm-feedback-icon" />
                           )}
                           <span className="pm-feedback-text">{statusText}</span>
                         </>
@@ -472,7 +459,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                         {loading ? 'Redefinindo...' : 'Redefinir senha'}
                       </span>
                       <span className="pm-submit-icon" aria-hidden="true">
-                        {loading ? <Loader2 size={16} className="pm-spin" /> : <ArrowRight size={16} />}
+                        {loading ? <PrismIcons.Refresh size={16} className="pm-spin" /> : <PrismIcons.ArrowRight size={16} />}
                       </span>
                     </button>
 
@@ -526,7 +513,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     <label className="pm-field">
                       <span className="pm-field-label">Nome completo</span>
                       <div className="pm-input-wrap">
-                        <User size={16} className="pm-input-icon" />
+                        <PrismIcons.Person size={16} className="pm-input-icon" />
                         <input
                           ref={nameRef}
                           type="text"
@@ -544,7 +531,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                   <label className="pm-field">
                     <span className="pm-field-label">E-mail</span>
                     <div className="pm-input-wrap">
-                      <Mail size={16} className="pm-input-icon" />
+                      <PrismIcons.Envelope size={16} className="pm-input-icon" />
                       <input
                         ref={emailRef}
                         type="email"
@@ -573,7 +560,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                       ) : null}
                     </div>
                     <div className="pm-input-wrap">
-                      <Lock size={16} className="pm-input-icon" />
+                      <PrismIcons.Lock size={16} className="pm-input-icon" />
                       <input
                         id="pm-password"
                         type={showPassword ? 'text' : 'password'}
@@ -592,7 +579,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                         onClick={() => setShowPassword((v) => !v)}
                         aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
                       >
-                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                        {showPassword ? <PrismIcons.EyeSlash size={15} /> : <PrismIcons.Eye size={15} />}
                       </button>
                     </div>
                   </div>
@@ -605,9 +592,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     {statusText ? (
                       <>
                         {statusTone === 'success' ? (
-                          <Check size={14} className="pm-feedback-icon" />
+                          <PrismIcons.Check size={14} className="pm-feedback-icon" />
                         ) : (
-                          <AlertCircle size={14} className="pm-feedback-icon" />
+                          <PrismIcons.CircleExclamation size={14} className="pm-feedback-icon" />
                         )}
                         <span className="pm-feedback-text">{statusText}</span>
                       </>
@@ -621,7 +608,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                         : (view === 'login' ? 'Entrar' : 'Criar conta')}
                     </span>
                     <span className="pm-submit-icon" aria-hidden="true">
-                      {loading ? <Loader2 size={16} className="pm-spin" /> : <ArrowRight size={16} />}
+                      {loading ? <PrismIcons.Refresh size={16} className="pm-spin" /> : <PrismIcons.ArrowRight size={16} />}
                     </span>
                   </button>
                 </form>

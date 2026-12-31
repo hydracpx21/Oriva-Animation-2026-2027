@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Download, Maximize2, RotateCw, Save, X } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
@@ -15,6 +15,7 @@ import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
 import { VisualScriptingEditor } from './VisualScriptingEditor';
 import { LuauScriptEditor } from './LuauScriptEditor';
+import { VfxEditorWorkspace } from './VfxEditorWorkspace';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
 import { SettingsMenu } from '../settings/SettingsMenu';
@@ -387,11 +388,11 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       {isPortrait && (
         <div className="mobile-landscape-guard" role="dialog" aria-modal="true" aria-label="Orientação horizontal recomendada">
           <div className="mobile-landscape-card">
-            <RotateCw size={28} />
+            <PrismIcons.Redo size={28} />
             <b>Modo Horizontal Obrigatório</b>
             <p>Gire seu celular para a posição horizontal para utilizar a PRISM ENGINE com o layout completo.</p>
             <button type="button" className="btn primary" onClick={() => void enterHorizontalFullscreen()}>
-              <Maximize2 size={14} /> Ativar Tela Cheia Horizontal
+              <PrismIcons.Expand size={14} /> Ativar Tela Cheia Horizontal
             </button>
           </div>
         </div>
@@ -408,7 +409,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
         <Modal title="Imagem renderizada" onClose={() => setPreview(null)} wide
           footer={<>
             <button className="btn ghost" onClick={() => setPreview(null)}>Fechar</button>
-            <a className="btn primary" href={preview.url} download={preview.name}><Download size={14} /> Baixar PNG</a>
+            <a className="btn primary" href={preview.url} download={preview.name}><PrismIcons.Download size={14} /> Baixar PNG</a>
           </>}>
           <img src={preview.url} alt="Render" style={{ width: '100%', borderRadius: 8, border: '1px solid var(--line)' }} />
           <div className="muted mono" style={{ fontSize: 10 }}>{preview.name}</div>
@@ -418,6 +419,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
       <VisualScriptingEditor />
       <LuauScriptEditor />
+      <VfxEditorWorkspace />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
       <SettingsMenu hideTrigger onCloseApp={back} />
@@ -427,7 +429,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
           footer={<>
             <button className="btn ghost" onClick={() => setShowExit(false)}>Cancelar</button>
             <button className="btn danger" onClick={() => { setShowExit(false); exit(); }}>
-              <X size={13} /> Sair sem salvar
+              <PrismIcons.Xmark size={13} /> Sair sem salvar
             </button>
             <button className="btn primary" onClick={async () => {
               const ok = await save(true, true);
@@ -436,11 +438,11 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
                 exit();
               }
             }}>
-              <Save size={13} /> Salvar e sair
+              <PrismIcons.FileArrowDown size={13} /> Salvar e sair
             </button>
           </>}>
           <div style={{ display: 'flex', gap: 10 }}>
-            <AlertTriangle size={18} color="var(--warn)" style={{ flex: 'none', marginTop: 1 }} />
+            <PrismIcons.Warning size={18} style={{ color: 'var(--warn)', flex: 'none', marginTop: 1 }} />
             <div>
               <b>Alterações não salvas</b>
               <p className="muted" style={{ lineHeight: 1.6 }}>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, Download, Image as ImageIcon, Video } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { getViewportRenderer } from '../../engine/render/bridge';
@@ -68,19 +68,29 @@ export function RenderDialog({ onClose }: { onClose: () => void }) {
     <Modal title="Renderização" onClose={() => { if (!busy) onClose(); }} wide
       footer={<>
         <button className="btn ghost" onClick={onClose} disabled={busy}>Fechar</button>
-        <button className="btn" onClick={() => render('image')} disabled={busy}><ImageIcon size={14} /> Renderizar imagem</button>
-        <button className="btn primary" onClick={() => render('video')} disabled={busy}><Video size={14} /> Renderizar animação</button>
+        <button className="btn" onClick={() => render('image')} disabled={busy}><PrismIcons.Picture size={14} /> Renderizar imagem</button>
+        <button className="btn primary" onClick={() => render('video')} disabled={busy}><PrismIcons.Video size={14} /> Renderizar animação</button>
       </>}>
       <div className="form-grid">
         <label className="field col"><span className="muted">Resolução</span>
           <SelectField value={`${project.render.width}x${project.render.height}`}
             onChange={(v) => { const [w, h] = v.split('x').map(Number); updateRender({ width: w, height: h }); }}
             options={[
+              { value: '3840x2160', label: '3840 × 2160 · 4K UHD' },
+              { value: '2560x1440', label: '2560 × 1440 · 2K QHD' },
               { value: '1920x1080', label: '1920 × 1080 · Full HD' },
               { value: '1280x720', label: '1280 × 720 · HD' },
-              { value: '3840x2160', label: '3840 × 2160 · 4K' },
-              { value: '1080x1920', label: '1080 × 1920 · vertical' },
-              { value: '1080x1080', label: '1080 × 1080 · quadrado' },
+              { value: '1080x1920', label: '1080 × 1920 · Vertical' },
+              { value: '1080x1080', label: '1080 × 1080 · Quadrado' },
+            ]} />
+        </label>
+        <label className="field col"><span className="muted">Qualidade gráfica</span>
+          <SelectField value={project.render.quality}
+            onChange={(v) => updateRender({ quality: v as 'rascunho' | 'boa' | 'final' })}
+            options={[
+              { value: 'final', label: 'Ultra PBR (4K / Full HD)' },
+              { value: 'boa', label: 'Alta' },
+              { value: 'rascunho', label: 'Rascunho rápido' },
             ]} />
         </label>
         <label className="field col"><span className="muted">Taxa de quadros</span>
@@ -95,7 +105,7 @@ export function RenderDialog({ onClose }: { onClose: () => void }) {
       </div>
       <ToggleRow label="Fundo transparente" on={project.render.transparent} onChange={(v) => updateRender({ transparent: v })} />
       <div className="muted" style={{ fontSize: 11, lineHeight: 1.6, display: 'flex', gap: 8 }}>
-        <Camera size={14} style={{ flex: 'none', marginTop: 1 }} />
+        <PrismIcons.Camera size={14} style={{ flex: 'none', marginTop: 1 }} />
         <span>
           {activeData ? (
             <>Câmera ativa: <b>{activeCamera?.name}</b> · {activeData.focalLength?.toFixed(0)} mm · f/{activeData.aperture?.toFixed(1)} · {activeData.aspect} · saída {effective.width} × {effective.height} px.</>
@@ -114,7 +124,7 @@ export function RenderDialog({ onClose }: { onClose: () => void }) {
           <div className="progress"><div style={{ width: `${Math.max(2, progress * 100)}%` }} /></div>
         </div>
       )}
-      {message && <div className="badge accent" style={{ alignSelf: 'flex-start' }}><Download size={10} /> {message}</div>}
+      {message && <div className="badge accent" style={{ alignSelf: 'flex-start' }}><PrismIcons.Download size={10} /> {message}</div>}
       {error && <div className="badge" style={{ color: 'var(--danger)', alignSelf: 'flex-start' }}>{error}</div>}
     </Modal>
   );

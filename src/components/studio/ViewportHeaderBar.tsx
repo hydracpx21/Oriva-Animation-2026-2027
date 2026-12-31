@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Bone, Box, Brush, Camera, Check, ChevronDown, Crosshair, Eye, Focus,
-  Globe, Grid2x2, Lock, Magnet, Maximize2, Minimize2, Mountain, MousePointer2,
-  Move3d, Palette, Plus, Rotate3d, Scaling, Scan, ShieldCheck, SlidersHorizontal, Square,
-  SquareDashedMousePointer, Sun, Unlock, X,
-} from 'lucide-react';
+
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { getViewportRenderer, openViewportContextMenu } from '../../engine/render/bridge';
 import type { PivotMode } from '../../types';
@@ -28,10 +24,10 @@ const PIVOT_OPTIONS: Array<{ value: PivotMode; label: string }> = [
 ];
 
 const SHADING_OPTIONS = [
-  { value: 'material', label: 'Material', icon: Palette },
-  { value: 'solid', label: 'Sólido', icon: Box },
-  { value: 'wireframe', label: 'Arame', icon: Grid2x2 },
-  { value: 'rendered', label: 'Renderizado', icon: Sun },
+  { value: 'material', label: 'Material', icon: PrismIcons.Palette },
+  { value: 'solid', label: 'Sólido', icon: PrismIcons.Cube },
+  { value: 'wireframe', label: 'Arame', icon: PrismIcons.LayoutCells },
+  { value: 'rendered', label: 'Renderizado', icon: PrismIcons.Sun },
 ] as const;
 
 interface Props {
@@ -198,7 +194,7 @@ export function ViewportHeaderBar({
                     if (!closed) onCloseScene();
                   }}
                 >
-                  <X size={11} />
+                  <PrismIcons.Xmark size={11} />
                 </button>
               </div>
             );
@@ -207,11 +203,11 @@ export function ViewportHeaderBar({
             ref={addSceneBtnRef}
             type="button"
             className="vp-scene-tab-add"
-            title="Nova cena (3D ou 2D / HUD)"
+            title="Nova cena (3D ou 2D)"
             aria-label="Criar nova cena"
             onClick={() => togglePop('newScene')}
           >
-            <Plus size={12} />
+            <PrismIcons.Plus size={12} />
           </button>
         </div>
       </div>
@@ -227,7 +223,7 @@ export function ViewportHeaderBar({
               title="Selecionar"
               onClick={() => setTool('select')}
             >
-              <MousePointer2 size={13} />
+              <PrismIcons.Hand size={13} />
             </button>
             <button
               type="button"
@@ -235,7 +231,7 @@ export function ViewportHeaderBar({
               title="Mover (G)"
               onClick={() => setTool('move')}
             >
-              <Move3d size={13} />
+              <PrismIcons.Move size={13} />
             </button>
             <button
               type="button"
@@ -243,7 +239,7 @@ export function ViewportHeaderBar({
               title="Girar (R)"
               onClick={() => setTool('rotate')}
             >
-              <Rotate3d size={13} />
+              <PrismIcons.Refresh size={13} />
             </button>
             <button
               type="button"
@@ -251,7 +247,7 @@ export function ViewportHeaderBar({
               title="Escalar (S)"
               onClick={() => setTool('scale')}
             >
-              <Scaling size={13} />
+              <PrismIcons.Expand size={13} />
             </button>
           </div>
 
@@ -264,7 +260,7 @@ export function ViewportHeaderBar({
               title={`Espaço: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
               onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
             >
-              <Globe size={12} />
+              <PrismIcons.Globe size={12} />
             </button>
             <button
               type="button"
@@ -272,7 +268,7 @@ export function ViewportHeaderBar({
               title="Encaixe (Snap)"
               onClick={() => setSnap(!snap)}
             >
-              <Magnet size={12} />
+              <PrismIcons.Magnet size={12} />
             </button>
             <button
               type="button"
@@ -280,7 +276,7 @@ export function ViewportHeaderBar({
               title="Seleção por caixa"
               onClick={() => setBoxSelectMode(!boxSelectMode)}
             >
-              <SquareDashedMousePointer size={12} />
+              <PrismIcons.SquareDashedCircle size={12} />
             </button>
             <button
               type="button"
@@ -288,7 +284,7 @@ export function ViewportHeaderBar({
               title={is2d ? 'Levar Cursor 2D para seleção' : 'Levar Cursor 3D para seleção'}
               onClick={() => snapCursorToSelection()}
             >
-              <Crosshair size={12} />
+              <PrismIcons.Target size={12} />
             </button>
           </div>
 
@@ -315,7 +311,7 @@ export function ViewportHeaderBar({
               onClick={() => togglePop('view')}
             >
               <span>Visualizar</span>
-              <ChevronDown size={11} />
+              <PrismIcons.ChevronDown size={11} />
             </button>
           </div>
           </div>
@@ -328,7 +324,7 @@ export function ViewportHeaderBar({
               onClick={() => setShowColliders(!showColliders)}
               style={showColliders ? { color: '#14d8b4' } : undefined}
             >
-              <ShieldCheck size={12} />
+              <PrismIcons.ShieldCheck size={12} />
             </button>
             <button
               type="button"
@@ -336,7 +332,7 @@ export function ViewportHeaderBar({
               title="Focar seleção (F)"
               onClick={() => getViewportRenderer()?.focusSelection()}
             >
-              <Focus size={12} />
+              <PrismIcons.Target size={12} />
             </button>
             <button
               type="button"
@@ -344,7 +340,7 @@ export function ViewportHeaderBar({
               title={orbitLocked ? 'Destravar câmera' : 'Travar câmera'}
               onClick={() => setOrbitLocked(!orbitLocked)}
             >
-              {orbitLocked ? <Lock size={12} /> : <Unlock size={12} />}
+              {orbitLocked ? <PrismIcons.Lock size={12} /> : <PrismIcons.LockOpen size={12} />}
             </button>
             <button
               type="button"
@@ -355,7 +351,7 @@ export function ViewportHeaderBar({
                 openViewportContextMenu(rect.left - 120, rect.bottom + 4);
               }}
             >
-              <SlidersHorizontal size={12} />
+              <PrismIcons.Sliders size={12} />
             </button>
           </div>
         </div>
@@ -370,26 +366,26 @@ export function ViewportHeaderBar({
         >
           <div className="menu-title">Modo de edição</div>
           <button type="button" className="menu-row" onClick={() => selectModeTarget('object')}>
-            {mode === 'object' ? <Check size={13} /> : <MousePointer2 size={13} />}
+            {mode === 'object' ? <PrismIcons.Check size={13} /> : <PrismIcons.Compass size={13} />}
             <span>Modo Objeto</span>
             <span className="kbd">Tab</span>
           </button>
           {!is2d && (
             <>
               <button type="button" className="menu-row" onClick={() => selectModeTarget('edit')}>
-                {mode === 'edit' ? <Check size={13} /> : <Scan size={13} />}
+                {mode === 'edit' ? <PrismIcons.Check size={13} /> : <PrismIcons.Frame size={13} />}
                 <span>Modo Edição</span>
               </button>
               <button type="button" className="menu-row" onClick={() => selectModeTarget('sculpt')}>
-                {mode === 'sculpt' ? <Check size={13} /> : <Brush size={13} />}
+                {mode === 'sculpt' ? <PrismIcons.Check size={13} /> : <PrismIcons.Brush size={13} />}
                 <span>Modo Escultura</span>
               </button>
               <button type="button" className="menu-row" onClick={() => selectModeTarget('pose')}>
-                {mode === 'pose' ? <Check size={13} /> : <Bone size={13} />}
+                {mode === 'pose' ? <PrismIcons.Check size={13} /> : <PrismIcons.PersonRig size={13} />}
                 <span>Modo Pose (Rigging)</span>
               </button>
               <button type="button" className="menu-row" onClick={() => selectModeTarget('terrain')}>
-                {mode === 'terrain' ? <Check size={13} /> : <Mountain size={13} />}
+                {mode === 'terrain' ? <PrismIcons.Check size={13} /> : <PrismIcons.Terrain size={13} />}
                 <span>Editor de Terreno</span>
               </button>
             </>
@@ -403,18 +399,18 @@ export function ViewportHeaderBar({
               className="menu-row"
               onClick={() => { setPivotMode(p.value); setPopOpen(null); }}
             >
-              {pivotMode === p.value ? <Check size={13} /> : <span style={{ width: 13 }} />}
+              {pivotMode === p.value ? <PrismIcons.Check size={13} /> : <span style={{ width: 13 }} />}
               <span>{is2d && p.value === 'cursor' ? 'Cursor 2D' : p.label}</span>
             </button>
           ))}
           <div className="menu-sep" />
           <div className="menu-title">Dimensão da Cena</div>
           <button type="button" className="menu-row" onClick={() => { setEngineMode('3d'); setPopOpen(null); }}>
-            {engineMode === '3d' ? <Check size={13} /> : <Box size={13} />}
+            {engineMode === '3d' ? <PrismIcons.Check size={13} /> : <PrismIcons.Cube size={13} />}
             <span>Cena 3D (XYZ)</span>
           </button>
           <button type="button" className="menu-row" onClick={() => { setEngineMode('2d'); setPopOpen(null); }}>
-            {engineMode === '2d' ? <Check size={13} /> : <Square size={13} />}
+            {engineMode === '2d' ? <PrismIcons.Check size={13} /> : <PrismIcons.Square size={13} />}
             <span>Cena 2D (XY)</span>
           </button>
         </div>,
@@ -438,7 +434,7 @@ export function ViewportHeaderBar({
                 className="menu-row"
                 onClick={() => { setShading(opt.value); setPopOpen(null); }}
               >
-                {shading === opt.value ? <Check size={13} /> : <Icon size={13} />}
+                {shading === opt.value ? <PrismIcons.Check size={13} /> : <Icon size={13} />}
                 <span>{opt.label}</span>
               </button>
             );
@@ -463,15 +459,15 @@ export function ViewportHeaderBar({
           <div className="menu-sep" />
           <div className="menu-title">Exibição</div>
           <button type="button" className="menu-row" onClick={() => setShowOverlays(!showOverlays)}>
-            {showOverlays ? <Check size={13} /> : <Eye size={13} />}
+            {showOverlays ? <PrismIcons.Check size={13} /> : <PrismIcons.Eye size={13} />}
             <span>Sobreposições</span>
           </button>
           <button type="button" className="menu-row" onClick={() => setShowGrid(!showGrid)}>
-            {showGrid ? <Check size={13} /> : <Grid2x2 size={13} />}
+            {showGrid ? <PrismIcons.Check size={13} /> : <PrismIcons.LayoutCells size={13} />}
             <span>Grade do piso</span>
           </button>
           <button type="button" className="menu-row" onClick={() => setShowColliders(!showColliders)}>
-            {showColliders ? <Check size={13} /> : <ShieldCheck size={13} />}
+            {showColliders ? <PrismIcons.Check size={13} /> : <PrismIcons.ShieldCheck size={13} />}
             <span>Colisões visíveis</span>
           </button>
           {activeCameraId && (
@@ -480,13 +476,13 @@ export function ViewportHeaderBar({
               className="menu-row"
               onClick={() => { setCameraView(!cameraView); setPopOpen(null); }}
             >
-              {cameraView ? <Check size={13} /> : <Camera size={13} />}
+              {cameraView ? <PrismIcons.Check size={13} /> : <PrismIcons.Camera size={13} />}
               <span>Pré-visualizar câmera</span>
             </button>
           )}
           {!is2d && (
             <button type="button" className="menu-row" onClick={() => { setOrthographic(!orthographic); setPopOpen(null); }}>
-              {orthographic ? <Check size={13} /> : <Square size={13} />}
+              {orthographic ? <PrismIcons.Check size={13} /> : <PrismIcons.Square size={13} />}
               <span>Projeção ortográfica</span>
               <span className="kbd">5</span>
             </button>
@@ -508,7 +504,7 @@ export function ViewportHeaderBar({
             className="menu-row"
             onClick={() => { createNewScene('3d'); setPopOpen(null); }}
           >
-            <Box size={13} />
+            <PrismIcons.Cube size={13} />
             <span>Cena 3D</span>
           </button>
           <button
@@ -516,25 +512,9 @@ export function ViewportHeaderBar({
             className="menu-row"
             onClick={() => { createNewScene('2d'); setPopOpen(null); }}
           >
-            <Square size={13} />
+            <PrismIcons.Square size={13} />
             <span>Cena 2D</span>
           </button>
-          {!is2d && (
-            <>
-              <div className="menu-sep" />
-              <button
-                type="button"
-                className="menu-row"
-                onClick={() => {
-                  createNewScene('2d', { name: 'HUD 2D', linkAsHud: true });
-                  setPopOpen(null);
-                }}
-              >
-                <Square size={13} />
-                <span>Cena 2D vinculada como HUD</span>
-              </button>
-            </>
-          )}
         </div>,
         document.body,
       )}

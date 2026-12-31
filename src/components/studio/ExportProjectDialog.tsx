@@ -1,17 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Check,
-  Copy,
-  Download,
-  FileCode2,
-  ImagePlus,
-  Laptop,
-  Loader2,
-  Plus,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { ColorWheelPicker } from '../ui/ColorWheelPicker';
 import type { ExportPlatform, ExportPreset } from '../../types';
@@ -87,7 +75,7 @@ function PlatformMark({ platform, size = 16 }: { platform: ExportPlatform; size?
         </svg>
       );
     case 'macos':
-      return <Laptop size={size} />;
+      return <PrismIcons.Display size={size} />;
   }
 }
 
@@ -329,7 +317,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
             onClick={onClose}
             aria-label="Fechar"
           >
-            <X size={15} />
+            <PrismIcons.Xmark size={15} />
           </button>
         </header>
 
@@ -377,7 +365,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
                 title="Novo preset"
                 aria-expanded={addMenuOpen}
               >
-                <Plus size={13} />
+                <PrismIcons.Plus size={13} />
                 <span>Novo</span>
               </button>
 
@@ -443,7 +431,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
                   className="btn ghost small oxp-rail-action"
                   onClick={duplicateSelected}
                 >
-                  <Copy size={12} />
+                  <PrismIcons.Copy size={12} />
                   <span>Duplicar</span>
                 </button>
                 <button
@@ -451,7 +439,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
                   className="btn ghost small oxp-rail-action is-danger"
                   onClick={deleteSelected}
                 >
-                  <Trash2 size={12} />
+                  <PrismIcons.Trash size={12} />
                   <span>Excluir</span>
                 </button>
               </div>
@@ -1238,7 +1226,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
                           {selected.iconDataUrl ? (
                             <img src={selected.iconDataUrl} alt="Ícone do app" />
                           ) : (
-                            <ImagePlus size={24} strokeWidth={1.5} />
+                            <PrismIcons.Picture size={24} />
                           )}
                         </div>
                         <input
@@ -1254,7 +1242,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
                             className="btn small"
                             onClick={() => iconInputRef.current?.click()}
                           >
-                            <Upload size={12} />
+                            <PrismIcons.Upload size={12} />
                             <span>{selected.iconDataUrl ? 'Trocar' : 'Ícone'}</span>
                           </button>
                           {selected.iconDataUrl && (
@@ -1463,7 +1451,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
                         <ul className="oxp-file-list">
                           {outputFiles.map((file) => (
                             <li key={file} className="oxp-file-item">
-                              <FileCode2 size={12} aria-hidden="true" />
+                              <PrismIcons.FileCode size={12} aria-hidden="true" />
                               <span>{file}</span>
                             </li>
                           ))}
@@ -1496,7 +1484,7 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
               <span className="oxp-msg is-warn">{validationErrors[0]}</span>
             ) : lastResult ? (
               <span className="oxp-msg is-ok">
-                <Check size={13} aria-hidden="true" />
+                <PrismIcons.Check size={13} aria-hidden="true" />
                 <span>
                   {lastResult.filename} · {formatBytes(lastResult.sizeBytes)}
                   {lastResult.isZip ? ` · ${lastResult.fileCount} arquivos` : ''}
@@ -1522,9 +1510,9 @@ export function ExportProjectDialog({ onClose }: { onClose: () => void }) {
               onClick={() => void handleExport()}
             >
               {exporting ? (
-                <Loader2 size={14} className="oxp-spin" />
+                <PrismIcons.Refresh size={14} className="oxp-spin" />
               ) : (
-                <Download size={14} />
+                <PrismIcons.Download size={14} />
               )}
               <span>{exportCtaLabel()}</span>
             </button>

@@ -1,7 +1,5 @@
 import { useEffect } from 'react';
-import {
-  AlertCircle, ArrowRight, CheckCircle2, Download, Loader2, ShieldCheck,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { Modal } from '../ui/controls';
 import { formatBytes, useUpdaterStore } from '../../updater/updateService';
 
@@ -53,14 +51,14 @@ export function UpdateModal() {
                 Depois
               </button>
               <button type="button" className="btn primary" onClick={() => void startUpdate()}>
-                <Download size={14} /> Atualizar agora
+                <PrismIcons.Download size={14} /> Atualizar agora
               </button>
             </>
           )}
 
           {status === 'downloading' && (
             <button type="button" className="btn ghost" disabled>
-              <Loader2 size={14} className="net-spin" /> Atualizando...
+              <PrismIcons.Refresh size={14} className="net-spin" /> Atualizando...
             </button>
           )}
 
@@ -70,7 +68,7 @@ export function UpdateModal() {
                 Depois
               </button>
               <button type="button" className="btn" onClick={() => void openPermissionAndWait()}>
-                <ShieldCheck size={14} /> Autorizar
+                <PrismIcons.ShieldCheck size={14} /> Autorizar
               </button>
               <button type="button" className="btn primary" onClick={() => void retryInstall()}>
                 Instalar agora
@@ -97,7 +95,7 @@ export function UpdateModal() {
                 Depois
               </button>
               <button type="button" className="btn primary" onClick={() => void startUpdate()}>
-                <Download size={14} /> Tentar novamente
+                <PrismIcons.Download size={14} /> Tentar novamente
               </button>
             </>
           )}
@@ -107,7 +105,7 @@ export function UpdateModal() {
       <div className="updater-modal-body">
         <div className="updater-version-row">
           <span className="updater-version-pill">v{currentVersion}</span>
-          <ArrowRight size={14} aria-hidden="true" />
+          <PrismIcons.ArrowRight size={14} aria-hidden="true" />
           <span className="updater-version-pill is-new">v{release.version}</span>
           {release.apk.size > 0 && (
             <span className="updater-size">{formatBytes(release.apk.size)}</span>
@@ -123,7 +121,7 @@ export function UpdateModal() {
         )}
 
         <div className="updater-preserve-note">
-          <ShieldCheck size={15} aria-hidden="true" />
+          <PrismIcons.ShieldCheck size={15} aria-hidden="true" />
           <span>
             A atualização instala por cima da versão atual e preserva todos os seus projetos e configurações.
           </span>
@@ -147,7 +145,7 @@ export function UpdateModal() {
 
         {status === 'permission_required' && (
           <div className="updater-callout is-warn" role="status">
-            <AlertCircle size={15} aria-hidden="true" />
+            <PrismIcons.CircleExclamation size={15} aria-hidden="true" />
             <span>
               Autorize o Android a instalar atualizações da PRISM ENGINE e depois toque em <b>Instalar agora</b>.
             </span>
@@ -156,7 +154,7 @@ export function UpdateModal() {
 
         {status === 'installer_opened' && (
           <div className="updater-callout is-ok" role="status">
-            <CheckCircle2 size={15} aria-hidden="true" />
+            <PrismIcons.CircleCheck size={15} aria-hidden="true" />
             <span>
               {isAndroidNative
                 ? 'Instalador do Android aberto. Confirme para concluir a atualização.'
@@ -167,7 +165,7 @@ export function UpdateModal() {
 
         {status === 'error' && error && (
           <div className="updater-callout is-err" role="alert">
-            <AlertCircle size={15} aria-hidden="true" />
+            <PrismIcons.CircleExclamation size={15} aria-hidden="true" />
             <span>{error}</span>
           </div>
         )}

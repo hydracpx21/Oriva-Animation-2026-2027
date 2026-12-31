@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { BookmarkPlus, KeyRound, Smile, Trash2, Zap } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio, activeAction } from '../../../store/studioStore';
 import { clock } from '../../../store/clock';
 import { notify } from '../../../store/toastStore';
@@ -107,7 +107,7 @@ export function FacialAnimPanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Smile size={14} />
+          <PrismIcons.Smile size={14} />
           <b>Controle manual de blendshapes</b>
         </div>
         <Field label="Personagem / Malha alvo">
@@ -133,7 +133,7 @@ export function FacialAnimPanel() {
             ))}
             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
               <button className="btn primary" onClick={bakeExpression}>
-                <KeyRound size={13} /> Gravar no frame {Math.round(clock.frame)}
+                <PrismIcons.Diamond size={13} /> Gravar no frame {Math.round(clock.frame)}
               </button>
               <button className="btn" onClick={() => applySlot(EMPTY_EXPR)}>Zerar rosto</button>
             </div>
@@ -145,7 +145,7 @@ export function FacialAnimPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <BookmarkPlus size={14} />
+          <PrismIcons.Bookmark size={14} />
           <b>Biblioteca manual de emoções</b>
         </div>
         <div className="row" style={{ gap: 6 }}>
@@ -161,14 +161,14 @@ export function FacialAnimPanel() {
               <span>{s.name}</span>
               <div className="row" style={{ gap: 4 }}>
                 <button className="btn small" onClick={() => applySlot(s.weights)}>Aplicar</button>
-                <button className="iconbtn" onClick={() => removeSlot(s.id)} title="Remover"><Trash2 size={12} /></button>
+                <button className="iconbtn" onClick={() => removeSlot(s.id)} title="Remover"><PrismIcons.Trash size={12} /></button>
               </div>
             </div>
           ))}
         </div>
 
         <div className="pro-card-head" style={{ marginTop: 10 }}>
-          <Zap size={14} />
+          <PrismIcons.Bolt size={14} />
           <b>Ciclo manual de piscadas</b>
         </div>
         <div className="pro-two-col">
@@ -179,7 +179,7 @@ export function FacialAnimPanel() {
         </div>
         <SliderField label="Intensidade" value={blinkIntensity} min={0.1} max={1} step={0.05} onChange={setBlinkIntensity} />
         <button className="btn" disabled={!target} onClick={generateBlinkCycle}>
-          <KeyRound size={13} /> Gravar piscadas na timeline
+          <PrismIcons.Diamond size={13} /> Gravar piscadas na timeline
         </button>
       </div>
     </div>

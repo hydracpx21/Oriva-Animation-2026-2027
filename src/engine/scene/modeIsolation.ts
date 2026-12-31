@@ -30,7 +30,7 @@ export function is3DOnlyObject(obj: SceneObject | null | undefined): boolean {
     if (obj.godotNode?.mode === '2d') return false;
     return obj.camera?.projection !== 'orthographic';
   }
-  if (obj.kind === 'particles') {
+  if (obj.kind === 'particles' || obj.kind === 'vfx') {
     return obj.godotNode?.mode !== '2d';
   }
   if (obj.kind === 'light') {

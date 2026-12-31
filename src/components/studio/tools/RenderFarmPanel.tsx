@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Download, Pause, Play, Plus, RefreshCw, RotateCcw, Server, Square, Trash2 } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio } from '../../../store/studioStore';
 import { notify } from '../../../store/toastStore';
 import { renderFarm, type FarmJob, type FarmStateSnapshot } from '../../../engine/render/renderFarm';
@@ -60,11 +60,11 @@ export function RenderFarmPanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Server size={14} />
+          <PrismIcons.Server size={14} />
           <b>Computadores & Workers</b>
           <span style={{ flex: 1 }} />
           <button className="btn small" onClick={() => renderFarm.discoverTabWorkers()}>
-            <RefreshCw size={12} /> Buscar abas
+            <PrismIcons.Refresh size={12} /> Buscar abas
           </button>
         </div>
 
@@ -85,7 +85,7 @@ export function RenderFarmPanel() {
                 <Toggle on={n.enabled} onChange={() => renderFarm.toggleNode(n.id)} />
                 <button className="btn small" onClick={() => void renderFarm.pingNode(n.id)}>Ping</button>
                 {n.id !== 'local-main' && (
-                  <button className="iconbtn" onClick={() => renderFarm.removeNode(n.id)}><Trash2 size={12} /></button>
+                  <button className="iconbtn" onClick={() => renderFarm.removeNode(n.id)}><PrismIcons.Trash size={12} /></button>
                 )}
               </div>
             </div>
@@ -93,14 +93,14 @@ export function RenderFarmPanel() {
         </div>
 
         <div className="pro-card-head" style={{ marginTop: 8 }}>
-          <Plus size={13} />
+          <PrismIcons.Plus size={13} />
           <b>Conectar nó HTTP externo</b>
         </div>
         <div className="pro-two-col">
           <Field label="Nome"><TextField value={nodeName} onChange={setNodeName} placeholder="PC Render 02" /></Field>
           <Field label="URL do worker"><TextField value={nodeUrl} onChange={setNodeUrl} placeholder="http://192.168.0.15:4100" /></Field>
         </div>
-        <button className="btn primary" onClick={addNode}><Plus size={13} /> Adicionar nó</button>
+        <button className="btn primary" onClick={addNode}><PrismIcons.Plus size={13} /> Adicionar nó</button>
         <div className="muted" style={{ fontSize: 10.5, lineHeight: 1.5 }}>
           Você pode abrir outra aba do Orvia Animation no navegador para dividir blocos automaticamente via BroadcastChannel, ou apontar workers HTTP que aceitem <code>GET /health</code> e <code>POST /render</code>.
         </div>
@@ -108,7 +108,7 @@ export function RenderFarmPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <Play size={14} />
+          <PrismIcons.Play size={14} />
           <b>Fila de renderização distribuída</b>
         </div>
         <Field label="Nome do lote"><TextField value={jobName} onChange={setJobName} placeholder="Ex.: Cena Final" /></Field>
@@ -121,7 +121,7 @@ export function RenderFarmPanel() {
           <Field label="Altura"><NumberField value={height} step={16} onChange={(v) => setHeight(Math.max(90, Math.round(v)))} /></Field>
         </div>
         <div className="row" style={{ gap: 6 }}>
-          <button className="btn primary" onClick={() => createAndRun(true)}><Play size={12} /> Criar e distribuir</button>
+          <button className="btn primary" onClick={() => createAndRun(true)}><PrismIcons.Play size={12} /> Criar e distribuir</button>
           <button className="btn" onClick={() => createAndRun(false)}>Apenas enfileirar</button>
         </div>
 
@@ -141,17 +141,17 @@ export function RenderFarmPanel() {
                   </div>
                   <div className="row" style={{ gap: 4 }}>
                     {job.status !== 'running' && (
-                      <button className="iconbtn" title="Iniciar" onClick={() => void renderFarm.startJob(job.id)}><Play size={12} /></button>
+                      <button className="iconbtn" title="Iniciar" onClick={() => void renderFarm.startJob(job.id)}><PrismIcons.Play size={12} /></button>
                     )}
                     {job.status === 'running' && (
-                      <button className="iconbtn" title="Pausar" onClick={() => renderFarm.pauseJob(job.id)}><Pause size={12} /></button>
+                      <button className="iconbtn" title="Pausar" onClick={() => renderFarm.pauseJob(job.id)}><PrismIcons.Pause size={12} /></button>
                     )}
                     {job.chunks.some((c) => c.status === 'error') && (
-                      <button className="iconbtn" title="Reprocessar falhas" onClick={() => renderFarm.retryFailed(job.id)}><RotateCcw size={12} /></button>
+                      <button className="iconbtn" title="Reprocessar falhas" onClick={() => renderFarm.retryFailed(job.id)}><PrismIcons.Undo size={12} /></button>
                     )}
-                    <button className="iconbtn" title="Cancelar" onClick={() => renderFarm.cancelJob(job.id)}><Square size={11} /></button>
-                    <button className="iconbtn" title="Exportar manifesto JSON" onClick={() => downloadManifest(job)}><Download size={12} /></button>
-                    <button className="iconbtn" title="Excluir" onClick={() => renderFarm.deleteJob(job.id)}><Trash2 size={12} /></button>
+                    <button className="iconbtn" title="Cancelar" onClick={() => renderFarm.cancelJob(job.id)}><PrismIcons.Stop size={11} /></button>
+                    <button className="iconbtn" title="Exportar manifesto JSON" onClick={() => downloadManifest(job)}><PrismIcons.Download size={12} /></button>
+                    <button className="iconbtn" title="Excluir" onClick={() => renderFarm.deleteJob(job.id)}><PrismIcons.Trash size={12} /></button>
                   </div>
                 </div>
                 <div className="farm-bar"><div className="farm-bar-fill" style={{ width: `${pct}%` }} /></div>

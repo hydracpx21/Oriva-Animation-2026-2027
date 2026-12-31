@@ -69,7 +69,7 @@ export interface LightData {
   shadowRadius?: number;
   shadowBias?: number;
   shadowRange?: number;
-  shadowMapSize?: 512 | 1024 | 2048;
+  shadowMapSize?: 512 | 1024 | 2048 | 4096;
   groundColor?: string;
   showGizmo?: boolean;
 }

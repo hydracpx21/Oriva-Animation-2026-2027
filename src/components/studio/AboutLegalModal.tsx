@@ -1,23 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Award,
-  ChevronDown,
-  ChevronRight,
-  Download,
-  ExternalLink,
-  FileText,
-  Info,
-  Mail,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Save,
-  Search,
-  Shield,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { Brand } from '../ui/Brand';
 import { useStudio } from '../../store/studioStore';
 import { filterObjectsForMode } from '../../engine/scene/modeIsolation';
@@ -52,7 +34,7 @@ export function AboutLegalModal() {
   const [editing, setEditing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [licQuery, setLicQuery] = useState('');
-  const [expandedLicId, setExpandedLicId] = useState<string | null>('godot');
+  const [expandedLicId, setExpandedLicId] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
   const project = useStudio((s) => s.project);
@@ -215,11 +197,11 @@ export function AboutLegalModal() {
     });
   };
 
-  const navItems: Array<{ id: AboutLegalTab; label: string; Icon: typeof Info }> = [
-    { id: 'about', label: 'Sobre', Icon: Info },
-    { id: 'credits', label: 'Créditos & Licenças', Icon: Award },
-    { id: 'terms', label: 'Termos de Uso', Icon: FileText },
-    { id: 'privacy', label: 'Privacidade', Icon: Shield },
+  const navItems: Array<{ id: AboutLegalTab; label: string; Icon: typeof PrismIcons.Info }> = [
+    { id: 'about', label: 'Sobre', Icon: PrismIcons.Info },
+    { id: 'credits', label: 'Créditos & Licenças', Icon: PrismIcons.Medal },
+    { id: 'terms', label: 'Termos de Uso', Icon: PrismIcons.FileText },
+    { id: 'privacy', label: 'Privacidade', Icon: PrismIcons.Shield },
   ];
 
   const renderLegalView = (docKey: 'terms' | 'privacy') => {
@@ -256,7 +238,7 @@ export function AboutLegalModal() {
         </div>
 
         <div className="orl-note-banner">
-          <Info size={13} />
+          <PrismIcons.Info size={13} />
           {editing && draft ? (
             <textarea
               className="orl-textarea orl-textarea-sm"
@@ -288,7 +270,7 @@ export function AboutLegalModal() {
                       aria-label="Remover seção"
                       onClick={() => removeLegalSection(docKey, sec.id)}
                     >
-                      <Trash2 size={13} />
+                      <PrismIcons.Trash size={13} />
                     </button>
                   </div>
                   <textarea
@@ -310,12 +292,12 @@ export function AboutLegalModal() {
 
         {editing && draft && (
           <button type="button" className="btn small" onClick={() => addLegalSection(docKey)}>
-            <Plus size={13} /> Adicionar seção
+            <PrismIcons.Plus size={13} /> Adicionar seção
           </button>
         )}
 
         <div className="orl-contact-strip">
-          <Mail size={13} />
+          <PrismIcons.Envelope size={13} />
           <span>
             Contato oficial ({docKey === 'privacy' ? 'Privacidade / Dados' : 'Geral / Jurídico'}):{' '}
             <strong>
@@ -355,7 +337,7 @@ export function AboutLegalModal() {
                   Cancelar
                 </button>
                 <button type="button" className="btn small primary" onClick={saveEdit}>
-                  <Save size={12} /> Salvar
+                  <PrismIcons.Save size={12} /> Salvar
                 </button>
               </>
             ) : (
@@ -372,7 +354,7 @@ export function AboutLegalModal() {
                   }
                   title="Exportar documentos em Markdown"
                 >
-                  <Download size={12} /> MD
+                  <PrismIcons.Download size={12} /> MD
                 </button>
                 <button
                   type="button"
@@ -386,7 +368,7 @@ export function AboutLegalModal() {
                   }
                   title="Exportar documentos editáveis em JSON"
                 >
-                  <Download size={12} /> JSON
+                  <PrismIcons.Download size={12} /> JSON
                 </button>
                 <button
                   type="button"
@@ -394,7 +376,7 @@ export function AboutLegalModal() {
                   onClick={startEdit}
                   title="Editar textos, contatos e seções legais"
                 >
-                  <Pencil size={12} /> Editar
+                  <PrismIcons.Pencil size={12} /> Editar
                 </button>
               </>
             )}
@@ -405,7 +387,7 @@ export function AboutLegalModal() {
               onClick={() => setOpen(false)}
               aria-label="Fechar"
             >
-              <X size={16} />
+              <PrismIcons.Xmark size={16} />
             </button>
           </div>
         </header>
@@ -455,10 +437,10 @@ export function AboutLegalModal() {
                   className="btn small ghost"
                   onClick={() => importRef.current?.click()}
                 >
-                  <Upload size={12} /> Importar JSON
+                  <PrismIcons.Upload size={12} /> Importar JSON
                 </button>
                 <button type="button" className="btn small ghost" onClick={handleReset}>
-                  <RotateCcw size={12} /> Restaurar padrão
+                  <PrismIcons.Undo size={12} /> Restaurar padrão
                 </button>
               </div>
             )}
@@ -762,7 +744,7 @@ export function AboutLegalModal() {
                               })
                             }
                           >
-                            <Trash2 size={11} /> Remover
+                            <PrismIcons.Trash size={11} /> Remover
                           </button>
                         </div>
                       ) : (
@@ -793,7 +775,7 @@ export function AboutLegalModal() {
                       })
                     }
                   >
-                    <Plus size={13} /> Adicionar crédito
+                    <PrismIcons.Plus size={13} /> Adicionar crédito
                   </button>
                 )}
 
@@ -804,7 +786,7 @@ export function AboutLegalModal() {
                       <p>{active.credits.thirdPartyIntro}</p>
                     </div>
                     <div className="orl-search">
-                      <Search size={12} />
+                      <PrismIcons.Search size={12} />
                       <input
                         value={licQuery}
                         onChange={(e) => setLicQuery(e.target.value)}
@@ -813,7 +795,7 @@ export function AboutLegalModal() {
                       />
                       {licQuery && (
                         <button type="button" onClick={() => setLicQuery('')} aria-label="Limpar busca">
-                          <X size={11} />
+                          <PrismIcons.Xmark size={11} />
                         </button>
                       )}
                     </div>
@@ -829,7 +811,7 @@ export function AboutLegalModal() {
                             className="orl-lic-head"
                             onClick={() => setExpandedLicId(isExpanded ? null : lib.id)}
                           >
-                            {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                            {isExpanded ? <PrismIcons.ChevronDown size={13} /> : <PrismIcons.ChevronRight size={13} />}
                             <span className="orl-lic-name">
                               <strong>{lib.name}</strong>
                               <span className="mono orl-lic-ver">{lib.version}</span>
@@ -844,7 +826,7 @@ export function AboutLegalModal() {
                               <p>{lib.notice}</p>
                               <a href={lib.url} target="_blank" rel="noreferrer" className="orl-lic-link">
                                 <span>Referência oficial da licença</span>
-                                <ExternalLink size={11} />
+                                <PrismIcons.ExternalLink size={11} />
                               </a>
                             </div>
                           )}

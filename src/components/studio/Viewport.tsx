@@ -1,8 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import {
-  ArrowUpFromLine, Box, Camera, ChevronDown, Eye, EyeOff, Layers, Minimize2, Mountain, Play, Pause, Plus, Square, Upload,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
 import { setViewportContextMenuOpener, setViewportRenderer } from '../../engine/render/bridge';
 import { CameraGuides } from './CameraGuides';
@@ -942,7 +940,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       {marqueeStyle && <div className="vp-marquee" style={marqueeStyle} />}
       {dragOverScene && (
         <div className="vp-drop-overlay" aria-hidden="true">
-          <Upload size={22} />
+          <PrismIcons.Upload size={22} />
           <span>{is2d ? 'Solte imagens 2D na cena' : 'Solte modelos 3D ou imagens na cena'}</span>
         </div>
       )}
@@ -959,7 +957,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               title="Alternar projeção Perspectiva / Ortográfica (5)"
               onClick={() => setOrthographic(!orthographic)}
             >
-              <Box size={11} />
+              <PrismIcons.Cube size={11} />
               <span>{orthographic ? 'Ortográfica' : 'Perspectiva'}</span>
             </button>
             {sceneCameras.length > 0 && activeCameraId && (
@@ -979,105 +977,99 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
                   }
                 }}
               >
-                <Camera size={11} />
+                <PrismIcons.Camera size={11} />
                 <span>Pré-visualizar</span>
               </button>
             )}
-            <div className="vp-hud-wrap" ref={hudPopRef}>
-              <button
-                type="button"
-                className={`vp-persp-pill vp-hud-pill${(hudHasNodes && hudEnabled) ? ' is-active' : ''}`}
-                aria-expanded={hudPopOpen}
-                title="Gerenciar e editar HUD 2D sobre a cena e câmera 3D"
-                onClick={() => setHudPopOpen((v) => !v)}
-              >
-                <Layers size={11} />
-                <span>{hudScene ? `HUD · ${hudScene.name}` : 'HUD 2D'}</span>
-                <ChevronDown size={10} />
-              </button>
-              {hudPopOpen && (
-                <div className="vp-hud-pop" onPointerDown={(e) => e.stopPropagation()}>
-                  <div className="vp-hud-pop-head">
-                    <span>HUD (Canvas 2D sobre 3D)</span>
-                    <button
-                      type="button"
-                      className="vp-hud-eye-btn"
-                      title={hudEnabled ? 'Ocultar HUD na viewport 3D' : 'Exibir HUD na viewport 3D'}
-                      onClick={() => useStudio.getState().setHudEnabled(!hudEnabled)}
-                    >
-                      {hudEnabled ? <Eye size={12} /> : <EyeOff size={12} />}
-                      <span>{hudEnabled ? 'Visível' : 'Oculto'}</span>
-                    </button>
-                  </div>
-                  <label className="vp-hud-field">
-                    <span>Cena 2D vinculada</span>
-                    <select
-                      value={hudScene?.id ?? ''}
-                      onChange={(e) => {
-                        const val = e.target.value || null;
-                        useStudio.getState().setHudScene(val);
-                      }}
-                    >
-                      <option value="">Nenhuma cena 2D vinculada</option>
-                      {available2dScenes.map((sc) => (
-                        <option key={sc.id} value={sc.id}>{sc.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="vp-hud-pop-actions">
-                    <button
-                      type="button"
-                      className="btn tiny"
-                      onClick={() => {
-                        useStudio.getState().createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true });
-                        show('Cena 2D criada e vinculada como HUD desta cena 3D.', { variant: 'success' });
-                      }}
-                    >
-                      <Plus size={11} /> Nova Cena 2D (HUD)
-                    </button>
-                    {sceneCameras.length > 0 && activeCameraId && (
+            {(hudHasNodes || hudScene) && (
+              <div className="vp-hud-wrap" ref={hudPopRef}>
+                <button
+                  type="button"
+                  className={`vp-persp-pill vp-hud-pill${(hudHasNodes && hudEnabled) ? ' is-active' : ''}`}
+                  aria-expanded={hudPopOpen}
+                  title="Controlar visibilidade dos elementos 2D sobre a cena 3D"
+                  onClick={() => setHudPopOpen((v) => !v)}
+                >
+                  <PrismIcons.Layers size={11} />
+                  <span>{hudScene ? `Overlay · ${hudScene.name}` : 'Overlay 2D'}</span>
+                  <PrismIcons.ChevronDown size={10} />
+                </button>
+                {hudPopOpen && (
+                  <div className="vp-hud-pop" onPointerDown={(e) => e.stopPropagation()}>
+                    <div className="vp-hud-pop-head">
+                      <span>Overlay 2D</span>
                       <button
                         type="button"
-                        className={`btn tiny${cameraView ? ' active' : ''}`}
-                        onClick={() => {
-                          const st = useStudio.getState();
-                          st.setHudEnabled(true);
-                          st.setActiveCamera(activeCameraId);
-                          rendererRef.current?.setCameraPipEnabled(false);
-                          st.setCameraView(!cameraView);
-                          setHudPopOpen(false);
-                        }}
+                        className="vp-hud-eye-btn"
+                        title={hudEnabled ? 'Ocultar elementos 2D na viewport 3D' : 'Exibir elementos 2D na viewport 3D'}
+                        onClick={() => useStudio.getState().setHudEnabled(!hudEnabled)}
                       >
-                        <Camera size={11} /> {cameraView ? 'Sair da Câmera' : 'Ver na Câmera 3D'}
+                        {hudEnabled ? <PrismIcons.Eye size={12} /> : <PrismIcons.EyeSlash size={12} />}
+                        <span>{hudEnabled ? 'Visível' : 'Oculto'}</span>
                       </button>
+                    </div>
+                    {available2dScenes.length > 0 && (
+                      <label className="vp-hud-field">
+                        <span>Cena 2D vinculada (opcional)</span>
+                        <select
+                          value={hudScene?.id ?? ''}
+                          onChange={(e) => {
+                            const val = e.target.value || null;
+                            useStudio.getState().setHudScene(val);
+                          }}
+                        >
+                          <option value="">Nenhuma cena 2D vinculada</option>
+                          {available2dScenes.map((sc) => (
+                            <option key={sc.id} value={sc.id}>{sc.name}</option>
+                          ))}
+                        </select>
+                      </label>
                     )}
+                    {sceneCameras.length > 0 && activeCameraId && (
+                      <div className="vp-hud-pop-actions">
+                        <button
+                          type="button"
+                          className={`btn tiny${cameraView ? ' active' : ''}`}
+                          onClick={() => {
+                            const st = useStudio.getState();
+                            st.setHudEnabled(true);
+                            st.setActiveCamera(activeCameraId);
+                            rendererRef.current?.setCameraPipEnabled(false);
+                            st.setCameraView(!cameraView);
+                            setHudPopOpen(false);
+                          }}
+                        >
+                          <PrismIcons.Camera size={11} /> {cameraView ? 'Sair da Câmera' : 'Ver na Câmera 3D'}
+                        </button>
+                      </div>
+                    )}
+                    <div className="vp-hud-quick-title">Adicionar controle 2D</div>
+                    <div className="vp-hud-quick-grid">
+                      {([
+                        ['label', 'Texto (Label)'],
+                        ['button', 'Botão'],
+                        ['progress_bar', 'Barra'],
+                        ['panel', 'Painel'],
+                        ['texture_rect', 'Imagem'],
+                        ['vbox', 'VBox'],
+                      ] as Array<[Ui2DKind, string]>).map(([kind, label]) => (
+                        <button
+                          key={kind}
+                          type="button"
+                          className="btn tiny"
+                          onClick={() => {
+                            useStudio.getState().addUi2D(kind);
+                            setHudPopOpen(false);
+                          }}
+                        >
+                          + {label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="vp-hud-quick-title">Adicionar controle ao HUD 2D</div>
-                  <div className="vp-hud-quick-grid">
-                    {([
-                      ['label', 'Texto (Label)'],
-                      ['button', 'Botão'],
-                      ['progress_bar', 'Barra Vida'],
-                      ['panel', 'Painel'],
-                      ['texture_rect', 'Imagem'],
-                      ['vbox', 'VBox'],
-                    ] as Array<[Ui2DKind, string]>).map(([kind, label]) => (
-                      <button
-                        key={kind}
-                        type="button"
-                        className="btn tiny"
-                        onClick={() => {
-                          useStudio.getState().addHudElement(kind);
-                          setHudPopOpen(false);
-                        }}
-                      >
-                        + {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1135,7 +1127,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               <button className="btn small" onClick={() => applyEditOperation('flip')}>Inverter</button>
             </div>
             <button className="btn primary" style={{ width: '100%' }} onClick={() => applyEditOperation()} disabled={!selectedObj || selectedObj.kind !== 'mesh'}>
-              <ArrowUpFromLine size={13} /> Aplicar {tool === 'extrude' ? 'extrusão' : tool === 'inset' ? 'inserção'
+              <PrismIcons.Upload size={13} /> Aplicar {tool === 'extrude' ? 'extrusão' : tool === 'inset' ? 'inserção'
                 : tool === 'subdivide' ? 'subdivisão' : tool === 'loopcut' ? 'corte'
                   : tool === 'merge' ? 'mescla' : tool === 'fill' ? 'preenchimento'
                     : tool === 'flip' ? 'inversão' : 'chanfro'}
@@ -1191,7 +1183,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
           if (!activeTerrain) {
             return (
               <div className="tool-options">
-                <h4><Mountain size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />Editor de Terreno</h4>
+                <h4><PrismIcons.Terrain size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />Editor de Terreno</h4>
                 <div className="hint" style={{ marginBottom: 8 }}>
                   Nenhum terreno na cena. Defina o tamanho e crie um terreno vazio para começar a esculpir e pintar.
                 </div>
@@ -1219,7 +1211,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
                     segmentsZ: newTerrainSegs,
                   })}
                 >
-                  <Mountain size={12} /> Criar Terreno Vazio
+                  <PrismIcons.Terrain size={12} /> Criar Terreno Vazio
                 </button>
               </div>
             );
@@ -1243,7 +1235,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
           ];
           return (
             <div className="tool-options">
-              <h4><Mountain size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />Editor de Terreno</h4>
+              <h4><PrismIcons.Terrain size={12} style={{ verticalAlign: 'middle', marginRight: 5 }} />Editor de Terreno</h4>
               <div className="vp-modes" style={{ marginBottom: 8 }}>
                 <button
                   type="button"
@@ -1332,7 +1324,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               title={playStatus === 'playing' ? 'Pausar (Espaço)' : 'Retomar (Espaço)'}
               onClick={playStatus === 'playing' ? pausePlay : startPlay}
             >
-              {playStatus === 'playing' ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+              {playStatus === 'playing' ? <PrismIcons.Pause size={12} fill="currentColor" /> : <PrismIcons.Play size={12} fill="currentColor" />}
             </button>
             <button
               type="button"
@@ -1340,7 +1332,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               title="Parar e voltar ao editor (Esc)"
               onClick={stopPlay}
             >
-              <Square size={10} fill="currentColor" />
+              <PrismIcons.Square size={10} fill="currentColor" />
               <span>Stop</span>
             </button>
           </div>
@@ -1354,7 +1346,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
               title="Sair do Modo Tela (Esc)"
               onClick={() => setScreenMode(false)}
             >
-              <Minimize2 size={11} />
+              <PrismIcons.Minimize size={11} />
               <span>Sair do Modo Tela</span>
             </button>
           </div>

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Layers, Plus, RotateCcw, Wind } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio } from '../../../store/studioStore';
 import { notify } from '../../../store/toastStore';
 import { getViewportRenderer } from '../../../engine/render/bridge';
@@ -48,10 +48,10 @@ export function ClothHairPanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Layers size={14} />
+          <PrismIcons.Layers size={14} />
           <b>Cloth Simulation (Tecidos & Roupas)</b>
           <span style={{ flex: 1 }} />
-          <button className="btn small primary" onClick={addCloth}><Plus size={12} /> Novo tecido</button>
+          <button className="btn small primary" onClick={addCloth}><PrismIcons.Plus size={12} /> Novo tecido</button>
         </div>
 
         {cloths.length ? (
@@ -88,10 +88,10 @@ export function ClothHairPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <Wind size={14} />
+          <PrismIcons.MagicWand size={14} />
           <b>Hair & Fur System (Cabelos & Pelos)</b>
           <span style={{ flex: 1 }} />
-          <button className="btn small primary" onClick={addHair}><Plus size={12} /> Novo cabelo</button>
+          <button className="btn small primary" onClick={addHair}><PrismIcons.Plus size={12} /> Novo cabelo</button>
         </div>
 
         {hairs.length ? (
@@ -127,7 +127,7 @@ export function ClothHairPanel() {
 
         <div className="row" style={{ gap: 6, marginTop: 8 }}>
           <button className="btn" onClick={stepOnce}>Avançar 1 passo físico</button>
-          <button className="btn" onClick={resetAll}><RotateCcw size={13} /> Reiniciar simulações</button>
+          <button className="btn" onClick={resetAll}><PrismIcons.Undo size={13} /> Reiniciar simulações</button>
         </div>
       </div>
     </div>

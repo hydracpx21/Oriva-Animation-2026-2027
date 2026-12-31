@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { cinematicAudio } from '../../audio/cinematicAudio';
 import { useT } from '../../i18n/useT';
 
@@ -32,7 +32,7 @@ export function SoundToggle({ className = '' }: { className?: string }) {
       aria-pressed={!muted}
       aria-label={muted ? t('enableSound') : t('muteSound')}
     >
-      {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+      {muted ? <PrismIcons.VolumeXmark size={14} /> : <PrismIcons.Volume size={14} />}
       <span>{muted ? t('soundOff') : t('soundOn')}</span>
     </button>
   );

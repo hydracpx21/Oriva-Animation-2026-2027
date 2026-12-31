@@ -1,14 +1,5 @@
 import { useMemo, useState, type RefObject } from 'react';
-import {
-  Camera,
-  ChevronDown,
-  Crosshair,
-  Eye,
-  Glasses,
-  Maximize2,
-  PictureInPicture2,
-  Plus,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import type { CameraAspect, CameraGuide, Project } from '../../types';
 import type { EditorRenderer } from '../../engine/render/editorRenderer';
 import { useStudio } from '../../store/studioStore';
@@ -84,11 +75,11 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
         title="Enquadramento e controle da câmera na viewport"
         onClick={() => setOpen((v) => !v)}
       >
-        {camData?.xrEnabled ? <Glasses size={11} /> : <Camera size={11} />}
+        {camData?.xrEnabled ? <PrismIcons.Display size={11} /> : <PrismIcons.Camera size={11} />}
         <span className="vp-cam-frame-label">
           {activeCamObj ? activeCamObj.name : 'Câmera'}
         </span>
-        <ChevronDown size={10} className={`vp-cam-frame-chev${open ? ' rot' : ''}`} />
+        <PrismIcons.ChevronDown size={10} className={`vp-cam-frame-chev${open ? ' rot' : ''}`} />
       </button>
 
       {open && (
@@ -102,7 +93,7 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
                 title="Criar Camera3D"
                 onClick={() => addCamera('camera3d')}
               >
-                <Plus size={10} /> Cam3D
+                <PrismIcons.Plus size={10} /> Cam3D
               </button>
               <button
                 type="button"
@@ -110,7 +101,7 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
                 title="Criar XRCamera3D estéreo"
                 onClick={() => addCamera('xrcamera3d')}
               >
-                <Plus size={10} /> XR3D
+                <PrismIcons.Plus size={10} /> XR3D
               </button>
             </div>
           </div>
@@ -146,7 +137,7 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
                     setCameraView(!cameraView);
                   }}
                 >
-                  <Eye size={11} /> {cameraView ? 'Sair' : 'Ver'}
+                  <PrismIcons.Eye size={11} /> {cameraView ? 'Sair' : 'Ver'}
                 </button>
                 <button
                   type="button"
@@ -155,7 +146,7 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
                   title="Mostrar prévia da câmera ao vivo na viewport (PiP)"
                   onClick={() => onTogglePip(!pipEnabled)}
                 >
-                  <PictureInPicture2 size={11} /> PiP
+                  <PrismIcons.Layers size={11} /> PiP
                 </button>
                 <button
                   type="button"
@@ -163,7 +154,7 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
                   title="Alinhar câmera ativa à visão atual da viewport"
                   onClick={handleAlignToView}
                 >
-                  <Crosshair size={11} /> Alinhar
+                  <PrismIcons.Target size={11} /> Alinhar
                 </button>
                 <button
                   type="button"
@@ -172,7 +163,7 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
                   title="Enquadrar objeto selecionado"
                   onClick={handleFrameSelection}
                 >
-                  <Maximize2 size={11} /> Focar
+                  <PrismIcons.Expand size={11} /> Focar
                 </button>
               </div>
 
@@ -273,7 +264,7 @@ export function ViewportCameraFramingPanel({ project, rendererRef, pipEnabled, o
                         ...(!camData.xrEnabled && camData.fov < 70 ? { fov: 90, focalLength: fovToFocal(90) } : {}),
                       }, false)}
                     >
-                      <Glasses size={10} /> {camData.xrEnabled ? `Ativo · ${(camData.ipdMm ?? 63).toFixed(0)}mm` : 'Desativado'}
+                      <PrismIcons.Display size={10} /> {camData.xrEnabled ? `Ativo · ${(camData.ipdMm ?? 63).toFixed(0)}mm` : 'Desativado'}
                     </button>
                   </div>
                 </>

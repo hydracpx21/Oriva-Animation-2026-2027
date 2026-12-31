@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, Info, Search, X, XCircle } from 'lucide-react';
+import { PrismIcons } from './PrismIcons';
 import { notify, useToastStore, type ToastItem, type ToastOptions, type ToastVariant } from '../../store/toastStore';
 import { ColorWheelPicker } from './ColorWheelPicker';
 
@@ -27,7 +27,7 @@ export function Section({
         }}
       >
         <span className={`section-caret${open ? ' open' : ''}`}>
-          <ChevronDown size={12} />
+          <PrismIcons.ChevronDown size={12} />
         </span>
         {icon && <span className="section-icon">{icon}</span>}
         <span className="section-title">{title}</span>
@@ -421,7 +421,7 @@ export function SelectField({
           <span className="os-select-swatch" style={{ background: selected.swatch }} />
         )}
         <span className="os-select-label">{displayLabel}</span>
-        <ChevronDown size={size === 'xs' ? 11 : 13} className="os-select-chevron" />
+        <PrismIcons.ChevronDown size={size === 'xs' ? 11 : 13} className="os-select-chevron" />
       </button>
 
       {open && pos && createPortal(
@@ -439,7 +439,7 @@ export function SelectField({
         >
           {shouldSearch && (
             <div className="os-select-search">
-              <Search size={12} className="os-select-search-icon" />
+              <PrismIcons.Search size={12} className="os-select-search-icon" />
               <input
                 ref={searchRef}
                 type="text"
@@ -457,7 +457,7 @@ export function SelectField({
                   aria-label="Limpar busca"
                   onClick={() => { setQuery(''); searchRef.current?.focus(); }}
                 >
-                  <X size={11} />
+                  <PrismIcons.Xmark size={11} />
                 </button>
               )}
             </div>
@@ -495,7 +495,7 @@ export function SelectField({
                       {opt.hint && <span className="os-select-opt-hint">{opt.hint}</span>}
                     </span>
                     <span className="os-select-check">
-                      {isSelected && <Check size={12} />}
+                      {isSelected && <PrismIcons.Check size={12} />}
                     </span>
                   </button>
                 );
@@ -545,7 +545,7 @@ export function Modal({
         <div className="modal-head">
           <h2>{title}</h2>
           <span className="spacer" />
-          <button className="iconbtn" onClick={onClose} aria-label="Fechar"><X size={15} /></button>
+          <button className="iconbtn" onClick={onClose} aria-label="Fechar"><PrismIcons.Xmark size={15} /></button>
         </div>
         <div className="modal-body">{children}</div>
         {footer && <div className="modal-foot">{footer}</div>}
@@ -630,12 +630,12 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
   }, [paused, exiting, close]);
 
   const Icon = item.variant === 'success'
-    ? CheckCircle2
+    ? PrismIcons.CircleCheck
     : item.variant === 'error'
-      ? XCircle
+      ? PrismIcons.CircleXmark
       : item.variant === 'warning'
-        ? AlertTriangle
-        : Info;
+        ? PrismIcons.Warning
+        : PrismIcons.Info;
 
   return (
     <div
@@ -658,7 +658,7 @@ function ToastCard({ item, onDismiss }: { item: ToastItem; onDismiss: (id: numbe
         aria-label="Fechar notificação"
         onClick={close}
       >
-        <X size={13} />
+        <PrismIcons.Xmark size={13} />
       </button>
       <div
         className="orvia-toast-progress"

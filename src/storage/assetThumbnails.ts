@@ -5,7 +5,7 @@ import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import { createConfiguredGLTFLoader } from '../engine/io/gltfHelpers';
-import { buildGeometry } from '../engine/geometry/meshData';
+import { toBufferGeometry } from '../engine/geometry/meshData';
 import type { MaterialData, SceneObject, TextureAsset, VfxEffectData } from '../types';
 import { readDiskBinaryArrayBuffer, readDiskBinaryUrl } from './orviaFsClient';
 
@@ -310,7 +310,7 @@ function buildPreviewMeshGroup(
   for (const obj of objects) {
     if (obj.kind !== 'mesh' || !obj.mesh?.positions.length || obj.isSprite2d) continue;
     if (++meshCount > 48) break;
-    const geo = buildGeometry(obj.mesh, 2);
+    const geo = toBufferGeometry(obj.mesh, false, true);
     const matData = obj.mesh.materialId ? matById.get(obj.mesh.materialId) : undefined;
     const mat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(matData?.color || '#b8c4d4'),

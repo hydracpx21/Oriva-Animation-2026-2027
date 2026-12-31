@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { SoundToggle } from './SoundToggle';
 import { runBootTasks, runRevealTasks } from './bootTasks';
 import { cinematicAudio } from '../../audio/cinematicAudio';
@@ -148,7 +148,7 @@ export function CinematicIntro({ mode, onComplete }: Props) {
           <div className="ci-brand-frame">
             {!logoError ? (
               <img
-                src="/assets/prism-logo.png"
+                src="/assets/aistudio/download_e48a30da.webp"
                 alt="PRISM ENGINE"
                 className="ci-logo"
                 draggable={false}
@@ -168,7 +168,7 @@ export function CinematicIntro({ mode, onComplete }: Props) {
       <div className="ci-controls">
         {mode === 'boot' && <SoundToggle />}
         <button type="button" className="ci-skip" onClick={skip}>
-          {t('skipIntro')} <ArrowRight size={13} />
+          {t('skipIntro')} <PrismIcons.ArrowRight size={13} />
         </button>
       </div>
     </div>

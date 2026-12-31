@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Download, Eye, EyeOff, Image as ImageIcon, Layers, RefreshCw, Square, Trash2, Type } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio } from '../../../store/studioStore';
 import { clock } from '../../../store/clock';
 import { notify } from '../../../store/toastStore';
@@ -148,18 +148,18 @@ export function CompositorPanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Layers size={14} />
+          <PrismIcons.Layers size={14} />
           <b>Visualização 2D + 3D</b>
           <span style={{ flex: 1 }} />
-          <button className="btn small" onClick={() => void capture3D()}><RefreshCw size={12} /> Atualizar 3D</button>
-          <button className="btn small primary" onClick={exportPNG}><Download size={12} /> Exportar PNG</button>
+          <button className="btn small" onClick={() => void capture3D()}><PrismIcons.Refresh size={12} /> Atualizar 3D</button>
+          <button className="btn small primary" onClick={exportPNG}><PrismIcons.Download size={12} /> Exportar PNG</button>
         </div>
         <canvas ref={canvasRef} width={960} height={540} className="mocap-canvas" />
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onAddImage(e.target.files?.[0] ?? null)} />
-          <button className="btn small" onClick={() => fileRef.current?.click()}><ImageIcon size={12} /> Imagem 2D</button>
-          <button className="btn small" onClick={() => addLayer({ id: uid('lyr_'), name: 'Texto 2D', kind: 'text', visible: true, opacity: 1, blend: 'source-over', x: 0, y: 0, scale: 1, rotation: 0, text: 'Orvia Animation', color: '#ffffff', fontSize: 48 })}><Type size={12} /> Texto</button>
-          <button className="btn small" onClick={() => addLayer({ id: uid('lyr_'), name: 'Cor sólida', kind: 'solid', visible: true, opacity: 0.4, blend: 'overlay', x: 0, y: 0, scale: 1, rotation: 0, color: '#35d6c8', colorB: '#8b7cff' })}><Square size={12} /> Cor / Gradiente</button>
+          <button className="btn small" onClick={() => fileRef.current?.click()}><PrismIcons.Picture size={12} /> Imagem 2D</button>
+          <button className="btn small" onClick={() => addLayer({ id: uid('lyr_'), name: 'Texto 2D', kind: 'text', visible: true, opacity: 1, blend: 'source-over', x: 0, y: 0, scale: 1, rotation: 0, text: 'Orvia Animation', color: '#ffffff', fontSize: 48 })}><PrismIcons.Font size={12} /> Texto</button>
+          <button className="btn small" onClick={() => addLayer({ id: uid('lyr_'), name: 'Cor sólida', kind: 'solid', visible: true, opacity: 0.4, blend: 'overlay', x: 0, y: 0, scale: 1, rotation: 0, color: '#35d6c8', colorB: '#8b7cff' })}><PrismIcons.Square size={12} /> Cor / Gradiente</button>
         </div>
         <div className="pro-sublist" style={{ maxHeight: 150, overflowY: 'auto' }}>
           {comp.layers.map((l, idx) => (
@@ -171,10 +171,10 @@ export function CompositorPanel() {
             >
               <span><b>{l.name}</b> <span className="muted" style={{ fontSize: 10 }}>({l.kind})</span></span>
               <div className="row" style={{ gap: 2 }}>
-                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); moveLayer(l.id, -1); }} disabled={idx === 0}><ArrowUp size={11} /></button>
-                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); moveLayer(l.id, 1); }} disabled={idx === comp.layers.length - 1}><ArrowDown size={11} /></button>
-                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); updateLayer(l.id, { visible: !l.visible }); }}>{l.visible ? <Eye size={12} /> : <EyeOff size={12} />}</button>
-                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); removeLayer(l.id); }}><Trash2 size={12} /></button>
+                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); moveLayer(l.id, -1); }} disabled={idx === 0}><PrismIcons.ArrowUp size={11} /></button>
+                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); moveLayer(l.id, 1); }} disabled={idx === comp.layers.length - 1}><PrismIcons.ArrowDown size={11} /></button>
+                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); updateLayer(l.id, { visible: !l.visible }); }}>{l.visible ? <PrismIcons.Eye size={12} /> : <PrismIcons.EyeSlash size={12} />}</button>
+                <button className="iconbtn" onClick={(e) => { e.stopPropagation(); removeLayer(l.id); }}><PrismIcons.Trash size={12} /></button>
               </div>
             </div>
           ))}
@@ -183,7 +183,7 @@ export function CompositorPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <Layers size={14} />
+          <PrismIcons.Layers size={14} />
           <b>Propriedades da camada</b>
         </div>
         {active ? (

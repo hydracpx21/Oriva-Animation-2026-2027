@@ -40,6 +40,7 @@ import { detectSoftwareGl } from './PostPipeline';
 import { initKtx2Support } from '../io/gltfHelpers';
 import { isPartOfRiggedCharacter } from '../physics/autoPhysics';
 import { bakeEditorSkyEnvironment, createEditorSkyDome, EDITOR_SUN_DIR } from './editorSkybox';
+import { VfxInstanceRuntime, createDefaultVfxData } from '../vfx/vfxEngine';
 
 function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -149,6 +150,8 @@ export interface Runtime {
   armatureSig?: string;
   particles?: ParticleSystem;
   particlePoints?: THREE.Points;
+  vfx?: VfxInstanceRuntime;
+  vfxPickSphere?: THREE.Mesh;
   cloth?: ClothSim;
   clothMesh?: THREE.Mesh;
   hair?: HairSim;
@@ -634,25 +637,25 @@ export class SceneRuntime {
     this.axes.userData.helper = true;
     this.helperGroup.add(this.axes);
 
-    this.ambient = new THREE.AmbientLight('#dce8fa', 0.28);
-    this.hemi = new THREE.HemisphereLight('#90bef8', '#525a66', 0.85);
-    this.keyLight = new THREE.DirectionalLight('#fff7e6', 2.25);
+    this.ambient = new THREE.AmbientLight('#dce8fa', 0.22);
+    this.hemi = new THREE.HemisphereLight('#9dc8ff', '#48505e', 0.95);
+    this.keyLight = new THREE.DirectionalLight('#fff6e5', 2.55);
     this.keyLight.position.copy(EDITOR_SUN_DIR).multiplyScalar(36);
     this.keyLight.castShadow = !this.isSoftwareGl;
-    const keyShadowSize = this.isSoftwareGl ? 512 : this.isMobile ? 1024 : 2048;
+    const keyShadowSize = this.isSoftwareGl ? 512 : this.isMobile ? 1024 : 4096;
     this.keyLight.shadow.mapSize.set(keyShadowSize, keyShadowSize);
-    this.keyLight.shadow.normalBias = 0.025;
-    this.keyLight.shadow.bias = -0.00035;
-    this.keyLight.shadow.radius = 2.8;
+    this.keyLight.shadow.normalBias = 0.02;
+    this.keyLight.shadow.bias = -0.00025;
+    this.keyLight.shadow.radius = 2.0;
     this.keyLight.shadow.camera.near = 0.5;
-    this.keyLight.shadow.camera.far = 90;
-    this.keyLight.shadow.camera.left = -20;
-    this.keyLight.shadow.camera.right = 20;
-    this.keyLight.shadow.camera.top = 20;
-    this.keyLight.shadow.camera.bottom = -20;
+    this.keyLight.shadow.camera.far = 96;
+    this.keyLight.shadow.camera.left = -22;
+    this.keyLight.shadow.camera.right = 22;
+    this.keyLight.shadow.camera.top = 22;
+    this.keyLight.shadow.camera.bottom = -22;
     this.keyLight.shadow.camera.updateProjectionMatrix();
-    this.fillLight = new THREE.DirectionalLight('#bdd9ff', 0.42);
-    this.fillLight.position.set(-6, 4.5, -5);
+    this.fillLight = new THREE.DirectionalLight('#a8ccff', 0.58);
+    this.fillLight.position.set(-7, 5.2, -6);
     scene.add(this.ambient, this.hemi, this.keyLight, this.fillLight);
     this.keyLight.target.position.set(0, 0, 0);
     scene.add(this.keyLight.target);
@@ -1754,6 +1757,25 @@ export class SceneRuntime {
       group.add(points);
       rt.particles = sys;
       rt.particlePoints = points;
+    } else if (obj.kind === 'vfx') {
+      const vfxData = obj.vfx ?? createDefaultVfxData(obj.name);
+      const vfxRt = new VfxInstanceRuntime(vfxData);
+      vfxRt.group.userData.objectId = obj.id;
+      vfxRt.group.traverse((child) => {
+        child.userData.objectId = obj.id;
+        child.frustumCulled = false;
+      });
+      group.add(vfxRt.group);
+      const pick = new THREE.Mesh(
+        new THREE.SphereGeometry(0.45, 12, 8),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+      );
+      pick.userData.helper = true;
+      pick.userData.objectId = obj.id;
+      pick.name = 'vfxPickSphere';
+      group.add(pick);
+      rt.vfx = vfxRt;
+      rt.vfxPickSphere = pick;
     } else if (obj.kind === 'cloth') {
       const sys = new ClothSim(obj.cloth!);
       const geo = sys.buildGeometry();
@@ -1892,6 +1914,17 @@ export class SceneRuntime {
         if (rt.particlePoints) {
           this.syncParticleGeometry(rt);
         }
+      }
+    }
+    if (obj.kind === 'vfx' && obj.vfx && rt.vfx) {
+      const sig = JSON.stringify(obj.vfx);
+      if (rt.sigs.vfx !== sig) {
+        rt.sigs.vfx = sig;
+        rt.vfx.updateData(obj.vfx);
+        rt.vfx.group.traverse((child) => {
+          child.userData.objectId = obj.id;
+          child.frustumCulled = false;
+        });
       }
     }
     if (obj.kind === 'cloth' && obj.cloth) {
@@ -2408,7 +2441,7 @@ export class SceneRuntime {
     rt.baseLightColor = new THREE.Color(colorHex);
     rt.baseLightIntensity = data.intensity;
 
-    const rawMapSize = data.shadowMapSize ?? (data.type === 'directional' ? 2048 : 1024);
+    const rawMapSize = data.shadowMapSize ?? (data.type === 'directional' ? 4096 : 2048);
     const maxMapSize = this.isSoftwareGl ? 512 : this.isMobile ? (data.type === 'directional' ? 1024 : 512) : 4096;
     const mapSize = Math.min(rawMapSize, maxMapSize);
     const applyShadowMapSize = (l: THREE.DirectionalLight | THREE.SpotLight | THREE.PointLight) => {
@@ -3915,12 +3948,15 @@ export class SceneRuntime {
     }
   }
 
-  stepSims(dt: number, playing: boolean, advanceCrowd = true) {
+  stepSims(dt: number, playing: boolean, advanceCrowd = true, camera?: THREE.Camera) {
     if (!this.project) return;
     for (const rt of this.runtimes.values()) {
       if (rt.particles && rt.particlePoints && playing) {
         rt.particles.step(dt);
         this.syncParticleGeometry(rt);
+      }
+      if (rt.vfx && playing) {
+        rt.vfx.step(dt, camera);
       }
       if (rt.cloth && rt.clothMesh && playing) {
         rt.cloth.step(dt);
@@ -4013,6 +4049,7 @@ export class SceneRuntime {
   resetSims() {
     for (const rt of this.runtimes.values()) {
       if (rt.particles) { rt.particles.reset(); if (rt.particlePoints) this.syncParticleGeometry(rt); }
+      if (rt.vfx) { rt.vfx.reset(); }
       if (rt.cloth) { rt.cloth.reset(); if (rt.clothMesh) rt.cloth.updateGeometry(rt.clothMesh.geometry); }
       if (rt.hair) { rt.hair.reset(); if (rt.hairLines) rt.hair.updateGeometry(rt.hairLines.geometry); }
     }
@@ -4517,6 +4554,9 @@ export class SceneRuntime {
     (rt.hairLines?.material as THREE.Material | undefined)?.dispose?.();
     rt.particlePoints?.geometry.dispose();
     (rt.particlePoints?.material as THREE.Material | undefined)?.dispose?.();
+    rt.vfx?.dispose();
+    rt.vfxPickSphere?.geometry.dispose();
+    (rt.vfxPickSphere?.material as THREE.Material | undefined)?.dispose?.();
     rt.armature?.dispose();
     if (rt.light && 'target' in rt.light) (rt.light as THREE.DirectionalLight | THREE.SpotLight).target?.removeFromParent();
     (rt.light as any)?.shadow?.map?.dispose?.();
@@ -4552,6 +4592,7 @@ export class SceneRuntime {
       if (rt.lightIcon && rt.lightIcon.visible && this.helperGroup.visible) list.push(rt.lightIcon);
       if (rt.clothMesh && rt.clothMesh.visible) list.push(rt.clothMesh);
       if (rt.particlePoints && rt.particlePoints.visible) list.push(rt.particlePoints);
+      if (rt.vfxPickSphere && rt.vfxPickSphere.visible) list.push(rt.vfxPickSphere);
       if (rt.hairLines && rt.hairLines.visible) list.push(rt.hairLines);
     }
     return list;

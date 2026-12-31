@@ -8,30 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type WheelEvent as ReactWheelEvent,
 } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  CheckCircle2,
-  Copy,
-  Maximize2,
-  PanelLeft,
-  PanelRight,
-  Pause,
-  Play,
-  Plus,
-  Redo2,
-  Save,
-  Search,
-  Square,
-  Trash2,
-  Undo2,
-  Unlink,
-  Workflow,
-  X,
-  XCircle,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { ColorWheelPicker } from '../ui/ColorWheelPicker';
 import { usePlayMode } from '../../store/playMode';
@@ -1458,7 +1435,7 @@ export function VisualScriptingEditor() {
           <aside className="ovs-sidebar">
             <div className="ovs-sidebar-head">
               <button type="button" className="ovs-btn ghost sm" onClick={closeWorkspace} title="Voltar ao estúdio">
-                <ArrowLeft size={13} /> Estúdio
+                <PrismIcons.ArrowLeft size={13} /> Estúdio
               </button>
               <span className="ovs-sidebar-title">Blueprint</span>
               <button
@@ -1467,7 +1444,7 @@ export function VisualScriptingEditor() {
                 onClick={() => setLeftOpen(false)}
                 title="Recolher painel"
               >
-                <PanelLeft size={13} />
+                <PrismIcons.PanelLeft size={13} />
               </button>
             </div>
 
@@ -1481,7 +1458,7 @@ export function VisualScriptingEditor() {
                     title="Criar novo Blueprint vazio"
                     onClick={() => addProjectBlueprint('Blueprint')}
                   >
-                    <Plus size={11} /> Novo
+                    <PrismIcons.Plus size={11} /> Novo
                   </button>
                 </div>
 
@@ -1500,7 +1477,7 @@ export function VisualScriptingEditor() {
                           : { kind: 'object', objectId: item.id },
                       )}
                     >
-                      <Workflow
+                      <PrismIcons.NodesRight
                         size={12}
                         style={{ color: item.enabled ? 'var(--accent-2)' : 'var(--dim)', flex: 'none' }}
                       />
@@ -1550,7 +1527,7 @@ export function VisualScriptingEditor() {
                         {VAR_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                       </select>
                       <button type="button" className="ovs-btn icon sm primary" onClick={addVariable} title="Adicionar variável">
-                        <Plus size={12} />
+                        <PrismIcons.Plus size={12} />
                       </button>
                     </div>
                     {activeGraph.variables.map((v) => {
@@ -1571,7 +1548,7 @@ export function VisualScriptingEditor() {
                               }, false)}
                               title="Excluir variável"
                             >
-                              <Trash2 size={11} />
+                              <PrismIcons.Trash size={11} />
                             </button>
                           </div>
                           <div className="ovs-var-controls">
@@ -1611,7 +1588,7 @@ export function VisualScriptingEditor() {
                         onKeyDown={(e) => { if (e.key === 'Enter') addFunction(); }}
                       />
                       <button type="button" className="ovs-btn icon sm primary" onClick={addFunction} title="Adicionar função">
-                        <Plus size={12} />
+                        <PrismIcons.Plus size={12} />
                       </button>
                     </div>
                     {activeGraph.functions.map((fn) => (
@@ -1626,7 +1603,7 @@ export function VisualScriptingEditor() {
                             }, false)}
                             title="Excluir função"
                           >
-                            <Trash2 size={11} />
+                            <PrismIcons.Trash size={11} />
                           </button>
                         </div>
                         <div className="ovs-var-controls">
@@ -1658,16 +1635,16 @@ export function VisualScriptingEditor() {
               <div className="ovs-foot-row">
                 {playStatus !== 'playing' ? (
                   <button type="button" className="ovs-btn play sm" style={{ flex: 1 }} onClick={startPlay} title="Executar na Engine">
-                    <Play size={12} /> Executar
+                    <PrismIcons.Play size={12} /> Executar
                   </button>
                 ) : (
                   <button type="button" className="ovs-btn active sm" style={{ flex: 1 }} onClick={pausePlay} title="Pausar execução">
-                    <Pause size={12} /> Pausar
+                    <PrismIcons.Pause size={12} /> Pausar
                   </button>
                 )}
                 {playStatus !== 'stopped' && (
                   <button type="button" className="ovs-btn danger icon sm" onClick={stopPlay} title="Parar execução">
-                    <Square size={11} />
+                    <PrismIcons.Square size={11} />
                   </button>
                 )}
               </div>
@@ -1681,13 +1658,13 @@ export function VisualScriptingEditor() {
                   title="Salvar projeto e Blueprints (Ctrl+S)"
                 >
                   {dirty && <span className="ovs-save-dot" />}
-                  <Save size={12} /> {saving ? 'Salvando…' : 'Salvar'}
+                  <PrismIcons.Save size={12} /> {saving ? 'Salvando…' : 'Salvar'}
                 </button>
                 <button type="button" className="ovs-btn icon sm ghost" disabled={!canUndo} onClick={undo} title="Desfazer (Ctrl+Z)">
-                  <Undo2 size={13} />
+                  <PrismIcons.Undo size={13} />
                 </button>
                 <button type="button" className="ovs-btn icon sm ghost" disabled={!canRedo} onClick={redo} title="Refazer (Ctrl+Y)">
-                  <Redo2 size={13} />
+                  <PrismIcons.Redo size={13} />
                 </button>
               </div>
             </div>
@@ -1789,7 +1766,7 @@ export function VisualScriptingEditor() {
                       onClick={(e) => { e.stopPropagation(); removeLink(link.id); }}
                       title="Remover conexão"
                     >
-                      <X size={10} />
+                      <PrismIcons.Xmark size={10} />
                     </button>
                   );
                 })()}
@@ -1986,7 +1963,7 @@ export function VisualScriptingEditor() {
               {activeGraph.nodes.length === 0 && (
                 <div className="ovs-empty-hint">
                   <div className="ovs-empty-card">
-                    <Workflow size={24} style={{ color: 'var(--accent-2)' }} />
+                    <PrismIcons.NodesRight size={24} style={{ color: 'var(--accent-2)' }} />
                     <div className="ovs-empty-title">Gráfico vazio</div>
                     <div className="ovs-empty-desc">
                       Clique com o botão direito ou pressione <strong>Shift+A</strong> para adicionar nós.
@@ -2004,7 +1981,7 @@ export function VisualScriptingEditor() {
                         setPalette({ screenX: cx, screenY: cy, worldX: w.x, worldY: w.y });
                       }}
                     >
-                      <Plus size={13} /> Adicionar Nó
+                      <PrismIcons.Plus size={13} /> Adicionar Nó
                     </button>
                   </div>
                 </div>
@@ -2020,7 +1997,7 @@ export function VisualScriptingEditor() {
                       onClick={() => setLeftOpen(true)}
                       title="Abrir painel Blueprint"
                     >
-                      <PanelLeft size={13} />
+                      <PrismIcons.PanelLeft size={13} />
                     </button>
                     <span className="ovs-hud-sep" />
                   </>
@@ -2038,7 +2015,7 @@ export function VisualScriptingEditor() {
                   }}
                   title="Adicionar nó (Shift+A)"
                 >
-                  <Plus size={12} /> Nó
+                  <PrismIcons.Plus size={12} /> Nó
                 </button>
                 <span className="ovs-hud-sep" />
                 <button
@@ -2047,7 +2024,7 @@ export function VisualScriptingEditor() {
                   onClick={() => setZoom((z) => Math.max(0.25, z / 1.15))}
                   title="Diminuir zoom"
                 >
-                  <ZoomOut size={13} />
+                  <PrismIcons.ZoomOut size={13} />
                 </button>
                 <span className="ovs-zoom-readout">{Math.round(zoom * 100)}%</span>
                 <button
@@ -2056,7 +2033,7 @@ export function VisualScriptingEditor() {
                   onClick={() => setZoom((z) => Math.min(2, z * 1.15))}
                   title="Aumentar zoom"
                 >
-                  <ZoomIn size={13} />
+                  <PrismIcons.ZoomIn size={13} />
                 </button>
                 <button
                   type="button"
@@ -2064,7 +2041,7 @@ export function VisualScriptingEditor() {
                   onClick={fitView}
                   title="Enquadrar gráfico (F)"
                 >
-                  <Maximize2 size={13} />
+                  <PrismIcons.Maximize size={13} />
                 </button>
                 {!rightOpen && (
                   <>
@@ -2075,7 +2052,7 @@ export function VisualScriptingEditor() {
                       onClick={() => setRightOpen(true)}
                       title="Abrir inspetor e console"
                     >
-                      <PanelRight size={13} />
+                      <PrismIcons.PanelRight size={13} />
                     </button>
                   </>
                 )}
@@ -2084,14 +2061,14 @@ export function VisualScriptingEditor() {
           ) : (
             <div className="ovs-empty-hint">
               <div className="ovs-empty-card">
-                <Workflow size={26} style={{ color: 'var(--accent-2)' }} />
+                <PrismIcons.NodesRight size={26} style={{ color: 'var(--accent-2)' }} />
                 <div className="ovs-empty-title">Nenhum Blueprint selecionado</div>
                 <div className="ovs-empty-desc">
                   Crie um Blueprint global vazio ou vincule diretamente a um objeto da cena.
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                   <button type="button" className="ovs-btn primary" onClick={() => addProjectBlueprint('Blueprint')}>
-                    <Plus size={13} /> Criar Blueprint
+                    <PrismIcons.Plus size={13} /> Criar Blueprint
                   </button>
                   {project.objects[0] && (
                     <button
@@ -2136,7 +2113,7 @@ export function VisualScriptingEditor() {
                 onClick={() => setRightOpen(false)}
                 title="Recolher inspetor"
               >
-                <PanelRight size={13} />
+                <PrismIcons.PanelRight size={13} />
               </button>
             </div>
 
@@ -2157,10 +2134,10 @@ export function VisualScriptingEditor() {
                       </div>
                       <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
                         <button type="button" className="ovs-btn sm" style={{ flex: 1 }} onClick={duplicateSelection}>
-                          <Copy size={12} /> Duplicar
+                          <PrismIcons.Copy size={12} /> Duplicar
                         </button>
                         <button type="button" className="ovs-btn sm danger" style={{ flex: 1 }} onClick={deleteSelection}>
-                          <Trash2 size={12} /> Excluir
+                          <PrismIcons.Trash size={12} /> Excluir
                         </button>
                       </div>
                     </div>
@@ -2183,7 +2160,7 @@ export function VisualScriptingEditor() {
                                 {isOut ? `${l.fromPin} → ${other ? resolveNodeTitle(activeGraph, other) : '?'}` : `${other ? resolveNodeTitle(activeGraph, other) : '?'} → ${l.toPin}`}
                               </span>
                               <button type="button" className="ovs-btn xs ghost" onClick={() => removeLink(l.id)} title="Desconectar">
-                                <Unlink size={11} />
+                                <PrismIcons.LinkSlash size={11} />
                               </button>
                             </div>
                           );
@@ -2235,7 +2212,7 @@ export function VisualScriptingEditor() {
                           else if (target?.kind === 'object') removeObjectBlueprint(target.objectId);
                         }}
                       >
-                        <Trash2 size={12} /> Excluir Blueprint
+                        <PrismIcons.Trash size={12} /> Excluir Blueprint
                       </button>
                     </div>
 
@@ -2244,10 +2221,10 @@ export function VisualScriptingEditor() {
                         <div className="ovs-section-head">Seleção Múltipla ({selectedIds.length})</div>
                         <div style={{ display: 'flex', gap: 6 }}>
                           <button type="button" className="ovs-btn sm" style={{ flex: 1 }} onClick={duplicateSelection}>
-                            <Copy size={12} /> Duplicar
+                            <PrismIcons.Copy size={12} /> Duplicar
                           </button>
                           <button type="button" className="ovs-btn sm danger" style={{ flex: 1 }} onClick={deleteSelection}>
-                            <Trash2 size={12} /> Excluir
+                            <PrismIcons.Trash size={12} /> Excluir
                           </button>
                         </div>
                       </div>
@@ -2271,11 +2248,11 @@ export function VisualScriptingEditor() {
                       onClick={() => d.nodeId && focusNode(d.nodeId)}
                     >
                       {d.severity === 'error' ? (
-                        <XCircle size={13} style={{ color: 'var(--danger)', flex: 'none', marginTop: 1 }} />
+                        <PrismIcons.CircleXmark size={13} style={{ color: 'var(--danger)', flex: 'none', marginTop: 1 }} />
                       ) : d.severity === 'warning' ? (
-                        <AlertTriangle size={13} style={{ color: 'var(--warn)', flex: 'none', marginTop: 1 }} />
+                        <PrismIcons.Warning size={13} style={{ color: 'var(--warn)', flex: 'none', marginTop: 1 }} />
                       ) : (
-                        <CheckCircle2 size={13} style={{ color: 'var(--ok)', flex: 'none', marginTop: 1 }} />
+                        <PrismIcons.CircleCheck size={13} style={{ color: 'var(--ok)', flex: 'none', marginTop: 1 }} />
                       )}
                       <span>{d.message}</span>
                     </button>
@@ -2322,7 +2299,7 @@ export function VisualScriptingEditor() {
         >
           <div className="ovs-palette-head">
             <div className="ovs-search">
-              <Search size={13} className="ovs-search-ico" />
+              <PrismIcons.Search size={13} className="ovs-search-ico" />
               <input
                 ref={paletteInputRef}
                 className="ovs-input"

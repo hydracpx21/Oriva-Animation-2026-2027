@@ -1,8 +1,5 @@
 import { useMemo, useState } from 'react';
-import {
-  Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Crosshair, Diamond,
-  Film, Focus, Image as ImageIcon, Orbit, RotateCw, Move3d, Scan, ZoomIn, ZoomOut,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import type { CameraAspect, CameraGuide, Project, SceneObject } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { clock } from '../../store/clock';
@@ -15,19 +12,19 @@ import { Field, NumberField, Section, SelectField, SliderField, ToggleRow, Vec3F
 
 const SHUTTERS = [1 / 24, 1 / 30, 1 / 48, 1 / 50, 1 / 60, 1 / 100, 1 / 125, 1 / 250, 1 / 500, 1 / 1000, 1 / 2000];
 
-const MOVES: Array<{ id: CameraMoveKind; label: string; icon: typeof Move3d }> = [
-  { id: 'dollyIn', label: 'Dolly in', icon: Move3d },
-  { id: 'dollyOut', label: 'Dolly out', icon: Move3d },
-  { id: 'trackLeft', label: 'Tracking ←', icon: ChevronLeft },
-  { id: 'trackRight', label: 'Tracking →', icon: ChevronRight },
-  { id: 'panLeft', label: 'Pan ←', icon: RotateCw },
-  { id: 'panRight', label: 'Pan →', icon: RotateCw },
-  { id: 'tiltUp', label: 'Tilt ↑', icon: ChevronUp },
-  { id: 'tiltDown', label: 'Tilt ↓', icon: ChevronDown },
-  { id: 'zoomIn', label: 'Zoom in', icon: ZoomIn },
-  { id: 'zoomOut', label: 'Zoom out', icon: ZoomOut },
-  { id: 'orbitLeft', label: 'Órbita ←', icon: Orbit },
-  { id: 'orbitRight', label: 'Órbita →', icon: Orbit },
+const MOVES: Array<{ id: CameraMoveKind; label: string; icon: typeof PrismIcons.Move }> = [
+  { id: 'dollyIn', label: 'Dolly in', icon: PrismIcons.Move },
+  { id: 'dollyOut', label: 'Dolly out', icon: PrismIcons.Move },
+  { id: 'trackLeft', label: 'Tracking ←', icon: PrismIcons.ArrowLeft },
+  { id: 'trackRight', label: 'Tracking →', icon: PrismIcons.ArrowRight },
+  { id: 'panLeft', label: 'Pan ←', icon: PrismIcons.Undo },
+  { id: 'panRight', label: 'Pan →', icon: PrismIcons.Redo },
+  { id: 'tiltUp', label: 'Tilt ↑', icon: PrismIcons.ArrowUp },
+  { id: 'tiltDown', label: 'Tilt ↓', icon: PrismIcons.ArrowDown },
+  { id: 'zoomIn', label: 'Zoom in', icon: PrismIcons.Plus },
+  { id: 'zoomOut', label: 'Zoom out', icon: PrismIcons.Collapse },
+  { id: 'orbitLeft', label: 'Órbita ←', icon: PrismIcons.Undo },
+  { id: 'orbitRight', label: 'Órbita →', icon: PrismIcons.Refresh },
 ];
 
 export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: {
@@ -47,7 +44,6 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
   const updateRender = useStudio((s) => s.updateRender);
   const setHudScene = useStudio((s) => s.setHudScene);
   const setHudEnabled = useStudio((s) => s.setHudEnabled);
-  const createNewScene = useStudio((s) => s.createNewScene);
   const switchScene = useStudio((s) => s.switchScene);
   const [duration, setDuration] = useState(48);
 
@@ -98,7 +94,7 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
   return (
     <div style={{ display: 'flex', flexDirection: 'column' }}>
       <div className="cam-hero">
-        <div className="cam-hero-icon"><Camera size={16} /></div>
+        <div className="cam-hero-icon"><PrismIcons.Camera size={16} /></div>
         <div style={{ flex: 1, minWidth: 0 }}>
           <b className="cam-hero-title">{obj.name}</b>
           <span className="cam-hero-meta">
@@ -113,10 +109,10 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
       <div className="cam-actions">
         <button className={`btn small${cameraView ? ' active' : ''}`}
           onClick={() => { setActiveCamera(obj.id); setCameraView(!cameraView); }}>
-          <Camera size={12} /> {cameraView ? 'Sair da pré-visualização' : 'Pré-visualizar'}
+          <PrismIcons.Camera size={12} /> {cameraView ? 'Sair da pré-visualização' : 'Pré-visualizar'}
         </button>
-        <button className="btn small" onClick={onRenderImage}><ImageIcon size={12} /> Captura</button>
-        <button className="btn small" onClick={onRenderVideo}><Film size={12} /> Animação</button>
+        <button className="btn small" onClick={onRenderImage}><PrismIcons.Picture size={12} /> Captura</button>
+        <button className="btn small" onClick={onRenderVideo}><PrismIcons.Filmstrip size={12} /> Animação</button>
       </div>
 
       <Section title="Transformação">
@@ -198,7 +194,7 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
       </Section>
 
       <Section title="Profundidade de campo" right={
-        <button className="iconbtn tiny" title="Keyframe do foco" onClick={() => keyframeObject(obj.id, ['camera.focusDistance'])}><Diamond size={9} /></button>
+        <button className="iconbtn tiny" title="Keyframe do foco" onClick={() => keyframeObject(obj.id, ['camera.focusDistance'])}><PrismIcons.Diamond size={9} /></button>
       }>
         <ToggleRow label="Ativar DOF / bokeh" on={cam.dofEnabled} onChange={(v) => updateCamera({ dofEnabled: v })} />
         <Field label="Foco">
@@ -220,7 +216,7 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
             <SliderField label="Distância de foco" value={cam.focusDistance ?? 5} min={0.05} max={100} step={0.05}
               format={(v) => `${v.toFixed(2)} m`} onChange={(v) => updateCamera({ focusDistance: v, dofFocus: v })} />
             <button className="btn small" style={{ width: '100%' }} disabled={!focusTarget} onClick={focusOnTarget}>
-              <Crosshair size={12} /> Focar no objeto de foco
+              <PrismIcons.Target size={12} /> Focar no objeto de foco
             </button>
           </>
         )}
@@ -256,20 +252,20 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
             options={GUIDE_OPTIONS} />
         </Field>
         <button className="btn small" style={{ width: '100%' }} onClick={applyAspectToRender}>
-          <Scan size={12} /> Aplicar {cam.aspect === 'auto' ? '16:9' : cam.aspect} ao render
+          <PrismIcons.SquareDashed size={12} /> Aplicar {cam.aspect === 'auto' ? '16:9' : cam.aspect} ao render
         </button>
         <div className="cam-hint">Render efetivo: {renderSize.width} × {renderSize.height} px</div>
       </Section>
 
       {!is2d && (
-        <Section title="HUD 2D sobre Câmera">
+        <Section title="Overlay 2D sobre Câmera">
           <ToggleRow
-            label="Exibir HUD sobre câmera"
-            hint="Renderiza elementos 2D como camada HUD na viewport 3D e Play Mode"
+            label="Exibir elementos 2D sobre câmera"
+            hint="Renderiza controles 2D adicionados manualmente na cena ou em uma cena 2D vinculada"
             on={project.hudEnabled !== false}
             onChange={(v) => setHudEnabled(v)}
           />
-          <Field label="Cena 2D (HUD)">
+          <Field label="Cena 2D vinculada">
             <SelectField
               value={linkedHudScene?.id ?? ''}
               onChange={(v) => setHudScene(v || null)}
@@ -279,25 +275,16 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
               ]}
             />
           </Field>
-          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {linkedHudScene && (
             <button
               type="button"
               className="btn small"
-              style={{ flex: 1 }}
-              onClick={() => createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true })}
+              style={{ width: '100%' }}
+              onClick={() => switchScene(linkedHudScene.id)}
             >
-              + Nova Cena 2D (HUD)
+              Abrir Cena 2D
             </button>
-            {linkedHudScene && (
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => switchScene(linkedHudScene.id)}
-              >
-                Abrir Cena 2D
-              </button>
-            )}
-          </div>
+          )}
           <button
             type="button"
             className="btn small primary"
@@ -308,7 +295,7 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
               setHudEnabled(true);
             }}
           >
-            <Camera size={12} /> Visualizar Câmera + HUD ({hudCount})
+            <PrismIcons.Camera size={12} /> Visualizar pela Câmera ({hudCount})
           </button>
         </Section>
       )}
@@ -330,10 +317,10 @@ export function CameraInspector({ obj, project, onRenderImage, onRenderVideo }: 
           ))}
         </div>
         <div className="row" style={{ gap: 4, marginTop: 4 }}>
-          <button className="btn small" style={{ flex: 1 }} onClick={keyCamera}><Diamond size={11} /> Keyframe câmera</button>
+          <button className="btn small" style={{ flex: 1 }} onClick={keyCamera}><PrismIcons.Diamond size={11} /> Keyframe câmera</button>
           <button className="btn small" style={{ flex: 1 }} disabled={!focusTarget}
             onClick={() => focusTarget && aimCameraAt(obj.id, focusTarget.id)}>
-            <Focus size={11} /> Apontar para foco
+            <PrismIcons.Target size={11} /> Apontar para foco
           </button>
         </div>
         <div className="cam-hint">Os movimentos inserem keyframes na ação ativa a partir do frame {Math.round(clock.frame)}; edite curvas no Graph Editor.</div>

@@ -29,9 +29,9 @@ export const LIGHT_PRESETS: LightPreset[] = [
       color: kelvinToHex(4600),
       intensity: 3.2,
       castShadow: true,
-      shadowRadius: 3,
-      shadowRange: 18,
-      shadowMapSize: 2048,
+      shadowRadius: 2.2,
+      shadowRange: 20,
+      shadowMapSize: 4096,
     },
   },
   {
@@ -64,8 +64,8 @@ export const LIGHT_PRESETS: LightPreset[] = [
       angle: 0.45,
       penumbra: 0.55,
       castShadow: true,
-      shadowRadius: 3.5,
-      shadowMapSize: 1024,
+      shadowRadius: 2.6,
+      shadowMapSize: 2048,
     },
   },
   {
@@ -80,8 +80,8 @@ export const LIGHT_PRESETS: LightPreset[] = [
       distance: 12,
       decay: 2,
       castShadow: true,
-      shadowRadius: 4,
-      shadowMapSize: 1024,
+      shadowRadius: 3.0,
+      shadowMapSize: 2048,
     },
   },
   {
@@ -93,11 +93,11 @@ export const LIGHT_PRESETS: LightPreset[] = [
       useTemperature: true,
       temperature: 8500,
       color: kelvinToHex(8500),
-      intensity: 1.35,
+      intensity: 1.45,
       castShadow: true,
-      shadowRadius: 4.5,
-      shadowRange: 20,
-      shadowMapSize: 1024,
+      shadowRadius: 3.2,
+      shadowRange: 24,
+      shadowMapSize: 2048,
     },
   },
 ];
@@ -142,12 +142,12 @@ export function normalizeLightData(raw?: Partial<LightData> | null): LightData {
   const temperature = Number.isFinite(raw?.temperature) ? Number(raw!.temperature) : 5600;
   const useTemperature = Boolean(raw?.useTemperature);
   const color = raw?.color ?? (useTemperature ? kelvinToHex(temperature) : '#ffffff');
-  const shadowMapSize: 512 | 1024 | 2048 =
-    raw?.shadowMapSize === 512 || raw?.shadowMapSize === 1024 || raw?.shadowMapSize === 2048
+  const shadowMapSize: 512 | 1024 | 2048 | 4096 =
+    raw?.shadowMapSize === 512 || raw?.shadowMapSize === 1024 || raw?.shadowMapSize === 2048 || raw?.shadowMapSize === 4096
       ? raw.shadowMapSize
       : type === 'directional'
-        ? 2048
-        : 1024;
+        ? 4096
+        : 2048;
 
   return {
     type,
@@ -162,9 +162,9 @@ export function normalizeLightData(raw?: Partial<LightData> | null): LightData {
     castShadow: raw?.castShadow !== undefined ? Boolean(raw.castShadow) : type !== 'ambient' && type !== 'area',
     width: Number.isFinite(raw?.width) ? Math.max(0.1, Number(raw!.width)) : 2,
     height: Number.isFinite(raw?.height) ? Math.max(0.1, Number(raw!.height)) : 1.2,
-    shadowRadius: Number.isFinite(raw?.shadowRadius) ? Math.max(0, Math.min(16, Number(raw!.shadowRadius))) : 2.5,
-    shadowBias: Number.isFinite(raw?.shadowBias) ? Number(raw!.shadowBias) : -0.0004,
-    shadowRange: Number.isFinite(raw?.shadowRange) ? Math.max(4, Math.min(80, Number(raw!.shadowRange))) : 16,
+    shadowRadius: Number.isFinite(raw?.shadowRadius) ? Math.max(0, Math.min(16, Number(raw!.shadowRadius))) : 2.0,
+    shadowBias: Number.isFinite(raw?.shadowBias) ? Number(raw!.shadowBias) : -0.00025,
+    shadowRange: Number.isFinite(raw?.shadowRange) ? Math.max(4, Math.min(80, Number(raw!.shadowRange))) : 20,
     shadowMapSize,
     groundColor: raw?.groundColor ?? '#3d434f',
     showGizmo: raw?.showGizmo !== undefined ? Boolean(raw.showGizmo) : true,

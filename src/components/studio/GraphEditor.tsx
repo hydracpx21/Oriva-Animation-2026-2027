@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Maximize2, Spline, KeyRound, TrendingUp } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio, activeAction } from '../../store/studioStore';
 import { useClock } from '../../store/useClock';
 import { channelLabel, evaluateTrack } from '../../engine/anim/anim';
@@ -220,13 +220,13 @@ export function GraphEditor() {
         <span className="spacer" />
         <div className="graph-actions">
           <button type="button" className="btn tiny icon" title="Ajustar zoom" onClick={() => setYZoom(1)}>
-            <Maximize2 size={11} />
+            <PrismIcons.Expand size={11} />
           </button>
           <button type="button" className="btn tiny" title="Suavizar curvas" onClick={() => setTrackInterpolation([...visible], 'bezier')}>
-            <Spline size={11} /> Bezier
+            <PrismIcons.Route size={11} /> Bezier
           </button>
           <button type="button" className="btn tiny" title="Interpolação linear" onClick={() => setTrackInterpolation([...visible], 'linear')}>
-            <TrendingUp size={11} /> Linear
+            <PrismIcons.ChartLine size={11} /> Linear
           </button>
           <button
             type="button"
@@ -235,7 +235,7 @@ export function GraphEditor() {
             disabled={!selection.objectIds.length}
             onClick={() => { for (const id of selection.objectIds) keyframeObject(id, ['position', 'rotation', 'scale']); }}
           >
-            <KeyRound size={11} /> Key
+            <PrismIcons.Diamond size={11} /> Key
           </button>
         </div>
       </div>

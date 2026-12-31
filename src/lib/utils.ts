@@ -52,22 +52,22 @@ export const DEFAULT_ENVIRONMENT: EnvironmentData = {
   gridVisible: true,
   studioLightMode: 'auto',
   giEnabled: true,
-  giIntensity: 0.65,
-  giGroundColor: '#3d414a',
-  reflectionIntensity: 0.75,
+  giIntensity: 0.85,
+  giGroundColor: '#3a404c',
+  reflectionIntensity: 1.0,
   realtimeReflections: true,
   shadowsEnabled: true,
-  exposure: 1.05,
+  exposure: 1.08,
 };
 
 export const DEFAULT_RENDER: RenderSettings = {
   width: 1920,
   height: 1080,
-  fps: 30,
+  fps: 60,
   frameStart: 0,
   frameEnd: 120,
   transparent: false,
-  quality: 'boa',
+  quality: 'final',
 };
 
 export const defaultMaterial = (name = 'Material'): MaterialData => ({

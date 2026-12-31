@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Copy, Cpu, Download, FolderOpen, GitBranch, Globe, HardDrive, Image as ImageIcon, Pencil, Plus, Search, Smartphone, Trash2, Upload, X,
-  AlertTriangle, Box, Check, Heart, Layers,
-} from 'lucide-react';
+
+import { PrismIcons } from './ui/PrismIcons';
 import type { Project, ProjectMeta, RenderSettings } from '../types';
 import { createEmptyProject, formatTime, safeFileName } from '../lib/utils';
 import {
@@ -215,8 +213,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
     }
   };
 
-
-
   const visible = projects
     .filter((p) => p.name.toLowerCase().includes(search.toLowerCase()))
     .sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name) : b.updatedAt - a.updatedAt));
@@ -232,17 +228,17 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
             {folder || localFallbackLabel ? t('change') : 'Arquivos Locais'}
           </button>
         </div>
-        <button className="btn pm-import" title={t('import')} aria-label={t('import')} onClick={() => openBrowser('import')}><Upload size={14} /> <span>{t('import')}</span></button>
+        <button className="btn pm-import" title={t('import')} aria-label={t('import')} onClick={() => openBrowser('import')}><PrismIcons.Upload size={14} /> <span>{t('import')}</span></button>
         <button
           type="button"
           className={`btn pm-support-btn${showSupport ? ' active' : ''}`}
           title={t('supportOrvia')}
           onClick={() => setShowSupport((v) => !v)}
         >
-          <Heart size={13} />
+          <PrismIcons.Heart size={13} />
           <span>{t('supportOrvia')}</span>
         </button>
-        <button className="btn primary" onClick={() => setShowNew(true)}><Plus size={14} /> {t('newProject')}</button>
+        <button className="btn primary" onClick={() => setShowNew(true)}><PrismIcons.Plus size={14} /> {t('newProject')}</button>
         <SettingsMenu onCloseApp={onCloseApp} onLogout={onLogout} />
       </div>
 
@@ -259,7 +255,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           </div>
           <div className="pm-actions">
             <div className="pm-search" style={{ position: 'relative' }}>
-              <Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--dim)' }} />
+              <PrismIcons.Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--dim)' }} />
               <input className="input" style={{ paddingLeft: 28 }} placeholder={t('searchProjects')}
                 value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
@@ -288,10 +284,10 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                     <button className="btn small primary" onClick={(e) => { e.stopPropagation(); open(p.id, e.currentTarget); }}>
                       {busy === p.id ? '…' : t('open')}
                     </button>
-                    <button className="btn small icon" title={t('duplicate')} onClick={() => duplicate(p)}><Copy size={13} /></button>
-                    <button className="btn small icon" title="Exportar .over.json" onClick={() => doExport(p)}><Download size={13} /></button>
-                    <button className="btn small icon" title="Editar nome, capa e ícone" onClick={() => openEditProject(p)}><Pencil size={13} /></button>
-                    <button className="btn small icon danger" title={t('delete')} onClick={() => setConfirmDel(p)}><Trash2 size={13} /></button>
+                    <button className="btn small icon" title={t('duplicate')} onClick={() => duplicate(p)}><PrismIcons.Copy size={13} /></button>
+                    <button className="btn small icon" title="Exportar .over.json" onClick={() => doExport(p)}><PrismIcons.Download size={13} /></button>
+                    <button className="btn small icon" title="Editar nome, capa e ícone" onClick={() => openEditProject(p)}><PrismIcons.Pencil size={13} /></button>
+                    <button className="btn small icon danger" title={t('delete')} onClick={() => setConfirmDel(p)}><PrismIcons.Trash size={13} /></button>
                   </div>
                 </div>
                 <div className="pm-info">
@@ -304,20 +300,20 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                     <div className="name">{p.name}</div>
                   </div>
                   <div className="meta">
-                    <span><Box size={10} /> {p.objectCount} {t('objects')}</span>
+                    <span><PrismIcons.Cube size={10} /> {p.objectCount} {t('objects')}</span>
                     <span>{formatTime(p.updatedAt)}</span>
                   </div>
                   <div style={{ marginTop: 7, display: 'flex', gap: 5 }}>
                     <span className="badge">{p.engineMode === '2d' ? '2D' : '3D'}</span>
                     <span className={`badge${p.storage === 'folder' ? ' accent' : ''}`}>
-                      {p.storage === 'folder' ? <><HardDrive size={9} /> {t('file')}</> : <><Layers size={9} /> {t('local')}</>}
+                      {p.storage === 'folder' ? <><PrismIcons.HardDrive size={9} /> {t('file')}</> : <><PrismIcons.Layers size={9} /> {t('local')}</>}
                     </span>
                   </div>
                 </div>
               </div>
             ))}
             <button className="pm-new" onClick={() => setShowNew(true)}>
-              <div className="plus"><Plus size={18} /></div>
+              <div className="plus"><PrismIcons.Plus size={18} /></div>
               <b style={{ fontSize: 12, fontWeight: 600 }}>{t('newProject')}</b>
               <span style={{ fontSize: 10.5 }}>{t('emptyScene')}</span>
             </button>
@@ -348,21 +344,21 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
             title: 'Avançado+',
             target: 'Desktop · Alta fidelidade',
             detail: 'Pipeline PBR completo com sombras em tempo real, reflexos e pós-processamento.',
-            Icon: Cpu,
+            Icon: PrismIcons.Cpu,
           },
           {
             id: 'boa' as const,
             title: 'Mobile',
             target: 'Desktop e Mobile · Equilibrado',
             detail: 'Renderizador otimizado para computadores e dispositivos móveis modernos.',
-            Icon: Smartphone,
+            Icon: PrismIcons.Smartphone,
           },
           {
             id: 'rascunho' as const,
             title: 'Compatibilidade',
             target: 'Web e Hardware Leve · Rápido',
             detail: 'Renderização leve e imediata para navegadores, 2D e dispositivos básicos.',
-            Icon: Globe,
+            Icon: PrismIcons.Globe,
           },
         ];
         return (
@@ -387,7 +383,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                   onClick={() => setShowNew(false)}
                   aria-label="Fechar"
                 >
-                  <X size={16} />
+                  <PrismIcons.Xmark size={16} />
                 </button>
               </div>
 
@@ -441,7 +437,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             title={resolvedPath}
                             onClick={chooseFolder}
                           />
-                          <FolderOpen size={14} className="np-path-icon" aria-hidden="true" />
+                          <PrismIcons.FolderOpen size={14} className="np-path-icon" aria-hidden="true" />
                         </div>
                         <button
                           type="button"
@@ -450,7 +446,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                           onClick={chooseFolder}
                           title="Selecionar diretório de destino"
                         >
-                          <FolderOpen size={14} aria-hidden="true" />
+                          <PrismIcons.FolderOpen size={14} aria-hidden="true" />
                           <span>Procurar</span>
                         </button>
                       </div>
@@ -476,7 +472,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             className={`np-seg-btn${projectMode === '3d' ? ' active' : ''}`}
                             onClick={() => setProjectMode('3d')}
                           >
-                            <Box size={13} />
+                            <PrismIcons.Cube size={13} />
                             <span>3D</span>
                           </button>
                           <button
@@ -486,7 +482,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             className={`np-seg-btn${projectMode === '2d' ? ' active' : ''}`}
                             onClick={() => setProjectMode('2d')}
                           >
-                            <Layers size={13} />
+                            <PrismIcons.Layers size={13} />
                             <span>2D</span>
                           </button>
                         </div>
@@ -502,7 +498,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             className={`np-seg-btn${vcs === 'git' ? ' active' : ''}`}
                             onClick={() => setVcs('git')}
                           >
-                            <GitBranch size={13} />
+                            <PrismIcons.BranchesRight size={13} />
                             <span>Git</span>
                           </button>
                           <button
@@ -546,7 +542,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                                 <span className="np-method-detail">{detail}</span>
                               </span>
                               <span className={`np-method-check${active ? ' active' : ''}`} aria-hidden="true">
-                                {active && <Check size={12} strokeWidth={2.75} />}
+                                {active && <PrismIcons.Check size={12} />}
                               </span>
                             </button>
                           );
@@ -587,11 +583,11 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           onClose={() => setConfirmDel(null)}
           footer={<>
             <button className="btn ghost" onClick={() => setConfirmDel(null)}>{t('cancel')}</button>
-            <button className="btn danger" onClick={remove}><Trash2 size={14} /> {t('deleteConfirm')}</button>
+            <button className="btn danger" onClick={remove}><PrismIcons.Trash size={14} /> {t('deleteConfirm')}</button>
           </>}
         >
           <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-            <AlertTriangle size={18} color="var(--warn)" style={{ flex: 'none', marginTop: 1 }} />
+            <PrismIcons.Warning size={18} color="var(--warn)" style={{ flex: 'none', marginTop: 1 }} />
             <div>
               <b>{confirmDel.name}</b>
               <p className="muted" style={{ lineHeight: 1.6 }}>
@@ -609,7 +605,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           onClose={() => setRenaming(null)}
           footer={<>
             <button className="btn ghost" onClick={() => setRenaming(null)}>{t('cancel')}</button>
-            <button className="btn primary" disabled={Boolean(editMediaBusy)} onClick={doRename}><Check size={14} /> {t('save')}</button>
+            <button className="btn primary" disabled={Boolean(editMediaBusy)} onClick={doRename}><PrismIcons.Check size={14} /> {t('save')}</button>
           </>}
         >
           <div className="pm-edit-stack">
@@ -634,7 +630,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                     disabled={editMediaBusy !== null}
                     onClick={() => coverInputRef.current?.click()}
                   >
-                    <ImageIcon size={12} /> {editMediaBusy === 'cover' ? 'Processando…' : 'Enviar capa HD'}
+                    <PrismIcons.Picture size={12} /> {editMediaBusy === 'cover' ? 'Processando…' : 'Enviar capa HD'}
                   </button>
                   {editCover && (
                     <button
@@ -664,7 +660,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                   {editIcon ? (
                     <img src={editIcon} alt="" draggable={false} />
                   ) : (
-                    <ImageIcon size={22} className="muted" />
+                    <PrismIcons.Picture size={22} className="muted" />
                   )}
                 </div>
                 <div className="pm-edit-actions">
@@ -674,7 +670,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                     disabled={editMediaBusy !== null}
                     onClick={() => iconInputRef.current?.click()}
                   >
-                    <Upload size={12} /> {editMediaBusy === 'icon' ? 'Processando…' : 'Ícone'}
+                    <PrismIcons.Upload size={12} /> {editMediaBusy === 'icon' ? 'Processando…' : 'Ícone'}
                   </button>
                   {editIcon && (
                     <button

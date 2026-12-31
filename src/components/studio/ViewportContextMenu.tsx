@@ -1,10 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  Bone, Box, Boxes, Camera, ChevronRight, Circle, Copy, Crosshair, Cylinder,
-  Eye, EyeOff, Focus, Grid2x2, Image as ImageIcon, Layers, Lock, Move3d, Plus, Rotate3d,
-  Scaling, Scan, Scissors, Shirt, Sun, Trash2, Unlock, Upload, Wind, Flame,
-  SquareDashedMousePointer, Workflow,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import type { EditMode, LightData, SceneObject, SelectMode, ToolId, Vec3 } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
@@ -31,13 +26,13 @@ interface Props {
 }
 
 const PRIMITIVE_ITEMS: Array<{ id: string; label: string; icon: any }> = [
-  { id: 'cube', label: 'Cubo', icon: Box },
-  { id: 'sphere', label: 'Esfera', icon: Circle },
-  { id: 'cylinder', label: 'Cilindro', icon: Cylinder },
-  { id: 'cone', label: 'Cone', icon: Plus },
-  { id: 'plane', label: 'Plano', icon: Grid2x2 },
-  { id: 'torus', label: 'Toro', icon: Rotate3d },
-  { id: 'grid', label: 'Grade', icon: Grid2x2 },
+  { id: 'cube', label: 'Cubo', icon: PrismIcons.Cube },
+  { id: 'sphere', label: 'Esfera', icon: PrismIcons.Sphere },
+  { id: 'cylinder', label: 'Cilindro', icon: PrismIcons.Shapes3 },
+  { id: 'cone', label: 'Cone', icon: PrismIcons.Terrain },
+  { id: 'plane', label: 'Plano', icon: PrismIcons.LayoutCells },
+  { id: 'torus', label: 'Toro', icon: PrismIcons.Refresh },
+  { id: 'grid', label: 'Grade', icon: PrismIcons.LayoutCells },
 ];
 
 const LIGHT_ITEMS: Array<{ id: LightData['type']; label: string }> = [
@@ -79,10 +74,11 @@ export function ViewportContextMenu({
   const addArmature = useStudio((s) => s.addArmature);
   const addEmpty = useStudio((s) => s.addEmpty);
   const addParticles = useStudio((s) => s.addParticles);
+  const addVfx = useStudio((s) => s.addVfx);
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
   const addGodotNode = useStudio((s) => s.addGodotNode);
-  const addHudElement = useStudio((s) => s.addHudElement);
+  const addUi2D = useStudio((s) => s.addUi2D);
   const setSelection = useStudio((s) => s.setSelection);
   const setMode = useStudio((s) => s.setMode);
   const setSelectMode = useStudio((s) => s.setSelectMode);
@@ -244,7 +240,7 @@ export function ViewportContextMenu({
               className="vp-ctx-item"
               onClick={() => run(() => addLight(l.id))}
             >
-              <Sun size={13} />
+              <PrismIcons.Sun size={13} />
               <span>{l.label}</span>
             </button>
           ))}
@@ -253,14 +249,17 @@ export function ViewportContextMenu({
 
       {section === 'sim' && (
         <div className="vp-ctx-group">
+          <button type="button" className="vp-ctx-item" onClick={() => run(() => addVfx({ openEditor: true }))}>
+            <PrismIcons.SparklesFill size={13} /> <span>Efeito VFX (Cena Separada)</span>
+          </button>
           <button type="button" className="vp-ctx-item" onClick={() => run(() => addParticles())}>
-            <Flame size={13} /> <span>Partículas</span>
+            <PrismIcons.Flame size={13} /> <span>Partículas</span>
           </button>
           <button type="button" className="vp-ctx-item" onClick={() => run(() => addCloth())}>
-            <Shirt size={13} /> <span>Tecido</span>
+            <PrismIcons.Layers3D size={13} /> <span>Tecido</span>
           </button>
           <button type="button" className="vp-ctx-item" onClick={() => run(() => addHair())}>
-            <Wind size={13} /> <span>Cabelo</span>
+            <PrismIcons.MagicWand size={13} /> <span>Cabelo</span>
           </button>
         </div>
       )}
@@ -274,58 +273,70 @@ export function ViewportContextMenu({
               <>
                 {onAddImage2D && (
                   <button type="button" className="vp-ctx-item" onClick={() => run(onAddImage2D)}>
-                    <ImageIcon size={13} /> <span>Imagem / Sprite 2D…</span>
+                    <PrismIcons.Picture size={13} /> <span>Imagem / Sprite 2D…</span>
                   </button>
                 )}
                 <button type="button" className="vp-ctx-item" onClick={() => setSection('light')}>
-                  <Sun size={13} /> <span>Luz</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                  <PrismIcons.Sun size={13} /> <span>Luz</span> <PrismIcons.ChevronRight size={12} className="vp-ctx-arrow" />
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera())}>
-                  <Camera size={13} /> <span>Câmera 2D</span>
+                  <PrismIcons.Camera size={13} /> <span>Câmera 2D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addGodotNode('2d:Outline2D'))}>
-                  <Scan size={13} /> <span>Outline2D</span>
+                  <PrismIcons.SquareDashed size={13} /> <span>Outline2D</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addVfx({ openEditor: true }))}>
+                  <PrismIcons.SparklesFill size={13} /> <span>Efeito VFX</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addEmpty())}>
-                  <Layers size={13} /> <span>Nó Vazio 2D</span>
+                  <PrismIcons.Layers size={13} /> <span>Nó Vazio 2D</span>
                 </button>
               </>
             ) : (
               <>
                 <button type="button" className="vp-ctx-item" onClick={() => setSection('mesh')}>
-                  <Box size={13} /> <span>Malha / Primitiva</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                  <PrismIcons.Cube size={13} /> <span>Malha / Primitiva</span> <PrismIcons.ChevronRight size={12} className="vp-ctx-arrow" />
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => setSection('light')}>
-                  <Sun size={13} /> <span>Luz</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                  <PrismIcons.Sun size={13} /> <span>Luz</span> <PrismIcons.ChevronRight size={12} className="vp-ctx-arrow" />
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera('camera3d'))}>
-                  <Camera size={13} /> <span>Camera3D</span>
+                  <PrismIcons.Camera size={13} /> <span>Camera3D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addCamera('xrcamera3d'))}>
-                  <Camera size={13} /> <span>XRCamera3D</span>
+                  <PrismIcons.Camera size={13} /> <span>XRCamera3D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addGodotNode('3d:Outline3D'))}>
-                  <Scan size={13} /> <span>Outline3D</span>
+                  <PrismIcons.SquareDashed size={13} /> <span>Outline3D</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addArmature())}>
-                  <Bone size={13} /> <span>Armadura / Rig</span>
+                  <PrismIcons.PersonRig size={13} /> <span>Armadura / Rig</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => run(() => addEmpty())}>
-                  <Layers size={13} /> <span>Objeto Vazio</span>
+                  <PrismIcons.Layers size={13} /> <span>Objeto Vazio</span>
                 </button>
                 <button type="button" className="vp-ctx-item" onClick={() => setSection('sim')}>
-                  <Boxes size={13} /> <span>Simulação</span> <ChevronRight size={12} className="vp-ctx-arrow" />
+                  <PrismIcons.Boxes3 size={13} /> <span>Simulação</span> <PrismIcons.ChevronRight size={12} className="vp-ctx-arrow" />
                 </button>
                 <div className="vp-ctx-sep" />
-                <div className="vp-ctx-label">HUD · Canvas 2D</div>
-                <button type="button" className="vp-ctx-item" onClick={() => run(() => addHudElement('label'))}>
-                  <Plus size={13} /> <span>HUD Texto (Label)</span>
+                <div className="vp-ctx-label">Controles 2D</div>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))}>
+                  <PrismIcons.Font size={13} /> <span>Texto (Label)</span>
                 </button>
-                <button type="button" className="vp-ctx-item" onClick={() => run(() => addHudElement('button'))}>
-                  <Plus size={13} /> <span>HUD Botão (Button)</span>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))}>
+                  <PrismIcons.Square size={13} /> <span>Botão (Button)</span>
                 </button>
-                <button type="button" className="vp-ctx-item" onClick={() => run(() => addHudElement('progress_bar'))}>
-                  <Plus size={13} /> <span>HUD Barra (ProgressBar)</span>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))}>
+                  <PrismIcons.SquareBars size={13} /> <span>Barra (ProgressBar)</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))}>
+                  <PrismIcons.Picture size={13} /> <span>Imagem (TextureRect)</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))}>
+                  <PrismIcons.SquareDashed size={13} /> <span>Painel (Panel)</span>
+                </button>
+                <button type="button" className="vp-ctx-item" onClick={() => run(() => addUi2D('color_rect', selection.objectIds[0] ?? null))}>
+                  <PrismIcons.Palette size={13} /> <span>Retângulo (ColorRect)</span>
                 </button>
               </>
             )}
@@ -336,7 +347,7 @@ export function ViewportContextMenu({
               <div className="vp-ctx-sep" />
               <div className="vp-ctx-group">
                 <button type="button" className="vp-ctx-item" onClick={() => run(onImportModelFile)}>
-                  <Upload size={13} /> <span>Importar arquivo 3D…</span>
+                  <PrismIcons.Upload size={13} /> <span>Importar arquivo 3D…</span>
                 </button>
               </div>
             </>
@@ -354,63 +365,63 @@ export function ViewportContextMenu({
                 <button type="button" className={selectMode === 'face' ? 'active' : ''} onClick={() => setSelectMode('face')}>Face</button>
               </div>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => selectLinkedGeometry())}>
-                <Scan size={13} /> <span>Selecionar parte conectada</span> <kbd>L</kbd>
+                <PrismIcons.SquareDashed size={13} /> <span>Selecionar parte conectada</span> <kbd>L</kbd>
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => selectAllGeometry())}>
-                <Boxes size={13} /> <span>Selecionar toda malha</span> <kbd>A</kbd>
+                <PrismIcons.Boxes3 size={13} /> <span>Selecionar toda malha</span> <kbd>A</kbd>
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => onApplyEditOp('extrude'))}>
-                <Plus size={13} /> <span>Extrudar seleção</span>
+                <PrismIcons.Plus size={13} /> <span>Extrudar seleção</span>
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => separateSelectedGeometry('selection'))}>
-                <Scissors size={13} /> <span>Separar seleção</span> <kbd>P</kbd>
+                <PrismIcons.Scissors size={13} /> <span>Separar seleção</span> <kbd>P</kbd>
               </button>
               <button type="button" className="vp-ctx-item" onClick={() => run(() => separateSelectedGeometry('loose'))}>
-                <Layers size={13} /> <span>Separar todas as partes</span>
+                <PrismIcons.Layers size={13} /> <span>Separar todas as partes</span>
               </button>
               <button type="button" className="vp-ctx-item danger" onClick={() => run(() => deleteGeometrySelection())}>
-                <Trash2 size={13} /> <span>Excluir geometria</span>
+                <PrismIcons.Trash size={13} /> <span>Excluir geometria</span>
               </button>
             </div>
           ) : (
             <div className="vp-ctx-group">
               <div className="vp-ctx-label">Transformar &amp; Selecionar</div>
               <div className="vp-ctx-seg">
-                <button type="button" onClick={() => run(() => setTool('move'))}><Move3d size={11} /> Mover</button>
-                <button type="button" onClick={() => run(() => setTool('rotate'))}><Rotate3d size={11} /> Girar</button>
-                <button type="button" onClick={() => run(() => setTool('scale'))}><Scaling size={11} /> Escala</button>
+                <button type="button" onClick={() => run(() => setTool('move'))}><PrismIcons.Move size={11} /> Mover</button>
+                <button type="button" onClick={() => run(() => setTool('rotate'))}><PrismIcons.Refresh size={11} /> Girar</button>
+                <button type="button" onClick={() => run(() => setTool('scale'))}><PrismIcons.Expand size={11} /> Escala</button>
               </div>
               <button type="button" className={`vp-ctx-item${boxSelectMode ? ' active' : ''}`} onClick={() => run(onToggleBoxSelect)}>
-                <SquareDashedMousePointer size={13} /> <span>{boxSelectMode ? 'Desativar seleção por caixa' : 'Seleção por caixa'}</span>
+                <PrismIcons.SquareDashed size={13} /> <span>{boxSelectMode ? 'Desativar seleção por caixa' : 'Seleção por caixa'}</span>
               </button>
               {primary && !is2d && (
                 <>
                   <button type="button" className="vp-ctx-item" onClick={() => run(() => { setSelection([primary.id], false); setMode('edit'); })}>
-                    <Scan size={13} /> <span>Editar malha por partes</span> <kbd>Tab</kbd>
+                    <PrismIcons.SquareDashed size={13} /> <span>Editar malha por partes</span> <kbd>Tab</kbd>
                   </button>
                   <button type="button" className="vp-ctx-item" onClick={() => run(selectHierarchyRoot)}>
-                    <Layers size={13} /> <span>Selecionar conjunto completo</span>
+                    <PrismIcons.Layers size={13} /> <span>Selecionar conjunto completo</span>
                   </button>
                 </>
               )}
               <button type="button" className="vp-ctx-item" onClick={() => run(selectAllObjects)}>
-                <Boxes size={13} /> <span>Selecionar tudo</span>
+                <PrismIcons.Boxes3 size={13} /> <span>Selecionar tudo</span>
               </button>
               {hasSelection && (
                 <button type="button" className="vp-ctx-item" onClick={() => run(invertSelection)}>
-                  <Rotate3d size={13} /> <span>Inverter seleção</span>
+                  <PrismIcons.Refresh size={13} /> <span>Inverter seleção</span>
                 </button>
               )}
               {hasSelection && (
                 <>
                   <button type="button" className="vp-ctx-item" onClick={() => run(duplicateSelected)}>
-                    <Copy size={13} /> <span>Duplicar</span>
+                    <PrismIcons.Copy size={13} /> <span>Duplicar</span>
                   </button>
                   <button type="button" className="vp-ctx-item" onClick={() => run(onFocusSelection)}>
-                    <Focus size={13} /> <span>Focar na câmera</span> <kbd>F</kbd>
+                    <PrismIcons.Target size={13} /> <span>Focar na câmera</span> <kbd>F</kbd>
                   </button>
                   <button type="button" className="vp-ctx-item" onClick={() => run(moveSelectionToCursor)}>
-                    <Crosshair size={13} /> <span>{is2d ? 'Mover para o Cursor 2D' : 'Mover para o Cursor 3D'}</span>
+                    <PrismIcons.Target size={13} /> <span>{is2d ? 'Mover para o Cursor 2D' : 'Mover para o Cursor 3D'}</span>
                   </button>
                 </>
               )}
@@ -422,15 +433,15 @@ export function ViewportContextMenu({
           {/* Safety & Protection */}
           <div className="vp-ctx-group">
             <button type="button" className="vp-ctx-item" onClick={() => run(() => setCursor3d(worldPoint))}>
-              <Crosshair size={13} /> <span>{is2d ? 'Posicionar Cursor 2D aqui' : 'Posicionar Cursor 3D aqui'}</span>
+              <PrismIcons.Target size={13} /> <span>{is2d ? 'Posicionar Cursor 2D aqui' : 'Posicionar Cursor 3D aqui'}</span>
             </button>
             {hasSelection && (
               <button type="button" className="vp-ctx-item" onClick={() => run(() => snapCursorToSelection())}>
-                <Crosshair size={13} /> <span>{is2d ? 'Cursor 2D na seleção' : 'Cursor 3D na seleção'}</span>
+                <PrismIcons.Target size={13} /> <span>{is2d ? 'Cursor 2D na seleção' : 'Cursor 3D na seleção'}</span>
               </button>
             )}
             <button type="button" className="vp-ctx-item" onClick={() => run(onToggleOrbitLock)}>
-              {orbitLocked ? <Unlock size={13} /> : <Lock size={13} />}
+              {orbitLocked ? <PrismIcons.LockOpen size={13} /> : <PrismIcons.Lock size={13} />}
               <span>{orbitLocked ? 'Destravar câmera' : 'Travar câmera (evitar giro)'}</span>
             </button>
             {primary && (
@@ -440,7 +451,7 @@ export function ViewportContextMenu({
                   className="vp-ctx-item"
                   onClick={() => run(() => attachBlueprintToObject(primary.id))}
                 >
-                  <Workflow size={13} />
+                  <PrismIcons.NodesRight size={13} />
                   <span>{primary.blueprint ? 'Abrir Blueprint…' : 'Adicionar Blueprint…'}</span>
                 </button>
                 <button
@@ -448,7 +459,7 @@ export function ViewportContextMenu({
                   className="vp-ctx-item"
                   onClick={() => run(() => updateObject(primary.id, { locked: !primary.locked }))}
                 >
-                  {primary.locked ? <Unlock size={13} /> : <Lock size={13} />}
+                  {primary.locked ? <PrismIcons.LockOpen size={13} /> : <PrismIcons.Lock size={13} />}
                   <span>{primary.locked ? 'Destravar objeto' : 'Travar objeto'}</span>
                 </button>
                 <button
@@ -456,14 +467,14 @@ export function ViewportContextMenu({
                   className="vp-ctx-item"
                   onClick={() => run(() => updateObject(primary.id, { visible: !primary.visible }))}
                 >
-                  {primary.visible ? <EyeOff size={13} /> : <Eye size={13} />}
+                  {primary.visible ? <PrismIcons.EyeSlash size={13} /> : <PrismIcons.Eye size={13} />}
                   <span>{primary.visible ? 'Ocultar objeto' : 'Mostrar objeto'}</span>
                 </button>
               </>
             )}
             {hasSelection && mode === 'object' && (
               <button type="button" className="vp-ctx-item danger" onClick={() => run(deleteSelected)}>
-                <Trash2 size={13} /> <span>Excluir seleção</span> <kbd>Del</kbd>
+                <PrismIcons.Trash size={13} /> <span>Excluir seleção</span> <kbd>Del</kbd>
               </button>
             )}
           </div>

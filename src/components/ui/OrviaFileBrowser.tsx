@@ -1,9 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
-import {
-  ArrowLeft, ArrowUp, Box, ChevronRight, Copy, Download, FileCode, FileImage,
-  FileJson, FileText, FolderPlus, Grid2x2, HardDrive, Layers,
-  List, Package, Search, Trash2, Upload, X,
-} from 'lucide-react';
+
+import { PrismFileIcon, PrismIcons } from './PrismIcons';
 import type { AssetLibraryItem, Project, ProjectMeta } from '../../types';
 import { formatTime } from '../../lib/utils';
 import {
@@ -20,6 +17,7 @@ import {
   isExternalSceneOrProjectFile,
   isZipFile,
 } from '../../engine/io/externalProjectImporter';
+import { runWithImportProgress } from '../../store/importProgressStore';
 
 export type BrowserSection = 'projects' | 'folder' | 'library' | 'import';
 
@@ -52,12 +50,9 @@ function formatBytes(bytes?: number): string {
 }
 
 function fileIcon(name: string) {
-  const lower = name.toLowerCase();
-  if (lower.endsWith('.over.json') || lower.endsWith('.json')) return FileJson;
-  if (/\.(png|jpg|jpeg|webp|svg)$/.test(lower)) return FileImage;
-  if (/\.(glb|gltf|obj|fbx|stl)$/.test(lower)) return Box;
-  if (/\.(ts|tsx|js|jsx|glsl|wgsl|md|txt)$/.test(lower)) return FileCode;
-  return FileText;
+  return function FileGlyph({ size = 14 }: { size?: number }) {
+    return <PrismFileIcon name={name} size={size} />;
+  };
 }
 
 const FOLDER_META_MARKER = '.orvia-folder';
@@ -351,13 +346,27 @@ export function OrviaFileBrowser({
       setImporting(true);
       setImportStatus('Preparando importação do projeto…');
       try {
-        const result = await importExternalProjectFiles(list, {
-          onProgress: (msg) => setImportStatus(msg),
+        const result = await runWithImportProgress('Importando projeto', async (report) => {
+          report('Lendo pacote e estrutura de pastas…', 5);
+          const res = await importExternalProjectFiles(list, {
+            onProgress: (msg) => {
+              setImportStatus(msg);
+              report(msg, 40);
+            },
+          });
+          setImportStatus('Salvando cenas e recursos no projeto…');
+          report('Salvando cenas e recursos no projeto…', 65);
+          const thumb = placeholderThumbnail(res.project.name, res.project.engineMode);
+          await saveProject(res.project, thumb);
+          await preserveImportedProjectFiles(res.project.id, res.project, res.preservedFiles, (done, total) => {
+            const pct = total > 0 ? 70 + Math.round((done / total) * 28) : 85;
+            const msg = `Gravando arquivos (${done}/${total})…`;
+            setImportStatus(msg);
+            report(msg, pct);
+          });
+          report('Importação concluída', 100);
+          return res;
         });
-        setImportStatus('Salvando cenas e recursos no projeto…');
-        const thumb = placeholderThumbnail(result.project.name, result.project.engineMode);
-        await saveProject(result.project, thumb);
-        await preserveImportedProjectFiles(result.project.id, result.project, result.preservedFiles);
         await loadProjectsData();
         onProjectsChanged();
 
@@ -440,7 +449,7 @@ export function OrviaFileBrowser({
     });
 
     const walk = async (entry: any, prefix: string) => {
-      if (out.length >= 1500 || !entry) return;
+      if (out.length >= 2500 || !entry) return;
       if (entry.isFile) {
         await new Promise<void>((resolve) => {
           entry.file((file: File) => {
@@ -455,7 +464,7 @@ export function OrviaFileBrowser({
       } else if (entry.isDirectory) {
         const reader = entry.createReader();
         const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
-        while (out.length < 1500) {
+        while (out.length < 2500) {
           const batch = await readDirBatch(reader);
           if (!batch.length) break;
           for (const child of batch) {
@@ -755,7 +764,7 @@ export function OrviaFileBrowser({
         {/* Top Chrome */}
         <header className="ov-fb-head">
           <div className="ov-fb-title">
-            <HardDrive size={15} aria-hidden="true" />
+            <PrismIcons.HardDrive size={15} aria-hidden="true" />
             <span>Armazenamento PRISM</span>
           </div>
 
@@ -768,7 +777,7 @@ export function OrviaFileBrowser({
               title="Subir pasta"
               aria-label="Subir pasta"
             >
-              <ArrowUp size={14} />
+              <PrismIcons.ArrowUp size={14} />
             </button>
             <button
               type="button"
@@ -778,13 +787,13 @@ export function OrviaFileBrowser({
               title="Voltar"
               aria-label="Voltar"
             >
-              <ArrowLeft size={14} />
+              <PrismIcons.ArrowLeft size={14} />
             </button>
           </div>
 
           <div className="ov-fb-breadcrumb" aria-label="Caminho atual">
             <span className="ov-fb-crumb-root">PRISM</span>
-            <ChevronRight size={12} />
+            <PrismIcons.ChevronRight size={12} />
             {section === 'projects' && <span className="ov-fb-crumb active">Projetos Salvos</span>}
             {section === 'library' && <span className="ov-fb-crumb active">Biblioteca 3D</span>}
             {section === 'import' && <span className="ov-fb-crumb active">Importar</span>}
@@ -799,7 +808,7 @@ export function OrviaFileBrowser({
                     >
                       {crumbName}
                     </button>
-                    {idx < folderCrumbs.length - 1 && <ChevronRight size={12} />}
+                    {idx < folderCrumbs.length - 1 && <PrismIcons.ChevronRight size={12} />}
                   </span>
                 ))
               ) : (
@@ -809,7 +818,7 @@ export function OrviaFileBrowser({
           </div>
 
           <div className="ov-fb-search">
-            <Search size={13} />
+            <PrismIcons.Search size={13} />
             <input
               type="text"
               placeholder="Filtrar arquivos..."
@@ -826,7 +835,7 @@ export function OrviaFileBrowser({
               title="Visualização em grade"
               aria-label="Visualização em grade"
             >
-              <Grid2x2 size={13} />
+              <PrismIcons.LayoutCells size={13} />
             </button>
             <button
               type="button"
@@ -835,12 +844,12 @@ export function OrviaFileBrowser({
               title="Visualização em lista"
               aria-label="Visualização em lista"
             >
-              <List size={13} />
+              <PrismIcons.LayoutList size={13} />
             </button>
           </div>
 
           <button type="button" className="ov-fb-icon-btn" onClick={onClose} aria-label="Fechar navegador">
-            <X size={16} />
+            <PrismIcons.Xmark size={16} />
           </button>
         </header>
 
@@ -854,7 +863,7 @@ export function OrviaFileBrowser({
                 className={section === 'projects' ? 'active' : ''}
                 onClick={() => switchSection('projects')}
               >
-                <Layers size={14} />
+                <PrismIcons.Layers size={14} />
                 <span>Projetos Salvos</span>
                 <em className="ov-fb-count">{projects.length}</em>
               </button>
@@ -871,7 +880,7 @@ export function OrviaFileBrowser({
                 className={section === 'library' ? 'active' : ''}
                 onClick={() => switchSection('library')}
               >
-                <Package size={14} />
+                <PrismIcons.Box size={14} />
                 <span>Biblioteca 3D</span>
                 <em className="ov-fb-count">{assets.length}</em>
               </button>
@@ -880,7 +889,7 @@ export function OrviaFileBrowser({
                 className={section === 'import' ? 'active' : ''}
                 onClick={() => switchSection('import')}
               >
-                <Upload size={14} />
+                <PrismIcons.Upload size={14} />
                 <span>Importar Arquivo</span>
               </button>
             </div>
@@ -947,7 +956,7 @@ export function OrviaFileBrowser({
                               onNotify?.('Projeto duplicado.');
                             }}
                           >
-                            <Copy size={12} />
+                            <PrismIcons.Copy size={12} />
                           </button>
                           <button
                             type="button"
@@ -957,7 +966,7 @@ export function OrviaFileBrowser({
                               if (full) exportProjectFile(full);
                             }}
                           >
-                            <Download size={12} />
+                            <PrismIcons.Download size={12} />
                           </button>
                           <button
                             type="button"
@@ -970,7 +979,7 @@ export function OrviaFileBrowser({
                               onNotify?.('Projeto excluído.');
                             }}
                           >
-                            <Trash2 size={12} />
+                            <PrismIcons.Trash size={12} />
                           </button>
                         </div>
                       </div>
@@ -996,7 +1005,7 @@ export function OrviaFileBrowser({
                         if (proj) { onOpenProject(proj); onClose(); }
                       }}
                     >
-                      <span className="ov-fb-row-name"><Layers size={13} /> {p.name}</span>
+                      <span className="ov-fb-row-name"><PrismIcons.Layers size={13} /> {p.name}</span>
                       <span className="ov-fb-mono">{(p.engineMode ?? '3d').toUpperCase()}</span>
                       <span className="ov-fb-mono">{p.objectCount}</span>
                       <span className="ov-fb-mono">{formatTime(p.updatedAt)}</span>
@@ -1009,7 +1018,7 @@ export function OrviaFileBrowser({
                             if (full) exportProjectFile(full);
                           }}
                         >
-                          <Download size={12} />
+                          <PrismIcons.Download size={12} />
                         </button>
                         <button
                           type="button"
@@ -1021,7 +1030,7 @@ export function OrviaFileBrowser({
                             onProjectsChanged();
                           }}
                         >
-                          <Trash2 size={12} />
+                          <PrismIcons.Trash size={12} />
                         </button>
                       </span>
                     </div>
@@ -1039,10 +1048,10 @@ export function OrviaFileBrowser({
                       <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Conectar pasta
                     </button>
                     <button type="button" className="btn small" onClick={() => setShowCreateLocal((v) => !v)}>
-                      <FolderPlus size={13} /> Criar pasta local
+                      <PrismIcons.FolderPlus size={13} /> Criar pasta local
                     </button>
                     <button type="button" className="btn small" onClick={() => osAnyFilesRef.current?.click()}>
-                      <Upload size={13} /> Selecionar arquivos
+                      <PrismIcons.Upload size={13} /> Selecionar arquivos
                     </button>
                   </div>
                   {showCreateLocal && (
@@ -1087,10 +1096,10 @@ export function OrviaFileBrowser({
                       </span>
                       <div className="ov-fb-folder-bar-actions">
                         <button type="button" className="btn tiny" onClick={() => setShowCreateLocal((v) => !v)}>
-                          <FolderPlus size={12} /> Nova subpasta
+                          <PrismIcons.FolderPlus size={12} /> Nova subpasta
                         </button>
                         <button type="button" className="btn tiny" onClick={() => osAnyFilesRef.current?.click()}>
-                          <Upload size={12} /> Adicionar arquivos
+                          <PrismIcons.Upload size={12} /> Adicionar arquivos
                         </button>
                       </div>
                     </div>
@@ -1123,7 +1132,7 @@ export function OrviaFileBrowser({
                       {fallbackRoot && (
                         <div className="ov-fb-empty-actions">
                           <button type="button" className="btn primary small" onClick={() => osAnyFilesRef.current?.click()}>
-                            <Upload size={13} /> Adicionar arquivos
+                            <PrismIcons.Upload size={13} /> Adicionar arquivos
                           </button>
                         </div>
                       )}
@@ -1143,7 +1152,7 @@ export function OrviaFileBrowser({
                               {entry.kind === 'directory' ? (
                                 <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                               ) : (
-                                <Icon size={28} strokeWidth={1.5} />
+                                <Icon size={28} />
                               )}
                             </div>
                             <div className="ov-fb-card-meta">
@@ -1192,7 +1201,7 @@ export function OrviaFileBrowser({
             ) : section === 'library' ? (
               visibleAssets.length === 0 ? (
                 <div className="ov-fb-empty">
-                  <Package size={28} strokeWidth={1.4} />
+                  <PrismIcons.Box size={28} />
                   <b>Biblioteca 3D vazia</b>
                   <span>Salve modelos e conjuntos a partir do editor para reutilizá-los em qualquer projeto.</span>
                 </div>
@@ -1208,7 +1217,7 @@ export function OrviaFileBrowser({
                         {item.thumbnail ? (
                           <img src={item.thumbnail} alt="" />
                         ) : (
-                          <div className="ov-fb-entry-icon"><Box size={26} /></div>
+                          <div className="ov-fb-entry-icon"><PrismIcons.Cube size={26} /></div>
                         )}
                       </div>
                       <div className="ov-fb-card-meta">
@@ -1226,7 +1235,7 @@ export function OrviaFileBrowser({
                             onNotify?.('Item removido da biblioteca.');
                           }}
                         >
-                          <Trash2 size={12} />
+                          <PrismIcons.Trash size={12} />
                         </button>
                       </div>
                     </div>
@@ -1235,7 +1244,7 @@ export function OrviaFileBrowser({
               )
             ) : (
               <div className="ov-fb-dropzone">
-                <Upload size={30} strokeWidth={1.4} />
+                <PrismIcons.Upload size={30} />
                 <b>{importing ? 'Importando projeto…' : 'Arraste arquivos ou pacotes de projeto aqui'}</b>
                 <span>
                   {importing
@@ -1247,7 +1256,7 @@ export function OrviaFileBrowser({
                 ) : (
                   <div className="ov-fb-empty-actions">
                     <button type="button" className="btn primary small" onClick={() => osFileRef.current?.click()}>
-                      <Upload size={13} /> Selecionar arquivo ou .zip
+                      <PrismIcons.Upload size={13} /> Selecionar arquivo ou .zip
                     </button>
                     <button type="button" className="btn small" onClick={() => osFolderRef.current?.click()}>
                       <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Importar pasta do projeto
@@ -1259,7 +1268,7 @@ export function OrviaFileBrowser({
 
             {dragging && (
               <div className="ov-fb-drag-overlay">
-                <Upload size={26} />
+                <PrismIcons.Upload size={26} />
                 <span>Solte para importar</span>
               </div>
             )}

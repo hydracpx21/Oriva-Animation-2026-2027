@@ -1,27 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  Box,
-  Bug,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  Code2,
-  FileCode2,
-  Globe,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Play,
-  Plus,
-  Search,
-  Square,
-  Terminal,
-  Trash2,
-  X,
-  Zap,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { getViewportRenderer } from '../../engine/render/bridge';
@@ -1174,11 +1153,11 @@ export function LuauScriptEditor() {
               title={sidebarOpen ? 'Ocultar Explorer' : 'Mostrar Explorer'}
               aria-label="Alternar Explorer"
             >
-              {sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+              {sidebarOpen ? <PrismIcons.PanelLeft size={15} /> : <PrismIcons.PanelLeft size={15} />}
             </button>
 
             <span className="luau-brand-badge">
-              <Code2 size={13} />
+              <PrismIcons.Code size={13} />
               <span>Luau</span>
             </span>
 
@@ -1190,7 +1169,7 @@ export function LuauScriptEditor() {
               onClick={() => void handleTogglePlay()}
               title={playStatus === 'stopped' ? 'Executar jogo com scripts Luau' : 'Parar execução'}
             >
-              {playStatus === 'stopped' ? <Play size={12} /> : <Square size={11} />}
+              {playStatus === 'stopped' ? <PrismIcons.Play size={12} /> : <PrismIcons.Square size={11} />}
               <span>{playStatus === 'stopped' ? 'Executar' : 'Parar'}</span>
             </button>
 
@@ -1201,7 +1180,7 @@ export function LuauScriptEditor() {
               onClick={() => void runCompileCheck()}
               title="Compilar script usando Luau WASM oficial (Ctrl+S)"
             >
-              <Zap size={12} />
+              <PrismIcons.Bolt size={12} />
               <span>{compiling ? 'Compilando…' : 'Compilar'}</span>
             </button>
 
@@ -1218,7 +1197,7 @@ export function LuauScriptEditor() {
               }}
               title="Localizar no script (Ctrl+F)"
             >
-              <Search size={12} />
+              <PrismIcons.Search size={12} />
               <span>Localizar</span>
             </button>
           </div>
@@ -1272,7 +1251,7 @@ export function LuauScriptEditor() {
                   onClick={() => setShowTemplateMenu((v) => !v)}
                 >
                   <span>Templates</span>
-                  <ChevronDown size={11} />
+                  <PrismIcons.ChevronDown size={11} />
                 </button>
                 {showTemplateMenu && (
                   <div className="luau-dropdown-menu align-right">
@@ -1318,7 +1297,7 @@ export function LuauScriptEditor() {
               title="Fechar editor Luau (Esc)"
               aria-label="Fechar editor Luau"
             >
-              <X size={16} />
+              <PrismIcons.Xmark size={16} />
             </button>
           </div>
         </header>
@@ -1338,7 +1317,7 @@ export function LuauScriptEditor() {
                     title="Novo script Luau"
                     aria-label="Novo script Luau"
                   >
-                    <Plus size={14} />
+                    <PrismIcons.Plus size={14} />
                   </button>
                   {showNewMenu && (
                     <div className="luau-dropdown-menu">
@@ -1383,7 +1362,7 @@ export function LuauScriptEditor() {
 
               {/* Explorer Search Input */}
               <div className="luau-explorer-search">
-                <Search size={12} className="luau-explorer-search-ico" />
+                <PrismIcons.Search size={12} className="luau-explorer-search-ico" />
                 <input
                   value={explorerQuery}
                   onChange={(e) => setExplorerQuery(e.target.value)}
@@ -1397,7 +1376,7 @@ export function LuauScriptEditor() {
                     onClick={() => setExplorerQuery('')}
                     aria-label="Limpar filtro"
                   >
-                    <X size={11} />
+                    <PrismIcons.Xmark size={11} />
                   </button>
                 )}
               </div>
@@ -1409,8 +1388,8 @@ export function LuauScriptEditor() {
                   className="luau-tree-group"
                   onClick={() => setProjectGroupOpen((v) => !v)}
                 >
-                  {projectGroupOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  <Globe size={11} />
+                  {projectGroupOpen ? <PrismIcons.ChevronDown size={12} /> : <PrismIcons.ChevronRight size={12} />}
+                  <PrismIcons.Globe size={11} />
                   <span>Server &amp; Projeto</span>
                   <span className="luau-tree-count">{projectItems.length}</span>
                 </button>
@@ -1432,7 +1411,7 @@ export function LuauScriptEditor() {
                           className={`luau-script-row${isActive ? ' active' : ''}${!item.script.enabled ? ' is-disabled' : ''}`}
                           onClick={() => selectScriptEntry(item)}
                         >
-                          <FileCode2 size={13} className={`luau-row-ico ${CONTEXT_META[item.script.runContext].cls}`} />
+                          <PrismIcons.FileCode size={13} className={`luau-row-ico ${CONTEXT_META[item.script.runContext].cls}`} />
                           <div className="luau-row-info">
                             <span className="luau-row-name">{item.script.name}</span>
                             <span className="luau-row-sub">
@@ -1451,7 +1430,7 @@ export function LuauScriptEditor() {
                               deleteLuauScript(item.target, item.script.id);
                             }}
                           >
-                            <Trash2 size={11} />
+                            <PrismIcons.Trash size={11} />
                           </button>
                         </div>
                       );
@@ -1466,8 +1445,8 @@ export function LuauScriptEditor() {
                   onClick={() => setObjectsGroupOpen((v) => !v)}
                   style={{ marginTop: 6 }}
                 >
-                  {objectsGroupOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  <Box size={11} />
+                  {objectsGroupOpen ? <PrismIcons.ChevronDown size={12} /> : <PrismIcons.ChevronRight size={12} />}
+                  <PrismIcons.Cube size={11} />
                   <span>Workspace (Objetos)</span>
                   <span className="luau-tree-count">{objectItems.length}</span>
                 </button>
@@ -1489,7 +1468,7 @@ export function LuauScriptEditor() {
                           className={`luau-script-row${isActive ? ' active' : ''}${!item.script.enabled ? ' is-disabled' : ''}`}
                           onClick={() => selectScriptEntry(item)}
                         >
-                          <FileCode2 size={13} className={`luau-row-ico ${CONTEXT_META[item.script.runContext].cls}`} />
+                          <PrismIcons.FileCode size={13} className={`luau-row-ico ${CONTEXT_META[item.script.runContext].cls}`} />
                           <div className="luau-row-info">
                             <span className="luau-row-name">{item.script.name}</span>
                             <span className="luau-row-sub">
@@ -1509,7 +1488,7 @@ export function LuauScriptEditor() {
                               deleteLuauScript(item.target, item.script.id);
                             }}
                           >
-                            <Trash2 size={11} />
+                            <PrismIcons.Trash size={11} />
                           </button>
                         </div>
                       );
@@ -1546,7 +1525,7 @@ export function LuauScriptEditor() {
                       aria-label={`Fechar aba ${entry.script.name}`}
                       onClick={(e) => closeTab(entry.script.id, e)}
                     >
-                      <X size={11} />
+                      <PrismIcons.Xmark size={11} />
                     </button>
                   </div>
                 );
@@ -1558,7 +1537,7 @@ export function LuauScriptEditor() {
                 aria-label="Criar novo script Luau"
                 onClick={() => handleCreateScript('basic', false)}
               >
-                <Plus size={13} />
+                <PrismIcons.Plus size={13} />
               </button>
             </div>
 
@@ -1572,9 +1551,9 @@ export function LuauScriptEditor() {
                     }`}
                   >
                     {activeScript.compileValid === false ? (
-                      <AlertTriangle size={12} />
+                      <PrismIcons.Warning size={12} />
                     ) : (
-                      <CheckCircle2 size={12} />
+                      <PrismIcons.CircleCheck size={12} />
                     )}
                     <span className="mono">
                       {compileNotice ??
@@ -1598,7 +1577,7 @@ export function LuauScriptEditor() {
                 <div className="luau-code-wrap">
                   {findOpen && (
                     <div className="luau-find-bar" role="search" aria-label="Localizar no código">
-                      <Search size={12} className="luau-find-ico" />
+                      <PrismIcons.Search size={12} className="luau-find-ico" />
                       <input
                         ref={findInputRef}
                         className="luau-find-input"
@@ -1639,7 +1618,7 @@ export function LuauScriptEditor() {
                         title="Ocorrência anterior (Shift+Enter)"
                         aria-label="Ocorrência anterior"
                       >
-                        <ChevronUp size={13} />
+                        <PrismIcons.ChevronUp size={13} />
                       </button>
                       <button
                         type="button"
@@ -1649,7 +1628,7 @@ export function LuauScriptEditor() {
                         title="Próxima ocorrência (Enter)"
                         aria-label="Próxima ocorrência"
                       >
-                        <ChevronDown size={13} />
+                        <PrismIcons.ChevronDown size={13} />
                       </button>
                       <button
                         type="button"
@@ -1661,7 +1640,7 @@ export function LuauScriptEditor() {
                         title="Fechar busca (Esc)"
                         aria-label="Fechar busca"
                       >
-                        <X size={13} />
+                        <PrismIcons.Xmark size={13} />
                       </button>
                     </div>
                   )}
@@ -1818,7 +1797,7 @@ export function LuauScriptEditor() {
               </>
             ) : (
               <div className="luau-empty-state">
-                <Code2 size={32} />
+                <PrismIcons.Code size={32} />
                 <b>Nenhum script Luau aberto</b>
                 <p>
                   Crie um script oficial em Luau ou selecione um script no Explorer à esquerda.
@@ -1830,7 +1809,7 @@ export function LuauScriptEditor() {
                     className="btn primary"
                     onClick={() => handleCreateScript('basic', false)}
                   >
-                    <Plus size={14} /> Novo Script
+                    <PrismIcons.Plus size={14} /> Novo Script
                   </button>
                   <button
                     type="button"
@@ -1861,7 +1840,7 @@ export function LuauScriptEditor() {
                     setOutputOpen(true);
                   }}
                 >
-                  <Terminal size={12} /> Saída ({snapshot.logs.length})
+                  <PrismIcons.Terminal size={12} /> Saída ({snapshot.logs.length})
                 </button>
                 <button
                   type="button"
@@ -1871,7 +1850,7 @@ export function LuauScriptEditor() {
                     setOutputOpen(true);
                   }}
                 >
-                  <AlertTriangle size={12} /> Erros ({allErrors.length})
+                  <PrismIcons.Warning size={12} /> Erros ({allErrors.length})
                 </button>
                 <button
                   type="button"
@@ -1881,7 +1860,7 @@ export function LuauScriptEditor() {
                     setOutputOpen(true);
                   }}
                 >
-                  <Bug size={12} /> Depurador ({totalBreakpoints})
+                  <PrismIcons.Bug size={12} /> Depurador ({totalBreakpoints})
                 </button>
 
                 <div className="luau-toolbar-spacer" />
@@ -1922,7 +1901,7 @@ export function LuauScriptEditor() {
                   title={outputOpen ? 'Minimizar painel de saída' : 'Expandir painel de saída'}
                   aria-label="Alternar painel de saída"
                 >
-                  {outputOpen ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+                  {outputOpen ? <PrismIcons.ChevronDown size={13} /> : <PrismIcons.ChevronUp size={13} />}
                 </button>
               </div>
 

@@ -1,8 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bone, BookmarkPlus, Box, Check, FolderInput, Package, Plus, Replace,
-  Search, Trash2, Upload, UserRound, X,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import type { AssetCategory, AssetLibraryItem, ID, SceneObject } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import {
@@ -375,7 +372,7 @@ export function ModelBrowserModal({
               disabled={!selection.objectIds.length}
               onClick={() => void saveSelectionToLibrary()}
             >
-              <BookmarkPlus size={12} /> Salvar na Biblioteca
+              <PrismIcons.Bookmark size={12} /> Salvar na Biblioteca
             </button>
           </div>
         </div>
@@ -384,7 +381,7 @@ export function ModelBrowserModal({
           {/* Import & Search Bar */}
           <div className="mb-toolbar">
             <div className="mb-search-wrap">
-              <Search size={13} className="mb-search-icon" />
+              <PrismIcons.Search size={13} className="mb-search-icon" />
               <input
                 className="input mb-search-input"
                 placeholder="Buscar personagens, espada, boné, mesa, importados…"
@@ -397,7 +394,7 @@ export function ModelBrowserModal({
               className="btn primary"
               onClick={() => fileInputRef.current?.click()}
             >
-              <Upload size={13} /> Importar Arquivo(s) 3D
+              <PrismIcons.Upload size={13} /> Importar Arquivo(s) 3D
             </button>
             <input
               ref={fileInputRef}
@@ -425,7 +422,7 @@ export function ModelBrowserModal({
           >
             {!stagedFiles.length ? (
               <div className="mb-drop-idle">
-                <FolderInput size={16} />
+                <PrismIcons.FolderArrowUpIn size={16} />
                 <span>
                   Arraste seus arquivos de modelo 3D aqui para inspeção e importação.
                 </span>
@@ -445,7 +442,7 @@ export function ModelBrowserModal({
                     className="btn tiny icon"
                     onClick={() => { setStagedFiles([]); setInspectInfo(null); setInspectError(null); }}
                   >
-                    <X size={12} />
+                    <PrismIcons.Xmark size={12} />
                   </button>
                 </div>
 
@@ -572,7 +569,7 @@ export function ModelBrowserModal({
                         disabled={busyImport}
                         onClick={() => void commitExternalImport(false)}
                       >
-                        <Check size={13} /> {busyImport ? 'Importando…' : 'Importar para Cena'}
+                        <PrismIcons.Check size={13} /> {busyImport ? 'Importando…' : 'Importar para Cena'}
                       </button>
                       <button
                         type="button"
@@ -580,7 +577,7 @@ export function ModelBrowserModal({
                         disabled={busyImport}
                         onClick={() => void commitExternalImport(true)}
                       >
-                        <BookmarkPlus size={13} /> Importar + Salvar na Biblioteca
+                        <PrismIcons.Bookmark size={13} /> Importar + Salvar na Biblioteca
                       </button>
                     </div>
                   </>
@@ -611,7 +608,7 @@ export function ModelBrowserModal({
                         {thumbUrl ? (
                           <img src={thumbUrl} alt={item.name} />
                         ) : (
-                          <Box size={26} style={{ opacity: 0.45 }} />
+                          <PrismIcons.Cube size={26} style={{ opacity: 0.45 }} />
                         )}
                         <span className="mb-card-badge">
                           {item.stats.bones > 0 ? `${item.stats.bones} ossos` : `${item.stats.faces} faces`}
@@ -623,7 +620,7 @@ export function ModelBrowserModal({
                           <span>{item.stats.verts.toLocaleString('pt-BR')}v</span>
                           {item.suggestedBone && (
                             <span className="mb-bone-chip">
-                              <Bone size={10} /> {item.suggestedBone.replace('bone_', '')}
+                              <PrismIcons.PersonRig size={10} /> {item.suggestedBone.replace('bone_', '')}
                             </span>
                           )}
                         </div>
@@ -640,7 +637,7 @@ export function ModelBrowserModal({
             <div className="mb-footer">
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="row" style={{ gap: 6 }}>
-                  {activeItem.stats.bones > 0 ? <UserRound size={13} /> : <Package size={13} />}
+                  {activeItem.stats.bones > 0 ? <PrismIcons.Person size={13} /> : <PrismIcons.Box size={13} />}
                   <strong style={{ fontSize: 12.5 }}>{activeItem.name}</strong>
                   {activeItem.builtin ? (
                     <span className="pill" style={{ fontSize: 9.5 }}>Oficial</span>
@@ -660,7 +657,7 @@ export function ModelBrowserModal({
                     className="btn small danger"
                     onClick={() => void removeCustom(activeItem.id)}
                   >
-                    <Trash2 size={12} /> Excluir
+                    <PrismIcons.Trash size={12} /> Excluir
                   </button>
                 )}
                 {selectedObj?.kind === 'mesh' && activeItem.objects.some((o) => o.kind === 'mesh') && (
@@ -670,7 +667,7 @@ export function ModelBrowserModal({
                     title={`Substituir geometria de ${selectedObj.name} preservando rig`}
                     onClick={() => insertLibraryItem(activeItem, 'replace')}
                   >
-                    <Replace size={12} /> Substituir “{selectedObj.name}”
+                    <PrismIcons.Refresh size={12} /> Substituir “{selectedObj.name}”
                   </button>
                 )}
                 {selectedArmature && activeItem.category !== 'characters' && (
@@ -680,7 +677,7 @@ export function ModelBrowserModal({
                     title={`Acoplar ao esqueleto ${selectedArmature.name}`}
                     onClick={() => insertLibraryItem(activeItem, 'bone')}
                   >
-                    <Bone size={12} /> Acoplar a {selectedArmature.name}
+                    <PrismIcons.PersonRig size={12} /> Acoplar a {selectedArmature.name}
                   </button>
                 )}
                 <button
@@ -688,7 +685,7 @@ export function ModelBrowserModal({
                   className="btn small primary"
                   onClick={() => insertLibraryItem(activeItem, 'root')}
                 >
-                  <Plus size={12} /> Adicionar na Cena
+                  <PrismIcons.Plus size={12} /> Adicionar na Cena
                 </button>
               </div>
             </div>

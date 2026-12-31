@@ -170,7 +170,7 @@ export function createDefaultGraph(mat: MaterialData): { nodes: ShaderNode[]; li
 /* Procedural texture generation                                       */
 /* ------------------------------------------------------------------ */
 
-const SIZE = 256;
+const SIZE = 512;
 
 function hexRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
@@ -211,7 +211,10 @@ function canvasTexture(draw: (ctx: CanvasRenderingContext2D, size: number) => vo
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
-  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.anisotropy = 16;
   if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;

@@ -1,12 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bone, Bot, Box, Camera, Check, ChevronDown, ChevronUp, Circle, Code2, CopyPlus, Crosshair, Diamond, Eye, EyeOff,
-  Film, Flame, FlipHorizontal2, Globe, Grid3x3, Image as ImageIcon, Layers, Link2, Lock, Mountain, Package, Palette, Plus, Replace,
-  RotateCcw, Scissors, Search, Shirt, SlidersHorizontal, Sparkles, Sun, Trash2, Unlink, Unlink2, Unlock, Upload, Video, Wind, Workflow, X,
-} from 'lucide-react';
+
 import type {
   AIState, ColliderComponentKind, ColliderData, ColliderShape, ExpressionWeights,
-  ModifierData, ObjectKind, PhysicsBodyType, SceneObject, Vec3,
+  ModifierData, ObjectKind, PhysicsBodyType, SceneObject, Ui2DKind, Vec3,
 } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
@@ -61,6 +57,7 @@ import {
   ColorField, Field, NumberField, Section, SelectField, SliderField, Tabs, TextField,
   Toggle, ToggleRow, Vec3Field,
 } from '../ui/controls';
+import { PrismIcons, PrismObjectIcon } from '../ui/PrismIcons';
 
 type Tab = 'object' | 'camera' | 'material' | 'style' | 'scene' | 'render';
 
@@ -70,6 +67,7 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   camera: 'Câmera',
   armature: 'Armadura',
   particles: 'Partículas',
+  vfx: 'Efeito VFX',
   cloth: 'Tecido',
   hair: 'Cabelo',
   terrain: 'Terreno',
@@ -86,19 +84,31 @@ const EXPRESSION_LABELS: Array<{ key: keyof ExpressionWeights; label: string }> 
   { key: 'squint', label: 'Semicerrar olhos' },
 ];
 
-function ObjectGlyph({ kind, size = 15 }: { kind: ObjectKind; size?: number }) {
-  switch (kind) {
-    case 'mesh': return <Box size={size} />;
-    case 'terrain': return <Mountain size={size} />;
-    case 'light': return <Sun size={size} />;
-    case 'camera': return <Camera size={size} />;
-    case 'armature': return <Bone size={size} />;
-    case 'particles': return <Flame size={size} />;
-    case 'cloth': return <Shirt size={size} />;
-    case 'hair': return <Wind size={size} />;
-    case 'group': return <Layers size={size} />;
-    default: return <Circle size={size - 2} />;
-  }
+function ObjectGlyph({
+  kind,
+  isSprite2d,
+  isUi2d,
+  ui2dKind,
+  lightType,
+  size = 15,
+}: {
+  kind: ObjectKind;
+  isSprite2d?: boolean;
+  isUi2d?: boolean;
+  ui2dKind?: Ui2DKind;
+  lightType?: string;
+  size?: number;
+}) {
+  return (
+    <PrismObjectIcon
+      kind={kind}
+      isSprite2d={isSprite2d}
+      isUi2d={isUi2d}
+      ui2dKind={ui2dKind}
+      lightType={lightType}
+      size={size}
+    />
+  );
 }
 
 export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () => void; onRenderVideo: () => void }) {
@@ -118,6 +128,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const setExpression = useStudio((s) => s.setExpression);
   const toggleVisible = useStudio((s) => s.toggleVisible);
   const toggleLock = useStudio((s) => s.toggleLock);
+  const updateObjectVfx = useStudio((s) => s.updateObjectVfx);
+  const openVfxEditor = useStudio((s) => s.openVfxEditor);
   const setObjectPhysics = useStudio((s) => s.setObjectPhysics);
   const setObjectCollider = useStudio((s) => s.setObjectCollider);
   const addObjectCollider = useStudio((s) => s.addObjectCollider);
@@ -268,7 +280,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
       title={title ?? `Inserir keyframe · ${path}`}
       onClick={() => obj && keyframeObject(obj.id, [path])}
     >
-      <Diamond size={10} />
+      <PrismIcons.Diamond size={10} />
     </button>
   );
 
@@ -355,8 +367,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
         <span className="spacer" />
         {obj && (
           <span className={`inspector-kind-label kind-${obj.kind}`}>
-            {isHudTarget && obj.ui2d
-              ? `HUD · ${UI2D_KIND_LABELS[obj.ui2d.kind]}`
+            {obj.ui2d
+              ? `2D · ${UI2D_KIND_LABELS[obj.ui2d.kind]}`
               : obj.isSprite2d
                 ? 'Sprite 2D'
                 : is2d && obj.kind === 'camera'
@@ -370,7 +382,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
         value={tab}
         onChange={setTab}
         items={[
-          { value: 'object', label: 'Objeto', icon: <Box size={12} /> },
+          { value: 'object', label: 'Objeto', icon: <PrismIcons.Cube size={12} /> },
         ]}
       />
 
@@ -389,10 +401,10 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             aria-label="Limpar filtro"
             onClick={() => setPropFilter('')}
           >
-            <X size={11} />
+            <PrismIcons.Xmark size={11} />
           </button>
         ) : (
-          <Search size={12} className="inspector-filter-icon" />
+          <PrismIcons.Search size={12} className="inspector-filter-icon" />
         )}
       </div>
 
@@ -403,26 +415,33 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
           <CameraInspector obj={obj} project={project} onRenderImage={onRenderImage} onRenderVideo={onRenderVideo} />
         ) : (
           <div className="empty-note inspector-empty">
-            <Camera size={22} className="empty-icon" />
+            <PrismIcons.Camera size={22} className="empty-icon" />
             <p>Selecione uma câmera na cena para editar lente, foco, exposição, enquadramento e movimento.</p>
           </div>
         ))}
 
         {tab === 'object' && (!obj ? (
           <div className="empty-note inspector-empty">
-            <Box size={22} className="empty-icon" />
+            <PrismIcons.Cube size={22} className="empty-icon" />
             <p>
               Nenhum objeto selecionado.<br />
               {is2d
-                ? <>Selecione na hierarquia ou no Canvas 2D. Use <b>Adicionar</b> para criar controles HUD, sprites 2D, câmeras e luzes.</>
-                : <>Selecione na hierarquia ou no viewport. Use <b>Adicionar</b> para criar malhas, luzes, câmeras, esqueletos ou elementos HUD.</>}
+                ? <>Selecione na hierarquia ou no editor 2D. Use <b>Adicionar</b> para criar controles 2D, sprites, câmeras e luzes.</>
+                : <>Selecione na hierarquia ou no viewport. Use <b>Adicionar</b> para criar malhas, luzes, câmeras, esqueletos ou controles 2D.</>}
             </p>
           </div>
         ) : (
           <>
             <div className="inspector-hero">
               <div className={`inspector-hero-icon kind-${obj.kind}`}>
-                <ObjectGlyph kind={obj.kind} size={16} />
+                <ObjectGlyph
+                  kind={obj.kind}
+                  isSprite2d={obj.isSprite2d}
+                  isUi2d={Boolean(obj.ui2d)}
+                  ui2dKind={obj.ui2d?.kind}
+                  lightType={obj.light?.type}
+                  size={16}
+                />
               </div>
               <div className="inspector-hero-info">
                 <input
@@ -432,8 +451,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   onChange={(e) => updateObject(obj.id, { name: e.target.value }, true)}
                 />
                 <span className="inspector-hero-sub">
-                  {isHudTarget && obj.ui2d
-                    ? `HUD 2D · ${UI2D_KIND_LABELS[obj.ui2d.kind]}`
+                  {obj.ui2d
+                    ? `Controle 2D · ${UI2D_KIND_LABELS[obj.ui2d.kind]}`
                     : obj.isSprite2d
                       ? 'Sprite 2D'
                       : is2d && obj.kind === 'camera'
@@ -454,7 +473,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   title={obj.visible ? 'Ocultar objeto' : 'Mostrar objeto'}
                   onClick={() => toggleVisible(obj.id)}
                 >
-                  {obj.visible ? <Eye size={13} /> : <EyeOff size={13} />}
+                  {obj.visible ? <PrismIcons.Eye size={13} /> : <PrismIcons.EyeSlash size={13} />}
                 </button>
                 <button
                   type="button"
@@ -462,7 +481,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   title={obj.locked ? 'Desbloquear objeto' : 'Bloquear objeto'}
                   onClick={() => toggleLock(obj.id)}
                 >
-                  {obj.locked ? <Lock size={13} /> : <Unlock size={13} />}
+                  {obj.locked ? <PrismIcons.Lock size={13} /> : <PrismIcons.LockOpen size={13} />}
                 </button>
                 <button
                   type="button"
@@ -470,47 +489,43 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   title="Redefinir transformação"
                   onClick={() => setTransform(obj.id, { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, false)}
                 >
-                  <RotateCcw size={13} />
+                  <PrismIcons.Undo size={13} />
                 </button>
               </div>
             </div>
 
-            {!is2d && isHudTarget && (
+            {!is2d && foundObj?.sceneId && foundObj.sceneId !== project?.activeSceneId && (
               <div className="inspector-hud-banner">
                 <div>
-                  <div style={{ fontWeight: 650 }}>HUD · Canvas 2D</div>
+                  <div style={{ fontWeight: 650 }}>Origem: Cena 2D vinculada</div>
                   <div className="inspector-hud-banner-sub">
-                    {foundObj?.sceneName ? `Origem: ${foundObj.sceneName}` : 'Camada HUD sobre a câmera 3D'}
+                    {foundObj.sceneName || 'Cena 2D externa'}
                   </div>
                 </div>
-                {foundObj?.sceneId && (
-                  <button
-                    type="button"
-                    className="btn tiny"
-                    onClick={() => useStudio.getState().switchScene(foundObj.sceneId!)}
-                  >
-                    Abrir Cena 2D
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn tiny"
+                  onClick={() => useStudio.getState().switchScene(foundObj.sceneId!)}
+                >
+                  Abrir Cena 2D
+                </button>
               </div>
             )}
 
             {hasNativeUi2d && <Ui2DInspectorSection obj={obj} />}
-            {!hasNativeUi2d && !is2d && isHudTarget && obj.isSprite2d && (
-              <Section title="Sprite 2D no HUD">
+            {!hasNativeUi2d && !is2d && foundObj?.sceneId && foundObj.sceneId !== project?.activeSceneId && obj.isSprite2d && (
+              <Section title="Sprite 2D vinculado">
                 <div className="inspector-subtle-note">
-                  Este Sprite 2D pertence à cena 2D vinculada ({foundObj?.sceneName ?? 'HUD 2D'}) e é exibido como elemento HUD sobre a câmera 3D.
+                  Este Sprite 2D pertence à cena 2D vinculada ({foundObj.sceneName ?? 'Cena 2D'}) e é exibido como overlay sobre a cena 3D.
                 </div>
-                {foundObj?.sceneId && (
-                  <button
-                    type="button"
-                    className="btn small"
-                    style={{ width: '100%' }}
-                    onClick={() => useStudio.getState().switchScene(foundObj.sceneId!)}
-                  >
-                    Editar Sprite na Cena 2D
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn small"
+                  style={{ width: '100%' }}
+                  onClick={() => useStudio.getState().switchScene(foundObj.sceneId!)}
+                >
+                  Editar Sprite na Cena 2D
+                </button>
               </Section>
             )}
             {obj.godotNode && <GodotNodeInspectorSection obj={obj} />}
@@ -577,7 +592,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           style={{ flex: 1 }}
                           onClick={() => detachFromBone(obj.id)}
                         >
-                          <Unlink size={11} /> Desacoplar do osso
+                          <PrismIcons.LinkSlash size={11} /> Desacoplar do osso
                         </button>
                       </div>
                     )}
@@ -598,7 +613,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     title="Duplica este objeto e toda a hierarquia filha/acessórios"
                     onClick={() => duplicateHierarchy([obj.id])}
                   >
-                    <CopyPlus size={11} /> Duplicar Hierarquia
+                    <PrismIcons.CopyPlus size={11} /> Duplicar Hierarquia
                   </button>
                   <button
                     type="button"
@@ -606,7 +621,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     title="Remove apenas este nó e promove os filhos"
                     onClick={() => deleteObjectKeepChildren(obj.id)}
                   >
-                    <Trash2 size={11} /> Só este
+                    <PrismIcons.Trash size={11} /> Só este
                   </button>
                 </div>
               )}
@@ -721,7 +736,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       aria-pressed={scaleLocked}
                       onClick={() => setScaleLocked((l) => !l)}
                     >
-                      {scaleLocked ? <Link2 size={11} /> : <Unlink2 size={11} />}
+                      {scaleLocked ? <PrismIcons.Link size={11} /> : <PrismIcons.LinkSlash size={11} />}
                     </button>
                   </div>
                 </Field>
@@ -766,7 +781,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </Field>
                 <div className="row" style={{ gap: 6 }}>
                   <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => snapCursorToSelection()}>
-                    <Crosshair size={11} /> Trazer p/ Seleção
+                    <PrismIcons.Target size={11} /> Trazer p/ Seleção
                   </button>
                   <button type="button" className="btn tiny" style={{ flex: 1 }} onClick={() => setCursor3d([0, 0, 0])}>
                     Zerar Cursor
@@ -816,7 +831,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                         setModelBrowserOpen(true);
                       }}
                     >
-                      <Plus size={10} /> Acessório
+                      <PrismIcons.Plus size={10} /> Acessório
                     </button>
                   }
                 >
@@ -850,7 +865,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             title={part.visible ? 'Ocultar componente' : 'Mostrar componente'}
                             onClick={(e) => { e.stopPropagation(); toggleVisible(part.id); }}
                           >
-                            {part.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                            {part.visible ? <PrismIcons.Eye size={11} /> : <PrismIcons.EyeSlash size={11} />}
                           </button>
                           {part.kind === 'mesh' && (
                             <button
@@ -863,7 +878,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                 setModelBrowserOpen(true);
                               }}
                             >
-                              <Replace size={11} />
+                              <PrismIcons.Refresh size={11} />
                             </button>
                           )}
                           <button
@@ -872,7 +887,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             title="Remover componente sem desmontar o modelo"
                             onClick={(e) => { e.stopPropagation(); deleteObjectKeepChildren(part.id); }}
                           >
-                            <Trash2 size={11} />
+                            <PrismIcons.Trash size={11} />
                           </button>
                         </div>
                       );
@@ -894,7 +909,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   title="Terreno (Heightmap)"
                   right={
                     <button type="button" className="btn tiny" onClick={() => flattenTerrain(obj.id)}>
-                      <RotateCcw size={10} /> Aplainar
+                      <PrismIcons.Undo size={10} /> Aplainar
                     </button>
                   }
                 >
@@ -916,7 +931,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <button type="button" className="btn tiny" onClick={() => sculptTerrain(obj.id, obj.transform.position[0], obj.transform.position[2], 'flatten', 6, 0.8)}>Aplainar</button>
                   </div>
                   <button type="button" className="btn small primary" style={{ width: '100%' }} onClick={enterTerrainMode}>
-                    <Mountain size={12} /> Abrir Editor de Terreno (Escultura & Pintura)
+                    <PrismIcons.Terrain size={12} /> Abrir Editor de Terreno (Escultura & Pintura)
                   </button>
                 </Section>
               );
@@ -1125,21 +1140,21 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           className="btn tiny"
                           onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'box')}
                         >
-                          <Plus size={10} /> {is2d ? 'Box2D' : 'Box3D'}
+                          <PrismIcons.Plus size={10} /> {is2d ? 'Box2D' : 'Box3D'}
                         </button>
                         <button
                           type="button"
                           className="btn tiny"
                           onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'sphere')}
                         >
-                          <Plus size={10} /> {is2d ? 'Circle2D' : 'Sphere3D'}
+                          <PrismIcons.Plus size={10} /> {is2d ? 'Circle2D' : 'Sphere3D'}
                         </button>
                         <button
                           type="button"
                           className="btn tiny"
                           onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'capsule')}
                         >
-                          <Plus size={10} /> Capsule
+                          <PrismIcons.Plus size={10} /> Capsule
                         </button>
                         {!is2d && (
                           <button
@@ -1147,7 +1162,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             className="btn tiny"
                             onClick={() => addObjectCollider(obj.id, 'CollisionShape3D', 'cylinder')}
                           >
-                            <Plus size={10} /> Cylinder3D
+                            <PrismIcons.Plus size={10} /> Cylinder3D
                           </button>
                         )}
                         <button
@@ -1155,14 +1170,14 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           className="btn tiny"
                           onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionPolygon2D' : 'CollisionPolygon', 'polygon')}
                         >
-                          <Plus size={10} /> Polygon
+                          <PrismIcons.Plus size={10} /> Polygon
                         </button>
                         <button
                           type="button"
                           className="btn tiny"
                           onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'segment')}
                         >
-                          <Plus size={10} /> {is2d ? 'Segment2D' : 'Ray3D'}
+                          <PrismIcons.Plus size={10} /> {is2d ? 'Segment2D' : 'Ray3D'}
                         </button>
                         {!is2d && obj.kind === 'mesh' && (
                           <button
@@ -1170,7 +1185,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             className="btn tiny"
                             onClick={() => addObjectCollider(obj.id, 'CollisionShape3D', 'trimesh')}
                           >
-                            <Plus size={10} /> Trimesh
+                            <PrismIcons.Plus size={10} /> Trimesh
                           </button>
                         )}
                         <button
@@ -1178,7 +1193,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           className="btn tiny"
                           onClick={() => addObjectCollider(obj.id, is2d ? 'CollisionShape2D' : 'CollisionShape3D', 'plane')}
                         >
-                          <Plus size={10} /> Boundary
+                          <PrismIcons.Plus size={10} /> Boundary
                         </button>
                       </div>
 
@@ -1312,7 +1327,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                 title={colEnabled ? 'Desativar colisor' : 'Ativar colisor'}
                                 onClick={() => updateObjectCollider(obj.id, colKey, { enabled: !colEnabled })}
                               >
-                                {colEnabled ? <Eye size={11} /> : <EyeOff size={11} />}
+                                {colEnabled ? <PrismIcons.Eye size={11} /> : <PrismIcons.EyeSlash size={11} />}
                               </button>
                               <button
                                 type="button"
@@ -1320,7 +1335,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                 title="Remover colisor"
                                 onClick={() => removeObjectCollider(obj.id, colKey)}
                               >
-                                <Trash2 size={11} />
+                                <PrismIcons.Trash size={11} />
                               </button>
                             </div>
 
@@ -1487,7 +1502,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                       updateObjectCollider(obj.id, colKey, { points: [...pts, mid] });
                                     }}
                                   >
-                                    <Plus size={10} /> Vértice
+                                    <PrismIcons.Plus size={10} /> Vértice
                                   </button>
                                 </div>
                                 <div style={{ display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 160, overflowY: 'auto' }}>
@@ -1522,7 +1537,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                           updateObjectCollider(obj.id, colKey, { points: pts.filter((_, k) => k !== pIdx) });
                                         }}
                                       >
-                                        <Trash2 size={10} />
+                                        <PrismIcons.Trash size={10} />
                                       </button>
                                     </div>
                                   ))}
@@ -1591,15 +1606,15 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   <div className="row" style={{ gap: 6 }}>
                     <button className="btn small" style={{ flex: 1 }} onClick={() => { setMode('edit'); setWorkspace('model'); }}>Editar malha</button>
                     <button className="btn small" style={{ flex: 1 }} title="Substituir geometria pela Biblioteca" onClick={() => setModelBrowserOpen(true)}>
-                      <Replace size={11} /> Trocar
+                      <PrismIcons.Refresh size={11} /> Trocar
                     </button>
                   </div>
                   <div className="inspector-origin-grid">
                     <button type="button" className="btn tiny" onClick={() => recalculateObjectNormals(obj.id, false)}>Recalc. Normais</button>
-                    <button type="button" className="btn tiny" onClick={() => recalculateObjectNormals(obj.id, true)}><FlipHorizontal2 size={10} /> Inverter</button>
-                    <button type="button" className="btn tiny" onClick={() => generateObjectUvs(obj.id, 'box')}><Grid3x3 size={10} /> UV Caixa</button>
+                    <button type="button" className="btn tiny" onClick={() => recalculateObjectNormals(obj.id, true)}><PrismIcons.FlipHorizontal size={10} /> Inverter</button>
+                    <button type="button" className="btn tiny" onClick={() => generateObjectUvs(obj.id, 'box')}><PrismIcons.LayoutGrid3 size={10} /> UV Caixa</button>
                     <button type="button" className="btn tiny" onClick={() => generateObjectUvs(obj.id, 'normalize')}>Normalizar UV</button>
-                    <button type="button" className="btn tiny" onClick={() => separateSelectedGeometry('loose')}><Scissors size={10} /> Separar Partes</button>
+                    <button type="button" className="btn tiny" onClick={() => separateSelectedGeometry('loose')}><PrismIcons.Scissors size={10} /> Separar Partes</button>
                   </div>
                 </Section>
 
@@ -1680,7 +1695,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               partTexFileRef.current?.click();
                             }}
                           >
-                            <Upload size={11} />
+                            <PrismIcons.Upload size={11} />
                           </button>
                         </div>
                       </Field>
@@ -1699,7 +1714,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           title="Aplicar todos os modificadores ativos à malha base"
                           onClick={() => applyAllModifiers(obj.id)}
                         >
-                          <Check size={10} /> Aplicar Tudo
+                          <PrismIcons.Check size={10} /> Aplicar Tudo
                         </button>
                       )}
                       <SelectField
@@ -1729,10 +1744,10 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               onChange={(v) => updateModifier(obj.id, mod.id, { enabled: v })}
                             />
                             <span className="mod-title">{MODIFIER_LABELS[mod.type]}</span>
-                            <button type="button" className="mini" title="Aplicar modificador na malha" onClick={() => applyModifier(obj.id, mod.id)}><Check size={12} /></button>
-                            <button type="button" className="mini" title="Subir" onClick={() => moveModifier(obj.id, mod.id, -1)}><ChevronUp size={12} /></button>
-                            <button type="button" className="mini" title="Descer" onClick={() => moveModifier(obj.id, mod.id, 1)}><ChevronDown size={12} /></button>
-                            <button type="button" className="mini danger-hover" title="Remover" onClick={() => removeModifier(obj.id, mod.id)}><Trash2 size={12} /></button>
+                            <button type="button" className="mini" title="Aplicar modificador na malha" onClick={() => applyModifier(obj.id, mod.id)}><PrismIcons.Check size={12} /></button>
+                            <button type="button" className="mini" title="Subir" onClick={() => moveModifier(obj.id, mod.id, -1)}><PrismIcons.ChevronUp size={12} /></button>
+                            <button type="button" className="mini" title="Descer" onClick={() => moveModifier(obj.id, mod.id, 1)}><PrismIcons.ChevronDown size={12} /></button>
+                            <button type="button" className="mini danger-hover" title="Remover" onClick={() => removeModifier(obj.id, mod.id)}><PrismIcons.Trash size={12} /></button>
                           </div>
                           <div className="mod-body">{modifierParams(mod)}</div>
                         </div>
@@ -1764,7 +1779,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       <div className="inspector-expr-row" key={e.key}>
                         <div className="row between">
                           <span style={{ fontSize: 11, color: 'var(--text-2)' }}>{e.label}</span>
-                          <button type="button" className="key-diamond-btn" title="Keyframe de expressão" onClick={() => keyframeObject(obj.id, [`expression.${e.key}`])}><Diamond size={9} /></button>
+                          <button type="button" className="key-diamond-btn" title="Keyframe de expressão" onClick={() => keyframeObject(obj.id, [`expression.${e.key}`])}><PrismIcons.Diamond size={9} /></button>
                         </div>
                         <SliderField value={obj.expressions?.[e.key] ?? 0} min={0} max={1} step={0.01}
                           onChange={(v) => setExpression(obj.id, e.key, v)} />
@@ -2075,12 +2090,13 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           />
                           <Field label="Resolução do mapa">
                             <SelectField
-                              value={String(ld.shadowMapSize ?? 1024)}
-                              onChange={(v) => patchLight({ shadowMapSize: Number(v) as 512 | 1024 | 2048 })}
+                              value={String(ld.shadowMapSize ?? (ld.type === 'directional' ? 4096 : 2048))}
+                              onChange={(v) => patchLight({ shadowMapSize: Number(v) as 512 | 1024 | 2048 | 4096 })}
                               options={[
                                 { value: '512', label: '512 px (rápido)' },
                                 { value: '1024', label: '1024 px (padrão)' },
                                 { value: '2048', label: '2048 px (alta precisão)' },
+                                { value: '4096', label: '4096 px (4K ultra)' },
                               ]}
                             />
                           </Field>
@@ -2186,19 +2202,19 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                         style={{ flex: 1 }}
                         onClick={() => setTab('camera')}
                       >
-                        <Camera size={12} /> Avançado
+                        <PrismIcons.Camera size={12} /> Avançado
                       </button>
                     </div>
                   </Section>
 
                   {!is2d && (
-                    <Section title="HUD 2D sobre Câmera" defaultOpen>
+                    <Section title="Overlay 2D sobre Câmera" defaultOpen={false}>
                       <ToggleRow
-                        label="Exibir HUD sobre esta câmera"
+                        label="Exibir elementos 2D sobre esta câmera"
                         on={project.hudEnabled !== false}
                         onChange={(v) => useStudio.getState().setHudEnabled(v)}
                       />
-                      <Field label="Cena 2D (HUD)">
+                      <Field label="Cena 2D vinculada">
                         <SelectField
                           value={linkedHud?.id ?? ''}
                           onChange={(v) => useStudio.getState().setHudScene(v || null)}
@@ -2208,28 +2224,18 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           ]}
                         />
                       </Field>
-                      <div className="row" style={{ gap: 6 }}>
-                        <button
-                          type="button"
-                          className="btn small"
-                          style={{ flex: 1 }}
-                          onClick={() => useStudio.getState().createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true })}
-                        >
-                          + Nova Cena 2D
-                        </button>
-                        <button
-                          type="button"
-                          className="btn small primary"
-                          style={{ flex: 1 }}
-                          onClick={() => {
-                            useStudio.getState().setActiveCamera(obj.id);
-                            setCameraView(true);
-                            useStudio.getState().setHudEnabled(true);
-                          }}
-                        >
-                          Ver Câmera + HUD
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        style={{ width: '100%' }}
+                        onClick={() => {
+                          useStudio.getState().setActiveCamera(obj.id);
+                          setCameraView(true);
+                          useStudio.getState().setHudEnabled(true);
+                        }}
+                      >
+                        Ver pela Câmera
+                      </button>
                     </Section>
                   )}
                 </>
@@ -2253,7 +2259,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <div className="bone-inspector-box">
                       <div className="row between" style={{ marginBottom: 6 }}>
                         <span style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--text)' }}>{boneLabel(selectedBone.name)}</span>
-                        <button className="btn tiny" onClick={() => keyframeBone(obj.id, selectedBone.id)}><Diamond size={9} /> Keyframe</button>
+                        <button className="btn tiny" onClick={() => keyframeBone(obj.id, selectedBone.id)}><PrismIcons.Diamond size={9} /> Keyframe</button>
                       </div>
                       <Vec3Field
                         value={[deg(armature.pose[selectedBone.id]?.[0] ?? 0), deg(armature.pose[selectedBone.id]?.[1] ?? 0), deg(armature.pose[selectedBone.id]?.[2] ?? 0)]}
@@ -2285,7 +2291,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   title="Acessórios Acoplados"
                   right={
                     <button type="button" className="btn tiny" onClick={() => setModelBrowserOpen(true)}>
-                      <Package size={10} /> Biblioteca
+                      <PrismIcons.Box size={10} /> Biblioteca
                     </button>
                   }
                 >
@@ -2313,7 +2319,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                                 title="Desacoplar do osso"
                                 onClick={(e) => { e.stopPropagation(); detachFromBone(acc.id); }}
                               >
-                                <Unlink size={11} />
+                                <PrismIcons.LinkSlash size={11} />
                               </button>
                             </div>
                           );
@@ -2350,6 +2356,41 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 <Field label="Raio"><NumberField value={obj.particles.radius} step={0.05} onChange={(v) => updateObject(obj.id, { particles: { ...obj.particles!, radius: v } }, true)} /></Field>
                 <Field label="Cor inicial"><ColorField value={obj.particles.color} onChange={(v) => updateObject(obj.id, { particles: { ...obj.particles!, color: v } }, true)} /></Field>
                 <Field label="Cor final"><ColorField value={obj.particles.colorEnd} onChange={(v) => updateObject(obj.id, { particles: { ...obj.particles!, colorEnd: v } }, true)} /></Field>
+              </Section>
+            )}
+
+            {obj.kind === 'vfx' && obj.vfx && (
+              <Section title="Efeito VFX (Cena Separada)">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="muted" style={{ fontSize: 11, lineHeight: 1.45 }}>
+                    {obj.vfx.layers.length} camada(s) · {obj.vfx.bursts?.length ?? 0} burst(s) · {obj.vfx.tracks?.length ?? 0} trilha(s) de animação
+                  </div>
+                  <button
+                    type="button"
+                    className="btn primary small"
+                    onClick={() => openVfxEditor({ kind: 'object', objectId: obj.id })}
+                  >
+                    <PrismIcons.Sparkles size={13} /> Abrir Cena VFX para Editar
+                  </button>
+                  <ToggleRow label="Reproduzindo" on={obj.vfx.playing !== false} onChange={(v) => updateObjectVfx(obj.id, { playing: v })} />
+                  <ToggleRow label="Loop contínuo" on={obj.vfx.loop !== false} onChange={(v) => updateObjectVfx(obj.id, { loop: v })} />
+                  <SliderField
+                    label="Duração (s)"
+                    value={obj.vfx.duration || 3}
+                    min={0.2}
+                    max={30}
+                    step={0.1}
+                    onChange={(v) => updateObjectVfx(obj.id, { duration: v }, true)}
+                  />
+                  <SliderField
+                    label="Velocidade"
+                    value={obj.vfx.playbackSpeed || 1}
+                    min={0.1}
+                    max={4}
+                    step={0.1}
+                    onChange={(v) => updateObjectVfx(obj.id, { playbackSpeed: v }, true)}
+                  />
+                </div>
               </Section>
             )}
 
@@ -2456,7 +2497,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             className="btn tiny"
                             onClick={() => setObjectAI(obj.id, { waypoints: [...ai.waypoints, [...obj.transform.position]] })}
                           >
-                            <Bot size={10} /> + Ponto Atual
+                            <PrismIcons.FaceRobot size={10} /> + Ponto Atual
                           </button>
                           {ai.waypoints.length > 0 && (
                             <button
@@ -2498,7 +2539,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       style={{ flex: 1 }}
                       onClick={() => openBlueprintEditor({ kind: 'object', objectId: obj.id })}
                     >
-                      <Workflow size={12} /> Abrir Blueprint
+                      <PrismIcons.NodesRight size={12} /> Abrir Blueprint
                     </button>
                     <button
                       type="button"
@@ -2506,7 +2547,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       title="Remover Blueprint deste objeto"
                       onClick={() => removeObjectBlueprint(obj.id)}
                     >
-                      <Trash2 size={12} />
+                      <PrismIcons.Trash size={12} />
                     </button>
                   </div>
                 </>
@@ -2521,7 +2562,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     style={{ width: '100%' }}
                     onClick={() => attachBlueprintToObject(obj.id)}
                   >
-                    <Plus size={12} /> Adicionar Blueprint
+                    <PrismIcons.Plus size={12} /> Adicionar Blueprint
                   </button>
                 </>
               )}
@@ -2557,7 +2598,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             className="btn tiny primary"
                             onClick={() => openLuauEditor({ kind: 'object', objectId: obj.id, scriptId: sc.id })}
                           >
-                            <Code2 size={11} /> Editar
+                            <PrismIcons.Code size={11} /> Editar
                           </button>
                           <button
                             type="button"
@@ -2565,7 +2606,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             title="Remover script Luau"
                             onClick={() => deleteLuauScript({ kind: 'object', objectId: obj.id }, sc.id)}
                           >
-                            <Trash2 size={11} />
+                            <PrismIcons.Trash size={11} />
                           </button>
                         </div>
                       </div>
@@ -2577,7 +2618,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     style={{ width: '100%' }}
                     onClick={() => addLuauScript({ kind: 'object', objectId: obj.id })}
                   >
-                    <Plus size={12} /> Adicionar Script Luau
+                    <PrismIcons.Plus size={12} /> Adicionar Script Luau
                   </button>
                 </div>
               ) : (
@@ -2591,7 +2632,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     style={{ width: '100%' }}
                     onClick={() => addLuauScript({ kind: 'object', objectId: obj.id })}
                   >
-                    <Code2 size={12} /> Adicionar Script Luau
+                    <PrismIcons.Code size={12} /> Adicionar Script Luau
                   </button>
                 </>
               )}
@@ -2601,7 +2642,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
 
         {tab === 'material' && (
           <>
-            <Section title="Materiais" right={<button className="btn tiny" onClick={addMaterial}><Plus size={10} /> Novo</button>}>
+            <Section title="Materiais" right={<button className="btn tiny" onClick={addMaterial}><PrismIcons.Plus size={10} /> Novo</button>}>
               <div className="material-list">
                 {project.materials.map((m) => (
                   <button
@@ -2621,7 +2662,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                         onClick={(e) => { e.stopPropagation(); deleteMaterial(m.id); }}
                         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); deleteMaterial(m.id); } }}
                       >
-                        <Trash2 size={11} />
+                        <PrismIcons.Trash size={11} />
                       </span>
                     )}
                   </button>
@@ -2992,7 +3033,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                             texFileRef.current?.click();
                           }}
                         >
-                          <Upload size={11} />
+                          <PrismIcons.Upload size={11} />
                         </button>
                       </div>
                     </Field>
@@ -3064,7 +3105,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     </span>
                   </div>
                   <button className="btn small" style={{ width: '100%' }} onClick={() => setWorkspace('nodes')}>
-                    <Palette size={13} /> Abrir editor de nós
+                    <PrismIcons.Palette size={13} /> Abrir editor de nós
                   </button>
                   {material.nodes && (
                     <button className="btn small" onClick={() => updateMaterial(material.id, { nodes: null })}>Remover grafo e usar PBR</button>
@@ -3138,7 +3179,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           })
                         }
                       >
-                        <Sparkles size={10} /> Restaurar GLSL Padrão
+                        <PrismIcons.Sparkles size={10} /> Restaurar GLSL Padrão
                       </button>
                     </>
                   )}
@@ -3183,7 +3224,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   className="btn small"
                   style={{ width: '100%', cursor: skyboxBusy ? 'wait' : 'pointer', opacity: skyboxBusy ? 0.72 : 1 }}
                 >
-                  <Upload size={12} />{' '}
+                  <PrismIcons.Upload size={12} />{' '}
                   {skyboxBusy
                     ? 'Convertendo ambiente 3D para 360°...'
                     : project.environment.skybox
@@ -3494,7 +3535,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               <Section title="Pós-Processamento GPU" defaultOpen={Boolean(project.postProcessing?.bloomEnabled)}>
                 <ToggleRow
                   label="Bloom (HDR Glow)"
-                  hint="Pipeline EffectComposer com UnrealBloomPass"
+                  hint="Pipeline HDR em tempo real (brilho físico e reflexos)"
                   on={Boolean(project.postProcessing?.bloomEnabled)}
                   onChange={(v) => updatePostProcessing({ bloomEnabled: v })}
                 />
@@ -3594,14 +3635,14 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               <SliderField label="Atrito" value={project.physics.friction} min={0} max={1} step={0.01} onChange={(v) => updatePhysics({ friction: v }, true)} />
               <ToggleRow
                 label="Mostrar colisores na View 3D"
-                hint="Contornos estilo Godot 4 no Editor e Runtime"
+                hint="Contornos de colisão no Editor e Runtime"
                 on={showColliders}
                 onChange={setShowColliders}
               />
               <div className="inspector-subtle-note">Objetos com gravidade caem até colidir com plataformas, colisores ou terreno da cena.</div>
             </Section>
 
-            <Section title="Coleções" right={<button className="btn tiny" onClick={() => addCollection()}><Plus size={10} /></button>}>
+            <Section title="Coleções" right={<button className="btn tiny" onClick={() => addCollection()}><PrismIcons.Plus size={10} /></button>}>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
                 {project.collections.map((c) => (
                   <div className="inspector-col-row" key={c.id}>
@@ -3611,7 +3652,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       title={c.visible ? 'Ocultar coleção' : 'Mostrar coleção'}
                       onClick={() => toggleCollection(c.id)}
                     >
-                      {c.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+                      {c.visible ? <PrismIcons.Eye size={12} /> : <PrismIcons.EyeSlash size={12} />}
                     </button>
                     <span className="col-swatch" style={{ background: c.color }} />
                     <input
@@ -3627,7 +3668,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       onClick={() => deleteCollection(c.id)}
                       disabled={project.collections.length <= 1}
                     >
-                      <Trash2 size={11} />
+                      <PrismIcons.Trash size={11} />
                     </button>
                   </div>
                 ))}
@@ -3669,8 +3710,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               </Field>
             </Section>
             <Section title="Renderizar">
-              <button className="btn primary" style={{ width: '100%' }} onClick={onRenderImage}><ImageIcon size={13} /> Imagem PNG</button>
-              <button className="btn" style={{ width: '100%' }} onClick={onRenderVideo}><Video size={13} /> Animação WebM</button>
+              <button className="btn primary" style={{ width: '100%' }} onClick={onRenderImage}><PrismIcons.Picture size={13} /> Imagem PNG</button>
+              <button className="btn" style={{ width: '100%' }} onClick={onRenderVideo}><PrismIcons.Video size={13} /> Animação WebM</button>
               <div className="inspector-subtle-note">
                 A renderização usa a câmera ativa do projeto ou a vista atual, com iluminação,
                 materiais, sombras e simulações avaliados no frame.

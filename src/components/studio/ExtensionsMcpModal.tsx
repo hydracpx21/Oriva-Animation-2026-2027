@@ -1,20 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  Play,
-  Plug,
-  Plus,
-  Puzzle,
-  RefreshCw,
-  ScrollText,
-  ShieldAlert,
-  ShieldCheck,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import {
   extensionManager,
   PERMISSION_LABELS,
@@ -424,10 +409,10 @@ export function ExtensionsMcpModal({
   };
 
   const mcpCount = inboundCount + externalServers.length;
-  const navTabs: Array<{ id: HubTab; label: string; Icon: typeof Puzzle; count?: number }> = [
-    { id: 'extensions', label: 'Extensões', Icon: Puzzle, count: extensions.length || undefined },
-    { id: 'mcp', label: 'Servidores MCP', Icon: Plug, count: mcpCount || undefined },
-    { id: 'logs', label: 'Registro', Icon: ScrollText, count: combinedLogs.length || undefined },
+  const navTabs: Array<{ id: HubTab; label: string; Icon: typeof PrismIcons.Puzzle; count?: number }> = [
+    { id: 'extensions', label: 'Extensões', Icon: PrismIcons.Puzzle, count: extensions.length || undefined },
+    { id: 'mcp', label: 'Servidores MCP', Icon: PrismIcons.Plug, count: mcpCount || undefined },
+    { id: 'logs', label: 'Registro', Icon: PrismIcons.ScrollText, count: combinedLogs.length || undefined },
   ];
 
   return (
@@ -453,7 +438,7 @@ export function ExtensionsMcpModal({
           </nav>
 
           <button type="button" className="oxm-icon-btn" onClick={onClose} aria-label="Fechar">
-            <X size={16} />
+            <PrismIcons.Xmark size={16} />
           </button>
         </header>
 
@@ -479,7 +464,7 @@ export function ExtensionsMcpModal({
                     }
                   }}
                 >
-                  {extWizardOpen ? <X size={14} /> : <Plus size={14} />}
+                  {extWizardOpen ? <PrismIcons.Xmark size={14} /> : <PrismIcons.Plus size={14} />}
                   <span>{extWizardOpen ? 'Fechar formulário' : 'Nova extensão'}</span>
                 </button>
               </div>
@@ -574,7 +559,7 @@ export function ExtensionsMcpModal({
                           </button>
                           <button type="button" className="btn primary" onClick={advanceExtStep}>
                             <span>Revisar permissões</span>
-                            <ArrowRight size={14} />
+                            <PrismIcons.ArrowRight size={14} />
                           </button>
                         </div>
                       </div>
@@ -608,7 +593,7 @@ export function ExtensionsMcpModal({
 
                         <div className="oxm-actions is-between">
                           <button type="button" className="btn ghost" onClick={() => setExtWizardStep(1)}>
-                            <ArrowLeft size={14} />
+                            <PrismIcons.ArrowLeft size={14} />
                             <span>Voltar</span>
                           </button>
                           <div className="oxm-actions">
@@ -616,7 +601,7 @@ export function ExtensionsMcpModal({
                               Cancelar
                             </button>
                             <button type="button" className="btn primary" onClick={handleInstallExtension}>
-                              <ShieldCheck size={14} />
+                              <PrismIcons.ShieldCheck size={14} />
                               <span>Autorizar e instalar</span>
                             </button>
                           </div>
@@ -628,14 +613,14 @@ export function ExtensionsMcpModal({
 
                 {extensions.length === 0 ? (
                   <div className="oxm-empty">
-                    <Puzzle size={22} className="oxm-empty-ico" />
+                    <PrismIcons.Puzzle size={22} className="oxm-empty-ico" />
                     <h4>Nenhuma extensão instalada</h4>
                     <p>
                       Crie um plugin JavaScript isolado ou conecte um webhook HTTP real para automatizar tarefas no seu projeto.
                     </p>
                     {!extWizardOpen && (
                       <button type="button" className="btn primary" onClick={() => setExtWizardOpen(true)}>
-                        <Plus size={14} />
+                        <PrismIcons.Plus size={14} />
                         <span>Nova extensão</span>
                       </button>
                     )}
@@ -677,7 +662,7 @@ export function ExtensionsMcpModal({
                             disabled={!ext.enabled}
                             onClick={() => void extensionManager.runCommand(ext.manifest.id, ext.manifest.commands[0]?.id ?? 'run')}
                           >
-                            <Play size={12} />
+                            <PrismIcons.Play size={12} />
                             <span>Executar</span>
                           </button>
                           {ext.manifest.kind === 'plugin' && (
@@ -702,7 +687,7 @@ export function ExtensionsMcpModal({
                             aria-label="Remover extensão"
                             onClick={() => extensionManager.remove(ext.manifest.id)}
                           >
-                            <Trash2 size={12} />
+                            <PrismIcons.Trash size={12} />
                           </button>
                         </div>
 
@@ -769,7 +754,7 @@ export function ExtensionsMcpModal({
                     disabled={extServersLoading}
                     onClick={() => void loadExternalServers()}
                   >
-                    <RefreshCw size={13} className={extServersLoading ? 'net-spin' : ''} />
+                    <PrismIcons.Refresh size={13} className={extServersLoading ? 'net-spin' : ''} />
                     <span>Atualizar</span>
                   </button>
                   <button
@@ -780,7 +765,7 @@ export function ExtensionsMcpModal({
                       setAddingMcp((v) => !v);
                     }}
                   >
-                    {addingMcp ? <X size={14} /> : <Plus size={14} />}
+                    {addingMcp ? <PrismIcons.Xmark size={14} /> : <PrismIcons.Plus size={14} />}
                     <span>{addingMcp ? 'Fechar' : 'Adicionar servidor externo'}</span>
                   </button>
                 </div>
@@ -837,7 +822,7 @@ export function ExtensionsMcpModal({
                           Cancelar
                         </button>
                         <button type="submit" className="btn primary" disabled={mcpFormBusy}>
-                          <ShieldCheck size={14} />
+                          <PrismIcons.ShieldCheck size={14} />
                           <span>{mcpFormBusy ? 'Salvando…' : 'Revisar e autorizar'}</span>
                         </button>
                       </div>
@@ -849,14 +834,14 @@ export function ExtensionsMcpModal({
                   <div className="oxm-meta oxm-meta-empty">Carregando servidores externos…</div>
                 ) : externalServers.length === 0 ? (
                   <div className="oxm-empty">
-                    <Plug size={22} className="oxm-empty-ico" />
+                    <PrismIcons.Plug size={22} className="oxm-empty-ico" />
                     <h4>Nenhum servidor MCP externo configurado</h4>
                     <p>
                       Adicione o link HTTP/HTTPS de um servidor MCP compatível com JSON-RPC 2.0 (Streamable HTTP). A conexão é intermediada pelo servidor sem bloqueios de CORS.
                     </p>
                     {!addingMcp && (
                       <button type="button" className="btn primary" onClick={() => setAddingMcp(true)}>
-                        <Plus size={14} />
+                        <PrismIcons.Plus size={14} />
                         <span>Adicionar servidor externo</span>
                       </button>
                     )}
@@ -910,7 +895,7 @@ export function ExtensionsMcpModal({
                                       }
                                     }}
                                   >
-                                    {runnerOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                                    {runnerOpen ? <PrismIcons.ChevronUp size={12} /> : <PrismIcons.ChevronDown size={12} />}
                                     <span>Ferramentas</span>
                                   </button>
                                 )}
@@ -928,7 +913,7 @@ export function ExtensionsMcpModal({
                                 className="btn primary oxm-btn-sm"
                                 onClick={() => openAuthPrompt(srv)}
                               >
-                                <ShieldCheck size={12} />
+                                <PrismIcons.ShieldCheck size={12} />
                                 <span>Conectar</span>
                               </button>
                             )}
@@ -938,7 +923,7 @@ export function ExtensionsMcpModal({
                               aria-label="Remover servidor"
                               onClick={() => void handleDeleteExternal(srv.id)}
                             >
-                              <Trash2 size={12} />
+                              <PrismIcons.Trash size={12} />
                             </button>
                           </div>
 
@@ -975,7 +960,7 @@ export function ExtensionsMcpModal({
                                     disabled={runnerBusy || !runnerToolName}
                                     onClick={() => void handleRunExternalTool(srv)}
                                   >
-                                    <Play size={12} />
+                                    <PrismIcons.Play size={12} />
                                     <span>{runnerBusy ? 'Executando…' : 'Executar tools/call'}</span>
                                   </button>
                                 </div>
@@ -1026,7 +1011,7 @@ export function ExtensionsMcpModal({
               <div className="oxm-scroll">
                 {combinedLogs.length === 0 ? (
                   <div className="oxm-empty">
-                    <ScrollText size={22} className="oxm-empty-ico" />
+                    <PrismIcons.ScrollText size={22} className="oxm-empty-ico" />
                     <h4>Nenhum evento registrado</h4>
                     <p>As autorizações, chamadas MCP e execuções aparecerão aqui.</p>
                   </div>
@@ -1054,7 +1039,7 @@ export function ExtensionsMcpModal({
           <div className="oxm-auth-overlay" onClick={cancelAuthPrompt}>
             <div className="oxm-auth-dialog" onClick={(e) => e.stopPropagation()}>
               <div className="oxm-auth-head">
-                <ShieldAlert size={20} className="oxm-auth-ico" />
+                <PrismIcons.ShieldAlert size={20} className="oxm-auth-ico" />
                 <div>
                   <h4>Autorizar conexão MCP externa</h4>
                   <p>
@@ -1103,7 +1088,7 @@ export function ExtensionsMcpModal({
                   disabled={authBusy}
                   onClick={() => void confirmAuthAndConnect()}
                 >
-                  <ShieldCheck size={14} />
+                  <PrismIcons.ShieldCheck size={14} />
                   <span>{authBusy ? 'Conectando…' : 'Autorizar e conectar'}</span>
                 </button>
               </div>

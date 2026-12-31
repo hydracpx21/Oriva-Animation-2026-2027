@@ -110,6 +110,7 @@ export const GODOT_3D_CATEGORIES: string[] = [
   'Node3D / Esqueleto, Rigging & XR 3D',
   'Node3D / Áudio 3D',
   'Node3D / Terreno, Folhagem & Rede 3D',
+  'Control',
 ];
 
 const n2 = (
@@ -479,7 +480,12 @@ export function getGodotNodeDef(id: string): GodotNodeDef | undefined {
 }
 
 export function getGodotNodesForMode(mode: '2d' | '3d'): GodotNodeDef[] {
-  return mode === '2d' ? GODOT_2D_NODES : GODOT_3D_NODES;
+  if (mode === '2d') return GODOT_2D_NODES;
+  // Include all 2D Control/UI elements so users can place Text, ProgressBar, Button, TextureRect, etc. manually anywhere in a 3D scene
+  const ui2dControls = GODOT_2D_NODES
+    .filter((n) => n.builder.type === 'ui2d')
+    .map((n) => (n.category === 'Control' ? n : { ...n, category: 'Control' }));
+  return [...GODOT_3D_NODES, ...ui2dControls];
 }
 
 export function getGodotCategoryOrder(mode: '2d' | '3d'): string[] {

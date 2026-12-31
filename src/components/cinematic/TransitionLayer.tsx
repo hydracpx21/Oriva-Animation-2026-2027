@@ -1,4 +1,4 @@
-import { ArrowRight } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useT } from '../../i18n/useT';
 
 export type TransitionMode = 'open' | 'close' | 'logout' | 'shutdown';
@@ -30,7 +30,7 @@ export function TransitionLayer({ mode, stage, onSkip }: Props) {
       <div className="ct-surface" aria-hidden="true" />
       <div className="ct-app-wrap">
         <img
-          src="/assets/prism-logo.png"
+          src="/assets/aistudio/download_e48a30da.webp"
           alt="PRISM ENGINE"
           className="ct-logo"
           draggable={false}
@@ -38,7 +38,7 @@ export function TransitionLayer({ mode, stage, onSkip }: Props) {
       </div>
       {onSkip && stage === 'cover' && mode !== 'shutdown' && (
         <button type="button" className="ct-skip" onClick={onSkip}>
-          {t('skipIntro')} <ArrowRight size={13} />
+          {t('skipIntro')} <PrismIcons.ArrowRight size={13} />
         </button>
       )}
     </div>

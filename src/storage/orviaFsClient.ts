@@ -616,6 +616,13 @@ export async function readDiskBinaryArrayBuffer(projectId: string, relPath: stri
  * in the PRISM ENGINE virtual filesystem (IndexedDB + server disk sync), yielding
  * cooperatively so large projects never freeze PC or mobile.
  */
+export interface PreservedFsFile {
+  path: string;
+  kind: 'text' | 'image' | 'binary';
+  text?: string;
+  dataUrl?: string;
+}
+
 export async function preserveImportedProjectFiles(
   projectId: string,
   project: Project,

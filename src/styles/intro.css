@@ -175,11 +175,12 @@
 
 .ci-logo {
   display: block;
-  width: clamp(230px, 32vw, 420px);
-  max-width: 78vw;
-  max-height: 26vh;
+  width: clamp(180px, 24vw, 290px);
+  max-width: 72vw;
+  max-height: 28vh;
   height: auto;
   object-fit: contain;
+  mix-blend-mode: screen;
   user-select: none;
 }
 
@@ -387,9 +388,10 @@
 }
 
 .app-closed-mark img {
-  width: 58px;
-  height: 58px;
+  width: 68px;
+  height: 68px;
   object-fit: contain;
+  mix-blend-mode: screen;
 }
 
 .app-closed-kicker {

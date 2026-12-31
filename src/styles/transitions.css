@@ -41,11 +41,12 @@
 
 .ct-logo {
   display: block;
-  width: clamp(210px, 30vw, 380px);
-  max-width: 76vw;
+  width: clamp(150px, 20vw, 240px);
+  max-width: 68vw;
   max-height: 24vh;
   height: auto;
   object-fit: contain;
+  mix-blend-mode: screen;
   user-select: none;
   animation: ctNamePulse 3.6s 0.55s ease-in-out infinite;
 }

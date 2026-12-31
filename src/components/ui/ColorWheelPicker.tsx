@@ -7,7 +7,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Pipette } from 'lucide-react';
+import { PrismIcons } from './PrismIcons';
 
 /* ------------------------------------------------------------------ */
 /* Color math (HSV <-> RGB <-> HEX)                                    */
@@ -506,7 +506,7 @@ export function ColorWheelPicker({
                     aria-label="Capturar cor da tela"
                     onClick={() => void handleEyeDropper()}
                   >
-                    <Pipette size={13} />
+                    <PrismIcons.Brush size={13} />
                   </button>
                 )}
                 <button
@@ -516,7 +516,7 @@ export function ColorWheelPicker({
                   aria-label="Copiar código hexadecimal"
                   onClick={() => void handleCopy()}
                 >
-                  {copied ? <Check size={13} /> : <Copy size={13} />}
+                  {copied ? <PrismIcons.Check size={13} /> : <PrismIcons.Copy size={13} />}
                 </button>
               </div>
             </div>

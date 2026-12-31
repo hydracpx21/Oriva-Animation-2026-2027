@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { ZoomIn } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import type { EditorRenderer } from '../../engine/render/editorRenderer';
 
 /**
@@ -94,7 +94,7 @@ export function ViewportZoomBar({ rendererRef }: { rendererRef: React.RefObject<
 
   return (
     <div ref={barRef} className="vp-zoom-bar" role="group" aria-label="Nível de zoom">
-      <ZoomIn size={11} className="vp-zoom-ico" aria-hidden="true" />
+      <PrismIcons.Search size={11} className="vp-zoom-ico" aria-hidden="true" />
       <span className="vp-zoom-bound" ref={minRef} title="Limite mínimo de zoom">20km</span>
       <div
         ref={trackRef}

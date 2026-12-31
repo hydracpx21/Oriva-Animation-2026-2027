@@ -1,4 +1,4 @@
-import { ArrowLeft, Compass, ExternalLink, Heart, Layers, ShieldCheck, Wrench } from 'lucide-react';
+import { PrismIcons } from './ui/PrismIcons';
 import { useT } from '../i18n/useT';
 
 export const DOATIVA_CAMPAIGN_URL =
@@ -13,17 +13,17 @@ export function SupportOrviaPage({ onBack }: SupportOrviaPageProps) {
 
   const pillars = [
     {
-      icon: Wrench,
+      icon: PrismIcons.Wrench,
       title: t('supportPillar1Title'),
       description: t('supportPillar1Desc'),
     },
     {
-      icon: Compass,
+      icon: PrismIcons.Compass,
       title: t('supportPillar2Title'),
       description: t('supportPillar2Desc'),
     },
     {
-      icon: Layers,
+      icon: PrismIcons.Layers,
       title: t('supportPillar3Title'),
       description: t('supportPillar3Desc'),
     },
@@ -33,13 +33,13 @@ export function SupportOrviaPage({ onBack }: SupportOrviaPageProps) {
     <div className="support-page">
       <div className="support-page-inner">
         <button type="button" className="support-back" onClick={onBack}>
-          <ArrowLeft size={14} />
+          <PrismIcons.ArrowLeft size={14} />
           <span>{t('supportBack')}</span>
         </button>
 
         <header className="support-hero">
           <div className="support-brand-mark" aria-hidden="true">
-            <img src="/assets/prism-icon.png" alt="" draggable={false} />
+            <img src="/assets/aistudio/download_e48a30da.webp" alt="" draggable={false} />
           </div>
           <div className="support-eyebrow">{t('supportEyebrow')}</div>
           <h1>{t('supportOrvia')}</h1>
@@ -66,7 +66,7 @@ export function SupportOrviaPage({ onBack }: SupportOrviaPageProps) {
             <h2>{t('supportCtaTitle')}</h2>
             <p>{t('supportCtaDesc')}</p>
             <div className="support-trust">
-              <ShieldCheck size={14} aria-hidden="true" />
+              <PrismIcons.ShieldCheck size={14} aria-hidden="true" />
               <span>{t('supportTrust')}</span>
             </div>
           </div>
@@ -78,9 +78,9 @@ export function SupportOrviaPage({ onBack }: SupportOrviaPageProps) {
               rel="noopener noreferrer"
               className="support-cta-btn"
             >
-              <Heart size={15} aria-hidden="true" />
+              <PrismIcons.Heart size={15} aria-hidden="true" />
               <span>{t('supportCtaButton')}</span>
-              <ExternalLink size={13} aria-hidden="true" />
+              <PrismIcons.ExternalLink size={13} aria-hidden="true" />
             </a>
             <button type="button" className="btn ghost" onClick={onBack}>
               {t('supportContinue')}

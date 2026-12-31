@@ -3,8 +3,7 @@ import { cinematicAudio } from '../../audio/cinematicAudio';
 import { useAuthStore } from '../../store/authStore';
 
 const OFFICIAL_ASSETS = [
-  '/assets/prism-logo.png',
-  '/assets/prism-icon.png',
+  '/assets/aistudio/download_e48a30da.webp',
 ];
 
 function decodeImage(src: string): Promise<void> {

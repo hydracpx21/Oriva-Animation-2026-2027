@@ -29,16 +29,16 @@ export function detectSoftwareGl(): boolean {
 }
 
 export const DEFAULT_POST_PROCESSING: PostProcessingSettings = {
-  bloomEnabled: false,
-  bloomStrength: 0.45,
+  bloomEnabled: true,
+  bloomStrength: 0.22,
   bloomRadius: 0.35,
-  bloomThreshold: 0.85,
+  bloomThreshold: 1.05,
   toneMapping: 'aces',
   exposureBoost: 1.0,
   fxaaEnabled: true,
   vignetteStrength: 0,
-  contrastBoost: 1.0,
-  saturationBoost: 1.0,
+  contrastBoost: 1.04,
+  saturationBoost: 1.06,
   chromaticAberration: 0,
 };
 

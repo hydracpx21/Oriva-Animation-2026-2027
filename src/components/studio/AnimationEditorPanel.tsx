@@ -1,9 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bone, Box, Check, ChevronDown, ChevronRight, ClipboardPaste, Copy, Diamond,
-  Edit3, FlipHorizontal2, KeyRound, Pause, Play, Plus, Repeat, RotateCcw, Search,
-  SkipBack, Square, Trash2, ZoomIn, ZoomOut,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio, activeAction } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
@@ -555,7 +551,7 @@ export function AnimationEditorPanel() {
         {/* Target Character / Model */}
         <div className="animed-group">
           <span className="animed-tag">
-            {isArmature ? <Bone size={11} /> : <Box size={11} />}
+            {isArmature ? <PrismIcons.PersonRig size={11} /> : <PrismIcons.Cube size={11} />}
             <span>Alvo</span>
           </span>
           <SelectField
@@ -583,7 +579,7 @@ export function AnimationEditorPanel() {
               title="Adicionar esqueleto humanoide (Armature) para animação de ossos"
               onClick={() => addArmature()}
             >
-              <Plus size={11} /> Rig
+              <PrismIcons.Plus size={11} /> Rig
             </button>
           )}
         </div>
@@ -606,7 +602,7 @@ export function AnimationEditorPanel() {
                 onChange={(e) => setClipNameDraft(e.target.value)}
                 onBlur={commitRename}
               />
-              <button type="submit" className="btn small icon" title="Confirmar nome"><Check size={11} /></button>
+              <button type="submit" className="btn small icon" title="Confirmar nome"><PrismIcons.Check size={11} /></button>
             </form>
           ) : (
             <>
@@ -623,19 +619,19 @@ export function AnimationEditorPanel() {
                 title="Renomear animação"
                 onClick={() => { setClipNameDraft(action.name); setRenamingClip(true); }}
               >
-                <Edit3 size={11} />
+                <PrismIcons.Pencil size={11} />
               </button>
             </>
           )}
           <button type="button" className="btn small icon" title="Nova animação" onClick={addAction}>
-            <Plus size={12} />
+            <PrismIcons.Plus size={12} />
           </button>
           <button type="button" className="btn small icon" title="Duplicar animação" onClick={duplicateAction}>
-            <Copy size={11} />
+            <PrismIcons.Copy size={11} />
           </button>
           {project.actions.length > 1 && (
             <button type="button" className="btn small icon" title="Excluir animação" onClick={() => deleteAction(action.id)}>
-              <Trash2 size={11} />
+              <PrismIcons.Trash size={11} />
             </button>
           )}
         </div>
@@ -645,7 +641,7 @@ export function AnimationEditorPanel() {
         {/* Live Preview Transport */}
         <div className="animed-group">
           <button type="button" className="iconbtn" title="Ir ao início" onClick={() => clock.setFrame(start)}>
-            <SkipBack size={12} />
+            <PrismIcons.SkipBack size={12} />
           </button>
           <button
             type="button"
@@ -653,10 +649,10 @@ export function AnimationEditorPanel() {
             title={playing ? 'Pausar pré-visualização' : 'Reproduzir animação em tempo real'}
             onClick={() => clock.toggle()}
           >
-            {playing ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
+            {playing ? <PrismIcons.Pause size={12} fill="currentColor" /> : <PrismIcons.Play size={12} fill="currentColor" />}
           </button>
           <button type="button" className="iconbtn" title="Parar e voltar ao início" onClick={() => clock.reset()}>
-            <Square size={10} fill="currentColor" />
+            <PrismIcons.Square size={10} fill="currentColor" />
           </button>
           <button
             type="button"
@@ -664,7 +660,7 @@ export function AnimationEditorPanel() {
             title="Loop contínuo"
             onClick={() => setLoop(!loop)}
           >
-            <Repeat size={12} />
+            <PrismIcons.Refresh size={12} />
           </button>
           <span className="animed-clock mono">
             f{curFrame} · {formatTime(curFrame, fps)}
@@ -725,7 +721,7 @@ export function AnimationEditorPanel() {
             title="Inserir keyframe para o osso ou objeto selecionado (K)"
             onClick={handleInsertKey}
           >
-            <KeyRound size={11} /> + Key
+            <PrismIcons.Key size={11} /> + Key
           </button>
           {isArmature && targetObj && (
             <button
@@ -734,22 +730,22 @@ export function AnimationEditorPanel() {
               title="Gravar keyframe de todos os ossos neste frame"
               onClick={() => keyframeAllBones(targetObj.id)}
             >
-              <Diamond size={10} /> Pose Completa
+              <PrismIcons.Diamond size={10} /> Pose Completa
             </button>
           )}
           {selectedKeys.size > 0 && (
             <>
               <button type="button" className="btn small icon" title="Copiar keyframes selecionados" onClick={handleCopySelectedKeys}>
-                <Copy size={11} />
+                <PrismIcons.Copy size={11} />
               </button>
               <button type="button" className="btn small icon" title="Excluir keyframes selecionados" onClick={handleDeleteSelectedKeys}>
-                <Trash2 size={11} />
+                <PrismIcons.Trash size={11} />
               </button>
             </>
           )}
           {copiedKeys && copiedKeys.length > 0 && (
             <button type="button" className="btn small" title="Colar keyframes no playhead atual" onClick={handlePasteKeys}>
-              <ClipboardPaste size={11} /> Colar ({copiedKeys.length})
+              <PrismIcons.Copy size={11} /> Colar ({copiedKeys.length})
             </button>
           )}
           <button
@@ -758,7 +754,7 @@ export function AnimationEditorPanel() {
             title="Diminuir zoom"
             onClick={() => setPpf((z) => Math.max(2, Number((z - 2).toFixed(1))))}
           >
-            <ZoomOut size={12} />
+            <PrismIcons.ZoomOut size={12} />
           </button>
           <button
             type="button"
@@ -766,7 +762,7 @@ export function AnimationEditorPanel() {
             title="Aumentar zoom"
             onClick={() => setPpf((z) => Math.min(36, Number((z + 2).toFixed(1))))}
           >
-            <ZoomIn size={12} />
+            <PrismIcons.ZoomIn size={12} />
           </button>
         </div>
       </div>
@@ -774,7 +770,7 @@ export function AnimationEditorPanel() {
       {/* Main Split Workspace */}
       {!targetObj ? (
         <div className="animed-empty">
-          <Bone size={22} style={{ color: 'var(--accent)' }} />
+          <PrismIcons.PersonRig size={22} style={{ color: 'var(--accent)' }} />
           <div>
             <b>{is2d ? 'Nenhum sprite ou objeto 2D na cena' : 'Nenhum modelo 3D ou personagem na cena'}</b>
             <p className="muted" style={{ margin: '4px 0 10px' }}>
@@ -784,7 +780,7 @@ export function AnimationEditorPanel() {
             </p>
             {!is2d && (
               <button type="button" className="btn primary small" onClick={() => addArmature()}>
-                <Plus size={12} /> Adicionar Personagem com Ossos
+                <PrismIcons.Plus size={12} /> Adicionar Personagem com Ossos
               </button>
             )}
           </div>
@@ -794,7 +790,7 @@ export function AnimationEditorPanel() {
           {/* Left Column: Bone / Model Part Explorer + Live Pose & Easing Controls */}
           <div className="animed-left">
             <div className="animed-left-head">
-              <Search size={11} style={{ color: 'var(--dim)', flex: 'none' }} />
+              <PrismIcons.Search size={11} style={{ color: 'var(--dim)', flex: 'none' }} />
               <input
                 className="animed-search"
                 placeholder={isArmature ? 'Filtrar ossos…' : 'Filtrar canais / partes…'}
@@ -804,16 +800,16 @@ export function AnimationEditorPanel() {
               {isArmature && targetObj && (
                 <div className="row" style={{ gap: 2, flex: 'none' }}>
                   <button type="button" className="iconbtn" title="Copiar pose atual" onClick={handleCopyPose}>
-                    <Copy size={11} />
+                    <PrismIcons.Copy size={11} />
                   </button>
                   <button type="button" className="iconbtn" title="Colar pose copiada" disabled={!copiedPose} onClick={handlePastePose}>
-                    <ClipboardPaste size={11} />
+                    <PrismIcons.Copy size={11} />
                   </button>
                   <button type="button" className="iconbtn" title="Espelhar pose Esquerda ↔ Direita" onClick={handleMirrorPose}>
-                    <FlipHorizontal2 size={11} />
+                    <PrismIcons.FlipHorizontal size={11} />
                   </button>
                   <button type="button" className="iconbtn" title="Redefinir todos os ossos (T-Pose)" onClick={() => resetPose(targetObj.id)}>
-                    <RotateCcw size={11} />
+                    <PrismIcons.Undo size={11} />
                   </button>
                 </div>
               )}
@@ -867,13 +863,13 @@ export function AnimationEditorPanel() {
                           });
                         }}
                       >
-                        {r.isCollapsed ? <ChevronRight size={10} /> : <ChevronDown size={10} />}
+                        {r.isCollapsed ? <PrismIcons.ChevronRight size={10} /> : <PrismIcons.ChevronDown size={10} />}
                       </button>
                     ) : (
                       <span style={{ width: 12, flex: 'none' }} />
                     )}
-                    {r.kind === 'bone' && <Bone size={10} style={{ color: isSelected ? 'var(--accent-2)' : 'var(--muted)', flex: 'none' }} />}
-                    {r.kind === 'root' && <Box size={10} style={{ color: 'var(--accent)', flex: 'none' }} />}
+                    {r.kind === 'bone' && <PrismIcons.PersonRig size={10} style={{ color: isSelected ? 'var(--accent-2)' : 'var(--muted)', flex: 'none' }} />}
+                    {r.kind === 'root' && <PrismIcons.Cube size={10} style={{ color: 'var(--accent)', flex: 'none' }} />}
                     <span className="animed-tree-label">{r.label}</span>
                     {r.kind !== 'root' && (
                       <button
@@ -885,7 +881,7 @@ export function AnimationEditorPanel() {
                           handleInsertKeyAtRow(r, curFrame);
                         }}
                       >
-                        <Diamond size={9} fill={hasKeyNow ? 'currentColor' : 'none'} />
+                        <PrismIcons.Diamond size={9} fill={hasKeyNow ? 'currentColor' : 'none'} />
                       </button>
                     )}
                   </div>

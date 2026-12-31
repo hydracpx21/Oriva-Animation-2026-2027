@@ -107,7 +107,7 @@ interface StudioState {
   closeSceneTab: (sceneId: ID) => boolean;
   setHudScene: (sceneId: ID | null) => void;
   setHudEnabled: (enabled: boolean) => void;
-  addHudElement: (kind: Ui2DKind, parentId?: ID | null) => ID | null;
+  addHudElement: (kind: Ui2DKind, parentId?: ID | null, collectionId?: ID | null) => ID | null;
   markSaved: (savedRevision?: number, savedAt?: number) => void;
   setSaving: (saving: boolean) => void;
   renameProject: (name: string) => void;
@@ -157,7 +157,7 @@ interface StudioState {
   setMultiTransforms: (updates: Array<{ id: ID; transform: Transform }>) => void;
   addObject: (obj: SceneObject, label?: string) => void;
   addPrimitive: (kind: string, atPosition?: Vec3) => void;
-  addGodotNode: (nodeId: string, options?: { atPosition?: Vec3; parentId?: ID | null }) => ID | null;
+  addGodotNode: (nodeId: string, options?: { atPosition?: Vec3; parentId?: ID | null; collectionId?: ID | null }) => ID | null;
   addTerrain: (atPosition?: Vec3, opts?: Partial<Omit<TerrainData, 'heights'>>) => void;
   updateTerrain: (id: ID, patch: Partial<TerrainData>, coalesce?: boolean) => void;
   flattenTerrain: (id: ID) => void;
@@ -304,7 +304,7 @@ interface StudioState {
   setEngineMode: (mode: '2d' | '3d') => void;
   addImageSprite: (name: string, dataUrl: string, width: number, height: number, atPosition?: Vec3) => void;
   addImageTexture: (name: string, dataUrl: string, width: number, height: number) => void;
-  addUi2D: (kind: Ui2DKind, parentId?: ID | null) => ID | null;
+  addUi2D: (kind: Ui2DKind, parentId?: ID | null, collectionId?: ID | null) => ID | null;
   updateUi2D: (id: ID, patch: Partial<Ui2DData>, coalesce?: boolean) => void;
   openBlueprintEditor: (target: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null) => void;
   openBlueprintWorkspace: () => void;
@@ -704,7 +704,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     return true;
   },
-  setHudScene: (sceneId) => get().mutate('Vincular HUD 2D', (proj) => {
+  setHudScene: (sceneId) => get().mutate('Vincular Overlay 2D', (proj) => {
     proj.hudSceneId = sceneId;
     if (sceneId) proj.hudEnabled = true;
     const activeSc = proj.scenes?.find((sc) => sc.id === proj.activeSceneId);
@@ -713,7 +713,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       if (sceneId) activeSc.hudEnabled = true;
     }
   }),
-  setHudEnabled: (enabled) => get().mutate(enabled ? 'Exibir HUD 2D' : 'Ocultar HUD 2D', (proj) => {
+  setHudEnabled: (enabled) => get().mutate(enabled ? 'Exibir Overlay 2D' : 'Ocultar Overlay 2D', (proj) => {
     proj.hudEnabled = enabled;
     const activeSc = proj.scenes?.find((sc) => sc.id === proj.activeSceneId);
     if (activeSc) activeSc.hudEnabled = enabled;
@@ -1031,22 +1031,24 @@ export const useStudio = create<StudioState>((set, get) => ({
       });
       return null;
     }
-    if (curMode === '3d' && def.mode === '2d') {
-      if (def.builder.type === 'ui2d') {
-        return get().addHudElement(def.builder.uiKind, options?.parentId ?? null);
-      }
-      notify(`"${def.className}" é um recurso de cena 2D. Crie ou abra uma Cena 2D (ou adicione controles ao HUD 2D).`, {
+    if (curMode === '3d' && def.mode === '2d' && def.builder.type !== 'ui2d') {
+      notify(`"${def.className}" é um recurso exclusivo de cena 2D. Crie ou abra uma Cena 2D para utilizá-lo.`, {
         title: 'Contexto 3D ativo',
         variant: 'warning',
       });
       return null;
     }
-    const collectionId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
-      ? get().activeCollectionId!
-      : p.collections[0]?.id ?? '';
+    const targetColId = options?.collectionId && p.collections.some((c) => c.id === options.collectionId)
+      ? options.collectionId
+      : get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+        ? get().activeCollectionId!
+        : p.collections[0]?.id ?? '';
     let createdId = '';
     get().mutate(`Adicionar ${def.className}`, (proj) => {
-      const obj = instantiateGodotNodeInProject(proj, def, collectionId, options);
+      const obj = instantiateGodotNodeInProject(proj, def, targetColId, {
+        atPosition: options?.atPosition,
+        parentId: options?.parentId ?? null,
+      });
       createdId = obj.id;
       set({
         selection: { ...emptySelection(), objectIds: [obj.id] },
@@ -1054,8 +1056,8 @@ export const useStudio = create<StudioState>((set, get) => ({
         ...(obj.kind === 'armature' ? { mode: 'pose', workspace: 'rig' } : {}),
       });
     });
-    get().log(`Recurso ${def.mode.toUpperCase()} adicionado: ${def.className} (${def.category})`);
-    notify(`${def.className} adicionado à cena ${def.mode.toUpperCase()}.`, {
+    get().log(`Elemento adicionado: ${def.className} (${def.category})`);
+    notify(`${def.className} adicionado à cena.`, {
       title: def.category,
       variant: 'success',
     });
@@ -3012,12 +3014,15 @@ export const useStudio = create<StudioState>((set, get) => ({
   }, coalesce),
   updatePostProcessing: (patch, coalesce = true) => get().mutate('Pós-processamento', (p) => {
     const prev = p.postProcessing ?? {
-      bloomEnabled: false,
-      bloomStrength: 0.45,
+      bloomEnabled: true,
+      bloomStrength: 0.22,
       bloomRadius: 0.35,
-      bloomThreshold: 0.85,
+      bloomThreshold: 1.05,
       toneMapping: 'aces',
       exposureBoost: 1,
+      fxaaEnabled: true,
+      contrastBoost: 1.04,
+      saturationBoost: 1.06,
     };
     p.postProcessing = { ...prev, ...patch };
   }, coalesce),
@@ -3109,10 +3114,10 @@ export const useStudio = create<StudioState>((set, get) => ({
     const p = get().project;
     if (!p) return;
     if (resolveEngineMode(p) === '3d') {
-      const cleanName = name.replace(/\.[^/.]+$/, '').trim() || 'Imagem HUD';
-      const createdId = get().addHudElement('texture_rect');
+      const cleanName = name.replace(/\.[^/.]+$/, '').trim() || 'Imagem 2D';
+      const createdId = get().addUi2D('texture_rect');
       if (createdId) {
-        get().mutate(`Imagem HUD ${cleanName}`, (proj) => {
+        get().mutate(`Imagem 2D ${cleanName}`, (proj) => {
           const texId = uid('tex_');
           proj.textures.push({
             id: texId,
@@ -3134,7 +3139,7 @@ export const useStudio = create<StudioState>((set, get) => ({
             }
           }
         });
-        notify(`Imagem "${cleanName}" adicionada ao HUD 2D sobre a cena 3D.`, { title: 'HUD 2D atualizado', variant: 'success' });
+        notify(`Imagem "${cleanName}" adicionada à cena.`, { title: 'Elemento 2D adicionado', variant: 'success' });
         void uploadDiskImage(p.id, name, dataUrl, 'Textures').catch(() => {});
       }
       return;
@@ -3219,7 +3224,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     void uploadDiskImage(p.id, cleanName, dataUrl, 'Textures').catch(() => {});
   },
 
-  addUi2D: (kind, parentId = null) => {
+  addUi2D: (kind, parentId = null, collectionId = null) => {
     const p = get().project;
     if (!p) return null;
     if (isMobileOnlyUiKind(kind)) return null;
@@ -3282,14 +3287,13 @@ export const useStudio = create<StudioState>((set, get) => ({
       },
     };
     const preset = defaults[kind];
-    if (resolveEngineMode(p) === '3d') {
-      return get().addHudElement(kind, parentId);
-    }
-    const colId = get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
-      ? get().activeCollectionId!
-      : p.collections[0]?.id ?? '';
+    const colId = collectionId && p.collections.some((c) => c.id === collectionId)
+      ? collectionId
+      : get().activeCollectionId && p.collections.some((c) => c.id === get().activeCollectionId)
+        ? get().activeCollectionId!
+        : p.collections[0]?.id ?? '';
     let createdId = '';
-    get().mutate(`Adicionar UI 2D ${preset.label}`, (proj) => {
+    get().mutate(`Adicionar ${preset.label}`, (proj) => {
       const obj = baseObject('empty', nextName(proj, preset.label), colId);
       obj.parentId = parentId && proj.objects.some((o) => o.id === parentId) ? parentId : null;
       obj.ui2d = { ...preset.data };
@@ -3299,133 +3303,12 @@ export const useStudio = create<StudioState>((set, get) => ({
       createdId = obj.id;
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
-    get().log(`Controle UI 2D adicionado: ${preset.label}`);
+    get().log(`Elemento 2D adicionado: ${preset.label}`);
     return createdId || null;
   },
 
-  addHudElement: (kind, parentId = null) => {
-    const p = get().project;
-    if (!p) return null;
-    if (isMobileOnlyUiKind(kind)) return null;
-    if (resolveEngineMode(p) === '2d') {
-      return get().addUi2D(kind, parentId);
-    }
-    const defaults: Record<Ui2DKind, { label: string; data: Ui2DData }> = {
-      label: {
-        label: 'Label',
-        data: { kind: 'label', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 220, height: 36, zIndex: 10, opacity: 1, text: 'Texto', fontSize: 18, fontWeight: 600, textColor: '#f3f5ff', textAlign: 'left', bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0, borderRadius: 0 },
-      },
-      button: {
-        label: 'Button',
-        data: { kind: 'button', anchor: 'top_left', offsetX: 32, offsetY: 84, width: 168, height: 42, zIndex: 10, opacity: 1, text: 'Botão', fontSize: 14, fontWeight: 600, textColor: '#ffffff', textAlign: 'center', bgColor: '#4f46e5', borderColor: '#818cf8', borderWidth: 1, borderRadius: 8 },
-      },
-      progress_bar: {
-        label: 'ProgressBar',
-        data: { kind: 'progress_bar', anchor: 'top_left', offsetX: 32, offsetY: 144, width: 240, height: 24, zIndex: 10, opacity: 1, value: 65, min: 0, max: 100, showPercentage: true, fillColor: '#22c55e', bgColor: '#1e2433', borderColor: '#374151', borderWidth: 1, borderRadius: 6, textColor: '#f8fafc', fontSize: 12 },
-      },
-      texture_rect: {
-        label: 'TextureRect',
-        data: { kind: 'texture_rect', anchor: 'top_left', offsetX: 32, offsetY: 188, width: 160, height: 120, zIndex: 5, opacity: 1, textureId: p.textures[0]?.id ?? null, objectFit: 'contain', bgColor: 'rgba(255,255,255,0.04)', borderColor: '#334155', borderWidth: 1, borderRadius: 6 },
-      },
-      color_rect: {
-        label: 'ColorRect',
-        data: { kind: 'color_rect', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 180, height: 100, zIndex: 1, opacity: 0.9, bgColor: '#2563eb', borderColor: 'transparent', borderWidth: 0, borderRadius: 0 },
-      },
-      panel: {
-        label: 'Panel',
-        data: { kind: 'panel', anchor: 'center', offsetX: 0, offsetY: 0, width: 320, height: 200, zIndex: 2, opacity: 0.96, bgColor: 'rgba(15, 20, 32, 0.88)', borderColor: 'rgba(148, 163, 184, 0.35)', borderWidth: 1, borderRadius: 12, padding: 14 },
-      },
-      vbox: {
-        label: 'VBoxContainer',
-        data: { kind: 'vbox', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 240, height: 220, zIndex: 5, opacity: 1, separation: 8, padding: 8, alignItems: 'stretch', justifyContent: 'start', bgColor: 'rgba(99,102,241,0.06)', borderColor: 'rgba(129,140,248,0.35)', borderWidth: 1, borderRadius: 8 },
-      },
-      hbox: {
-        label: 'HBoxContainer',
-        data: { kind: 'hbox', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 340, height: 72, zIndex: 5, opacity: 1, separation: 8, padding: 8, alignItems: 'center', justifyContent: 'start', bgColor: 'rgba(14,165,233,0.06)', borderColor: 'rgba(56,189,248,0.35)', borderWidth: 1, borderRadius: 8 },
-      },
-      grid: {
-        label: 'GridContainer',
-        data: { kind: 'grid', anchor: 'top_left', offsetX: 32, offsetY: 32, width: 300, height: 200, zIndex: 5, opacity: 1, columns: 2, separation: 8, padding: 8, bgColor: 'rgba(16,185,129,0.06)', borderColor: 'rgba(52,211,153,0.35)', borderWidth: 1, borderRadius: 8 },
-      },
-      center: {
-        label: 'CenterContainer',
-        data: { kind: 'center', anchor: 'full_rect', offsetX: 0, offsetY: 0, width: 320, height: 220, zIndex: 4, opacity: 1, padding: 12, bgColor: 'transparent', borderColor: 'rgba(148,163,184,0.28)', borderWidth: 1, borderRadius: 6 },
-      },
-      margin: {
-        label: 'MarginContainer',
-        data: { kind: 'margin', anchor: 'full_rect', offsetX: 0, offsetY: 0, width: 320, height: 220, zIndex: 4, opacity: 1, padding: 20, bgColor: 'transparent', borderColor: 'rgba(251,191,36,0.35)', borderWidth: 1, borderRadius: 6 },
-      },
-      line_edit: {
-        label: 'LineEdit',
-        data: { kind: 'line_edit', anchor: 'top_left', offsetX: 32, offsetY: 200, width: 220, height: 38, zIndex: 10, opacity: 1, text: '', placeholder: 'Digite aqui...', fontSize: 13, textColor: '#f1f5f9', bgColor: '#0f172a', borderColor: '#475569', borderWidth: 1, borderRadius: 6, padding: 10 },
-      },
-      check_box: {
-        label: 'CheckBox',
-        data: { kind: 'check_box', anchor: 'top_left', offsetX: 32, offsetY: 252, width: 180, height: 32, zIndex: 10, opacity: 1, text: 'Ativado', checked: false, fontSize: 13, textColor: '#e2e8f0', fillColor: '#6366f1', bgColor: 'transparent', borderColor: 'transparent', borderWidth: 0, borderRadius: 4 },
-      },
-      slider: {
-        label: 'HSlider',
-        data: { kind: 'slider', anchor: 'top_left', offsetX: 32, offsetY: 296, width: 220, height: 32, zIndex: 10, opacity: 1, value: 50, min: 0, max: 100, fillColor: '#6366f1', bgColor: '#1e293b', borderWidth: 0, borderRadius: 999 },
-      },
-    };
-    const preset = defaults[kind];
-    let createdId = '';
-    get().mutate(`Adicionar HUD · ${preset.label}`, (proj) => {
-      if (!proj.scenes?.length) {
-        proj.scenes = [{
-          id: proj.activeSceneId ?? uid('scn_'),
-          name: proj.name || 'Cena Principal',
-          engineMode: '3d',
-          objects: cloneObjectDeep(proj.objects),
-          collections: cloneObjectDeep(proj.collections),
-          activeCameraId: proj.activeCameraId ?? null,
-          environment: cloneObjectDeep(proj.environment),
-          hudSceneId: proj.hudSceneId ?? null,
-          hudEnabled: proj.hudEnabled ?? true,
-        }];
-        proj.activeSceneId = proj.scenes[0].id;
-      }
-      let hudScene = proj.hudSceneId
-        ? proj.scenes.find((sc) => sc.id === proj.hudSceneId && sc.engineMode === '2d')
-        : undefined;
-      if (!hudScene) {
-        const hudCol: CollectionData = { id: uid('col_'), name: 'HUD 2D', visible: true, color: '#35d6c8' };
-        const existingNames = new Set(proj.scenes.map((sc) => sc.name));
-        let hudName = 'HUD 2D';
-        let idx = 2;
-        while (existingNames.has(hudName)) hudName = `HUD 2D ${idx++}`;
-        hudScene = {
-          id: uid('scn_'),
-          name: hudName,
-          engineMode: '2d',
-          objects: [],
-          collections: [hudCol],
-          activeCameraId: null,
-          environment: { ...cloneObjectDeep(DEFAULT_ENVIRONMENT), groundVisible: false, gridVisible: true, fogEnabled: false },
-          hudSceneId: null,
-          hudEnabled: true,
-        };
-        proj.scenes.push(hudScene);
-      }
-      proj.hudSceneId = hudScene.id;
-      proj.hudEnabled = true;
-      const activeSc = proj.scenes.find((sc) => sc.id === proj.activeSceneId);
-      if (activeSc) {
-        activeSc.hudSceneId = hudScene.id;
-        activeSc.hudEnabled = true;
-      }
-      const hudColId = hudScene.collections[0]?.id ?? '';
-      const obj = baseObject('empty', nextName(proj, preset.label, hudScene.objects), hudColId);
-      obj.parentId = parentId && hudScene.objects.some((o) => o.id === parentId) ? parentId : null;
-      obj.ui2d = { ...preset.data };
-      obj.physics = { enabled: false, mass: 1, gravity: false, isStatic: false };
-      hudScene.objects.push(obj);
-      syncUi2DToTransform(obj, hudScene.objects, getLiveUi2DViewportSize(), false);
-      createdId = obj.id;
-      set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
-    });
-    get().log(`Elemento HUD 2D adicionado sobre a cena 3D: ${preset.label}`);
-    return createdId || null;
+  addHudElement: (kind, parentId = null, collectionId = null) => {
+    return get().addUi2D(kind, parentId, collectionId);
   },
 
   updateUi2D: (id, patch, coalesce = false) => {

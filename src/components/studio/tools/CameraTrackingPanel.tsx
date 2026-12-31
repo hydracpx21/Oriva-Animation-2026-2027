@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, KeyRound, Play, Trash2, Upload } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio, activeAction } from '../../../store/studioStore';
 import { notify } from '../../../store/toastStore';
 import { setKeyframe } from '../../../engine/anim/anim';
@@ -196,11 +196,11 @@ export function CameraTrackingPanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Crosshair size={14} />
+          <PrismIcons.Target size={14} />
           <b>Vídeo e marcadores manuais</b>
           <span style={{ flex: 1 }} />
           <input ref={fileRef} type="file" accept="video/*" hidden onChange={(e) => onFile(e.target.files?.[0] ?? null)} />
-          <button className="btn small primary" onClick={() => fileRef.current?.click()}><Upload size={12} /> Carregar vídeo</button>
+          <button className="btn small primary" onClick={() => fileRef.current?.click()}><PrismIcons.Upload size={12} /> Carregar vídeo</button>
         </div>
         <video
           ref={videoRef}
@@ -227,7 +227,7 @@ export function CameraTrackingPanel() {
         />
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <button className="btn primary" disabled={!videoUrl || !markers.length || tracking} onClick={() => void runTracking()}>
-            <Play size={12} /> {tracking ? `Rastreando ${progress}%` : 'Rastrear frames'}
+            <PrismIcons.Play size={12} /> {tracking ? `Rastreando ${progress}%` : 'Rastrear frames'}
           </button>
           <button className="btn" disabled={!markers.length || tracking} onClick={() => setMarkers([])}>Limpar pontos</button>
           {videoName && <span className="badge">{videoName}</span>}
@@ -241,7 +241,7 @@ export function CameraTrackingPanel() {
                 <b>{m.label}</b>
                 <span className="muted mono" style={{ fontSize: 10 }}>{m.samples.length} amostra(s)</span>
               </span>
-              <button className="iconbtn" onClick={() => setMarkers((p) => p.filter((x) => x.id !== m.id))}><Trash2 size={12} /></button>
+              <button className="iconbtn" onClick={() => setMarkers((p) => p.filter((x) => x.id !== m.id))}><PrismIcons.Trash size={12} /></button>
             </div>
           ))}
         </div>
@@ -249,7 +249,7 @@ export function CameraTrackingPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <KeyRound size={14} />
+          <PrismIcons.Diamond size={14} />
           <b>Solucionador manual e câmera 3D</b>
         </div>
         <Field label="Câmera de destino">
@@ -271,7 +271,7 @@ export function CameraTrackingPanel() {
           Rastreamento óptico por comparação de blocos (SSD) executado localmente no navegador. Clique em cantos com bom contraste para maior precisão.
         </div>
         <button className="btn primary" disabled={!markers.some((m) => m.samples.length >= 2)} onClick={bakeCamera}>
-          <KeyRound size={13} /> Gravar movimento na câmera 3D
+          <PrismIcons.Diamond size={13} /> Gravar movimento na câmera 3D
         </button>
       </div>
     </div>

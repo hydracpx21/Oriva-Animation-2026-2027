@@ -1,16 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Copy,
-  Link2,
-  Plus,
-  RefreshCw,
-  RotateCw,
-  ShieldCheck,
-  Trash2,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import {
   MCP_PERMISSION_INFO,
   createOfficialMcpConnection,
@@ -289,7 +278,7 @@ export function OfficialMcpEndpointSection({
       <div className="oxm-official-head">
         <div className="oxm-official-title-wrap">
           <div className="oxm-official-title-row">
-            <Link2 size={14} className="oxm-accent-ico" />
+            <PrismIcons.Link size={14} className="oxm-accent-ico" />
             <h4>Link MCP da PRISM ENGINE (entrada)</h4>
             {config && (
               <span className={`oxm-live-dot${config.bridgeConnected ? ' is-online' : ''}`}>
@@ -309,7 +298,7 @@ export function OfficialMcpEndpointSection({
             onClick={() => void refresh()}
             disabled={loading}
           >
-            <RefreshCw size={12} className={loading ? 'net-spin' : ''} />
+            <PrismIcons.Refresh size={12} className={loading ? 'net-spin' : ''} />
             <span>Atualizar</span>
           </button>
           <button
@@ -320,7 +309,7 @@ export function OfficialMcpEndpointSection({
               setCreating((v) => !v);
             }}
           >
-            <Plus size={12} />
+            <PrismIcons.Plus size={12} />
             <span>{creating ? 'Fechar' : 'Criar link MCP'}</span>
           </button>
         </div>
@@ -382,7 +371,7 @@ export function OfficialMcpEndpointSection({
         return (
           <div className="oxm-token-reveal">
             <div className="oxm-token-reveal-head">
-              <ShieldCheck size={14} />
+              <PrismIcons.ShieldCheck size={14} />
               <strong>Link pronto para “{justCreated.label}”</strong>
             </div>
             <p>
@@ -403,7 +392,7 @@ export function OfficialMcpEndpointSection({
                 className="btn primary oxm-btn-sm"
                 onClick={() => void triggerCopy('created-url', createdDisplayUrl)}
               >
-                {copiedKey === 'created-url' ? <Check size={12} /> : <Copy size={12} />}
+                {copiedKey === 'created-url' ? <PrismIcons.Check size={12} /> : <PrismIcons.Copy size={12} />}
                 <span>{copiedKey === 'created-url' ? 'Copiado' : 'Copiar link'}</span>
               </button>
               <button
@@ -490,7 +479,7 @@ export function OfficialMcpEndpointSection({
               Cancelar
             </button>
             <button type="submit" className="btn primary oxm-btn-sm" disabled={formBusy}>
-              <Link2 size={12} />
+              <PrismIcons.Link size={12} />
               <span>{formBusy ? 'Criando…' : 'Criar link real'}</span>
             </button>
           </div>
@@ -581,7 +570,7 @@ export function OfficialMcpEndpointSection({
                         disabled={verifyingId === conn.id}
                         onClick={() => void runRealVerify(conn.id)}
                       >
-                        <RefreshCw size={12} className={verifyingId === conn.id ? 'net-spin' : ''} />
+                        <PrismIcons.Refresh size={12} className={verifyingId === conn.id ? 'net-spin' : ''} />
                         <span>{verifyingId === conn.id ? 'Testando…' : 'Testar'}</span>
                       </button>
                     )}
@@ -591,7 +580,7 @@ export function OfficialMcpEndpointSection({
                       disabled={isBusy}
                       onClick={() => void handleRotate(conn)}
                     >
-                      <RotateCw size={12} />
+                      <PrismIcons.Refresh size={12} />
                       <span>Novo link</span>
                     </button>
                     <button
@@ -599,7 +588,7 @@ export function OfficialMcpEndpointSection({
                       className="btn ghost oxm-btn-sm"
                       onClick={() => setExpandedPermId(permsExpanded ? null : conn.id)}
                     >
-                      {permsExpanded ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                      {permsExpanded ? <PrismIcons.ChevronUp size={12} /> : <PrismIcons.ChevronDown size={12} />}
                       <span>Permissões</span>
                     </button>
                     <button
@@ -609,7 +598,7 @@ export function OfficialMcpEndpointSection({
                       aria-label="Excluir conexão"
                       onClick={() => void handleDelete(conn.id)}
                     >
-                      <Trash2 size={12} />
+                      <PrismIcons.Trash size={12} />
                     </button>
                   </div>
                 </div>
@@ -631,7 +620,7 @@ export function OfficialMcpEndpointSection({
                         className="btn oxm-btn-sm"
                         onClick={() => void triggerCopy(`url-${conn.id}`, displayUrl)}
                       >
-                        {copiedKey === `url-${conn.id}` ? <Check size={12} /> : <Copy size={12} />}
+                        {copiedKey === `url-${conn.id}` ? <PrismIcons.Check size={12} /> : <PrismIcons.Copy size={12} />}
                         <span>{copiedKey === `url-${conn.id}` ? 'Copiado' : 'Copiar link'}</span>
                       </button>
                     </div>
@@ -679,7 +668,7 @@ export function OfficialMcpEndpointSection({
                               )
                             }
                           >
-                            {copiedKey === `snip-${conn.id}` ? <Check size={12} /> : <Copy size={12} />}
+                            {copiedKey === `snip-${conn.id}` ? <PrismIcons.Check size={12} /> : <PrismIcons.Copy size={12} />}
                             <span>{copiedKey === `snip-${conn.id}` ? 'Copiado' : 'Copiar'}</span>
                           </button>
                         </div>

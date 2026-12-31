@@ -1,7 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ChevronDown, ChevronRight, Diamond, Plus, Repeat, Trash2, ZoomIn, ZoomOut, KeyRound, Copy,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio, activeAction } from '../../store/studioStore';
 import { clock } from '../../store/clock';
 import { useClock } from '../../store/useClock';
@@ -109,8 +107,8 @@ export function Timeline({ mode }: { mode: Mode }) {
             onChange={(v) => setActiveAction(v)}
             options={project.actions.map((a) => ({ value: a.id, label: a.name }))}
           />
-          <button type="button" className="btn tiny icon" title="Nova ação" onClick={addAction}><Plus size={11} /></button>
-          <button type="button" className="btn tiny icon" title="Duplicar ação" onClick={duplicateAction}><Copy size={11} /></button>
+          <button type="button" className="btn tiny icon" title="Nova ação" onClick={addAction}><PrismIcons.Plus size={11} /></button>
+          <button type="button" className="btn tiny icon" title="Duplicar ação" onClick={duplicateAction}><PrismIcons.Copy size={11} /></button>
         </div>
         <span className="tl-sep" />
         <div className="tl-group">
@@ -119,15 +117,15 @@ export function Timeline({ mode }: { mode: Mode }) {
           <span className="dim">→</span>
           <input className="num tl-num" type="number" value={end}
             onChange={(e) => setActionRange(action.id, start, Number(e.target.value))} title="Fim" />
-          <button type="button" className={`tl-icon-btn${loop ? ' active' : ''}`} title="Repetir" onClick={() => setLoop(!loop)}><Repeat size={12} /></button>
+          <button type="button" className={`tl-icon-btn${loop ? ' active' : ''}`} title="Repetir" onClick={() => setLoop(!loop)}><PrismIcons.Refresh size={12} /></button>
         </div>
         <span className="tl-sep" />
         <div className="tl-group">
           <button type="button" className="btn tiny" onClick={() => { for (const id of selection.objectIds) keyframeObject(id, ['position', 'rotation', 'scale']); }} disabled={!selection.objectIds.length}>
-            <KeyRound size={11} /> Key
+            <PrismIcons.Diamond size={11} /> Key
           </button>
           <button type="button" className="btn tiny icon" onClick={() => { for (const id of selection.objectIds) deleteKeysAtFrame(id); }} disabled={!selection.objectIds.length} title="Excluir keyframes no frame atual">
-            <Trash2 size={11} />
+            <PrismIcons.Trash size={11} />
           </button>
           {selectedKeys.size > 0 && (
             <button type="button" className="btn tiny danger" onClick={deleteSelected} title="Excluir keyframes selecionados">
@@ -180,9 +178,9 @@ export function Timeline({ mode }: { mode: Mode }) {
         </label>
         <span className="spacer" />
         <div className="tl-group">
-          <button type="button" className="tl-icon-btn" title="Menos zoom" onClick={() => setPpf(Math.max(0.5, Number((ppf - (ppf <= 3 ? 0.5 : 2)).toFixed(1))))}><ZoomOut size={12} /></button>
+          <button type="button" className="tl-icon-btn" title="Menos zoom" onClick={() => setPpf(Math.max(0.5, Number((ppf - (ppf <= 3 ? 0.5 : 2)).toFixed(1))))}><PrismIcons.Collapse size={12} /></button>
           <input type="range" className="tl-zoom-range" min={0.5} max={40} step={0.5} value={ppf} onChange={(e) => setPpf(Number(e.target.value))} />
-          <button type="button" className="tl-icon-btn" title="Mais zoom" onClick={() => setPpf(Math.min(40, Number((ppf + (ppf < 3 ? 0.5 : 2)).toFixed(1))))}><ZoomIn size={12} /></button>
+          <button type="button" className="tl-icon-btn" title="Mais zoom" onClick={() => setPpf(Math.min(40, Number((ppf + (ppf < 3 ? 0.5 : 2)).toFixed(1))))}><PrismIcons.Plus size={12} /></button>
         </div>
       </div>
       <div className="tl-scroll" ref={scrollRef}>
@@ -213,7 +211,7 @@ export function Timeline({ mode }: { mode: Mode }) {
                     {tracks.length > 0 && (
                       <button className="mini" style={{ width: 16, height: 16, border: 'none', background: 'transparent', color: 'var(--muted)' }}
                         onClick={() => setCollapsed((prev) => { const n = new Set(prev); if (n.has(object.id)) n.delete(object.id); else n.add(object.id); return n; })}>
-                        {isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                        {isCollapsed ? <PrismIcons.ChevronRight size={11} /> : <PrismIcons.ChevronDown size={11} />}
                       </button>
                     )}
                     <span style={{ width: 5, height: 5, borderRadius: '50%', background: hasKeys ? 'var(--accent-2)' : 'var(--dim)' }} />
@@ -233,7 +231,7 @@ export function Timeline({ mode }: { mode: Mode }) {
                     <div className="tl-label" style={{ paddingLeft: 22, color: 'var(--muted)' }}>
                       <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{channelLabel(track.path)}</span>
                       <button className="mini" title="Excluir faixa" style={{ marginLeft: 'auto' }}
-                        onClick={() => deleteTrack(track.id)}><Trash2 size={10} /></button>
+                        onClick={() => deleteTrack(track.id)}><PrismIcons.Trash size={10} /></button>
                     </div>
                     <div className="tl-track" style={{ width }}
                       onPointerDown={(e) => { setFrameFromEvent(e.clientX, e.currentTarget); }}>

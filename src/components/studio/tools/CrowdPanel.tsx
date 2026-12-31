@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Eye, EyeOff, Plus, Trash2, Users } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio } from '../../../store/studioStore';
 import { notify } from '../../../store/toastStore';
 import { uid } from '../../../lib/utils';
@@ -65,10 +65,10 @@ export function CrowdPanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Users size={14} />
+          <PrismIcons.Persons size={14} />
           <b>Grupos de multidão na cena</b>
           <span style={{ flex: 1 }} />
-          <button className="btn small primary" onClick={addGroup}><Plus size={12} /> Novo grupo</button>
+          <button className="btn small primary" onClick={addGroup}><PrismIcons.Plus size={12} /> Novo grupo</button>
         </div>
         <div className="pro-sublist" style={{ maxHeight: 260, overflowY: 'auto' }}>
           {!groups.length && (
@@ -91,14 +91,14 @@ export function CrowdPanel() {
                   title={g.enabled ? 'Ocultar' : 'Mostrar'}
                   onClick={(e) => { e.stopPropagation(); updateGroup(g.id, { enabled: !g.enabled }, false); }}
                 >
-                  {g.enabled ? <Eye size={13} /> : <EyeOff size={13} />}
+                  {g.enabled ? <PrismIcons.Eye size={13} /> : <PrismIcons.EyeSlash size={13} />}
                 </button>
                 <button
                   className="iconbtn"
                   title="Excluir"
                   onClick={(e) => { e.stopPropagation(); removeGroup(g.id); }}
                 >
-                  <Trash2 size={13} />
+                  <PrismIcons.Trash size={13} />
                 </button>
               </div>
             </div>
@@ -108,7 +108,7 @@ export function CrowdPanel() {
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <Users size={14} />
+          <PrismIcons.Persons size={14} />
           <b>Parâmetros manuais do grupo</b>
         </div>
         {active ? (

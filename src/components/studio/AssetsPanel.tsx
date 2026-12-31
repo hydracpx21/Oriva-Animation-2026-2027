@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bone, Box, FolderOpen, Play, Plus, Trash2, Upload,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { importImageAsSkybox, importSkyboxFile } from '../../engine/io/modelIO';
 import { engineEvents } from '../../engine/core/EventBus';
@@ -174,7 +172,7 @@ export function AssetsPanel({ onImportModel }: {
               className={`btn small${subTab === 'models' ? ' primary' : ''}`}
               onClick={() => setSubTab('models')}
             >
-              <Box size={12} /> Biblioteca 3D ({modelItems.length})
+              <PrismIcons.Cube size={12} /> Biblioteca 3D ({modelItems.length})
             </button>
             <button
               type="button"
@@ -186,15 +184,15 @@ export function AssetsPanel({ onImportModel }: {
           </div>
           <div className="row" style={{ gap: 6 }}>
             <button type="button" className="btn small" onClick={() => setModelBrowserOpen(true)}>
-              <FolderOpen size={12} /> Abrir Navegador Completo
+              <PrismIcons.FolderOpen size={12} /> Abrir Navegador Completo
             </button>
             {subTab === 'textures' ? (
               <>
-                <button className="btn small" onClick={() => fileRef.current?.click()}><Plus size={12} /> Importar textura</button>
+                <button className="btn small" onClick={() => fileRef.current?.click()}><PrismIcons.Plus size={12} /> Importar textura</button>
                 <input ref={fileRef} type="file" multiple accept="image/*,.hdr,.exr" hidden onChange={(e) => { if (e.target.files?.length) void importTextureFiles(e.target.files); }} />
               </>
             ) : (
-              <button className="btn small" onClick={onImportModel}><Upload size={12} /> Importar 3D</button>
+              <button className="btn small" onClick={onImportModel}><PrismIcons.Upload size={12} /> Importar 3D</button>
             )}
           </div>
         </div>
@@ -215,7 +213,7 @@ export function AssetsPanel({ onImportModel }: {
                         onError={() => markThumbBroken(url)}
                       />
                     ) : (
-                      <Box size={22} style={{ opacity: 0.4 }} />
+                      <PrismIcons.Cube size={22} style={{ opacity: 0.4 }} />
                     )}
                   </div>
                   <div style={{ fontSize: 10.5, fontWeight: 600, marginTop: 5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.name}>
@@ -234,7 +232,7 @@ export function AssetsPanel({ onImportModel }: {
                         title={`Acoplar ao osso de ${targetArm.name}`}
                         onClick={() => insertQuick(item, true)}
                       >
-                        <Bone size={10} />
+                        <PrismIcons.PersonRig size={10} />
                       </button>
                     )}
                   </div>
@@ -291,7 +289,7 @@ export function AssetsPanel({ onImportModel }: {
                         onClick={() => applyAsSkybox(t.name, t.dataUrl)}>
                         Skybox
                       </button>
-                      <button className="btn tiny icon" title="Excluir textura" onClick={() => removeTexture(t.id)}><Trash2 size={10} /></button>
+                      <button className="btn tiny icon" title="Excluir textura" onClick={() => removeTexture(t.id)}><PrismIcons.Trash size={10} /></button>
                     </div>
                   </div>
                 ))}
@@ -314,8 +312,8 @@ export function AssetsPanel({ onImportModel }: {
         </div>
         <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 7 }}>Modelos 3D</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <button className="btn primary" onClick={() => setModelBrowserOpen(true)}><FolderOpen size={13} /> Abrir Biblioteca 3D</button>
-          <button className="btn" onClick={onImportModel}><Upload size={13} /> Importação rápida</button>
+          <button className="btn primary" onClick={() => setModelBrowserOpen(true)}><PrismIcons.FolderOpen size={13} /> Abrir Biblioteca 3D</button>
+          <button className="btn" onClick={onImportModel}><PrismIcons.Upload size={13} /> Importação rápida</button>
         </div>
         <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, margin: '14px 0 7px' }}>Estatísticas</div>
         <div className="mono" style={{ fontSize: 10, color: 'var(--muted)', lineHeight: 1.8 }}>
@@ -499,7 +497,7 @@ export function ConsolePanel() {
           }}
         />
         <button type="submit" className="btn tiny primary console-run">
-          <Play size={10} /> Executar
+          <PrismIcons.Play size={10} /> Executar
         </button>
       </form>
     </div>

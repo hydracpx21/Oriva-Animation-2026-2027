@@ -66,7 +66,7 @@ export class StandaloneRuntime {
     this.playerTargetId = opts.playerTargetId ?? this.findDefaultPlayer(opts.project);
 
     const isSw = detectSoftwareGl();
-    const maxDpr = isSw ? 1 : isMobileDevice() ? 1.5 : 2;
+    const maxDpr = isSw ? 1 : isMobileDevice() ? 2 : 2.5;
     this.renderer = new THREE.WebGLRenderer({
       canvas: opts.canvas,
       antialias: !isSw,
@@ -74,6 +74,7 @@ export class StandaloneRuntime {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
     this.renderer.setPixelRatio(Math.min(maxDpr, window.devicePixelRatio || 1));
     this.renderer.shadowMap.enabled = !isSw;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -81,8 +82,9 @@ export class StandaloneRuntime {
     this.scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const roomEnv = new RoomEnvironment();
-    this.roomEnvTarget = pmrem.fromScene(roomEnv, 0.04);
+    this.roomEnvTarget = pmrem.fromScene(roomEnv, 0.025);
     this.scene.environment = this.roomEnvTarget.texture;
+    this.scene.environmentIntensity = 0.8;
     roomEnv.dispose();
     pmrem.dispose();
 

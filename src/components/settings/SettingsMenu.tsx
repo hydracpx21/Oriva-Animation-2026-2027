@@ -1,8 +1,5 @@
 import { useMemo, useState } from 'react';
-import {
-  Award, Check, ChevronRight, Cpu, Download, FileText, Info, Loader2, LogOut,
-  MonitorCog, Palette, Power, RefreshCw, RotateCcw, Settings, Shield, User,
-} from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { Modal, SelectField, type SelectOption } from '../ui/controls';
 import { ColorWheelPicker } from '../ui/ColorWheelPicker';
 import { SoundToggle } from '../cinematic/SoundToggle';
@@ -96,10 +93,10 @@ export function SettingsMenu({
     [],
   );
 
-  const tabs: Array<{ id: SettingsTab; label: string; icon: typeof Palette }> = [
-    { id: 'appearance', label: t('appearanceAndLanguage'), icon: Palette },
-    { id: 'engine', label: t('engineVersionNav'), icon: Cpu },
-    { id: 'system', label: t('session'), icon: MonitorCog },
+  const tabs: Array<{ id: SettingsTab; label: string; icon: typeof PrismIcons.Palette }> = [
+    { id: 'appearance', label: t('appearanceAndLanguage'), icon: PrismIcons.Palette },
+    { id: 'engine', label: t('engineVersionNav'), icon: PrismIcons.Cpu },
+    { id: 'system', label: t('session'), icon: PrismIcons.Display },
   ];
 
   const channelLabel = (_ch: 'lts') => t('engineVersionChannelLts');
@@ -118,7 +115,7 @@ export function SettingsMenu({
             setOpen(true);
           }}
         >
-          <Settings size={17} />
+          <PrismIcons.Settings size={17} />
         </button>
       )}
 
@@ -134,7 +131,7 @@ export function SettingsMenu({
                 className="btn ghost settings-reset"
                 onClick={() => { reset(); cinematicAudio.play('click'); markSaved(); }}
               >
-                <RotateCcw size={13} /> {t('reset')}
+                <PrismIcons.Undo size={13} /> {t('reset')}
               </button>
               <button type="button" className="btn primary" onClick={close}>{t('close')}</button>
             </>
@@ -145,7 +142,7 @@ export function SettingsMenu({
               <p>{t('settingsSubtitle')}</p>
               {saved && (
                 <span className="settings-status">
-                  <Check size={12} /> {t('savedPrefs')}
+                  <PrismIcons.Check size={12} /> {t('savedPrefs')}
                 </span>
               )}
             </div>
@@ -164,7 +161,7 @@ export function SettingsMenu({
                   >
                     <Icon size={14} />
                     <span>{item.label}</span>
-                    <ChevronRight size={12} />
+                    <PrismIcons.ChevronRight size={12} />
                   </button>
                 );
               })}
@@ -211,7 +208,7 @@ export function SettingsMenu({
                               <b style={{ background: swatch[2] }} />
                             </span>
                             <span className="theme-name">{t(`theme${id[0].toUpperCase()}${id.slice(1)}` as 'themeDark')}</span>
-                            {theme === id && <Check size={13} className="theme-check" />}
+                            {theme === id && <PrismIcons.Check size={13} className="theme-check" />}
                           </button>
                         );
                       })}
@@ -239,7 +236,7 @@ export function SettingsMenu({
                               style={{ '--swatch-a': item.a, '--swatch-b': item.b } as React.CSSProperties}
                             >
                               <span />
-                              {accent === item.id && <Check size={11} />}
+                              {accent === item.id && <PrismIcons.Check size={11} />}
                             </button>
                           );
                         })}
@@ -333,7 +330,7 @@ export function SettingsMenu({
                               <div className="hub-row-desc">{t(ver.summaryKey)}</div>
                             </div>
                             <span className={`hub-row-action${isActive ? ' is-selected' : ''}`}>
-                              <Check size={12} /> {t('engineVersionSelected')}
+                              <PrismIcons.Check size={12} /> {t('engineVersionSelected')}
                             </span>
                           </button>
                         );
@@ -368,7 +365,7 @@ export function SettingsMenu({
                             className="btn primary small"
                             onClick={() => { close(); openUpdateModal(); }}
                           >
-                            <Download size={13} /> Atualizar agora
+                            <PrismIcons.Download size={13} /> Atualizar agora
                           </button>
                         )}
                         <button
@@ -381,9 +378,9 @@ export function SettingsMenu({
                           }}
                         >
                           {updaterStatus === 'checking' ? (
-                            <Loader2 size={13} className="net-spin" />
+                            <PrismIcons.Refresh size={13} className="net-spin" />
                           ) : (
-                            <RefreshCw size={13} />
+                            <PrismIcons.Refresh size={13} />
                           )}
                           {' '}Verificar atualizações
                         </button>
@@ -408,7 +405,7 @@ export function SettingsMenu({
                             .split(/\s+/)
                             .slice(0, 2)
                             .map((part) => part[0]?.toUpperCase() ?? '')
-                            .join('') || <User size={16} />}
+                            .join('') || <PrismIcons.Person size={16} />}
                         </div>
                         <div className="settings-account-info">
                           <b>{user.name}</b>
@@ -420,7 +417,7 @@ export function SettingsMenu({
                             className="btn small"
                             onClick={() => { close(); onLogout(); }}
                           >
-                            <LogOut size={13} /> Sair da conta
+                            <PrismIcons.LogOut size={13} /> Sair da conta
                           </button>
                         )}
                       </div>
@@ -468,16 +465,16 @@ export function SettingsMenu({
                     </div>
                     <div className="settings-actions">
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('about'); }}>
-                        <Info size={13} /> Sobre
+                        <PrismIcons.Info size={13} /> Sobre
                       </button>
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('credits'); }}>
-                        <Award size={13} /> Créditos &amp; Licenças
+                        <PrismIcons.Medal size={13} /> Créditos &amp; Licenças
                       </button>
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('terms'); }}>
-                        <FileText size={13} /> Termos de Uso
+                        <PrismIcons.FileText size={13} /> Termos de Uso
                       </button>
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('privacy'); }}>
-                        <Shield size={13} /> Privacidade
+                        <PrismIcons.Shield size={13} /> Privacidade
                       </button>
                     </div>
                   </section>
@@ -493,14 +490,14 @@ export function SettingsMenu({
                         className="btn"
                         onClick={() => { reset(); cinematicAudio.play('click'); markSaved(); }}
                       >
-                        <RotateCcw size={13} /> {t('reset')}
+                        <PrismIcons.Undo size={13} /> {t('reset')}
                       </button>
                       <button
                         type="button"
                         className="btn danger"
                         onClick={() => { close(); onCloseApp(); }}
                       >
-                        <Power size={13} /> {t('closeApp')}
+                        <PrismIcons.Power size={13} /> {t('closeApp')}
                       </button>
                     </div>
                   </section>

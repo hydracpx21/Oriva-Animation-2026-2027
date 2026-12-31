@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import {
-  Activity, ArrowUpFromLine, AudioLines, Award, Bone, Box, Brush, Camera, Check,
-  Circle, Clapperboard, Code2, Component, Copy, CopyPlus, Eye, EyeOff, FileText, Film,
-  FlipHorizontal2, Focus, FolderOpen, Grid2x2, Image as ImageIcon,
-  Info, KeyRound, Keyboard, Layers, LayoutDashboard, Lock, Maximize2, Minimize2,
-  Mountain, MousePointer2, Move3d, Package, PaintBucket, Palette, Pause, Play,
-  Plug, Plus, Puzzle, Redo2, Rotate3d, RotateCcw, Save, SaveAll, Scaling, Scan,
-  Scissors, Settings, Shield, SlidersHorizontal, Square, SquareDashed, Sun, Terminal,
-  Trash2, Undo2, Unlock, Upload, UserRound, Wind, Workflow,
-} from 'lucide-react';
+
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { getViewportRenderer } from '../../engine/render/bridge';
@@ -23,12 +15,12 @@ import { openAboutLegal } from '../../data/aboutLegalDocs';
 import type { ToolId, Workspace } from '../../types';
 
 const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
-  { id: 'layout', labelKey: 'wsLayout', icon: LayoutDashboard },
-  { id: 'model', labelKey: 'wsModel', icon: Box },
-  { id: 'rig', labelKey: 'wsRig', icon: Bone },
-  { id: 'shading', labelKey: 'wsShading', icon: Palette },
-  { id: 'nodes', labelKey: 'wsNodes', icon: Workflow },
-  { id: 'fx', labelKey: 'wsFx', icon: Wind },
+  { id: 'layout', labelKey: 'wsLayout', icon: PrismIcons.LayoutCells },
+  { id: 'model', labelKey: 'wsModel', icon: PrismIcons.Cube },
+  { id: 'rig', labelKey: 'wsRig', icon: PrismIcons.PersonRig },
+  { id: 'shading', labelKey: 'wsShading', icon: PrismIcons.Palette },
+  { id: 'nodes', labelKey: 'wsNodes', icon: PrismIcons.NodesRight },
+  { id: 'fx', labelKey: 'wsFx', icon: PrismIcons.Cloud },
 ];
 
 const MENU_CATEGORIES = [
@@ -132,12 +124,11 @@ export function TopBar({
   const addArmature = useStudio((s) => s.addArmature);
   const addCharacter = useStudio((s) => s.addCharacter);
   const addParticles = useStudio((s) => s.addParticles);
+  const addVfx = useStudio((s) => s.addVfx);
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
   const addUi2D = useStudio((s) => s.addUi2D);
-  const addHudElement = useStudio((s) => s.addHudElement);
-  const createNewScene = useStudio((s) => s.createNewScene);
   const addGodotNode = useStudio((s) => s.addGodotNode);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
@@ -309,55 +300,55 @@ export function TopBar({
       case 'file':
         return (
           <>
-            <Row label="Salvar projeto" kbd="Ctrl+S" icon={Save} onClick={() => run(onSave)} />
-            <Row label="Salvar tudo" kbd="Ctrl+Shift+S" icon={SaveAll} onClick={() => run(() => (onSaveAll ?? onSave)())} />
+            <Row label="Salvar projeto" kbd="Ctrl+S" icon={PrismIcons.Save} onClick={() => run(onSave)} />
+            <Row label="Salvar tudo" kbd="Ctrl+Shift+S" icon={PrismIcons.Save} onClick={() => run(() => (onSaveAll ?? onSave)())} />
             <div className="menu-sep" />
             {!is2d && (
               <>
-                <Row label="Biblioteca de Recursos 3D" icon={Package} onClick={() => run(() => setModelBrowserOpen(true))} />
-                <Row label="Importar modelo 3D" icon={Upload} onClick={() => run(onImportModel)} />
-                <Row label="Importar skybox" icon={Sun} onClick={() => run(onImportSkybox)} />
+                <Row label="Biblioteca de Recursos 3D" icon={PrismIcons.Box} onClick={() => run(() => setModelBrowserOpen(true))} />
+                <Row label="Importar modelo 3D" icon={PrismIcons.Upload} onClick={() => run(onImportModel)} />
+                <Row label="Importar skybox" icon={PrismIcons.Sun} onClick={() => run(onImportSkybox)} />
               </>
             )}
             <div className="menu-sep" />
-            <Row label="Exportar projeto" icon={Package} onClick={() => run(() => onOpenExportDialog?.())} />
-            <Row label={t('settings')} icon={Settings} onClick={() => run(() => setSettingsOpen(true))} />
+            <Row label="Exportar projeto" icon={PrismIcons.Box} onClick={() => run(() => onOpenExportDialog?.())} />
+            <Row label={t('settings')} icon={PrismIcons.Settings} onClick={() => run(() => setSettingsOpen(true))} />
             <div className="menu-sep" />
-            <Row label={t('supportBack')} icon={FolderOpen} onClick={() => run(onBack)} />
+            <Row label={t('supportBack')} icon={PrismIcons.FolderOpen} onClick={() => run(onBack)} />
           </>
         );
       case 'edit':
         return (
           <>
-            <Row label="Undo" kbd="Ctrl+Z" icon={Undo2} disabled={!past} onClick={() => run(undo)} />
-            <Row label="Redo" kbd="Ctrl+Shift+Z" icon={Redo2} disabled={!future} onClick={() => run(redo)} />
+            <Row label="Undo" kbd="Ctrl+Z" icon={PrismIcons.Undo} disabled={!past} onClick={() => run(undo)} />
+            <Row label="Redo" kbd="Ctrl+Shift+Z" icon={PrismIcons.Redo} disabled={!future} onClick={() => run(redo)} />
             <div className="menu-sep" />
-            <Row label="Duplicate selection" kbd="Shift+D" icon={Copy} disabled={!selection.objectIds.length} onClick={() => run(duplicateSelected)} />
-            <Row label="Duplicate hierarchy" icon={CopyPlus} disabled={!selection.objectIds.length} onClick={() => run(() => duplicateHierarchy())} />
+            <Row label="Duplicate selection" kbd="Shift+D" icon={PrismIcons.Copy} disabled={!selection.objectIds.length} onClick={() => run(duplicateSelected)} />
+            <Row label="Duplicate hierarchy" icon={PrismIcons.CopyPlus} disabled={!selection.objectIds.length} onClick={() => run(() => duplicateHierarchy())} />
             <Row
               label={mode === 'edit' ? 'Delete selected geometry' : 'Delete selection'}
               kbd="Del"
-              icon={Trash2}
+              icon={PrismIcons.Trash}
               disabled={!selection.objectIds.length}
               onClick={() => run(mode === 'edit' ? deleteGeometrySelection : deleteSelected)}
               danger
             />
             <div className="menu-sep" />
-            <Row label="Select all" kbd="A" icon={MousePointer2} onClick={() => run(mode === 'edit' ? selectAllGeometry : () => setSelection(modeObjects.map((o) => o.id)))} />
-            {!is2d && <Row label="Select linked (Island)" kbd="L" icon={Box} disabled={mode !== 'edit'} onClick={() => run(() => selectLinkedGeometry())} />}
-            <Row label="Hide selected" kbd="H" icon={EyeOff} disabled={!selection.objectIds.length} onClick={() => run(hideSelected)} />
-            <Row label="Isolate selected" kbd="Shift+H" icon={Eye} disabled={!selection.objectIds.length} onClick={() => run(hideUnselected)} />
-            <Row label="Reveal hidden" kbd="Alt+H" icon={Eye} onClick={() => run(revealHidden)} />
-            <Row label="Clear selection" kbd="Alt+A" icon={Circle} disabled={!selection.objectIds.length} onClick={() => run(() => setSelection([]))} />
+            <Row label="Select all" kbd="A" icon={PrismIcons.Compass} onClick={() => run(mode === 'edit' ? selectAllGeometry : () => setSelection(modeObjects.map((o) => o.id)))} />
+            {!is2d && <Row label="Select linked (Island)" kbd="L" icon={PrismIcons.Cube} disabled={mode !== 'edit'} onClick={() => run(() => selectLinkedGeometry())} />}
+            <Row label="Hide selected" kbd="H" icon={PrismIcons.EyeSlash} disabled={!selection.objectIds.length} onClick={() => run(hideSelected)} />
+            <Row label="Isolate selected" kbd="Shift+H" icon={PrismIcons.Eye} disabled={!selection.objectIds.length} onClick={() => run(hideUnselected)} />
+            <Row label="Reveal hidden" kbd="Alt+H" icon={PrismIcons.Eye} onClick={() => run(revealHidden)} />
+            <Row label="Clear selection" kbd="Alt+A" icon={PrismIcons.Circle} disabled={!selection.objectIds.length} onClick={() => run(() => setSelection([]))} />
             <div className="menu-sep" />
-            <Row label={`Auto-key: ${autoKey ? 'on' : 'off'}`} icon={autoKey ? Check : Circle} onClick={() => run(() => setAutoKey(!autoKey))} />
-            <Row label={`Snap: ${snap ? 'on' : 'off'}`} icon={snap ? Check : Circle} onClick={() => run(() => setSnap(!snap))} />
+            <Row label={`Auto-key: ${autoKey ? 'on' : 'off'}`} icon={autoKey ? PrismIcons.Check : PrismIcons.Circle} onClick={() => run(() => setAutoKey(!autoKey))} />
+            <Row label={`Snap: ${snap ? 'on' : 'off'}`} icon={snap ? PrismIcons.Check : PrismIcons.Circle} onClick={() => run(() => setSnap(!snap))} />
             <div className="menu-sep" />
             <div className="menu-title">Modo da Cena</div>
-            <Row label="Modo 2D (Ortográfico XY)" icon={engineMode === '2d' ? Check : Square} onClick={() => run(() => setEngineMode('2d'))} />
-            <Row label="Modo 3D (Perspectiva XYZ)" icon={engineMode === '3d' ? Check : Box} onClick={() => run(() => setEngineMode('3d'))} />
+            <Row label="Modo 2D (Ortográfico XY)" icon={engineMode === '2d' ? PrismIcons.Check : PrismIcons.Square} onClick={() => run(() => setEngineMode('2d'))} />
+            <Row label="Modo 3D (Perspectiva XYZ)" icon={engineMode === '3d' ? PrismIcons.Check : PrismIcons.Cube} onClick={() => run(() => setEngineMode('3d'))} />
             <div className="menu-sep" />
-            <Row label={t('settings')} icon={Settings} onClick={() => run(() => setSettingsOpen(true))} />
+            <Row label={t('settings')} icon={PrismIcons.Settings} onClick={() => run(() => setSettingsOpen(true))} />
           </>
         );
       case 'create':
@@ -366,71 +357,79 @@ export function TopBar({
             {is2d ? (
               <>
                 <div className="menu-title">Interface 2D</div>
-                <Row label="Label (Texto)" icon={Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />
-                <Row label="Button (Botão)" icon={Square} onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))} />
-                <Row label="ProgressBar" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
-                <Row label="TextureRect (Imagem UI)" icon={ImageIcon} onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))} />
-                <Row label="ColorRect" icon={Square} onClick={() => run(() => addUi2D('color_rect', selection.objectIds[0] ?? null))} />
-                <Row label="LineEdit (Campo)" icon={Square} onClick={() => run(() => addUi2D('line_edit', selection.objectIds[0] ?? null))} />
-                <Row label="CheckBox" icon={Check} onClick={() => run(() => addUi2D('check_box', selection.objectIds[0] ?? null))} />
-                <Row label="HSlider" icon={SlidersHorizontal} onClick={() => run(() => addUi2D('slider', selection.objectIds[0] ?? null))} />
+                <Row label="Label (Texto)" icon={PrismIcons.Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />
+                <Row label="Button (Botão)" icon={PrismIcons.Square} onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))} />
+                <Row label="ProgressBar" icon={PrismIcons.Sliders} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
+                <Row label="TextureRect (Imagem UI)" icon={PrismIcons.Picture} onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))} />
+                <Row label="ColorRect" icon={PrismIcons.Square} onClick={() => run(() => addUi2D('color_rect', selection.objectIds[0] ?? null))} />
+                <Row label="LineEdit (Campo)" icon={PrismIcons.Square} onClick={() => run(() => addUi2D('line_edit', selection.objectIds[0] ?? null))} />
+                <Row label="CheckBox" icon={PrismIcons.Check} onClick={() => run(() => addUi2D('check_box', selection.objectIds[0] ?? null))} />
+                <Row label="HSlider" icon={PrismIcons.Sliders} onClick={() => run(() => addUi2D('slider', selection.objectIds[0] ?? null))} />
                 <div className="menu-sep" />
                 <div className="menu-title">Containers 2D</div>
-                <Row label="Panel" icon={LayoutDashboard} onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))} />
-                <Row label="VBoxContainer" icon={Layers} onClick={() => run(() => addUi2D('vbox', selection.objectIds[0] ?? null))} />
-                <Row label="HBoxContainer" icon={Layers} onClick={() => run(() => addUi2D('hbox', selection.objectIds[0] ?? null))} />
-                <Row label="GridContainer" icon={Grid2x2} onClick={() => run(() => addUi2D('grid', selection.objectIds[0] ?? null))} />
-                <Row label="CenterContainer" icon={LayoutDashboard} onClick={() => run(() => addUi2D('center', selection.objectIds[0] ?? null))} />
-                <Row label="MarginContainer" icon={SquareDashed} onClick={() => run(() => addUi2D('margin', selection.objectIds[0] ?? null))} />
+                <Row label="Panel" icon={PrismIcons.LayoutCells} onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))} />
+                <Row label="VBoxContainer" icon={PrismIcons.Layers} onClick={() => run(() => addUi2D('vbox', selection.objectIds[0] ?? null))} />
+                <Row label="HBoxContainer" icon={PrismIcons.Layers} onClick={() => run(() => addUi2D('hbox', selection.objectIds[0] ?? null))} />
+                <Row label="GridContainer" icon={PrismIcons.LayoutCells} onClick={() => run(() => addUi2D('grid', selection.objectIds[0] ?? null))} />
+                <Row label="CenterContainer" icon={PrismIcons.LayoutCells} onClick={() => run(() => addUi2D('center', selection.objectIds[0] ?? null))} />
+                <Row label="MarginContainer" icon={PrismIcons.SquareDashed} onClick={() => run(() => addUi2D('margin', selection.objectIds[0] ?? null))} />
                 <div className="menu-sep" />
                 <div className="menu-title">Elementos 2D</div>
-                <Row label="Imagem / Sprite 2D" icon={ImageIcon} onClick={() => run(() => onAddImage2D?.())} />
-                <Row label="Camera 2D" icon={Camera} onClick={() => run(addCamera)} />
-                <Row label="Outline2D (Contorno)" icon={SquareDashed} onClick={() => run(() => addGodotNode('2d:Outline2D'))} />
-                <Row label="Empty 2D" icon={Plus} onClick={() => run(addEmpty)} />
+                <Row label="Imagem / Sprite 2D" icon={PrismIcons.Picture} onClick={() => run(() => onAddImage2D?.())} />
+                <Row label="Camera 2D" icon={PrismIcons.Camera} onClick={() => run(addCamera)} />
+                <Row label="Outline2D (Contorno)" icon={PrismIcons.SquareDashed} onClick={() => run(() => addGodotNode('2d:Outline2D'))} />
+                <Row label="Efeito VFX (Cena Separada)" icon={PrismIcons.Sparkles} onClick={() => run(() => addVfx({ openEditor: true }))} />
+                <Row label="Empty 2D" icon={PrismIcons.Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Iluminação</div>
-                <Row label="Ambient light" icon={Sun} onClick={() => run(() => addLight('ambient'))} />
-                <Row label="Point light" icon={Sun} onClick={() => run(() => addLight('point'))} />
-                <Row label="Directional light" icon={Sun} onClick={() => run(() => addLight('directional'))} />
+                <Row label="Ambient light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('ambient'))} />
+                <Row label="Point light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('point'))} />
+                <Row label="Directional light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('directional'))} />
               </>
             ) : (
               <>
                 <div className="menu-title">Meshes</div>
-                <Row label="Cube" icon={Box} onClick={() => run(() => addPrimitive('cube'))} />
-                <Row label="Plane" icon={Grid2x2} onClick={() => run(() => addPrimitive('plane'))} />
-                <Row label="Grid" icon={Grid2x2} onClick={() => run(() => addPrimitive('grid'))} />
-                <Row label="Circle" icon={Circle} onClick={() => run(() => addPrimitive('circle'))} />
-                <Row label="Sphere" icon={Circle} onClick={() => run(() => addPrimitive('sphere'))} />
-                <Row label="Icosphere" icon={Circle} onClick={() => run(() => addPrimitive('icosphere'))} />
-                <Row label="Cylinder" icon={Circle} onClick={() => run(() => addPrimitive('cylinder'))} />
-                <Row label="Cone" icon={Circle} onClick={() => run(() => addPrimitive('cone'))} />
-                <Row label="Torus" icon={Circle} onClick={() => run(() => addPrimitive('torus'))} />
-                <Row label="Capsule" icon={Circle} onClick={() => run(() => addPrimitive('capsule'))} />
+                <Row label="Cube" icon={PrismIcons.Cube} onClick={() => run(() => addPrimitive('cube'))} />
+                <Row label="Plane" icon={PrismIcons.LayoutCells} onClick={() => run(() => addPrimitive('plane'))} />
+                <Row label="Grid" icon={PrismIcons.LayoutCells} onClick={() => run(() => addPrimitive('grid'))} />
+                <Row label="Circle" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('circle'))} />
+                <Row label="Sphere" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('sphere'))} />
+                <Row label="Icosphere" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('icosphere'))} />
+                <Row label="Cylinder" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('cylinder'))} />
+                <Row label="Cone" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('cone'))} />
+                <Row label="Torus" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('torus'))} />
+                <Row label="Capsule" icon={PrismIcons.Circle} onClick={() => run(() => addPrimitive('capsule'))} />
                 <div className="menu-sep" />
                 <div className="menu-title">Scene</div>
-                <Row label="Point light" icon={Sun} onClick={() => run(() => addLight('point'))} />
-                <Row label="Directional light" icon={Sun} onClick={() => run(() => addLight('directional'))} />
-                <Row label="Spot light" icon={Sun} onClick={() => run(() => addLight('spot'))} />
-                <Row label="Area light" icon={Sun} onClick={() => run(() => addLight('area'))} />
-                <Row label="Ambient light" icon={Sun} onClick={() => run(() => addLight('ambient'))} />
-                <Row label="Camera3D" icon={Camera} onClick={() => run(() => addCamera('camera3d'))} />
-                <Row label="XRCamera3D" icon={Camera} onClick={() => run(() => addCamera('xrcamera3d'))} />
-                <Row label="Empty" icon={Plus} onClick={() => run(addEmpty)} />
+                <Row label="Point light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('point'))} />
+                <Row label="Directional light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('directional'))} />
+                <Row label="Spot light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('spot'))} />
+                <Row label="Area light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('area'))} />
+                <Row label="Ambient light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('ambient'))} />
+                <Row label="Camera3D" icon={PrismIcons.Camera} onClick={() => run(() => addCamera('camera3d'))} />
+                <Row label="XRCamera3D" icon={PrismIcons.Camera} onClick={() => run(() => addCamera('xrcamera3d'))} />
+                <Row label="Empty" icon={PrismIcons.Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Effects</div>
-                <Row label="Particles" icon={Wind} onClick={() => run(addParticles)} />
-                <Row label="Cloth" icon={Layers} onClick={() => run(addCloth)} />
-                <Row label="Hair" icon={Wind} onClick={() => run(addHair)} />
-                <Row label="Outline3D (Contorno)" icon={SquareDashed} onClick={() => run(() => addGodotNode('3d:Outline3D'))} />
+                <Row label="Efeito VFX (Cena Separada)" icon={PrismIcons.Sparkles} onClick={() => run(() => addVfx({ openEditor: true }))} />
+                <Row label="Particles" icon={PrismIcons.Cloud} onClick={() => run(addParticles)} />
+                <Row label="Cloth" icon={PrismIcons.Layers} onClick={() => run(addCloth)} />
+                <Row label="Hair" icon={PrismIcons.Cloud} onClick={() => run(addHair)} />
+                <Row label="Outline3D (Contorno)" icon={PrismIcons.SquareDashed} onClick={() => run(() => addGodotNode('3d:Outline3D'))} />
                 <div className="menu-sep" />
-                <div className="menu-title">HUD · Canvas 2D</div>
-                <Row label="Label (Texto HUD)" icon={Plus} onClick={() => run(() => addHudElement('label', selection.objectIds[0] ?? null))} />
-                <Row label="Button (Botão HUD)" icon={Square} onClick={() => run(() => addHudElement('button', selection.objectIds[0] ?? null))} />
-                <Row label="ProgressBar (Barra HUD)" icon={SlidersHorizontal} onClick={() => run(() => addHudElement('progress_bar', selection.objectIds[0] ?? null))} />
-                <Row label="TextureRect (Imagem HUD)" icon={ImageIcon} onClick={() => run(() => addHudElement('texture_rect', selection.objectIds[0] ?? null))} />
-                <Row label="Panel (Painel HUD)" icon={LayoutDashboard} onClick={() => run(() => addHudElement('panel', selection.objectIds[0] ?? null))} />
-                <Row label="Nova Cena 2D (HUD)" icon={Layers} onClick={() => run(() => createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true }))} />
+                <div className="menu-title">Controles 2D</div>
+                <Row label="Label (Texto)" icon={PrismIcons.Plus} onClick={() => run(() => addUi2D('label', selection.objectIds[0] ?? null))} />
+                <Row label="Button (Botão)" icon={PrismIcons.Square} onClick={() => run(() => addUi2D('button', selection.objectIds[0] ?? null))} />
+                <Row label="ProgressBar (Barra)" icon={PrismIcons.Sliders} onClick={() => run(() => addUi2D('progress_bar', selection.objectIds[0] ?? null))} />
+                <Row label="TextureRect (Imagem)" icon={PrismIcons.Picture} onClick={() => run(() => addUi2D('texture_rect', selection.objectIds[0] ?? null))} />
+                <Row label="ColorRect" icon={PrismIcons.Square} onClick={() => run(() => addUi2D('color_rect', selection.objectIds[0] ?? null))} />
+                <Row label="LineEdit (Campo)" icon={PrismIcons.Square} onClick={() => run(() => addUi2D('line_edit', selection.objectIds[0] ?? null))} />
+                <Row label="CheckBox" icon={PrismIcons.Check} onClick={() => run(() => addUi2D('check_box', selection.objectIds[0] ?? null))} />
+                <Row label="HSlider" icon={PrismIcons.Sliders} onClick={() => run(() => addUi2D('slider', selection.objectIds[0] ?? null))} />
+                <Row label="Panel (Painel)" icon={PrismIcons.LayoutCells} onClick={() => run(() => addUi2D('panel', selection.objectIds[0] ?? null))} />
+                <Row label="VBoxContainer" icon={PrismIcons.Layers} onClick={() => run(() => addUi2D('vbox', selection.objectIds[0] ?? null))} />
+                <Row label="HBoxContainer" icon={PrismIcons.Layers} onClick={() => run(() => addUi2D('hbox', selection.objectIds[0] ?? null))} />
+                <Row label="GridContainer" icon={PrismIcons.LayoutCells} onClick={() => run(() => addUi2D('grid', selection.objectIds[0] ?? null))} />
               </>
             )}
           </>
@@ -438,40 +437,40 @@ export function TopBar({
       case 'object':
         return (
           <>
-            <Row label="Object mode" kbd="Tab" icon={mode === 'object' ? Check : Box} onClick={() => run(() => setMode('object'))} />
+            <Row label="Object mode" kbd="Tab" icon={mode === 'object' ? PrismIcons.Check : PrismIcons.Cube} onClick={() => run(() => setMode('object'))} />
             {!is2d && (
               <>
-                <Row label="Edit mode" kbd="Tab" icon={mode === 'edit' ? Check : SquareDashed} onClick={() => run(() => setMode('edit'))} />
-                <Row label="Sculpt mode" icon={Brush} onClick={() => run(() => setWorkspace('sculpt'))} />
-                <Row label="Editor de Terreno" icon={mode === 'terrain' ? Check : Mountain} onClick={() => run(enterTerrainMode)} />
+                <Row label="Edit mode" kbd="Tab" icon={mode === 'edit' ? PrismIcons.Check : PrismIcons.SquareDashed} onClick={() => run(() => setMode('edit'))} />
+                <Row label="Sculpt mode" icon={PrismIcons.Brush} onClick={() => run(() => setWorkspace('sculpt'))} />
+                <Row label="Editor de Terreno" icon={mode === 'terrain' ? PrismIcons.Check : PrismIcons.Terrain} onClick={() => run(enterTerrainMode)} />
               </>
             )}
             <div className="menu-sep" />
             <div className="menu-title">Transform</div>
-            <Row label="Move" kbd="G" icon={Move3d} onClick={() => run(() => setTool('move'))} />
-            <Row label="Rotate" kbd="R" icon={Rotate3d} onClick={() => run(() => setTool('rotate'))} />
-            <Row label="Scale" kbd="S" icon={Scaling} onClick={() => run(() => setTool('scale'))} />
-            <Row label={`Space: ${transformSpace === 'world' ? 'World' : 'Local'}`} icon={RotateCcw} onClick={() => run(() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world'))} />
-            <Row label="Reset transform" icon={RotateCcw} disabled={!selection.objectIds.length} onClick={() => run(resetSelectedTransforms)} />
-            <Row label="Focus selection" kbd="F" icon={Focus} onClick={() => run(() => getViewportRenderer()?.focusSelection())} />
+            <Row label="Move" kbd="G" icon={PrismIcons.Move} onClick={() => run(() => setTool('move'))} />
+            <Row label="Rotate" kbd="R" icon={PrismIcons.Redo} onClick={() => run(() => setTool('rotate'))} />
+            <Row label="Scale" kbd="S" icon={PrismIcons.Expand} onClick={() => run(() => setTool('scale'))} />
+            <Row label={`Space: ${transformSpace === 'world' ? 'World' : 'Local'}`} icon={PrismIcons.Undo} onClick={() => run(() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world'))} />
+            <Row label="Reset transform" icon={PrismIcons.Undo} disabled={!selection.objectIds.length} onClick={() => run(resetSelectedTransforms)} />
+            <Row label="Focus selection" kbd="F" icon={PrismIcons.Target} onClick={() => run(() => getViewportRenderer()?.focusSelection())} />
             <div className="menu-sep" />
             <div className="menu-title">State</div>
-            <Row label="Toggle visibility" icon={selectedObjects[0]?.visible === false ? Eye : EyeOff} disabled={!selection.objectIds.length} onClick={() => run(() => selection.objectIds.forEach(toggleVisible))} />
-            <Row label="Toggle lock" icon={selectedObjects[0]?.locked ? Unlock : Lock} disabled={!selection.objectIds.length} onClick={() => run(() => selection.objectIds.forEach(toggleLock))} />
+            <Row label="Toggle visibility" icon={selectedObjects[0]?.visible === false ? PrismIcons.Eye : PrismIcons.EyeSlash} disabled={!selection.objectIds.length} onClick={() => run(() => selection.objectIds.forEach(toggleVisible))} />
+            <Row label="Toggle lock" icon={selectedObjects[0]?.locked ? PrismIcons.LockOpen : PrismIcons.Lock} disabled={!selection.objectIds.length} onClick={() => run(() => selection.objectIds.forEach(toggleLock))} />
             {!is2d && (
               <>
                 <div className="menu-sep" />
                 <div className="menu-title">Mesh &amp; Parts</div>
-                <Row label="Extrude" kbd="E" icon={ArrowUpFromLine} onClick={() => run(() => runMesh('extrude'))} />
-                <Row label="Inset face" kbd="I" icon={SquareDashed} onClick={() => run(() => runMesh('inset'))} />
-                <Row label="Subdivide" icon={Grid2x2} onClick={() => run(() => runMesh('subdivide'))} />
-                <Row label="Loop cut" icon={Scissors} onClick={() => run(() => runMesh('loopcut'))} />
-                <Row label="Merge" icon={Component} onClick={() => run(() => runMesh('merge'))} />
-                <Row label="Flip normals" icon={FlipHorizontal2} onClick={() => run(() => runMesh('flip'))} />
-                <Row label="Fill hole" icon={PaintBucket} onClick={() => run(() => runMesh('fill'))} />
+                <Row label="Extrude" kbd="E" icon={PrismIcons.Upload} onClick={() => run(() => runMesh('extrude'))} />
+                <Row label="Inset face" kbd="I" icon={PrismIcons.SquareDashed} onClick={() => run(() => runMesh('inset'))} />
+                <Row label="Subdivide" icon={PrismIcons.LayoutCells} onClick={() => run(() => runMesh('subdivide'))} />
+                <Row label="Loop cut" icon={PrismIcons.Scissors} onClick={() => run(() => runMesh('loopcut'))} />
+                <Row label="Merge" icon={PrismIcons.Shapes3} onClick={() => run(() => runMesh('merge'))} />
+                <Row label="Flip normals" icon={PrismIcons.FlipHorizontal} onClick={() => run(() => runMesh('flip'))} />
+                <Row label="Fill hole" icon={PrismIcons.BucketPaint} onClick={() => run(() => runMesh('fill'))} />
                 <div className="menu-sep" />
-                <Row label="Separate selection" kbd="P" icon={Layers} disabled={mode !== 'edit'} onClick={() => run(() => separateSelectedGeometry('selection'))} />
-                <Row label="Separate loose parts" icon={Layers} disabled={!selection.objectIds.length} onClick={() => run(() => separateSelectedGeometry('loose'))} />
+                <Row label="Separate selection" kbd="P" icon={PrismIcons.Layers} disabled={mode !== 'edit'} onClick={() => run(() => separateSelectedGeometry('selection'))} />
+                <Row label="Separate loose parts" icon={PrismIcons.Layers} disabled={!selection.objectIds.length} onClick={() => run(() => separateSelectedGeometry('loose'))} />
               </>
             )}
           </>
@@ -479,43 +478,43 @@ export function TopBar({
       case 'animation':
         return (
           <>
-            <Row label="Play Game" kbd="Space" icon={Play} onClick={() => run(startPlay)} />
-            <Row label="Pause" kbd="Space" icon={Pause} disabled={!isPlaying} onClick={() => run(pausePlay)} />
-            <Row label="Stop & restore" kbd="Esc" icon={Square} disabled={playStatus === 'stopped'} onClick={() => run(stopPlay)} />
-            <Row label="Restart" icon={RotateCcw} onClick={() => run(restartPlay)} />
+            <Row label="Play Game" kbd="Space" icon={PrismIcons.Play} onClick={() => run(startPlay)} />
+            <Row label="Pause" kbd="Space" icon={PrismIcons.Pause} disabled={!isPlaying} onClick={() => run(pausePlay)} />
+            <Row label="Stop & restore" kbd="Esc" icon={PrismIcons.Square} disabled={playStatus === 'stopped'} onClick={() => run(stopPlay)} />
+            <Row label="Restart" icon={PrismIcons.Undo} onClick={() => run(restartPlay)} />
             <div className="menu-sep" />
-            <Row label="Editor de Animação" icon={Clapperboard} onClick={() => run(() => setBottomTab('anim'))} />
-            <Row label="Dope Sheet" icon={Film} onClick={() => run(() => setBottomTab('dope'))} />
-            <Row label="Graph Editor" icon={Activity} onClick={() => run(() => setBottomTab('graph'))} />
-            <Row label="Áudio & Lip Sync" icon={AudioLines} onClick={() => run(() => setBottomTab('audio'))} />
+            <Row label="Editor de Animação" icon={PrismIcons.Filmstrip} onClick={() => run(() => setBottomTab('anim'))} />
+            <Row label="Dope Sheet" icon={PrismIcons.Filmstrip} onClick={() => run(() => setBottomTab('dope'))} />
+            <Row label="Graph Editor" icon={PrismIcons.Pulse} onClick={() => run(() => setBottomTab('graph'))} />
+            <Row label="Áudio & Lip Sync" icon={PrismIcons.Bars} onClick={() => run(() => setBottomTab('audio'))} />
             <div className="menu-sep" />
-            <Row label="Exportar projeto" icon={Package} onClick={() => run(() => onOpenExportDialog?.())} />
-            <Row label="Console" icon={Terminal} onClick={() => run(() => setBottomTab('console'))} />
+            <Row label="Exportar projeto" icon={PrismIcons.Box} onClick={() => run(() => onOpenExportDialog?.())} />
+            <Row label="Console" icon={PrismIcons.Terminal} onClick={() => run(() => setBottomTab('console'))} />
           </>
         );
       case 'rigging':
         return (
           <>
-            <Row label="Rigging Workspace" icon={Bone} onClick={() => run(() => setWorkspace('rig'))} />
+            <Row label="Rigging Workspace" icon={PrismIcons.PersonRig} onClick={() => run(() => setWorkspace('rig'))} />
             <div className="menu-sep" />
-            <Row label="Add humanoid armature" icon={Bone} onClick={() => run(addArmature)} />
-            <Row label="Add base character" icon={UserRound} onClick={() => run(addCharacter)} />
+            <Row label="Add humanoid armature" icon={PrismIcons.PersonRig} onClick={() => run(addArmature)} />
+            <Row label="Add base character" icon={PrismIcons.Person} onClick={() => run(addCharacter)} />
             <div className="menu-sep" />
             <Row
               label="Select armature"
-              icon={MousePointer2}
+              icon={PrismIcons.Compass}
               disabled={!firstArmature}
               onClick={() => run(() => { if (firstArmature) setSelection([firstArmature.id]); })}
             />
             <Row
               label="Reset pose"
-              icon={RotateCcw}
+              icon={PrismIcons.Undo}
               disabled={!selectedArmature}
               onClick={() => run(() => { if (selectedArmature) resetPose(selectedArmature.id); })}
             />
             <Row
               label="Keyframe selected bone"
-              icon={KeyRound}
+              icon={PrismIcons.Key}
               disabled={!selectedArmature || !selection.boneId}
               onClick={() => run(() => {
                 if (selectedArmature && selection.boneId) keyframeBone(selectedArmature.id, selection.boneId);
@@ -526,23 +525,23 @@ export function TopBar({
       case 'rendering':
         return (
           <>
-            <Row label="Snapshot PNG" icon={ImageIcon} onClick={() => run(onRenderImage)} />
+            <Row label="Snapshot PNG" icon={PrismIcons.Picture} onClick={() => run(onRenderImage)} />
             <div className="menu-sep" />
             <div className="menu-title">Shading</div>
-            <Row label="Material" icon={shading === 'material' ? Check : Palette} onClick={() => run(() => setShading('material'))} />
-            <Row label="Solid" icon={shading === 'solid' ? Check : Box} onClick={() => run(() => setShading('solid'))} />
-            <Row label="Wireframe" icon={shading === 'wireframe' ? Check : Grid2x2} onClick={() => run(() => setShading('wireframe'))} />
-            <Row label="Rendered" icon={shading === 'rendered' ? Check : Sun} onClick={() => run(() => setShading('rendered'))} />
+            <Row label="Material" icon={shading === 'material' ? PrismIcons.Check : PrismIcons.Palette} onClick={() => run(() => setShading('material'))} />
+            <Row label="Solid" icon={shading === 'solid' ? PrismIcons.Check : PrismIcons.Cube} onClick={() => run(() => setShading('solid'))} />
+            <Row label="Wireframe" icon={shading === 'wireframe' ? PrismIcons.Check : PrismIcons.LayoutCells} onClick={() => run(() => setShading('wireframe'))} />
+            <Row label="Rendered" icon={shading === 'rendered' ? PrismIcons.Check : PrismIcons.Sun} onClick={() => run(() => setShading('rendered'))} />
             <div className="menu-sep" />
             {activeCameraId && (
-              <Row label="Pré-visualizar câmera" icon={cameraView ? Check : Camera} onClick={() => run(() => setCameraView(!cameraView))} />
+              <Row label="Pré-visualizar câmera" icon={cameraView ? PrismIcons.Check : PrismIcons.Camera} onClick={() => run(() => setCameraView(!cameraView))} />
             )}
             {!is2d && (
-              <Row label="Orthographic view" kbd="5" icon={orthographic ? Check : Square} onClick={() => run(() => setOrthographic(!orthographic))} />
+              <Row label="Orthographic view" kbd="5" icon={orthographic ? PrismIcons.Check : PrismIcons.Square} onClick={() => run(() => setOrthographic(!orthographic))} />
             )}
-            <Row label="Overlays" icon={showOverlays ? Check : Eye} onClick={() => run(() => setShowOverlays(!showOverlays))} />
-            <Row label="Floor grid" icon={showGrid ? Check : Grid2x2} onClick={() => run(() => setShowGrid(!showGrid))} />
-            <Row label="Visible collision shapes" icon={showColliders ? Check : Box} onClick={() => run(() => setShowColliders(!showColliders))} />
+            <Row label="Overlays" icon={showOverlays ? PrismIcons.Check : PrismIcons.Eye} onClick={() => run(() => setShowOverlays(!showOverlays))} />
+            <Row label="Floor grid" icon={showGrid ? PrismIcons.Check : PrismIcons.LayoutCells} onClick={() => run(() => setShowGrid(!showGrid))} />
+            <Row label="Visible collision shapes" icon={showColliders ? PrismIcons.Check : PrismIcons.Cube} onClick={() => run(() => setShowColliders(!showColliders))} />
           </>
         );
       case 'window':
@@ -553,35 +552,35 @@ export function TopBar({
               <Row
                 key={w.id}
                 label={t(w.labelKey)}
-                icon={workspace === w.id ? Check : w.icon}
+                icon={workspace === w.id ? PrismIcons.Check : w.icon}
                 onClick={() => run(() => setWorkspace(w.id))}
               />
             ))}
-            <Row label="Visual Scripting (Blueprints)" kbd="Ctrl+B" icon={Workflow} onClick={() => run(openBlueprintWorkspace)} />
-            <Row label="Scripts Luau (Código)" icon={Code2} onClick={() => run(() => openLuauEditor())} />
+            <Row label="Visual Scripting (Blueprints)" kbd="Ctrl+B" icon={PrismIcons.NodesRight} onClick={() => run(openBlueprintWorkspace)} />
+            <Row label="Scripts Luau (Código)" icon={PrismIcons.Code} onClick={() => run(() => openLuauEditor())} />
             <div className="menu-sep" />
             <div className="menu-title">Painéis Inferiores</div>
-            <Row label="Editor de Animação" icon={bottomTab === 'anim' ? Check : Clapperboard} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Dope Sheet" icon={bottomTab === 'dope' ? Check : Film} onClick={() => run(() => { setBottomTab('dope'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Graph Editor" icon={bottomTab === 'graph' ? Check : Activity} onClick={() => run(() => { setBottomTab('graph'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Áudio & Lip Sync" icon={bottomTab === 'audio' ? Check : AudioLines} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
-            <Row label="Console" icon={bottomTab === 'console' ? Check : Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Editor de Animação" icon={bottomTab === 'anim' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Dope Sheet" icon={bottomTab === 'dope' ? PrismIcons.Check : PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('dope'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Graph Editor" icon={bottomTab === 'graph' ? PrismIcons.Check : PrismIcons.Pulse} onClick={() => run(() => { setBottomTab('graph'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Áudio & Lip Sync" icon={bottomTab === 'audio' ? PrismIcons.Check : PrismIcons.Bars} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
+            <Row label="Console" icon={bottomTab === 'console' ? PrismIcons.Check : PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('orvia:open-dock')); })} />
             <div className="menu-sep" />
             <div className="menu-title">Integrations</div>
-            <Row label="Extensions & Plugins" icon={Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
-            <Row label="MCP (External Tools)" icon={Plug} onClick={() => run(() => onOpenExtensions?.('mcp'))} />
+            <Row label="Extensions & Plugins" icon={PrismIcons.Puzzle} onClick={() => run(() => onOpenExtensions?.('extensions'))} />
+            <Row label="MCP (External Tools)" icon={PrismIcons.Plug} onClick={() => run(() => onOpenExtensions?.('mcp'))} />
           </>
         );
       case 'help':
         return (
           <>
-            <Row label="Atalhos de teclado" icon={Keyboard} onClick={() => run(() => setHelpModal('shortcuts'))} />
+            <Row label="Atalhos de teclado" icon={PrismIcons.Keyboard} onClick={() => run(() => setHelpModal('shortcuts'))} />
             <div className="menu-sep" />
-            <Row label="Sobre a PRISM ENGINE" icon={Info} onClick={() => run(() => openAboutLegal('about'))} />
-            <Row label="Créditos e Licenças" icon={Award} onClick={() => run(() => openAboutLegal('credits'))} />
+            <Row label="Sobre a PRISM ENGINE" icon={PrismIcons.Info} onClick={() => run(() => openAboutLegal('about'))} />
+            <Row label="Créditos e Licenças" icon={PrismIcons.Medal} onClick={() => run(() => openAboutLegal('credits'))} />
             <div className="menu-sep" />
-            <Row label="Termos de Uso" icon={FileText} onClick={() => run(() => openAboutLegal('terms'))} />
-            <Row label="Política de Privacidade" icon={Shield} onClick={() => run(() => openAboutLegal('privacy'))} />
+            <Row label="Termos de Uso" icon={PrismIcons.FileText} onClick={() => run(() => openAboutLegal('terms'))} />
+            <Row label="Política de Privacidade" icon={PrismIcons.Shield} onClick={() => run(() => openAboutLegal('privacy'))} />
           </>
         );
     }
@@ -622,7 +621,7 @@ export function TopBar({
               title="Biblioteca de Recursos 3D"
               onClick={() => setModelBrowserOpen(true)}
             >
-              <Package size={12} />
+              <PrismIcons.Boxes3 size={12} />
               <span className="tb-hide-md">{t('topModels')}</span>
             </button>
           )}
@@ -632,7 +631,7 @@ export function TopBar({
             title={t('settings')}
             onClick={() => setSettingsOpen(true)}
           >
-            <Settings size={13} />
+            <PrismIcons.Settings size={13} />
           </button>
         </div>
       </div>
@@ -642,10 +641,10 @@ export function TopBar({
         <div className="topbar-left">
           <div className="tb-group" role="group" aria-label="Histórico">
             <button type="button" className="iconbtn tb-btn" title="Desfazer (Ctrl+Z)" disabled={!past} onClick={undo}>
-              <Undo2 size={13} />
+              <PrismIcons.Undo size={13} />
             </button>
             <button type="button" className="iconbtn tb-btn" title="Refazer (Ctrl+Shift+Z)" disabled={!future} onClick={redo}>
-              <Redo2 size={13} />
+              <PrismIcons.Redo size={13} />
             </button>
           </div>
 
@@ -658,7 +657,7 @@ export function TopBar({
               title="Alternar para cena 2D (Ortográfico XY)"
               onClick={() => setEngineMode('2d')}
             >
-              <Square size={10} />
+              <PrismIcons.Square size={10} />
               <span>2D</span>
             </button>
             <button
@@ -667,7 +666,7 @@ export function TopBar({
               title="Alternar para cena 3D (Perspectiva XYZ)"
               onClick={() => setEngineMode('3d')}
             >
-              <Box size={10} />
+              <PrismIcons.Cube size={10} />
               <span>3D</span>
             </button>
           </div>
@@ -682,7 +681,7 @@ export function TopBar({
               aria-pressed={isPlaying}
               onClick={startPlay}
             >
-              <Play size={11} fill="currentColor" />
+              <PrismIcons.Play size={11} />
               <span>{t('topPlay')}</span>
             </button>
             <button
@@ -693,7 +692,7 @@ export function TopBar({
               disabled={!isPlaying}
               onClick={pausePlay}
             >
-              <Pause size={11} fill="currentColor" />
+              <PrismIcons.Pause size={11} />
               <span>{t('topPause')}</span>
             </button>
             <button
@@ -703,7 +702,7 @@ export function TopBar({
               disabled={playStatus === 'stopped'}
               onClick={stopPlay}
             >
-              <Square size={10} fill="currentColor" />
+              <PrismIcons.Stop size={10} />
               <span>{t('topStop')}</span>
             </button>
             <button
@@ -712,12 +711,12 @@ export function TopBar({
               title="Restart"
               onClick={restartPlay}
             >
-              <RotateCcw size={11} />
+              <PrismIcons.Refresh size={11} />
             </button>
           </div>
 
           <button type="button" className="btn primary tb-save-btn" onClick={onSave} title={`${t('topSave')} (Ctrl+S)`}>
-            <Save size={12} />
+            <PrismIcons.FileArrowDown size={12} />
             <span>{t('topSave')}</span>
           </button>
         </div>

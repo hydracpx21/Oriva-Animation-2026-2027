@@ -463,7 +463,7 @@ input[type="range"]::-moz-range-thumb {
   box-shadow: none;
 }
 .brand .mark img {
-  width: 30px; height: 30px; object-fit: contain; pointer-events: none; user-select: none;
+  width: 34px; height: 34px; object-fit: contain; mix-blend-mode: screen; pointer-events: none; user-select: none;
 }
 .brand .word { display: flex; flex-direction: column; line-height: 1.05; }
 .brand .word b { font-size: 13px; letter-spacing: 0.16em; font-weight: 800; }
@@ -2725,9 +2725,10 @@ input[type="range"]::-moz-range-thumb {
 }
 
 .support-brand-mark img {
-  width: 28px;
-  height: 28px;
+  width: 34px;
+  height: 34px;
   object-fit: contain;
+  mix-blend-mode: screen;
 }
 
 .support-eyebrow {
@@ -7780,12 +7781,22 @@ input[type="range"]::-moz-range-thumb {
   height: 16px;
   flex: none;
   color: var(--muted);
+  overflow: visible;
+}
+.orvia-godot-ico svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 .orvia-godot-ico.mode-2d { color: #60a5fa; }
 .orvia-godot-ico.mode-3d { color: #fb7185; }
-.orvia-godot-ico.k-node { color: #94a3b8; }
+.orvia-godot-ico.k-node { color: #cbd5e1; }
+.orvia-godot-ico.k-node2d { color: #60a5fa; }
+.orvia-godot-ico.k-node3d { color: #fb7185; }
 .orvia-godot-ico.k-control { color: #4ade80; }
 .orvia-godot-ico.k-canvas { color: #86efac; }
+.orvia-godot-ico.k-physics { color: #38bdf8; }
 .orvia-godot-ico.k-csg { color: #fbbf24; }
 .orvia-godot-ico.k-light { color: #fde047; }
 .orvia-godot-ico.k-camera { color: #c084fc; }

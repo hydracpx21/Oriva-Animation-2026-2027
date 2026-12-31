@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { Copy, Palette, Plus, Trash2, Workflow, X } from 'lucide-react';
+import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { NODE_DEFS, createDefaultGraph, createNode, nodePortColor } from '../../engine/materials/nodegraph';
 import type { ShaderLink, ShaderNode } from '../../types';
@@ -203,7 +203,7 @@ export function NodeEditor() {
             .filter(([k]) => k !== 'output')
             .map(([k, d]) => ({ value: k, label: d.title }))}
         />
-        <button className="btn small" onClick={() => material && setWorkspace('shading')}><Palette size={12} /> Materiais</button>
+        <button className="btn small" onClick={() => material && setWorkspace('shading')}><PrismIcons.Palette size={12} /> Materiais</button>
       </div>
       <div ref={canvasRef} className="node-canvas">
         <div style={{ position: 'absolute', width: CANVAS_W, height: CANVAS_H }}>
@@ -289,16 +289,16 @@ export function NodeEditor() {
               <div className="muted" style={{ fontSize: 10 }}>{nodes.length} nós · {links.length} conexões</div>
               {!graph && (
                 <button className="btn primary" onClick={() => setMaterialNodes(material.id, createDefaultGraph(material))}>
-                  <Workflow size={13} /> Criar grafo de nós
+                  <PrismIcons.NodesRight size={13} /> Criar grafo de nós
                 </button>
               )}
               {graph && (
                 <>
                   <button className="btn" onClick={() => setMaterialNodes(material.id, createDefaultGraph(material))}>
-                    <Workflow size={13} /> Reiniciar grafo
+                    <PrismIcons.NodesRight size={13} /> Reiniciar grafo
                   </button>
                   <button className="btn danger" onClick={() => { setMaterialNodes(material.id, null); }}>
-                    <X size={13} /> Remover grafo
+                    <PrismIcons.Xmark size={13} /> Remover grafo
                   </button>
                   <div className="row" style={{ flexWrap: 'wrap', gap: 3, marginTop: 4 }}>
                     {(['noise', 'checker', 'gradient', 'voronoi', 'image', 'mix'] as const).map((t) => (
@@ -327,8 +327,8 @@ export function NodeEditor() {
                             if (target && out) connect(n.id, out.key, target.id, 'baseColor');
                           }}>Ligar cor ao BSDF</button>
                         )}
-                        <button className="btn small" onClick={() => duplicateNode(n.id)}><Copy size={11} /> Duplicar</button>
-                        <button className="btn small danger" onClick={() => deleteNode(n.id)} disabled={n.type === 'output'}><Trash2 size={11} /> Excluir nó</button>
+                        <button className="btn small" onClick={() => duplicateNode(n.id)}><PrismIcons.Copy size={11} /> Duplicar</button>
+                        <button className="btn small danger" onClick={() => deleteNode(n.id)} disabled={n.type === 'output'}><PrismIcons.Trash size={11} /> Excluir nó</button>
                       </div>
                     );
                   })()}

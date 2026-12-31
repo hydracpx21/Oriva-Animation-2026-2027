@@ -1,21 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bone, Box, Camera, ChevronDown, ChevronRight, Circle,
-  Eye, EyeOff, File, FileAudio, FileCode2, Flame, Gamepad2, Globe, Image as ImageIcon, Layers, LayoutGrid, Lock, Mountain, Package, Plus, Search, Shirt,
-  Sun, Trash2, Unlock, Upload, Wind, X,
-} from 'lucide-react';
 import type { ObjectKind, SceneObject, Ui2DKind } from '../../types';
+import { PrismIcons, PrismObjectIcon } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { usePlayMode } from '../../store/playMode';
 import { boneLabel } from '../../engine/rig/humanoid';
 import {
-  filterObjectsForMode,
-  getAvailable2DScenes,
+  isObjectCompatibleWithMode,
   resolveEngineMode,
-  resolveHudScene,
-  resolveHudSourceObjects,
 } from '../../engine/scene/modeIsolation';
 import { fetchProjectTree, subscribeProjectFs, type OrviaFsEntry } from '../../storage/orviaFsClient';
+import {
+  renderDiskModelFileThumbnail,
+  renderImageThumbnail,
+  renderSceneObjectsModelThumbnail,
+  renderVfxThumbnail,
+  resolveDiskImageThumbnail,
+  useAssetThumbnail,
+} from '../../storage/assetThumbnails';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { GodotNodePickerModal } from './GodotNodePickerModal';
 import { useT } from '../../i18n/useT';
@@ -28,6 +29,7 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   camera: 'Câmera',
   armature: 'Armadura',
   particles: 'Partículas',
+  vfx: 'Efeito VFX',
   cloth: 'Tecido',
   hair: 'Cabelo',
   terrain: 'Terreno',
@@ -35,21 +37,58 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   empty: 'Vazio',
 };
 
-function KindIcon({ kind, isSprite2d, isUi2d, size = 13 }: { kind: ObjectKind; isSprite2d?: boolean; isUi2d?: boolean; size?: number }) {
-  if (isUi2d) return <LayoutGrid size={size} />;
-  if (isSprite2d) return <ImageIcon size={size} />;
-  switch (kind) {
-    case 'mesh': return <Box size={size} />;
-    case 'terrain': return <Mountain size={size} />;
-    case 'light': return <Sun size={size} />;
-    case 'camera': return <Camera size={size} />;
-    case 'armature': return <Bone size={size} />;
-    case 'particles': return <Flame size={size} />;
-    case 'cloth': return <Shirt size={size} />;
-    case 'hair': return <Wind size={size} />;
-    case 'group': return <Layers size={size} />;
-    default: return <Circle size={size - 2} />;
+function KindIcon({
+  kind,
+  isSprite2d,
+  isUi2d,
+  ui2dKind,
+  lightType,
+  size = 13,
+}: {
+  kind: ObjectKind;
+  isSprite2d?: boolean;
+  isUi2d?: boolean;
+  ui2dKind?: Ui2DKind;
+  lightType?: string;
+  size?: number;
+}) {
+  return (
+    <PrismObjectIcon
+      kind={kind}
+      isSprite2d={isSprite2d}
+      isUi2d={isUi2d}
+      ui2dKind={ui2dKind}
+      lightType={lightType}
+      size={size}
+    />
+  );
+}
+
+function ImportedItemThumb({
+  cacheKey,
+  loader,
+  kind,
+}: {
+  cacheKey: string | null;
+  loader: (() => Promise<string | null> | string | null) | null;
+  kind: 'model' | 'texture' | 'audio' | 'script' | 'vfx' | 'file';
+}) {
+  const thumb = useAssetThumbnail(cacheKey, loader);
+  if (thumb) {
+    return (
+      <img
+        src={thumb}
+        alt=""
+        className="h-5 w-5 shrink-0 rounded object-cover border border-white/10 bg-black/40"
+      />
+    );
   }
+  if (kind === 'model') return <PrismIcons.Cube size={12} className="imp-ico is-model" />;
+  if (kind === 'texture') return <PrismIcons.Picture size={12} className="imp-ico is-tex" />;
+  if (kind === 'audio') return <PrismIcons.Music size={12} className="imp-ico is-audio" />;
+  if (kind === 'script') return <PrismIcons.FileCode size={12} className="imp-ico is-script" />;
+  if (kind === 'vfx') return <PrismIcons.SparklesFill size={12} className="imp-ico text-sky-400" />;
+  return <PrismIcons.File size={12} className="imp-ico" />;
 }
 
 export function Outliner({ onImportModel }: { onImportModel?: () => void } = {}) {
@@ -73,21 +112,15 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const deleteCollection = useStudio((s) => s.deleteCollection);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const openLuauEditor = useStudio((s) => s.openLuauEditor);
+  const openVfxEditor = useStudio((s) => s.openVfxEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addGodotNode = useStudio((s) => s.addGodotNode);
-  const setHudScene = useStudio((s) => s.setHudScene);
-  const setHudEnabled = useStudio((s) => s.setHudEnabled);
-  const addHudElement = useStudio((s) => s.addHudElement);
-  const createNewScene = useStudio((s) => s.createNewScene);
-  const switchScene = useStudio((s) => s.switchScene);
   const playTargetId = usePlayMode((s) => s.targetId);
 
   const [leftTab, setLeftTab] = useState<'scene' | 'import'>('scene');
   const [search, setSearch] = useState('');
   const [importSearch, setImportSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
-  const [showHudQuickAdd, setShowHudQuickAdd] = useState(false);
-  const [hudCollapsed, setHudCollapsed] = useState(false);
   const [diskFiles, setDiskFiles] = useState<OrviaFsEntry[]>([]);
   const [editing, setEditing] = useState<string | null>(null);
   const [editingCol, setEditingCol] = useState<string | null>(null);
@@ -131,22 +164,16 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const engineMode = resolveEngineMode(project);
 
   const is2d = engineMode === '2d';
-  const objects = useMemo(
-    () => filterObjectsForMode(project?.objects ?? [], engineMode).filter((o) => !isMobileOnlyUiKind(o.ui2d?.kind)),
-    [project?.objects, engineMode],
-  );
+  const objects = useMemo(() => {
+    const all = project?.objects ?? [];
+    return all.filter((o) => {
+      if (isMobileOnlyUiKind(o.ui2d?.kind)) return false;
+      // Show 2D UI controls manually placed in the active scene right in the normal hierarchy
+      if (o.ui2d) return true;
+      return isObjectCompatibleWithMode(o, engineMode, all);
+    });
+  }, [project?.objects, engineMode]);
   const objectIdSet = useMemo(() => new Set(objects.map((o) => o.id)), [objects]);
-  const hudData = useMemo(
-    () => (is2d ? null : resolveHudSourceObjects(project, { ignoreHudEnabled: true })),
-    [is2d, project],
-  );
-  const hudObjects = useMemo(
-    () => (hudData?.objects ?? []).filter((o) => !isMobileOnlyUiKind(o.ui2d?.kind)),
-    [hudData],
-  );
-  const hudIdSet = useMemo(() => new Set(hudObjects.map((o) => o.id)), [hudObjects]);
-  const available2DScenes = useMemo(() => getAvailable2DScenes(project), [project]);
-  const linkedHudScene = useMemo(() => resolveHudScene(project), [project]);
   const isFiltering = Boolean(search.trim());
 
   const importedItems = useMemo(() => {
@@ -154,16 +181,36 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
     const list: Array<{
       id: string;
       name: string;
-      kind: 'model' | 'texture' | 'audio' | 'script' | 'file';
+      kind: 'model' | 'texture' | 'audio' | 'script' | 'vfx' | 'file';
+      thumbKey: string | null;
+      thumbLoader: (() => Promise<string | null> | string | null) | null;
       onClick: () => void;
     }> = [];
     for (const o of objects) {
-      if (is2d) {
+      if (o.kind === 'vfx' && o.vfx) {
+        const vfxData = o.vfx;
+        list.push({
+          id: `vfx:${o.id}`,
+          name: o.name,
+          kind: 'vfx',
+          thumbKey: `vfx:${project.id}:${o.id}:${vfxData.layers.length}:${vfxData.layers[0]?.colorStops?.[0]?.color ?? ''}`,
+          thumbLoader: () => renderVfxThumbnail(`vfx:${project.id}:${o.id}:${vfxData.layers.length}:${vfxData.layers[0]?.colorStops?.[0]?.color ?? ''}`, vfxData),
+          onClick: () => {
+            setSelection([o.id]);
+            openVfxEditor({ kind: 'object', objectId: o.id });
+          },
+        });
+      } else if (is2d) {
         if (o.isSprite2d) {
+          const mat = o.mesh?.materialId ? project.materials.find((m) => m.id === o.mesh?.materialId) : undefined;
+          const tex = mat?.textureId ? project.textures.find((t) => t.id === mat.textureId) : undefined;
+          const key = tex ? `tex:${tex.id}` : null;
           list.push({
             id: `obj:${o.id}`,
             name: o.name,
             kind: 'texture',
+            thumbKey: key,
+            thumbLoader: tex && key ? () => renderImageThumbnail(key, tex.dataUrl) : null,
             onClick: () => {
               setSelection([o.id]);
               setLeftTab('scene');
@@ -171,10 +218,14 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           });
         }
       } else if (!o.parentId && (o.kind === 'mesh' || o.kind === 'group' || o.kind === 'armature')) {
+        const key = `obj3d:${project.id}:${o.id}:${o.meshRev ?? 0}`;
+        const subtree = project.objects.filter((x) => x.id === o.id || x.parentId === o.id);
         list.push({
           id: `obj:${o.id}`,
           name: o.name,
           kind: 'model',
+          thumbKey: key,
+          thumbLoader: () => renderSceneObjectsModelThumbnail(key, subtree, project.materials),
           onClick: () => {
             setSelection([o.id]);
             setLeftTab('scene');
@@ -183,10 +234,13 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
       }
     }
     for (const tx of project.textures) {
+      const key = `tex:${tx.id}`;
       list.push({
         id: `tex:${tx.id}`,
         name: tx.name,
         kind: 'texture',
+        thumbKey: key,
+        thumbLoader: () => renderImageThumbnail(key, tx.dataUrl),
         onClick: () => {
           if (is2d) addImageSprite(tx.name, tx.dataUrl, tx.width || 512, tx.height || 512);
           else setModelBrowserOpen(true);
@@ -198,6 +252,8 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         id: `aud:${au.id}`,
         name: au.name,
         kind: 'audio',
+        thumbKey: null,
+        thumbLoader: null,
         onClick: () => {
           useStudio.getState().setBottomTab('audio');
           window.dispatchEvent(new CustomEvent('orvia:open-dock'));
@@ -209,28 +265,42 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         id: `luau:${sc.id}`,
         name: sc.name,
         kind: 'script',
+        thumbKey: null,
+        thumbLoader: null,
         onClick: () => openLuauEditor({ kind: 'project', scriptId: sc.id }),
       });
     }
     for (const f of diskFiles) {
       const ext = f.ext.toLowerCase();
       const kind = /\.(glb|gltf|obj|fbx|dae|stl|ply)$/.test(ext) ? 'model'
-        : /\.(png|jpe?g|webp|gif|svg|hdr|exr)$/.test(ext) ? 'texture'
+        : /\.(png|jpe?g|webp|gif|svg)$/.test(ext) ? 'texture'
           : /\.(mp3|wav|ogg|m4a|flac)$/.test(ext) ? 'audio'
-            : /\.(luau|lua|ts|js|json|oscript)$/.test(ext) ? 'script'
-              : 'file';
+            : ext === '.ovfx' ? 'vfx'
+              : /\.(luau|lua|ts|js|json|oscript)$/.test(ext) ? 'script'
+                : 'file';
       if (is2d && kind === 'model') continue;
+      const diskKey = kind === 'texture'
+        ? `dimg:${project.id}:${f.path}:${f.size ?? 0}`
+        : kind === 'model'
+          ? `dmod:${project.id}:${f.path}:${f.size ?? 0}`
+          : null;
       list.push({
         id: `disk:${f.path}`,
         name: f.name,
         kind,
+        thumbKey: diskKey,
+        thumbLoader: kind === 'texture' && diskKey
+          ? () => resolveDiskImageThumbnail(diskKey, project.id, f.path)
+          : kind === 'model' && diskKey
+            ? () => renderDiskModelFileThumbnail(diskKey, project.id, f.path)
+            : null,
         onClick: () => {
           if (!is2d && kind === 'model' && onImportModel) setModelBrowserOpen(true);
         },
       });
     }
     return list;
-  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openLuauEditor, onImportModel]);
+  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openLuauEditor, openVfxEditor, onImportModel]);
 
   const handleSpriteFile = (file: File | null) => {
     if (!file) return;
@@ -249,17 +319,10 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return objects.filter((o) => {
-      if (q && !o.name.toLowerCase().includes(q) && !KIND_LABELS[o.kind].toLowerCase().includes(q)) return false;
+      if (q && !o.name.toLowerCase().includes(q) && !KIND_LABELS[o.kind].toLowerCase().includes(q) && !(o.ui2d?.kind ?? '').toLowerCase().includes(q)) return false;
       return true;
     });
   }, [objects, search]);
-
-  const filteredHud = useMemo(() => {
-    if (is2d) return [];
-    const q = search.trim().toLowerCase();
-    if (!q) return hudObjects;
-    return hudObjects.filter((o) => o.name.toLowerCase().includes(q) || (o.ui2d?.kind ?? '').toLowerCase().includes(q));
-  }, [is2d, hudObjects, search]);
 
   if (!project) return null;
 
@@ -359,11 +422,18 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               if (hasChildren) toggleObjCollapse(obj.id);
             }}
           >
-            {hasChildren && (isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />)}
+            {hasChildren && (isCollapsed ? <PrismIcons.ChevronRight size={11} /> : <PrismIcons.ChevronDown size={11} />)}
           </button>
 
           <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}${obj.ui2d ? ' kind-ui2d' : ''}`} title={obj.godotNode ? `${obj.godotNode.className} · ${obj.godotNode.category}` : obj.ui2d ? `UI 2D · ${obj.ui2d.kind}` : obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
-            <KindIcon kind={obj.kind} isSprite2d={obj.isSprite2d} isUi2d={Boolean(obj.ui2d)} size={13} />
+            <KindIcon
+              kind={obj.kind}
+              isSprite2d={obj.isSprite2d}
+              isUi2d={Boolean(obj.ui2d)}
+              ui2dKind={obj.ui2d?.kind}
+              lightType={obj.light?.type}
+              size={13}
+            />
           </span>
 
           {editing === obj.id ? (
@@ -396,7 +466,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               title="Jogador Principal no Play Mode"
               style={{ color: 'var(--ok)', pointerEvents: 'none' }}
             >
-              <Gamepad2 size={11} />
+              <PrismIcons.Target size={11} />
             </span>
           )}
 
@@ -419,6 +489,18 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
             <span className="kind-meta" style={{ color: 'var(--accent-2)' }} title="Imagem / Sprite 2D">2D</span>
           )}
 
+          {obj.kind === 'vfx' && editing !== obj.id && (
+            <button
+              type="button"
+              className="mini"
+              title="Abrir Cena VFX Separada"
+              onClick={(e) => { e.stopPropagation(); openVfxEditor({ kind: 'object', objectId: obj.id }); }}
+              style={{ color: '#38bdf8' }}
+            >
+              <PrismIcons.SparklesFill size={11} />
+            </button>
+          )}
+
           <div
             className={`row-actions${!obj.visible || obj.locked ? ' pinned' : ''}`}
             onClick={(e) => e.stopPropagation()}
@@ -429,7 +511,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               title={obj.visible ? 'Ocultar' : 'Mostrar'}
               onClick={() => toggleVisible(obj.id)}
             >
-              {obj.visible ? <Eye size={12} /> : <EyeOff size={12} />}
+              {obj.visible ? <PrismIcons.Eye size={12} /> : <PrismIcons.EyeSlash size={12} />}
             </button>
             <button
               type="button"
@@ -437,7 +519,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               title={obj.locked ? 'Desbloquear' : 'Bloquear'}
               onClick={() => toggleLock(obj.id)}
             >
-              {obj.locked ? <Lock size={11} /> : <Unlock size={11} />}
+              {obj.locked ? <PrismIcons.Lock size={11} /> : <PrismIcons.LockOpen size={11} />}
             </button>
           </div>
         </div>
@@ -465,7 +547,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 title="Clique para posar ou solte um acessório aqui para acoplar ao osso"
               >
                 <span className="tree-caret empty" />
-                <Bone size={11} style={{ color: 'var(--accent)', flex: 'none' }} />
+                <PrismIcons.PersonRig size={11} style={{ color: 'var(--accent)', flex: 'none' }} />
                 <span className="name" style={{ fontSize: 10.5, color: boneSelected ? 'var(--text)' : 'var(--muted)' }}>
                   {boneLabel(bone.name)}
                 </span>
@@ -536,7 +618,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 else setModelBrowserOpen(true);
               }}
             >
-              <Upload size={11} /> Importar
+              <PrismIcons.Upload size={11} /> Importar
             </button>
             {!is2d && (
               <button
@@ -545,7 +627,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 onClick={() => setModelBrowserOpen(true)}
                 title="Abrir biblioteca de modelos 3D"
               >
-                <Package size={11} /> Modelos
+                <PrismIcons.Box size={11} /> Modelos
               </button>
             )}
           </div>
@@ -563,10 +645,10 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 aria-label="Limpar filtro"
                 onClick={() => setImportSearch('')}
               >
-                <X size={11} />
+                <PrismIcons.Xmark size={11} />
               </button>
             ) : (
-              <Search size={12} className="outliner-search-icon" />
+              <PrismIcons.Search size={12} className="outliner-search-icon" />
             )}
           </div>
           <div className="outliner-import-list">
@@ -583,11 +665,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                   className="outliner-import-row"
                   onClick={it.onClick}
                 >
-                  {it.kind === 'model' ? <Box size={12} className="imp-ico is-model" />
-                    : it.kind === 'texture' ? <ImageIcon size={12} className="imp-ico is-tex" />
-                      : it.kind === 'audio' ? <FileAudio size={12} className="imp-ico is-audio" />
-                        : it.kind === 'script' ? <FileCode2 size={12} className="imp-ico is-script" />
-                          : <File size={12} className="imp-ico" />}
+                  <ImportedItemThumb cacheKey={it.thumbKey} loader={it.thumbLoader} kind={it.kind} />
                   <span className="outliner-import-name">{it.name}</span>
                 </button>
               ));
@@ -605,7 +683,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                 title="Adicionar objeto à cena"
                 onClick={() => setShowAdd(true)}
               >
-                <Plus size={14} />
+                <PrismIcons.Plus size={14} />
               </button>
               {!is2d && (
                 <button
@@ -614,7 +692,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                   title="Abrir biblioteca de modelos 3D"
                   onClick={() => setModelBrowserOpen(true)}
                 >
-                  <Package size={12} />
+                  <PrismIcons.Box size={12} />
                 </button>
               )}
               <div className="outliner-search-box">
@@ -631,10 +709,10 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                     aria-label="Limpar filtro"
                     onClick={() => setSearch('')}
                   >
-                    <X size={11} />
+                    <PrismIcons.Xmark size={11} />
                   </button>
                 ) : (
-                  <Search size={12} className="outliner-search-icon" />
+                  <PrismIcons.Search size={12} className="outliner-search-icon" />
                 )}
               </div>
             </div>
@@ -642,19 +720,9 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
 
           <div className="panel-body outliner-body">
             {isFiltering ? (
-              filtered.length || filteredHud.length ? (
+              filtered.length ? (
                 <div className="outliner-flat-list">
                   {filtered.map((o) => renderTree(o, 0))}
-                  {!is2d && filteredHud.length > 0 && (
-                    <div className="outliner-hud-section">
-                      <div className="outliner-hud-head">
-                        <LayoutGrid size={12} />
-                        <span className="outliner-hud-title">HUD · Canvas 2D</span>
-                        <span className="col-count">{filteredHud.length}</span>
-                      </div>
-                      {filteredHud.map((o) => renderTree(o, 0, hudObjects))}
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="empty-note outliner-empty">
@@ -696,7 +764,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                           onClick={(e) => { e.stopPropagation(); toggleColCollapse(col.id); }}
                           title={isCollapsed ? 'Expandir coleção' : 'Recolher coleção'}
                         >
-                          {isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                          {isCollapsed ? <PrismIcons.ChevronRight size={11} /> : <PrismIcons.ChevronDown size={11} />}
                         </button>
                         <span
                           className="col-swatch"
@@ -708,7 +776,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                             setCollectionColor(col.id, next);
                           }}
                         />
-                        <Globe size={13} className="col-world-icon" aria-hidden="true" style={{ color: col.color || 'var(--accent-2)', flex: 'none' }} />
+                        <PrismIcons.Globe size={13} className="col-world-icon" aria-hidden="true" style={{ color: col.color || 'var(--accent-2)', flex: 'none' }} />
                         {editingCol === col.id ? (
                           <input
                             className="outliner-rename"
@@ -732,7 +800,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                           onClick={(e) => { e.stopPropagation(); toggleCollection(col.id); }}
                           title="Visibilidade da coleção"
                         >
-                          {col.visible ? <Eye size={11} /> : <EyeOff size={11} />}
+                          {col.visible ? <PrismIcons.Eye size={11} /> : <PrismIcons.EyeSlash size={11} />}
                         </button>
                         {project.collections.length > 1 && (
                           <button
@@ -741,7 +809,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                             onClick={(e) => { e.stopPropagation(); deleteCollection(col.id); }}
                             title="Excluir coleção (objetos movidos para outra)"
                           >
-                            <Trash2 size={10} />
+                            <PrismIcons.Trash size={10} />
                           </button>
                         )}
                       </div>
@@ -758,124 +826,13 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                   <div className="collection-group">
                     <div className="collection-row">
                       <span className="tree-caret empty" />
-                      <Box size={12} className="col-folder-icon" />
-                      <span className="col-name">{is2d ? 'Elementos 2D' : 'Modelos'}</span>
+                      <PrismIcons.Cube size={12} className="col-folder-icon" />
+                      <span className="col-name">{is2d ? 'Elementos 2D' : 'Objetos'}</span>
                       <span className="col-count">{orphanedByCollection.length}</span>
                     </div>
                     <div className="collection-items">
                       {orphanedByCollection.map((o) => renderTree(o, 1))}
                     </div>
-                  </div>
-                )}
-
-                {!is2d && (
-                  <div className="outliner-hud-section">
-                    <div
-                      className="outliner-hud-head"
-                      onClick={() => setHudCollapsed((c) => !c)}
-                      title="Camada HUD 2D renderizada sobre a câmera 3D"
-                    >
-                      <button
-                        type="button"
-                        className="tree-caret"
-                        onClick={(e) => { e.stopPropagation(); setHudCollapsed((c) => !c); }}
-                      >
-                        {hudCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
-                      </button>
-                      <LayoutGrid size={12} style={{ color: 'var(--accent-2)', flex: 'none' }} />
-                      <span className="outliner-hud-title">HUD · Canvas 2D</span>
-                      <span className="col-count">{hudObjects.length}</span>
-                      <button
-                        type="button"
-                        className="mini"
-                        title="Adicionar controle HUD 2D"
-                        onClick={(e) => { e.stopPropagation(); setShowHudQuickAdd((v) => !v); }}
-                      >
-                        <Plus size={11} />
-                      </button>
-                      <button
-                        type="button"
-                        className={`mini col-eye${project.hudEnabled === false ? ' is-off' : ''}`}
-                        title={project.hudEnabled === false ? 'Exibir HUD sobre a câmera 3D' : 'Ocultar HUD na viewport 3D'}
-                        onClick={(e) => { e.stopPropagation(); setHudEnabled(project.hudEnabled === false); }}
-                      >
-                        {project.hudEnabled === false ? <EyeOff size={11} /> : <Eye size={11} />}
-                      </button>
-                    </div>
-
-                    {!hudCollapsed && (
-                      <div className="outliner-hud-body">
-                        <div className="outliner-hud-link-row">
-                          <select
-                            className="outliner-hud-select"
-                            aria-label="Cena 2D vinculada ao HUD"
-                            value={linkedHudScene?.id ?? ''}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              if (v === '__new__') {
-                                createNewScene('2d', { name: 'HUD 2D', linkAsHud: true, stayInCurrent: true });
-                              } else {
-                                setHudScene(v || null);
-                              }
-                            }}
-                          >
-                            <option value="">Sem cena 2D vinculada</option>
-                            {available2DScenes.map((sc) => (
-                              <option key={sc.id} value={sc.id}>{sc.name}</option>
-                            ))}
-                            <option value="__new__">+ Nova Cena 2D (HUD)</option>
-                          </select>
-                          {linkedHudScene && (
-                            <button
-                              type="button"
-                              className="btn tiny"
-                              title={`Abrir ${linkedHudScene.name} no editor 2D`}
-                              onClick={() => switchScene(linkedHudScene.id)}
-                            >
-                              2D
-                            </button>
-                          )}
-                        </div>
-
-                        {showHudQuickAdd && (
-                          <div className="outliner-hud-quick">
-                            {([
-                              ['label', 'Texto'],
-                              ['button', 'Botão'],
-                              ['progress_bar', 'Barra'],
-                              ['texture_rect', 'Imagem'],
-                              ['panel', 'Painel'],
-                              ['vbox', 'Lista'],
-                            ] as Array<[Ui2DKind, string]>).map(([kind, label]) => (
-                              <button
-                                key={kind}
-                                type="button"
-                                className="btn tiny"
-                                onClick={() => {
-                                  const selParent = hudIdSet.has(selection.objectIds[0] ?? '') ? selection.objectIds[0] : null;
-                                  addHudElement(kind, selParent);
-                                  setShowHudQuickAdd(false);
-                                }}
-                              >
-                                {label}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        {hudObjects.length > 0 ? (
-                          <div className="collection-items">
-                            {hudObjects
-                              .filter((o) => !o.parentId || !hudIdSet.has(o.parentId))
-                              .map((o) => renderTree(o, 1, hudObjects))}
-                          </div>
-                        ) : (
-                          <div className="outliner-hud-empty">
-                            Vincule uma cena 2D ou clique em + para criar o HUD sobre a câmera.
-                          </div>
-                        )}
-                      </div>
-                    )}
                   </div>
                 )}
               </>
@@ -885,7 +842,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               <div className="empty-note outliner-empty">
                 Cena {is2d ? '2D' : '3D'} vazia.
                 <br />
-                {is2d ? 'Adicione controles HUD, sprites 2D, câmera ou luz.' : 'Adicione um objeto, câmera ou personagem 3D.'}
+                {is2d ? 'Use + para adicionar nós, sprites ou controles 2D.' : 'Use + para adicionar objetos 3D ou controles 2D.'}
               </div>
             )}
           </div>
@@ -895,9 +852,14 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
       {showAdd && (
         <GodotNodePickerModal
           mode={is2d ? '2d' : '3d'}
-          onPick={(def) => {
+          collections={project.collections.map((c) => ({ id: c.id, name: c.name }))}
+          parentOptions={objects.map((o) => ({ id: o.id, name: o.name }))}
+          initialCollectionId={activeCollectionId ?? project.collections[0]?.id ?? null}
+          initialParentId={selection.objectIds[0] ?? null}
+          onPick={(def, target) => {
             addGodotNode(def.id, {
-              parentId: def.builder.type === 'ui2d' ? (selection.objectIds[0] ?? null) : null,
+              parentId: target ? target.parentId : null,
+              collectionId: target ? target.collectionId : null,
             });
             setShowAdd(false);
           }}

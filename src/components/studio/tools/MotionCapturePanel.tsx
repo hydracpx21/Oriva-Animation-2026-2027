@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Camera, KeyRound, Play, Square, Upload } from 'lucide-react';
+import { PrismIcons } from '../../ui/PrismIcons';
 import { useStudio, activeAction } from '../../../store/studioStore';
 import { notify } from '../../../store/toastStore';
 import { setKeyframe } from '../../../engine/anim/anim';
@@ -265,7 +265,7 @@ export function MotionCapturePanel() {
     <div className="pro-panel-grid">
       <div className="pro-card">
         <div className="pro-card-head">
-          <Camera size={14} />
+          <PrismIcons.Camera size={14} />
           <b>Captura pela câmera (manual)</b>
         </div>
         <div className="pro-preview-box">
@@ -275,11 +275,11 @@ export function MotionCapturePanel() {
         </div>
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           {!camActive ? (
-            <button className="btn primary" onClick={startCamera}><Camera size={13} /> Abrir câmera</button>
+            <button className="btn primary" onClick={startCamera}><PrismIcons.Camera size={13} /> Abrir câmera</button>
           ) : (
             <>
               <button className={`btn${recording ? ' danger' : ' primary'}`} onClick={toggleRecording}>
-                {recording ? <Square size={12} /> : <Play size={12} />}
+                {recording ? <PrismIcons.Stop size={12} /> : <PrismIcons.Play size={12} />}
                 {recording ? 'Parar gravação' : 'Gravar movimento'}
               </button>
               <button className="btn" onClick={stopCamera}>Fechar câmera</button>
@@ -298,13 +298,13 @@ export function MotionCapturePanel() {
           />
         </Field>
         <button className="btn primary" disabled={!capturedCount || !selectedArm || !camBone} onClick={bakeCameraToBone}>
-          <KeyRound size={13} /> Gravar keyframes da câmera
+          <PrismIcons.Diamond size={13} /> Gravar keyframes da câmera
         </button>
       </div>
 
       <div className="pro-card">
         <div className="pro-card-head">
-          <Upload size={14} />
+          <PrismIcons.Upload size={14} />
           <b>Importar arquivo (.bvh / .json) e retarget</b>
         </div>
         <Field label="Armadura de destino">
@@ -326,7 +326,7 @@ export function MotionCapturePanel() {
 
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <input ref={fileRef} type="file" accept=".bvh,.json" hidden onChange={(e) => onLoadFile(e.target.files?.[0] ?? null)} />
-          <button className="btn primary" onClick={() => fileRef.current?.click()}><Upload size={13} /> Carregar BVH / JSON</button>
+          <button className="btn primary" onClick={() => fileRef.current?.click()}><PrismIcons.Upload size={13} /> Carregar BVH / JSON</button>
         </div>
 
         {clip && (
@@ -351,7 +351,7 @@ export function MotionCapturePanel() {
               ))}
             </div>
             <button className="btn primary" disabled={!selectedArm} onClick={bakeClip}>
-              <KeyRound size={13} /> Aplicar keyframes na armadura
+              <PrismIcons.Diamond size={13} /> Aplicar keyframes na armadura
             </button>
           </div>
         )}
