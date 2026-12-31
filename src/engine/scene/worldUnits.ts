@@ -87,8 +87,10 @@ const UNIT_CANDIDATES: Array<{ factor: number; label: string }> = [
 const ANIMAL_UNIT_CANDIDATES: Array<{ factor: number; label: string }> = [
   { factor: 0.01, label: 'cm → m' },
   { factor: 0.001, label: 'mm → m' },
+  { factor: 0.1, label: 'dm → m' },
   { factor: 0.0254, label: 'pol → m' },
   { factor: 0.3048, label: 'pés → m' },
+  { factor: 10, label: '×10 → m' },
   { factor: 100, label: '×100 → m' },
   { factor: 1000, label: '×1000 → m' },
 ];
@@ -396,31 +398,49 @@ export function detectImportUnitScale(
     };
   }
 
-  // Non-humanoid rigged assets exported in mm / cm / tiny scale
-  const hasBones = boneCount >= 6;
-  if (hasBones && height >= 1000 && height <= 5000) {
+  // Non-humanoid rigged assets exported in mm / cm / decimeters / tiny 0.01/0.001 scale
+  const hasBones = boneCount >= 4;
+  if (hasBones && maxDim >= 1000 && maxDim < 50000) {
     return {
       scale: 0.001,
       unitLabel: 'mm → m',
-      reason: `Rig detectado em milímetros (~${height.toFixed(0)} mm → ${(height * 0.001).toFixed(2)} m)`,
+      reason: `Rig detectado em milímetros (~${maxDim.toFixed(0)} mm → ${(maxDim * 0.001).toFixed(2)} m)`,
       isHumanoid: false,
       gender: null,
     };
   }
-  if (hasBones && height >= 80 && height <= 400) {
+  if (hasBones && maxDim >= 25 && maxDim < 1000) {
     return {
       scale: 0.01,
       unitLabel: 'cm → m',
-      reason: `Rig detectado em centímetros (~${height.toFixed(0)} cm → ${(height * 0.01).toFixed(2)} m)`,
+      reason: `Rig detectado em centímetros (~${maxDim.toFixed(0)} cm → ${(maxDim * 0.01).toFixed(2)} m)`,
       isHumanoid: false,
       gender: null,
     };
   }
-  if (hasBones && height >= 0.005 && height <= 0.04) {
+  if (hasBones && maxDim > 1e-5 && maxDim <= 0.0045) {
+    return {
+      scale: 1000,
+      unitLabel: '×1000 → m',
+      reason: `Rig minúsculo detectado (${maxDim.toFixed(4)} → ${(maxDim * 1000).toFixed(2)} m)`,
+      isHumanoid: false,
+      gender: null,
+    };
+  }
+  if (hasBones && maxDim > 0.0045 && maxDim <= 0.055) {
     return {
       scale: 100,
       unitLabel: '×100 → m',
-      reason: `Rig muito pequeno (${height.toFixed(3)} → ${(height * 100).toFixed(2)} m)`,
+      reason: `Rig muito pequeno (${maxDim.toFixed(3)} → ${(maxDim * 100).toFixed(2)} m)`,
+      isHumanoid: false,
+      gender: null,
+    };
+  }
+  if (hasBones && maxDim > 0.055 && maxDim <= 0.12) {
+    return {
+      scale: 10,
+      unitLabel: '×10 → m',
+      reason: `Rig reduzido (${maxDim.toFixed(3)} → ${(maxDim * 10).toFixed(2)} m)`,
       isHumanoid: false,
       gender: null,
     };
@@ -464,7 +484,25 @@ export function detectImportUnitScale(
     return { scale: 1, unitLabel: 'm', reason: null, isHumanoid: false, gender: null };
   }
 
-  // Generic non-environment 3D models (GLB, glTF, FBX, OBJ, DAE, PLY) exported in mm or cm
+  // Generic non-environment 3D models (GLB, glTF, FBX, OBJ, DAE, PLY) exported in mm, cm, or tiny 0.01/0.001 scale
+  if (maxDim > 1e-5 && maxDim <= 0.0045) {
+    return {
+      scale: 1000,
+      unitLabel: '×1000 → m',
+      reason: `Modelo minúsculo detectado (${maxDim.toFixed(4)} → ${(maxDim * 1000).toFixed(2)} m)`,
+      isHumanoid: false,
+      gender: null,
+    };
+  }
+  if (maxDim > 0.0045 && maxDim <= 0.045) {
+    return {
+      scale: 100,
+      unitLabel: '×100 → m',
+      reason: `Modelo muito pequeno (${maxDim.toFixed(3)} → ${(maxDim * 100).toFixed(2)} m)`,
+      isHumanoid: false,
+      gender: null,
+    };
+  }
   if (maxDim >= 2000 && maxDim < 50000) {
     return {
       scale: 0.001,
@@ -474,7 +512,7 @@ export function detectImportUnitScale(
       gender: null,
     };
   }
-  if (maxDim >= 60 && maxDim < 2000) {
+  if (maxDim >= 40 && maxDim < 2000) {
     return {
       scale: 0.01,
       unitLabel: 'cm → m',

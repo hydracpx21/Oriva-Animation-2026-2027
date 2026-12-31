@@ -137,6 +137,15 @@ export class ArmatureRuntime {
     this.joints.geometry.dispose();
     this.joints.geometry = new THREE.BufferGeometry();
     this.joints.geometry.setAttribute('position', new THREE.BufferAttribute(jointPos, 3));
+    if (data.bones.length > 0) {
+      let avgLen = 0;
+      for (const b of data.bones) {
+        avgLen += Math.hypot(b.tail[0] - b.head[0], b.tail[1] - b.head[1], b.tail[2] - b.head[2]);
+      }
+      avgLen /= data.bones.length;
+      const mat = this.joints.material as THREE.PointsMaterial;
+      mat.size = Math.max(0.006, Math.min(0.14, avgLen * 0.22));
+    }
     this.sig = JSON.stringify(data.bones);
     this.applyPose(data, null);
     this.updateVisuals();

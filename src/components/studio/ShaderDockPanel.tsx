@@ -132,6 +132,7 @@ export function ShaderDockPanel() {
       const fromActive = project.materials.find((m) => m.id === activeMaterialId);
       if (fromActive) return fromActive;
     }
+    if (selectedObj?.kind === 'mesh' && selectedObj.mesh) return null;
     return project.materials[0] ?? null;
   }, [project, selectedObj, activeMaterialId]);
 

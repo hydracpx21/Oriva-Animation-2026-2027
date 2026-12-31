@@ -14,6 +14,7 @@ const PORT_H = 20;
 
 export function NodeEditor() {
   const project = useStudio((s) => s.project);
+  const selection = useStudio((s) => s.selection);
   const activeMaterialId = useStudio((s) => s.activeMaterialId);
   const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
   const setMaterialNodes = useStudio((s) => s.setMaterialNodes);
@@ -25,10 +26,23 @@ export function NodeEditor() {
   const dragRef = useRef<any>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
 
-  const material = useMemo(
-    () => project?.materials.find((m) => m.id === activeMaterialId) ?? project?.materials[0] ?? null,
-    [project, activeMaterialId],
-  );
+  const selectedObj = useMemo(() => {
+    if (!project || !selection.objectIds.length) return null;
+    return project.objects.find((o) => o.id === selection.objectIds[0]) ?? null;
+  }, [project, selection.objectIds]);
+
+  const material = useMemo(() => {
+    if (!project) return null;
+    if (activeMaterialId) {
+      const fromActive = project.materials.find((m) => m.id === activeMaterialId);
+      if (fromActive) return fromActive;
+    }
+    if (selectedObj?.kind === 'mesh' && selectedObj.mesh?.materialId) {
+      return project.materials.find((m) => m.id === selectedObj.mesh!.materialId) ?? null;
+    }
+    if (selectedObj?.kind === 'mesh' && selectedObj.mesh) return null;
+    return project.materials[0] ?? null;
+  }, [project, selectedObj, activeMaterialId]);
   if (!project) return null;
 
   const graph = material?.nodes ?? null;

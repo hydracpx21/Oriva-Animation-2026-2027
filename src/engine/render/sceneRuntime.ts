@@ -869,7 +869,11 @@ export class SceneRuntime {
         const obj = this.project?.objects.find((o) => o.id === rt.id);
         const matData = obj?.mesh?.materialId ? this.project?.materials.find((m) => m.id === obj.mesh!.materialId) : undefined;
         const useStylized = Boolean(rt.stylizedMat) && this.effectiveShaderModel(matData) !== 'pbr';
-        rt.mesh.material = useStylized ? rt.stylizedMat! : (rt.material ?? this.defaultMaterial);
+        rt.mesh.material = rt.customShaderMat
+          ? rt.customShaderMat
+          : useStylized
+            ? rt.stylizedMat!
+            : (rt.material ?? this.defaultMaterial);
       }
     }
   }
@@ -2840,7 +2844,12 @@ export class SceneRuntime {
       }
     };
 
+    const heldAccessoryRe =
+      /\b(sword|espada|weapon|arma|shield|escudo|gun|rifle|pistol|pistola|bow|staff|cajado|axe|machado|hammer|martelo|wand|varinha|knife|faca|blade|backpack|mochila|cape|capa|quiver|aljava)\b/i;
+    const isHeldAccessory = (name?: string) => Boolean(name && heldAccessoryRe.test(name.replace(/[_-]+/g, ' ')));
+
     const visitedMeshes = new Set<THREE.Object3D>();
+    const deferredBoneAttached: Array<{ child: THREE.Mesh; name?: string }> = [];
     const expandObject = (root: THREE.Object3D, skipBoneAttached: boolean) => {
       root.traverse((child) => {
         if (!(child instanceof THREE.Mesh)) return;
@@ -2848,7 +2857,10 @@ export class SceneRuntime {
         if (skipBoneAttached) {
           const cid = child.userData?.objectId as string | undefined;
           const cObj = cid ? this.objById.get(cid) : undefined;
-          if (cObj?.boneAttachment) return;
+          if (cObj?.boneAttachment) {
+            deferredBoneAttached.push({ child, name: cObj.name });
+            return;
+          }
         }
         visitedMeshes.add(child);
         expandMesh(child);
@@ -2864,6 +2876,34 @@ export class SceneRuntime {
             otherRt.group.updateWorldMatrix(true, true);
             expandObject(otherRt.mesh, false);
           }
+        }
+      }
+      const hasCoreBody = !localBox.isEmpty();
+      for (const item of deferredBoneAttached) {
+        if (visitedMeshes.has(item.child)) continue;
+        if (hasCoreBody && isHeldAccessory(item.name)) continue;
+        visitedMeshes.add(item.child);
+        expandMesh(item.child);
+      }
+      for (const other of this.project.objects) {
+        if (other.boneAttachment?.armatureId !== obj.id) continue;
+        if (hasCoreBody && isHeldAccessory(other.name)) continue;
+        const otherRt = this.runtimes.get(other.id);
+        if (otherRt?.group) {
+          otherRt.group.updateWorldMatrix(true, true);
+          expandObject(otherRt.group, false);
+        }
+      }
+      if (localBox.isEmpty() && obj.armature?.bones?.length) {
+        for (const b of obj.armature.bones) {
+          tmpV.set(b.head[0], b.head[1], b.head[2]).applyMatrix4(rt.group.matrixWorld);
+          worldBox.expandByPoint(tmpV);
+          tmpV.applyMatrix4(worldToGroupUnscaled);
+          localBox.expandByPoint(tmpV);
+          tmpV.set(b.tail[0], b.tail[1], b.tail[2]).applyMatrix4(rt.group.matrixWorld);
+          worldBox.expandByPoint(tmpV);
+          tmpV.applyMatrix4(worldToGroupUnscaled);
+          localBox.expandByPoint(tmpV);
         }
       }
     }
@@ -2912,19 +2952,48 @@ export class SceneRuntime {
     defaultShape: BodyState['shape'];
   } {
     const scaleVec: Vec3 = worldScaleOverride ?? (rt ? this.getGroupWorldScale(rt) : obj.transform.scale);
-    const boundsInfo = rt
-      ? this.measureBodyBounds(rt, obj)
-      : {
-          radius: bodyRadius(obj),
-          bottomOffset: obj.kind === 'armature' ? 0 : bodyRadius(obj) * 0.7,
-          halfX: bodyRadius(obj) * 0.7,
-          halfY: obj.kind === 'armature' ? 0.85 : bodyRadius(obj) * 0.7,
-          halfZ: bodyRadius(obj) * 0.7,
-          centerLocal: [0, obj.kind === 'armature' ? 0.85 : 0, 0] as Vec3,
-        };
+    let boundsInfo: { radius: number; bottomOffset: number; halfX: number; halfY: number; halfZ: number; centerLocal: Vec3 };
+    if (rt) {
+      boundsInfo = this.measureBodyBounds(rt, obj);
+    } else if (obj.kind === 'armature' && obj.armature?.bones?.length) {
+      const bBox = this._boundsBox.makeEmpty();
+      const bTmp = this._boundsVecA;
+      const sx = Math.abs(scaleVec[0] || 1);
+      const sy = Math.abs(scaleVec[1] || 1);
+      const sz = Math.abs(scaleVec[2] || 1);
+      for (const b of obj.armature.bones) {
+        bTmp.set(b.head[0] * sx, b.head[1] * sy, b.head[2] * sz);
+        bBox.expandByPoint(bTmp);
+        bTmp.set(b.tail[0] * sx, b.tail[1] * sy, b.tail[2] * sz);
+        bBox.expandByPoint(bTmp);
+      }
+      const bCenter = this._boundsVecB;
+      const bSize = this._boundsVecC;
+      bBox.getCenter(bCenter);
+      bBox.getSize(bSize);
+      boundsInfo = {
+        radius: Math.max(0.001, Math.hypot(bSize.x, bSize.y, bSize.z) * 0.5),
+        bottomOffset: Math.max(0, -bBox.min.y),
+        halfX: Math.max(0.001, bSize.x * 0.5),
+        halfY: Math.max(0.001, bSize.y * 0.5),
+        halfZ: Math.max(0.001, bSize.z * 0.5),
+        centerLocal: [bCenter.x, bCenter.y, bCenter.z] as Vec3,
+      };
+    } else {
+      boundsInfo = {
+        radius: bodyRadius(obj),
+        bottomOffset: obj.kind === 'armature' ? 0 : bodyRadius(obj) * 0.7,
+        halfX: bodyRadius(obj) * 0.7,
+        halfY: obj.kind === 'armature' ? 0.85 : bodyRadius(obj) * 0.7,
+        halfZ: bodyRadius(obj) * 0.7,
+        centerLocal: [0, obj.kind === 'armature' ? 0.85 : 0, 0] as Vec3,
+      };
+    }
     const isFlatMesh = obj.kind === 'mesh' && (obj.mesh?.primitive === 'plane' || obj.mesh?.primitive === 'grid');
+    const armDefaultShape: BodyState['shape'] =
+      Math.max(boundsInfo.halfX, boundsInfo.halfZ) > boundsInfo.halfY * 1.15 ? 'box' : 'capsule';
     const defaultShape = obj.physics?.collider?.shape
-      ?? (isFlatMesh ? 'plane' : obj.mesh?.primitive === 'sphere' ? 'sphere' : obj.mesh?.primitive === 'capsule' || obj.kind === 'armature' ? 'capsule' : 'auto');
+      ?? (isFlatMesh ? 'plane' : obj.mesh?.primitive === 'sphere' ? 'sphere' : obj.mesh?.primitive === 'capsule' ? 'capsule' : obj.kind === 'armature' ? armDefaultShape : 'auto');
     const rawCols = obj.physics?.colliders?.length
       ? obj.physics.colliders
       : (obj.physics?.collider ? [obj.physics.collider] : []);
@@ -2962,10 +3031,10 @@ export class SceneRuntime {
       halfY: boundsInfo.halfY,
       halfZ: boundsInfo.halfZ,
       radius: obj.kind === 'armature'
-        ? Math.max(0.18, Math.min(0.42, Math.min(boundsInfo.halfX, boundsInfo.halfZ)))
+        ? Math.max(0.015, Math.min(boundsInfo.halfX, boundsInfo.halfZ) * 0.92)
         : boundsInfo.radius,
       height: obj.kind === 'armature'
-        ? Math.max(0.4, boundsInfo.halfY * 2)
+        ? Math.max(0.02, boundsInfo.halfY * 2)
         : Math.max(boundsInfo.halfY * 2, boundsInfo.radius * 2),
       center: boundsInfo.centerLocal,
       isTrigger: Boolean(obj.physics?.collider?.isTrigger),
@@ -3562,8 +3631,8 @@ export class SceneRuntime {
       if (!obj) continue;
       rt.group.visible = obj.visible && (this.collectionVisible.get(obj.collectionId) ?? true);
       this.applyTransform(rt.group, obj.transform);
-      if (rt.material && rt.baseColor) rt.material.color.copy(rt.baseColor);
-      if (rt.material && obj.mesh?.materialId) {
+      if (rt.material && rt.material !== this.defaultMaterial && rt.baseColor) rt.material.color.copy(rt.baseColor);
+      if (rt.material && rt.material !== this.defaultMaterial && obj.mesh?.materialId) {
         const matData = this.project.materials.find((m) => m.id === obj.mesh!.materialId);
         if (matData) {
           rt.material.roughness = matData.roughness;
@@ -3643,9 +3712,9 @@ export class SceneRuntime {
         this.animatedTransformIds.add(targetId);
         if (rt.kind === 'light') lightAnimated = true;
       } else if (path === 'scale') rt.group.scale.set(value[0], value[1], value[2]);
-      else if (path === 'material.color' && rt.material) rt.material.color.setRGB(value[0], value[1], value[2], THREE.SRGBColorSpace);
-      else if (path === 'material.roughness' && rt.material) rt.material.roughness = value[0];
-      else if (path === 'material.metallic' && rt.material) rt.material.metalness = value[0];
+      else if (path === 'material.color' && rt.material && rt.material !== this.defaultMaterial) rt.material.color.setRGB(value[0], value[1], value[2], THREE.SRGBColorSpace);
+      else if (path === 'material.roughness' && rt.material && rt.material !== this.defaultMaterial) rt.material.roughness = value[0];
+      else if (path === 'material.metallic' && rt.material && rt.material !== this.defaultMaterial) rt.material.metalness = value[0];
       else if (path === 'light.intensity' && rt.light) {
         rt.light.intensity = Math.max(0, value[0]);
         lightAnimated = true;
@@ -3833,7 +3902,7 @@ export class SceneRuntime {
     },
   ): boolean {
     const rt = this.runtimes.get(objId);
-    if (!rt?.material) return false;
+    if (!rt?.material || rt.material === this.defaultMaterial) return false;
     if (patch.color !== undefined) rt.material.color.set(patch.color);
     if (patch.roughness !== undefined) rt.material.roughness = Math.max(0, Math.min(1, patch.roughness));
     if (patch.metallic !== undefined) rt.material.metalness = Math.max(0, Math.min(1, patch.metallic));
@@ -5088,11 +5157,12 @@ export class SceneRuntime {
     // Automatic Character State Animation Playback (Idle / Walk / Run / Jump)
     if (charCfg.autoAnimate && this.project?.actions.length) {
       const horizSpeed = Math.hypot(ps.velX, ps.velZ);
+      const walkThreshold = Math.min(0.25, Math.max(0.03, moveSpeed * 0.15));
       const groundedAfter = body ? body.grounded : ps.grounded;
       let chosenId: string | null | undefined = charCfg.idleActionId;
       if (!groundedAfter && charCfg.jumpActionId) {
         chosenId = charCfg.jumpActionId;
-      } else if (horizSpeed > 0.25) {
+      } else if (horizSpeed > walkThreshold) {
         if (isSprinting && charCfg.runActionId) chosenId = charCfg.runActionId;
         else chosenId = charCfg.walkActionId ?? charCfg.runActionId ?? charCfg.idleActionId;
       }
@@ -5109,7 +5179,7 @@ export class SceneRuntime {
           const start = act.frameStart ?? 0;
           const end = Math.max(start + 1, act.frameEnd ?? 120);
           const span = Math.max(1, end - start);
-          const speedRate = horizSpeed > 0.25 && isSprinting && !charCfg.runActionId ? charCfg.sprintMultiplier : 1;
+          const speedRate = horizSpeed > walkThreshold && isSprinting && !charCfg.runActionId ? charCfg.sprintMultiplier : 1;
           const animFrame = act.loop
             ? start + (((ps.animTimeSec ?? 0) * fps * speedRate) % span)
             : Math.min(end, start + (ps.animTimeSec ?? 0) * fps * speedRate);

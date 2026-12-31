@@ -1735,6 +1735,9 @@ function matchSpecInText(
   return null;
 }
 
+const HARD_ANIMAL_SCENE_ENV_RE =
+  /\b(city|cidade|town|village|vila|building|predio|castle|castelo|dungeon|stadium|estadio|arena|terrain|terreno|map|mapa|level|fase|stage|cenario|environment|interior|zoo|aquarium|aquario|terrarium|terrario|diorama|enclosure|habitat|museum|museu|pack|collection|showcase|showroom|street|rua|road|estrada|highway|garage|garagem|warehouse|galpao|room|sala)\b/i;
+
 export function detectAnimalSizeSpec(
   boundsSize: Vec3,
   options?: {
@@ -1749,24 +1752,26 @@ export function detectAnimalSizeSpec(
   const extraRaw = (options?.extraNames || []).join(' ').toLowerCase();
   const extraNorm = (options?.extraNames || []).map(normalizeAnimalSearchText).join(' ').trim();
 
-  // Never shrink an entire map, aquarium, zoo, island, or building scene down to an animal.
-  if (options?.environmentRe && options.environmentRe.test(fileNorm)) return null;
+  // Never shrink an entire map, aquarium, zoo, diorama, or building scene down to one animal.
+  if (HARD_ANIMAL_SCENE_ENV_RE.test(fileNorm)) return null;
 
   const combinedNorm = `${fileNorm} ${extraNorm}`.trim();
   const hasVehicleHints = VEHICLE_CONTEXT_RE.test(combinedNorm);
   const hasAnimalHints = ANIMAL_CONTEXT_RE.test(combinedNorm) || (options?.boneCount ?? 0) >= 6;
 
-  // Prefer matching the filename first (most reliable indicator of the asset subject)
+  // Prefer matching the filename first (even with habitat adjectives like "forest wolf", "house cat", "barn owl").
   const fileMatch = matchSpecInText(fileNorm, fileRaw, hasVehicleHints, hasAnimalHints);
   if (fileMatch) {
     const measured = resolveMeasurement(boundsSize, fileMatch);
     return measured ? { spec: fileMatch, ...measured } : null;
   }
 
+  // When filename is a broader environment (e.g. forest_scene.glb, mountain_park.glb), don't match internal props.
+  if (options?.environmentRe && options.environmentRe.test(fileNorm)) return null;
+
   // Fallback to internal mesh/armature/material/animation names (e.g., Sketchfab "scene.glb")
   // Skip only if internal names clearly belong to a whole city/level/building environment.
-  const hardEnvInExtras = /\b(city|cidade|town|village|vila|building|predio|house|casa|castle|castelo|dungeon|stadium|estadio|arena|zoo|aquarium|aquario)\b/.test(extraNorm);
-  if (!hardEnvInExtras) {
+  if (!HARD_ANIMAL_SCENE_ENV_RE.test(extraNorm)) {
     const extraMatch = matchSpecInText(extraNorm, extraRaw, hasVehicleHints, hasAnimalHints);
     if (extraMatch) {
       const measured = resolveMeasurement(boundsSize, extraMatch);

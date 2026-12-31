@@ -7,6 +7,7 @@ import type {
   Ui2DData, Ui2DKind, Vec3, VfxEffectData, Workspace,
 } from '../types';
 import { resolveCharacterConfig } from '../engine/input/inputMap';
+import { computeLocalBoundsForObject } from '../engine/physics/autoPhysics';
 import { useSettings } from '../settings/settingsStore';
 import { createEmptyBlueprint } from '../engine/blueprint/blueprintNodes';
 import { createDefaultVfxData } from '../engine/vfx/vfxEngine';
@@ -383,14 +384,33 @@ function findObjectContainer(
   return null;
 }
 
-function ensureDefaultMaterial(p: Project): MaterialData {
-  if (!p.materials.length) {
-    const m = defaultMaterial('Material base');
-    m.color = '#b9c1cf';
-    p.materials.push(m);
-    return m;
-  }
-  return p.materials[0];
+function createCleanObjectMaterial(p: Project, baseName = 'Material base'): MaterialData {
+  const m = defaultMaterial(nextName(p, baseName));
+  m.color = '#b9c1cf';
+  m.roughness = 0.5;
+  m.metallic = 0;
+  m.textureId = null;
+  m.normalTextureId = null;
+  m.roughnessTextureId = null;
+  m.metalnessTextureId = null;
+  m.aoTextureId = null;
+  m.bumpTextureId = null;
+  m.emissiveTextureId = null;
+  m.alphaTextureId = null;
+  m.nodes = null;
+  p.materials.push(m);
+  return m;
+}
+
+function cloneMaterialForObject(p: Project, source: MaterialData | undefined, baseName: string): MaterialData {
+  if (!source) return createCleanObjectMaterial(p, `${baseName} Mat`);
+  const clone: MaterialData = {
+    ...structuredClone(source),
+    id: uid('mat_'),
+    name: nextName(p, `${baseName} Mat`),
+  };
+  p.materials.push(clone);
+  return clone;
 }
 
 export const useStudio = create<StudioState>((set, get) => ({
@@ -841,7 +861,21 @@ export const useStudio = create<StudioState>((set, get) => ({
     } else objectIds = [...ids];
     const curCol = get().selectedCollider;
     const nextCol = curCol && objectIds.includes(curCol.objectId) ? curCol : null;
-    set({ selection: { ...emptySelection(), objectIds }, selectedCollider: nextCol });
+    const proj = get().project;
+    let nextActiveMaterialId = get().activeMaterialId;
+    if (proj && objectIds.length > 0) {
+      const firstObj = findObjectContainer(proj, objectIds[0])?.obj;
+      if (firstObj?.kind === 'mesh' && firstObj.mesh) {
+        nextActiveMaterialId = firstObj.mesh.materialId && proj.materials.some((m) => m.id === firstObj.mesh!.materialId)
+          ? firstObj.mesh.materialId
+          : null;
+      }
+    }
+    set({
+      selection: { ...emptySelection(), objectIds },
+      selectedCollider: nextCol,
+      activeMaterialId: nextActiveMaterialId,
+    });
   },
   setBone: (boneId) => set({ selection: { ...get().selection, boneId } }),
   setMode: (mode) => {
@@ -1009,8 +1043,16 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
 
   addObject: (obj, label = 'Adicionar objeto') => get().mutate(label, (p) => {
+    let nextActiveMatId = get().activeMaterialId;
+    if (obj.kind === 'mesh' && obj.mesh) {
+      if (!obj.mesh.materialId || !p.materials.some((m) => m.id === obj.mesh!.materialId)) {
+        const mat = createCleanObjectMaterial(p, `${obj.name} Mat`);
+        obj.mesh.materialId = mat.id;
+      }
+      nextActiveMatId = obj.mesh.materialId;
+    }
     p.objects.push(obj);
-    set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
+    set({ selection: { ...emptySelection(), objectIds: [obj.id] }, activeMaterialId: nextActiveMatId });
   }),
 
   addPrimitive: (kind, atPosition?: Vec3) => {
@@ -1028,9 +1070,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       : p.collections[0]?.id ?? '';
     const label = PRIMITIVE_LABELS[kind] ?? kind;
     get().mutate(`Adicionar ${label}`, (proj) => {
-      const mat = ensureDefaultMaterial(proj);
+      const objName = nextName(proj, PRIMITIVE_LABELS[kind] ?? 'Objeto');
+      const mat = createCleanObjectMaterial(proj, `${objName} Mat`);
       const mesh = createPrimitive(kind);
-      const obj = createMeshObject({ ...mesh, primitive: kind as any }, nextName(proj, PRIMITIVE_LABELS[kind] ?? 'Objeto'), collectionId, mat.id);
+      const obj = createMeshObject({ ...mesh, primitive: kind as any }, objName, collectionId, mat.id);
       obj.transform.position = atPosition
         ? [atPosition[0], atPosition[1], atPosition[2]]
         : [0, 0, 0];
@@ -1312,17 +1355,18 @@ export const useStudio = create<StudioState>((set, get) => ({
       return;
     }
     get().mutate('Adicionar personagem base', (proj) => {
-      const mat = ensureDefaultMaterial(proj);
+      const bodyName = nextName(proj, 'Personagem');
+      const mat = createCleanObjectMaterial(proj, `${bodyName} Mat`);
       const armature = baseObject('armature', nextName(proj, 'Armadura'), p.collections[0]?.id ?? '');
       armature.armature = createHumanoidArmature();
       const mesh = createMannequinMesh();
-      const body = createMeshObject({ ...mesh, primitive: 'mannequin' }, nextName(proj, 'Personagem'), p.collections[0]?.id ?? '', mat.id);
+      const body = createMeshObject({ ...mesh, primitive: 'mannequin' }, bodyName, p.collections[0]?.id ?? '', mat.id);
       body.skin = skinBinding(armature.id);
       body.expressions = defaultExpressions();
       body.parentId = armature.id;
       armature.physics = buildAutoPhysicsForObject(armature, [armature, body]) ?? { enabled: false, mass: 75, gravity: false, isStatic: false };
       proj.objects.push(armature, body);
-      set({ selection: { ...emptySelection(), objectIds: [armature.id] }, mode: 'pose', workspace: 'rig' });
+      set({ selection: { ...emptySelection(), objectIds: [armature.id] }, activeMaterialId: mat.id, mode: 'pose', workspace: 'rig' });
     });
     get().log('Personagem base criado com esqueleto humanoide e pesos automáticos.');
     notify('Personagem base criado com esqueleto e pesos.', { title: 'Personagem adicionado', variant: 'success' });
@@ -1525,12 +1569,21 @@ export const useStudio = create<StudioState>((set, get) => ({
         c.name = `${obj.name} cópia`;
         if (c.parentId && idMap.has(c.parentId)) c.parentId = idMap.get(c.parentId)!;
         c.transform.position = [c.transform.position[0] + 0.6, c.transform.position[1], c.transform.position[2]];
-        if (c.mesh) c.meshRev = (c.meshRev ?? 0) + 1;
+        if (c.mesh) {
+          const srcMat = c.mesh.materialId ? proj.materials.find((m) => m.id === c.mesh!.materialId) : undefined;
+          const clonedMat = cloneMaterialForObject(proj, srcMat, c.name);
+          c.mesh.materialId = clonedMat.id;
+          c.meshRev = (c.meshRev ?? 0) + 1;
+        }
         if (c.skin) c.skin.armatureId = idMap.get(c.skin.armatureId) ?? c.skin.armatureId;
         return c;
       });
       proj.objects.push(...copies);
-      set({ selection: { ...emptySelection(), objectIds: copies.map((c) => c.id) } });
+      const firstMeshCopy = copies.find((c) => c.kind === 'mesh' && c.mesh?.materialId);
+      set({
+        selection: { ...emptySelection(), objectIds: copies.map((c) => c.id) },
+        ...(firstMeshCopy?.mesh?.materialId ? { activeMaterialId: firstMeshCopy.mesh.materialId } : {}),
+      });
     });
     notify(`${count} objeto(s) duplicado(s).`, { title: 'Seleção duplicada', variant: 'info' });
   },
@@ -1576,11 +1629,21 @@ export const useStudio = create<StudioState>((set, get) => ({
             boneId: c.boneAttachment.boneId,
           };
         }
-        if (c.mesh) c.meshRev = (c.meshRev ?? 0) + 1;
+        if (c.mesh) {
+          const srcMat = c.mesh.materialId ? proj.materials.find((m) => m.id === c.mesh!.materialId) : undefined;
+          const clonedMat = cloneMaterialForObject(proj, srcMat, c.name);
+          c.mesh.materialId = clonedMat.id;
+          c.meshRev = (c.meshRev ?? 0) + 1;
+        }
         return c;
       });
       proj.objects.push(...copies);
-      set({ selection: { ...emptySelection(), objectIds: newRoots.length ? newRoots : copies.map((c) => c.id) } });
+      const nextSel = newRoots.length ? newRoots : copies.map((c) => c.id);
+      const primaryCopy = copies.find((c) => c.id === nextSel[0]);
+      set({
+        selection: { ...emptySelection(), objectIds: nextSel },
+        ...(primaryCopy?.kind === 'mesh' && primaryCopy.mesh?.materialId ? { activeMaterialId: primaryCopy.mesh.materialId } : {}),
+      });
     });
     notify(`Hierarquia completa duplicada (${total} parte(s)).`, { title: 'Hierarquia duplicada', variant: 'success' });
   },
@@ -2240,14 +2303,26 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (m) Object.assign(m, patch);
   }, coalesce),
   deleteMaterial: (id) => get().mutate('Excluir material', (p) => {
-    if (p.materials.length <= 1) return;
     p.materials = p.materials.filter((m) => m.id !== id);
-    for (const o of p.objects) if (o.mesh?.materialId === id) o.mesh.materialId = p.materials[0]?.id ?? null;
-    set({ activeMaterialId: p.materials[0]?.id ?? null });
+    for (const o of p.objects) {
+      if (o.kind === 'mesh' && o.mesh?.materialId === id) {
+        const cleanMat = createCleanObjectMaterial(p, `${o.name} Mat`);
+        o.mesh.materialId = cleanMat.id;
+      }
+    }
+    const selId = get().selection.objectIds[0];
+    const selObj = selId ? p.objects.find((o) => o.id === selId) : undefined;
+    const nextActiveMatId = selObj?.kind === 'mesh' && selObj.mesh?.materialId
+      ? selObj.mesh.materialId
+      : (p.materials[0]?.id ?? null);
+    set({ activeMaterialId: nextActiveMatId });
   }),
   assignMaterial: (objectId, materialId) => get().mutate('Atribuir material', (p) => {
     const o = p.objects.find((x) => x.id === objectId);
-    if (o?.mesh) o.mesh.materialId = materialId;
+    if (o?.mesh) {
+      o.mesh.materialId = materialId;
+      set({ activeMaterialId: materialId });
+    }
   }),
   isolateObjectMaterial: (objectId) => {
     const curProj = get().project;
@@ -2265,13 +2340,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     get().mutate('Isolar material da parte', (p) => {
       const o = p.objects.find((x) => x.id === objectId && x.kind === 'mesh' && x.mesh);
       if (!o?.mesh) return;
-      const base = p.materials.find((m) => m.id === o.mesh!.materialId) ?? ensureDefaultMaterial(p);
-      const clone: MaterialData = {
-        ...structuredClone(base),
-        id: uid('mat_'),
-        name: nextName(p, `${o.name} Mat`),
-      };
-      p.materials.push(clone);
+      const base = o.mesh.materialId ? p.materials.find((m) => m.id === o.mesh!.materialId) : undefined;
+      const clone = cloneMaterialForObject(p, base, o.name);
       o.mesh.materialId = clone.id;
       isolatedId = clone.id;
     });
@@ -2289,13 +2359,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         : 2;
       let mat = curId ? p.materials.find((m) => m.id === curId) : undefined;
       if (!mat || sharedUsers > 1) {
-        const source = mat ?? ensureDefaultMaterial(p);
-        mat = {
-          ...structuredClone(source),
-          id: uid('mat_'),
-          name: nextName(p, `${o.name} Mat`),
-        };
-        p.materials.push(mat);
+        mat = cloneMaterialForObject(p, mat, o.name);
         o.mesh.materialId = mat.id;
       }
       Object.assign(mat, patch);
@@ -2326,13 +2390,7 @@ export const useStudio = create<StudioState>((set, get) => ({
         : 2;
       let mat = curId ? p.materials.find((m) => m.id === curId) : undefined;
       if (!mat || sharedUsers > 1) {
-        const source = mat ?? ensureDefaultMaterial(p);
-        mat = {
-          ...structuredClone(source),
-          id: uid('mat_'),
-          name: nextName(p, `${o.name} Mat`),
-        };
-        p.materials.push(mat);
+        mat = cloneMaterialForObject(p, mat, o.name);
         o.mesh.materialId = mat.id;
       }
       mat[slot] = texId;
@@ -2691,11 +2749,13 @@ export const useStudio = create<StudioState>((set, get) => ({
         src.mesh = { ...islands[0], primitive: src.mesh.primitive, materialId: matId };
         src.meshRev = (src.meshRev ?? 0) + 1;
 
+        const srcMat = matId ? proj.materials.find((m) => m.id === matId) : undefined;
         const siblings: SceneObject[] = islands.slice(1).map((islandMesh) => {
           const sib = structuredClone(src);
           sib.id = uid('obj_');
           sib.name = nextName(proj, `${src.name}_parte`);
-          sib.mesh = { ...islandMesh, primitive: src.mesh!.primitive, materialId: matId };
+          const sibMat = cloneMaterialForObject(proj, srcMat, sib.name);
+          sib.mesh = { ...islandMesh, primitive: src.mesh!.primitive, materialId: sibMat.id };
           sib.meshRev = 1;
           sib.modifiers = [];
           proj.objects.push(sib);
@@ -2737,10 +2797,12 @@ export const useStudio = create<StudioState>((set, get) => ({
       const src = proj.objects[idx];
       if (!src?.mesh) return;
       const matId = src.mesh.materialId;
+      const srcMat = matId ? proj.materials.find((m) => m.id === matId) : undefined;
       const sib = structuredClone(src);
       sib.id = uid('obj_');
       sib.name = nextName(proj, `${src.name}_parte`);
-      sib.mesh = { ...separated, primitive: src.mesh.primitive, materialId: matId };
+      const sibMat = cloneMaterialForObject(proj, srcMat, sib.name);
+      sib.mesh = { ...separated, primitive: src.mesh.primitive, materialId: sibMat.id };
       sib.meshRev = 1;
       sib.modifiers = [];
       newObjId = sib.id;
@@ -3076,8 +3138,8 @@ export const useStudio = create<StudioState>((set, get) => ({
           p.materials.push(...materials);
         }
         const keepMatId = options?.keepTargetMaterial
-          ? (target.mesh?.materialId ?? materials[0]?.id ?? null)
-          : (sourceMeshObj.mesh.materialId ?? target.mesh?.materialId ?? null);
+          ? (target.mesh?.materialId ?? createCleanObjectMaterial(p, `${target.name} Mat`).id)
+          : (sourceMeshObj.mesh.materialId ?? createCleanObjectMaterial(p, `${target.name} Mat`).id);
         const nextMesh: MeshData = {
           positions: [...sourceMeshObj.mesh.positions],
           faces: sourceMeshObj.mesh.faces.map((f) => [...f]),
@@ -3133,19 +3195,38 @@ export const useStudio = create<StudioState>((set, get) => ({
     const autoOpenAnim = stSettings.editor.autoOpenAnimDock !== false;
     if (armRoot && !armRoot.character) {
       const pickAction = (re: RegExp) => actions.find((a) => re.test(a.name))?.id ?? null;
+      const armBounds = computeLocalBoundsForObject(armRoot, objects);
+      const maxDim = Math.max(
+        armBounds.size[0] * Math.abs(armRoot.transform.scale[0] || 1),
+        armBounds.size[1] * Math.abs(armRoot.transform.scale[1] || 1),
+        armBounds.size[2] * Math.abs(armRoot.transform.scale[2] || 1),
+      );
+      const speedPatch: Partial<CharacterMovementConfig> = {};
+      if (maxDim > 0 && maxDim < 0.5) {
+        speedPatch.moveSpeed = Math.round(Math.max(0.8, maxDim * 4.0) * 100) / 100;
+        speedPatch.jumpForce = Math.round(Math.max(1.8, maxDim * 7.5) * 100) / 100;
+      } else if (maxDim > 4.0) {
+        speedPatch.moveSpeed = Math.round(Math.min(12.0, Math.max(4.4, maxDim * 0.85)) * 100) / 100;
+        speedPatch.jumpForce = Math.round(Math.min(10.0, Math.max(5.8, Math.sqrt(maxDim) * 2.8)) * 100) / 100;
+      }
       armRoot.character = resolveCharacterConfig({
         enabled: true,
         autoAnimate: autoBind,
-        idleActionId: autoBind ? (pickAction(/(idle|stand|breath|rest|parado|espera|t-?pose)/i) ?? actions[0]?.id ?? null) : null,
-        walkActionId: autoBind ? pickAction(/(walk|andar|caminhar|stroll|passo)/i) : null,
-        runActionId: autoBind ? pickAction(/(run|sprint|correr|jog|dash)/i) : null,
-        jumpActionId: autoBind ? pickAction(/(jump|leap|pular|salto|hop)/i) : null,
+        ...speedPatch,
+        idleActionId: autoBind ? (pickAction(/(idle|stand|breath|rest|parado|espera|t-?pose|sit|hover)/i) ?? actions[0]?.id ?? null) : null,
+        walkActionId: autoBind ? pickAction(/(walk|andar|caminhar|stroll|passo|trot|crawl|slither|swim|fly|prowl)/i) : null,
+        runActionId: autoBind ? pickAction(/(run|sprint|correr|jog|dash|gallop|canter|glide|charge|chase)/i) : null,
+        jumpActionId: autoBind ? pickAction(/(jump|leap|pular|salto|hop|pounce)/i) : null,
       });
     }
     const primaryId = armRoot?.id ?? roots[0]?.id ?? objects[0]?.id;
+    const primaryObj = primaryId ? objects.find((o) => o.id === primaryId) : undefined;
+    const nextActiveMatId = primaryObj?.kind === 'mesh' && primaryObj.mesh?.materialId
+      ? primaryObj.mesh.materialId
+      : (materials[0]?.id ?? get().activeMaterialId);
       set({
         selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
-        activeMaterialId: materials[0]?.id ?? get().activeMaterialId,
+        activeMaterialId: nextActiveMatId,
         ...(get().shading === 'wireframe' ? { shading: 'material' } : {}),
         ...(autoOpenAnim && (armRoot || actions.length) ? { bottomTab: 'anim' } : {}),
       });

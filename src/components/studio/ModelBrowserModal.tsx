@@ -185,12 +185,17 @@ export function ModelBrowserModal({
     const def = useSettings.getState().importDefaults;
     const isAutoHumanoid = Boolean(inspectInfo?.isHumanoid);
     const parsedUnit = Number(unitScale);
+    const recScale = inspectInfo?.recommendedScale || 1;
+    const userOverrodeScale = Boolean(inspectInfo)
+      && Number.isFinite(parsedUnit)
+      && parsedUnit > 0
+      && Math.abs(parsedUnit - recScale) / Math.max(1e-6, recScale) > 1e-4;
     const numeric = isAutoHumanoid
       ? 1
-      : (Number.isFinite(parsedUnit) && parsedUnit > 0 ? parsedUnit : (def.unitScale || inspectInfo?.recommendedScale || 1));
+      : (Number.isFinite(parsedUnit) && parsedUnit > 0 ? parsedUnit : (def.unitScale || recScale));
     return {
       unitScale: numeric,
-      autoNormalizeScale: isAutoHumanoid ? true : (inspectInfo ? false : def.autoNormalizeScale),
+      autoNormalizeScale: isAutoHumanoid ? true : (inspectInfo ? !userOverrodeScale && numeric === 1 : def.autoNormalizeScale),
       centerOrigin,
       placeOnFloor,
       generateColliders: def.generateColliders,

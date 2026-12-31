@@ -784,7 +784,7 @@ function sanitizeLoadedSettings(raw: Partial<StoredSettings>, base: StoredSettin
       textureAnisotropy: (validAniso.includes(Number(res.textureAnisotropy)) ? Number(res.textureAnisotropy) : base.resources.textureAnisotropy) as ResourcesPrefs['textureAnisotropy'],
     },
     importDefaults: {
-      unitScale: clampNum(imp.unitScale, 0.001, 100, base.importDefaults.unitScale),
+      unitScale: clampNum(imp.unitScale, 0.0001, 10000, base.importDefaults.unitScale),
       autoNormalizeScale: typeof imp.autoNormalizeScale === 'boolean'
         ? imp.autoNormalizeScale
         : base.importDefaults.autoNormalizeScale,

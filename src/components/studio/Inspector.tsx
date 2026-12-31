@@ -263,10 +263,19 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
       : (project?.collections ?? [])),
     [project, foundObj?.sceneId],
   );
-  const material = useMemo(
-    () => project?.materials.find((m) => m.id === (activeMaterialId ?? project.materials[0]?.id)) ?? null,
-    [project, activeMaterialId],
-  );
+  const material = useMemo(() => {
+    if (!project) return null;
+    if (activeMaterialId) {
+      const fromActive = project.materials.find((m) => m.id === activeMaterialId);
+      if (fromActive) return fromActive;
+    }
+    if (obj?.kind === 'mesh' && obj.mesh) {
+      return obj.mesh.materialId
+        ? (project.materials.find((m) => m.id === obj.mesh!.materialId) ?? null)
+        : null;
+    }
+    return project.materials[0] ?? null;
+  }, [project, activeMaterialId, obj]);
 
   useEffect(() => {
     if (workspace === 'shading' || workspace === 'nodes') setTab('material');
@@ -1545,7 +1554,9 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             {!is2d && !isHudTarget && obj.kind === 'mesh' && obj.mesh && !obj.isSprite2d && (() => {
               const meshBounds = computeMeshBounds(obj.mesh);
               const triCount = obj.mesh.faces.reduce((acc, f) => acc + Math.max(0, f.length - 2), 0);
-              const partMat = project.materials.find((m) => m.id === obj.mesh!.materialId) ?? project.materials[0] ?? null;
+              const partMat = obj.mesh!.materialId
+                ? (project.materials.find((m) => m.id === obj.mesh!.materialId) ?? null)
+                : null;
               const sharedUsers = partMat
                 ? project.objects.filter((o) => o.kind === 'mesh' && o.mesh?.materialId === partMat.id).length
                 : 0;
@@ -1570,8 +1581,11 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   <Field label="Material">
                     <SelectField
                       value={obj.mesh.materialId ?? ''}
-                      onChange={(v) => assignMaterial(obj.id, v)}
-                      options={project.materials.map((m) => ({ value: m.id, label: m.name, swatch: m.color }))}
+                      onChange={(v) => { if (v) assignMaterial(obj.id, v); }}
+                      options={[
+                        ...(!obj.mesh.materialId ? [{ value: '', label: 'Padrão (sem vínculo)' }] : []),
+                        ...project.materials.map((m) => ({ value: m.id, label: m.name, swatch: m.color })),
+                      ]}
                     />
                   </Field>
                   <div className="row" style={{ gap: 6 }}>
@@ -1671,6 +1685,24 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                         </div>
                       </Field>
                     ))}
+                  </Section>
+                )}
+
+                {!partMat && (
+                  <Section title="Material da Parte">
+                    <div className="inspector-subtle-note">
+                      Esta malha ainda não possui material próprio vinculado.
+                    </div>
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => {
+                        isolateObjectMaterial(obj.id);
+                        notify(`Material próprio criado para "${obj.name}".`, { variant: 'success' });
+                      }}
+                    >
+                      Criar material próprio
+                    </button>
                   </Section>
                 )}
 
