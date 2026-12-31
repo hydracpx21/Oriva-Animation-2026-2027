@@ -5,6 +5,8 @@ import type {
   ModifierData, ObjectKind, PhysicsBodyType, SceneObject, Ui2DKind, Vec3,
 } from '../../types';
 import { useStudio } from '../../store/studioStore';
+import { useSettings } from '../../settings/settingsStore';
+import { resolveCharacterConfig } from '../../engine/input/inputMap';
 import { usePlayMode } from '../../store/playMode';
 import { notify } from '../../store/toastStore';
 import { clock } from '../../store/clock';
@@ -200,6 +202,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const updateLuauScript = useStudio((s) => s.updateLuauScript);
   const deleteLuauScript = useStudio((s) => s.deleteLuauScript);
   const addTexture = useStudio((s) => s.addTexture);
+  const setObjectCharacter = useStudio((s) => s.setObjectCharacter);
   const playTargetId = usePlayMode((s) => s.targetId);
   const setPlayTargetId = usePlayMode((s) => s.setTargetId);
   const playerMovementEnabled = usePlayMode((s) => s.playerMovementEnabled);
@@ -2387,6 +2390,94 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 </div>
               </Section>
             )}
+
+            {!isHudTarget && (obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty' || Boolean(obj.character)) && (() => {
+              const hasChar = Boolean(obj.character);
+              const cfg = resolveCharacterConfig(obj.character);
+              const actionOptions = [
+                { value: '', label: '— Nenhuma —' },
+                ...project.actions.map((a) => ({ value: a.id, label: a.name })),
+              ];
+              return (
+                <Section title="Movimento do Personagem (Godot)" defaultOpen={hasChar || obj.kind === 'armature'}>
+                  <div className="row between" style={{ marginBottom: 6 }}>
+                    <span className="muted" style={{ fontSize: 11 }}>Controlador ativo (WASD / Controle)</span>
+                    <button
+                      type="button"
+                      className={`switch${hasChar && cfg.enabled ? ' on' : ''}`}
+                      aria-pressed={hasChar && cfg.enabled}
+                      onClick={() => setObjectCharacter(obj.id, hasChar ? { enabled: !cfg.enabled } : { ...cfg, enabled: true }, false)}
+                    />
+                  </div>
+                  {hasChar && cfg.enabled && (
+                    <>
+                      <Field label="Modo de controle">
+                        <SelectField
+                          size="sm"
+                          value={cfg.controlMode}
+                          onChange={(v) => setObjectCharacter(obj.id, { controlMode: v as 'camera_relative' | 'strafe_locked' | 'tank' }, false)}
+                          options={[
+                            { value: 'camera_relative', label: 'Relativo à Câmera (3ª Pessoa)' },
+                            { value: 'strafe_locked', label: 'Strafe / Mira (Shooter)' },
+                            { value: 'tank', label: 'Tanque (Gira com A/D)' },
+                          ]}
+                        />
+                      </Field>
+                      <SliderField label="Velocidade" value={cfg.moveSpeed} min={0.5} max={20} step={0.1} onChange={(v) => setObjectCharacter(obj.id, { moveSpeed: v })} />
+                      <SliderField label="Mult. Corrida (Sprint)" value={cfg.sprintMultiplier} min={1} max={4} step={0.05} onChange={(v) => setObjectCharacter(obj.id, { sprintMultiplier: v })} />
+                      <SliderField label="Mult. Agachar" value={cfg.crouchMultiplier} min={0.2} max={1} step={0.05} onChange={(v) => setObjectCharacter(obj.id, { crouchMultiplier: v })} />
+                      <SliderField label="Força do Pulo" value={cfg.jumpForce} min={1} max={20} step={0.1} onChange={(v) => setObjectCharacter(obj.id, { jumpForce: v })} />
+                      <SliderField label="Escala de Gravidade" value={cfg.gravityScale} min={0} max={4} step={0.05} onChange={(v) => setObjectCharacter(obj.id, { gravityScale: v })} />
+                      <SliderField label="Aceleração" value={cfg.acceleration} min={1} max={40} step={0.5} onChange={(v) => setObjectCharacter(obj.id, { acceleration: v })} />
+                      <SliderField label="Desaceleração" value={cfg.deceleration} min={1} max={40} step={0.5} onChange={(v) => setObjectCharacter(obj.id, { deceleration: v })} />
+                      <SliderField label="Controle no ar" value={cfg.airControl} min={0} max={1} step={0.05} onChange={(v) => setObjectCharacter(obj.id, { airControl: v })} />
+                      <SliderField label="Velocidade de rotação" value={cfg.rotationSpeed} min={1} max={30} step={0.5} onChange={(v) => setObjectCharacter(obj.id, { rotationSpeed: v })} />
+                      <SliderField label="Sensib. Mouse / Câmera" value={cfg.mouseSensitivity} min={0.1} max={4} step={0.05} onChange={(v) => setObjectCharacter(obj.id, { mouseSensitivity: v })} />
+                      <div className="row between">
+                        <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Inverter eixo Y (câmera)</span>
+                        <button type="button" className={`switch${cfg.invertY ? ' on' : ''}`} onClick={() => setObjectCharacter(obj.id, { invertY: !cfg.invertY }, false)} />
+                      </div>
+                      <div className="row between">
+                        <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Rotacionar para movimento</span>
+                        <button type="button" className={`switch${cfg.rotateToMovement ? ' on' : ''}`} onClick={() => setObjectCharacter(obj.id, { rotateToMovement: !cfg.rotateToMovement }, false)} />
+                      </div>
+                      <div className="row between">
+                        <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Aceitar controle (Gamepad)</span>
+                        <button type="button" className={`switch${cfg.gamepadEnabled ? ' on' : ''}`} onClick={() => setObjectCharacter(obj.id, { gamepadEnabled: !cfg.gamepadEnabled }, false)} />
+                      </div>
+                      <div className="row between">
+                        <span style={{ fontSize: 11, color: 'var(--text-2)' }}>Auto-animar estados</span>
+                        <button type="button" className={`switch${cfg.autoAnimate ? ' on' : ''}`} onClick={() => setObjectCharacter(obj.id, { autoAnimate: !cfg.autoAnimate }, false)} />
+                      </div>
+                      {cfg.autoAnimate && (
+                        <>
+                          <Field label="Idle (Parado)">
+                            <SelectField size="sm" value={cfg.idleActionId ?? ''} options={actionOptions} onChange={(v) => setObjectCharacter(obj.id, { idleActionId: v || null }, false)} />
+                          </Field>
+                          <Field label="Walk (Andar)">
+                            <SelectField size="sm" value={cfg.walkActionId ?? ''} options={actionOptions} onChange={(v) => setObjectCharacter(obj.id, { walkActionId: v || null }, false)} />
+                          </Field>
+                          <Field label="Run (Correr)">
+                            <SelectField size="sm" value={cfg.runActionId ?? ''} options={actionOptions} onChange={(v) => setObjectCharacter(obj.id, { runActionId: v || null }, false)} />
+                          </Field>
+                          <Field label="Jump (Pular)">
+                            <SelectField size="sm" value={cfg.jumpActionId ?? ''} options={actionOptions} onChange={(v) => setObjectCharacter(obj.id, { jumpActionId: v || null }, false)} />
+                          </Field>
+                        </>
+                      )}
+                      <div className="row" style={{ gap: 6, marginTop: 4 }}>
+                        <button type="button" className="btn small" style={{ flex: 1 }} onClick={() => { setPlayTargetId(obj.id); setPlayerMovementEnabled(true); }}>
+                          Definir como Jogador
+                        </button>
+                        <button type="button" className="btn small ghost" onClick={() => useSettings.getState().openToTab('inputMap')}>
+                          Input Map
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </Section>
+              );
+            })()}
 
             {!isHudTarget && (obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty') && (
               <Section title="Jogador (Play Mode)" defaultOpen={playTargetId === obj.id || obj.kind === 'armature'}>

@@ -14,6 +14,18 @@ import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../camera/ci
 import { StandaloneUi2DOverlay } from './ui2dOverlayDom';
 import { clearAllMobileControls, peekMobileControls } from '../input/mobileControlsState';
 import { isMobileDevice, isPhysicalKeyboardEvent } from '../../lib/uiMode';
+import { useSettings, type StoredSettings } from '../../settings/settingsStore';
+import {
+  DEFAULT_PERFORMANCE_PREFS,
+  DynamicResolutionController,
+  estimateGpuMemoryMb,
+  readJsHeapMb,
+  registerPerformanceHost,
+  resolveEffectivePerformancePrefs,
+  type MemoryCleanupResult,
+  type PerformancePrefs,
+} from '../core/performanceOptimizer';
+import { assetManager } from '../core/AssetManager';
 
 export interface StandaloneRuntimeOptions {
   canvas: HTMLCanvasElement;
@@ -59,6 +71,18 @@ export class StandaloneRuntime {
   private readonly _sizeVec = new THREE.Vector2();
   private readonly _savedCamPos = new THREE.Vector3();
   private readonly _camWorldPos = new THREE.Vector3();
+  private perfPrefs: PerformancePrefs = resolveEffectivePerformancePrefs(DEFAULT_PERFORMANCE_PREFS);
+  private dynRes = new DynamicResolutionController();
+  private maxDpr = 2;
+  private baseResScale = 1;
+  private targetFpsCap = 0;
+  private pauseWhenUnfocused = false;
+  private lastRenderAt = 0;
+  private lastMemorySweepAt = 0;
+  private lastPerfCleanup: MemoryCleanupResult | null = null;
+  private fpsEstimate = 60;
+  private unsubSettings: (() => void) | null = null;
+  private unregisterPerfHost: (() => void) | null = null;
 
   constructor(opts: StandaloneRuntimeOptions) {
     this.project = opts.project;
@@ -108,7 +132,72 @@ export class StandaloneRuntime {
 
     this.aiSystem.reset(this.project);
     this.uiOverlay = new StandaloneUi2DOverlay(opts.canvas, this.project);
+    this.applySettings(useSettings.getState());
+    this.unsubSettings = useSettings.subscribe((st) => this.applySettings(st));
+    this.unregisterPerfHost = registerPerformanceHost({
+      kind: 'game',
+      getSnapshot: () => {
+        const info = this.renderer.info;
+        return {
+          fps: Math.round(this.fpsEstimate),
+          frameMs: Math.round(this.dynRes.averageFrameMs * 10) / 10,
+          dynamicResFactor: this.dynRes.currentScale,
+          drawCalls: info.render.calls,
+          triangles: info.render.triangles,
+          geometries: info.memory.geometries,
+          textures: info.memory.textures,
+          estimatedVramMb: estimateGpuMemoryMb(this.renderer),
+          culledMeshes: this.runtime.lastCulledMeshes,
+          skippedSims: this.runtime.lastSkippedSims,
+          lastCleanup: this.lastPerfCleanup,
+        };
+      },
+      cleanupMemory: () => this.runMemoryCleanup(),
+    });
     this.bindEvents();
+  }
+
+  applySettings(s: StoredSettings) {
+    if (this.disposed) return;
+    const isSw = detectSoftwareGl();
+    const backendCap = s.rendering.rendererBackend === 'compatibility' ? 1.25 : s.rendering.rendererBackend === 'mobile' ? 1.75 : 3;
+    const mobileCap = s.rendering.lowPowerMobileMode && isMobileDevice() ? 1.5 : 3;
+    this.maxDpr = isSw ? 1 : Math.max(0.5, Math.min(backendCap, mobileCap, s.rendering.maxDpr));
+    this.baseResScale = Math.max(0.5, Math.min(1, s.rendering.resolutionScale || 1));
+    this.perfPrefs = resolveEffectivePerformancePrefs(s.performance);
+    if (!this.perfPrefs.dynamicResolution) this.dynRes.reset();
+    this.renderer.setPixelRatio(
+      Math.min(this.maxDpr, window.devicePixelRatio || 1) * this.baseResScale * this.dynRes.currentScale,
+    );
+    const allowShadows = s.rendering.shadowsEnabled && !isSw && s.rendering.rendererBackend !== 'compatibility';
+    this.renderer.shadowMap.enabled = allowShadows;
+    this.renderer.shadowMap.type =
+      s.rendering.shadowType === 'basic' ? THREE.BasicShadowMap :
+      s.rendering.shadowType === 'pcf' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = s.rendering.shadowAutoUpdate;
+    this.targetFpsCap = s.rendering.targetFps;
+    this.pauseWhenUnfocused = s.rendering.pauseWhenUnfocused;
+    this.postPipeline.setOptimization({ disablePostMsaa: this.perfPrefs.disablePostMsaa });
+    this.runtime.applyPerformanceSettings(s.performance, s.resources);
+  }
+
+  runMemoryCleanup(): MemoryCleanupResult {
+    const freedRegistryAssets = assetManager.pruneUnused();
+    const gpu = this.runtime.pruneUnusedGpuMemory();
+    const freedPostBuffers = !this.project.postProcessing?.bloomEnabled
+      ? this.postPipeline.releaseBuffers()
+      : false;
+    const res: MemoryCleanupResult = {
+      freedRegistryAssets,
+      freedTextures: gpu.freedTextures,
+      freedShadowMaps: gpu.freedShadowMaps,
+      freedPostBuffers,
+      freedReflectionProbe: gpu.freedReflectionProbe,
+      timestamp: Date.now(),
+    };
+    this.lastPerfCleanup = res;
+    this.lastMemorySweepAt = performance.now();
+    return res;
   }
 
   private findDefaultPlayer(project: Project): string | null {
@@ -181,8 +270,49 @@ export class StandaloneRuntime {
       if (this.disposed) return;
       this.raf = requestAnimationFrame(tick);
       const now = performance.now();
-      const dt = Math.min(0.1, Math.max(0.001, (now - this.lastAt) / 1000));
+      if (this.pauseWhenUnfocused && typeof document !== 'undefined' && document.hidden) {
+        this.lastAt = now;
+        return;
+      }
+      if (this.targetFpsCap > 0) {
+        const minMs = 1000 / this.targetFpsCap;
+        if (now - this.lastRenderAt < minMs - 1) return;
+      }
+      this.lastRenderAt = now;
+      const rawMs = now - this.lastAt;
+      const dt = Math.min(0.1, Math.max(0.001, rawMs / 1000));
       this.lastAt = now;
+      const dyn = this.dynRes.update(
+        rawMs,
+        this.perfPrefs.dynamicResolution,
+        this.perfPrefs.adaptiveTargetFps,
+        this.perfPrefs.minResolutionScale,
+        now,
+      );
+      if (dyn.changed) {
+        this.renderer.setPixelRatio(
+          Math.min(this.maxDpr, window.devicePixelRatio || 1) * this.baseResScale * dyn.scale,
+        );
+      }
+      this.fpsEstimate = Math.min(240, Math.round(1000 / Math.max(4, this.dynRes.averageFrameMs)));
+      this.runtime.setLiveFpsEstimate(this.fpsEstimate);
+
+      if (this.perfPrefs.autoMemoryCleanup) {
+        const intervalMs = Math.max(10, this.perfPrefs.cleanupIntervalSec || 45) * 1000;
+        if (!this.lastMemorySweepAt) this.lastMemorySweepAt = now;
+        if (now - this.lastMemorySweepAt >= intervalMs) {
+          const heap = readJsHeapMb();
+          const vram = estimateGpuMemoryMb(this.renderer);
+          const overBudget =
+            (heap.usedMb !== null && heap.usedMb >= this.perfPrefs.ramBudgetMb * 0.85) ||
+            vram >= this.perfPrefs.vramBudgetMb * 0.85;
+          if (overBudget || now - this.lastMemorySweepAt >= intervalMs * 2) {
+            this.runMemoryCleanup();
+          } else {
+            this.lastMemorySweepAt = now;
+          }
+        }
+      }
       this.step(dt);
     };
     this.raf = requestAnimationFrame(tick);
@@ -252,7 +382,7 @@ export class StandaloneRuntime {
       });
     }
 
-    this.runtime.stepSims(dt, true, true);
+    this.runtime.stepSims(dt, true, true, this.activeRenderCamera() ?? this.camera);
 
     // Blueprint Visual Scripting runtime
     const bpHost: BlueprintExecutionHost = {
@@ -408,6 +538,7 @@ export class StandaloneRuntime {
       getUiText: (id) => this.uiOverlay.getUiText(id),
       getUiValue: (id) => this.uiOverlay.getUiValue(id),
       isKeyDown: (k) => this.keys.has(k) || this.keys.has(k.toLowerCase()),
+      getInputMap: () => this.project.inputMap ?? [],
     };
 
     this.blueprintRunner.stepProject(this.project, dt, bpHost);
@@ -428,6 +559,7 @@ export class StandaloneRuntime {
     }
     finalCam.updateMatrixWorld();
     finalCam.getWorldPosition(this._camWorldPos);
+    this.runtime.applyDistanceCulling(finalCam);
     const camFar = (finalCam as THREE.PerspectiveCamera).far || 5000;
     this.runtime.stepWeather(dt, this._camWorldPos, camFar);
     this.runtime.updateStylizedMaterials(this.elapsedSec);
@@ -489,6 +621,10 @@ export class StandaloneRuntime {
     this.uiOverlay.dispose();
     this.blueprintRunner.dispose();
     this.luauRuntime.dispose();
+    this.unsubSettings?.();
+    this.unsubSettings = null;
+    this.unregisterPerfHost?.();
+    this.unregisterPerfHost = null;
     this.engineCore.stopSession(this.project.id);
     this.postPipeline.dispose();
     this.runtime.dispose();

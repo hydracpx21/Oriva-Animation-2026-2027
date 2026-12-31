@@ -147,12 +147,14 @@ export function cloneDefaultInputMap(): InputActionMapEntry[] {
 }
 
 export function resolveInputMap(custom?: InputActionMapEntry[] | null): InputActionMapEntry[] {
-  if (!custom || custom.length === 0) return cloneDefaultInputMap();
+  if (!Array.isArray(custom)) return [];
   return custom;
 }
 
 const liveMouseButtons = new Set<number>();
 const liveGlobalKeys = new Set<string>();
+const liveMouseWheelPulse = { up: 0, down: 0 };
+const liveMouseDelta = { x: 0, y: 0, lastAt: 0 };
 let globalListenersBound = false;
 
 function ensureGlobalInputListeners() {
@@ -175,9 +177,27 @@ function ensureGlobalInputListeners() {
   window.addEventListener('mouseup', (e) => {
     liveMouseButtons.delete(e.button);
   }, { passive: true });
+  window.addEventListener('wheel', (e) => {
+    if (!getPlatformInputState().showKeyboardCommands) return;
+    const now = performance.now();
+    if (e.deltaY < 0) liveMouseWheelPulse.up = now;
+    else if (e.deltaY > 0) liveMouseWheelPulse.down = now;
+  }, { passive: true });
+  window.addEventListener('mousemove', (e) => {
+    if (!getPlatformInputState().showKeyboardCommands) return;
+    const locked = Boolean(document.pointerLockElement);
+    const dragging = liveMouseButtons.has(2) || liveMouseButtons.has(1);
+    if (locked || dragging) {
+      liveMouseDelta.x += e.movementX || 0;
+      liveMouseDelta.y += e.movementY || 0;
+      liveMouseDelta.lastAt = performance.now();
+    }
+  }, { passive: true });
   const clearAll = () => {
     liveMouseButtons.clear();
     liveGlobalKeys.clear();
+    liveMouseDelta.x = 0;
+    liveMouseDelta.y = 0;
   };
   window.addEventListener('blur', clearAll);
   document.addEventListener('visibilitychange', () => {
@@ -186,6 +206,36 @@ function ensureGlobalInputListeners() {
 }
 
 ensureGlobalInputListeners();
+
+/** Consumes accumulated mouse look delta (used in Play Mode when pointer is locked or dragging RMB/MMB). */
+export function consumeMouseLookDelta(): { x: number; y: number } {
+  ensureGlobalInputListeners();
+  const x = liveMouseDelta.x;
+  const y = liveMouseDelta.y;
+  liveMouseDelta.x = 0;
+  liveMouseDelta.y = 0;
+  return { x, y };
+}
+
+/** Reads right analog stick (axes 2 & 3) for gamepad camera look. */
+export function getGamepadLookVector(deadzone = 0.15): { x: number; y: number } {
+  const pads = getConnectedGamepads();
+  if (!pads.length) return { x: 0, y: 0 };
+  const dz = Math.max(0.05, Math.min(0.6, deadzone));
+  let bestX = 0;
+  let bestY = 0;
+  for (const gp of pads) {
+    const rx = gp.axes[2] ?? 0;
+    const ry = gp.axes[3] ?? 0;
+    const ax = Math.abs(rx) > dz ? Math.sign(rx) * Math.min(1, (Math.abs(rx) - dz) / Math.max(1e-4, 1 - dz)) : 0;
+    const ay = Math.abs(ry) > dz ? Math.sign(ry) * Math.min(1, (Math.abs(ry) - dz) / Math.max(1e-4, 1 - dz)) : 0;
+    if (Math.hypot(ax, ay) > Math.hypot(bestX, bestY)) {
+      bestX = ax;
+      bestY = ay;
+    }
+  }
+  return { x: bestX, y: bestY };
+}
 
 export function getConnectedGamepads(): Gamepad[] {
   if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return [];
@@ -205,8 +255,8 @@ export function getInputActionStrength(
   opts?: { allowGamepad?: boolean },
 ): number {
   ensureGlobalInputListeners();
-  const list = inputMap && inputMap.length ? inputMap : DEFAULT_INPUT_MAP;
-  const entry = list.find((a) => a.name === actionName);
+  if (!Array.isArray(inputMap) || inputMap.length === 0) return 0;
+  const entry = inputMap.find((a) => a.name === actionName);
   if (!entry) return 0;
 
   const allowKbdMouse = getPlatformInputState().showKeyboardCommands;
@@ -225,6 +275,19 @@ export function getInputActionStrength(
     } else if (b.kind === 'mouse') {
       if (!allowKbdMouse) continue;
       if (liveMouseButtons.has(b.button)) return 1;
+    } else if (b.kind === 'mouse_wheel') {
+      if (!allowKbdMouse) continue;
+      const now = performance.now();
+      const ts = b.dir < 0 ? liveMouseWheelPulse.up : liveMouseWheelPulse.down;
+      if (ts > 0 && now - ts < 160) return 1;
+    } else if (b.kind === 'mouse_axis') {
+      if (!allowKbdMouse) continue;
+      const now = performance.now();
+      if (now - liveMouseDelta.lastAt < 80) {
+        const v = b.axis === 'x' ? liveMouseDelta.x : liveMouseDelta.y;
+        if (b.dir < 0 && v < -1.5) maxStrength = Math.max(maxStrength, Math.min(1, -v / 18));
+        if (b.dir > 0 && v > 1.5) maxStrength = Math.max(maxStrength, Math.min(1, v / 18));
+      }
     } else if (b.kind === 'gamepad_button') {
       for (const gp of gamepads) {
         const btn = gp.buttons[b.index];
@@ -337,6 +400,10 @@ export function formatInputBinding(binding: InputBinding): string {
       return binding.code;
     case 'mouse':
       return `Mouse · ${MOUSE_BTN_LABELS[binding.button] ?? `Botão ${binding.button}`}`;
+    case 'mouse_wheel':
+      return `Mouse · Roda ${binding.dir < 0 ? '↑' : '↓'}`;
+    case 'mouse_axis':
+      return `Mouse · Eixo ${binding.axis.toUpperCase()} ${binding.dir < 0 ? '−' : '+'}`;
     case 'gamepad_button':
       return `Controle · ${GAMEPAD_BTN_LABELS[binding.index] ?? `Botão ${binding.index}`}`;
     case 'gamepad_axis': {
@@ -357,6 +424,8 @@ export function bindingEquals(a: InputBinding, b: InputBinding): boolean {
   if (a.kind !== b.kind) return false;
   if (a.kind === 'key' && b.kind === 'key') return a.code === b.code;
   if (a.kind === 'mouse' && b.kind === 'mouse') return a.button === b.button;
+  if (a.kind === 'mouse_wheel' && b.kind === 'mouse_wheel') return a.dir === b.dir;
+  if (a.kind === 'mouse_axis' && b.kind === 'mouse_axis') return a.axis === b.axis && a.dir === b.dir;
   if (a.kind === 'gamepad_button' && b.kind === 'gamepad_button') return a.index === b.index;
   if (a.kind === 'gamepad_axis' && b.kind === 'gamepad_axis') return a.axis === b.axis && a.dir === b.dir;
   return false;

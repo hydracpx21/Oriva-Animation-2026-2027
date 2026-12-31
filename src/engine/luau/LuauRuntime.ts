@@ -9,20 +9,58 @@ import type {
 } from '../../types';
 import type { BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
 import { engineEvents } from '../core/EventBus';
+import {
+  consumeMouseLookDelta,
+  getGamepadLookVector,
+  getInputActionStrength,
+  getInputAxis,
+  getInputVector,
+  isInputActionPressed,
+  resolveInputMap,
+} from '../input/inputMap';
 
 export interface LuauCompileCheckResult {
   valid: boolean;
   error?: string;
   line?: number;
+  column?: number;
+  durationMs?: number;
+}
+
+export interface LuauWatchedVariable {
+  name: string;
+  type: string;
+  value: string;
+}
+
+export interface LuauScriptRuntimeInfo {
+  id: string;
+  name: string;
+  runContext: LuauScriptRunContext;
+  targetObjectId: string | null;
+  started: boolean;
+  error: string | null;
+  errorLine?: number;
+  hooks: string[];
+  lastExecMs: number;
+  totalExecMs: number;
+  callCount: number;
+  pendingTimers: number;
+  globals: LuauWatchedVariable[];
 }
 
 export interface LuauDebugSnapshot {
   running: boolean;
+  paused: boolean;
   ready: boolean;
   clientVmActive: boolean;
   serverVmActive: boolean;
   activeScriptCount: number;
   errorCount: number;
+  elapsedSec: number;
+  frameCount: number;
+  lastFrameMs: number;
+  scripts: LuauScriptRuntimeInfo[];
   logs: LuauLogEntry[];
   scriptErrors: Record<string, string>;
 }
@@ -30,6 +68,7 @@ export interface LuauDebugSnapshot {
 interface CompiledScriptInstance {
   script: LuauScriptAsset;
   envTable: Record<string, any>;
+  luauEnv: any;
   timeTable: { deltaTime: number; elapsed: number; frame: number };
   startFn?: (...args: any[]) => any;
   updateFn?: (...args: any[]) => any;
@@ -37,22 +76,132 @@ interface CompiledScriptInstance {
   onCollisionFn?: (...args: any[]) => any;
   onTriggerFn?: (...args: any[]) => any;
   onKeyDownFn?: (...args: any[]) => any;
+  onKeyUpFn?: (...args: any[]) => any;
+  onActionPressedFn?: (...args: any[]) => any;
   onDestroyFn?: (...args: any[]) => any;
+  hooks: string[];
   started: boolean;
   error: string | null;
-  timers: Array<{ remaining: number; fn: (...args: any[]) => any }>;
+  lastExecMs: number;
+  totalExecMs: number;
+  callCount: number;
+  timers: Array<{ id: number; remaining: number; cancelled: boolean; fn: (...args: any[]) => any }>;
 }
 
 type LogListener = (entry: LuauLogEntry) => void;
 
-const MAX_LOGS = 200;
+const MAX_LOGS = 250;
 const MAX_REMOTE_QUEUE = 128;
+const HOOK_NAMES = [
+  'Start',
+  'Update',
+  'FixedUpdate',
+  'OnCollision',
+  'OnTrigger',
+  'OnKeyDown',
+  'OnKeyUp',
+  'OnActionPressed',
+  'OnDestroy',
+] as const;
+const HOOK_NAME_SET = new Set<string>(HOOK_NAMES);
 
 const ISOLATED_RUNNER_LUA = `
 return function(chunk, sandbox)
   local base = getfenv(1)
+  local function __unpackList(r)
+    if r == nil then return {} end
+    local n = r.n
+    if type(n) ~= "number" then return {} end
+    local out = {}
+    for i = 1, n do
+      out[i] = r["_" .. i]
+    end
+    return out
+  end
+  local function __wrapObj(h)
+    if h == nil then return nil end
+    local w
+    w = setmetatable({}, {
+      __index = function(_, k)
+        if k == "GetChildren" then
+          return function(self)
+            local list = __unpackList(h.GetChildren())
+            for i = 1, #list do list[i] = __wrapObj(list[i]) end
+            return list
+          end
+        end
+        if k == "GetParent" then
+          return function(self)
+            return __wrapObj(h.GetParent())
+          end
+        end
+        local v = h[k]
+        if type(v) == "function" then
+          return function(...)
+            local first = select(1, ...)
+            if first == w then
+              return v(select(2, ...))
+            end
+            return v(...)
+          end
+        end
+        return v
+      end
+    })
+    return w
+  end
+  local __rawGame = sandbox.game
+  local __wrappedGame
+  __wrappedGame = __rawGame and setmetatable({}, {
+    __index = function(_, k)
+      if k == "GetObjects" then
+        return function(self)
+          local list = __unpackList(__rawGame.GetObjects())
+          for i = 1, #list do list[i] = __wrapObj(list[i]) end
+          return list
+        end
+      end
+      if k == "GetObjectsByTag" then
+        return function(self, tag)
+          local a = (self == __wrappedGame) and tag or self
+          local list = __unpackList(__rawGame.GetObjectsByTag(a))
+          for i = 1, #list do list[i] = __wrapObj(list[i]) end
+          return list
+        end
+      end
+      if k == "GetObject" or k == "FindObjectByTag" or k == "GetPlayer" or k == "Spawn" then
+        return function(...)
+          local first = select(1, ...)
+          if first == __wrappedGame then
+            return __wrapObj(__rawGame[k](select(2, ...)))
+          end
+          return __wrapObj(__rawGame[k](...))
+        end
+      end
+      local v = __rawGame[k]
+      if type(v) == "function" then
+        return function(...)
+          local first = select(1, ...)
+          if first == __wrappedGame then
+            return v(select(2, ...))
+          end
+          return v(...)
+        end
+      end
+      return v
+    end
+  }) or nil
+  local __rawScript = sandbox.script
+  local __wrappedScript = __rawScript and setmetatable({}, {
+    __index = function(_, k)
+      if k == "object" then return __wrapObj(__rawScript.object) end
+      return __rawScript[k]
+    end
+  }) or nil
   local env = setmetatable({}, {
     __index = function(_, k)
+      if k == "game" and __wrappedGame then return __wrappedGame end
+      if k == "script" and __wrappedScript then return __wrappedScript end
       local v = sandbox[k]
       if v ~= nil then return v end
       return base[k]
@@ -61,14 +210,14 @@ return function(chunk, sandbox)
   setfenv(chunk, env)
   chunk()
   local hooks = {}
-  local names = {"Start", "Update", "FixedUpdate", "OnCollision", "OnTrigger", "OnKeyDown", "OnDestroy"}
+  local names = {"Start", "Update", "FixedUpdate", "OnCollision", "OnTrigger", "OnKeyDown", "OnKeyUp", "OnActionPressed", "OnDestroy"}
   for _, n in ipairs(names) do
     local fn = rawget(env, n)
     if type(fn) == "function" then
       hooks[n] = fn
     end
   end
-  return hooks
+  return hooks, env
 end
 `;
 
@@ -97,9 +246,16 @@ export function parseLuauErrorLine(msg: string): number | undefined {
   return Number.isFinite(line) && line > 0 ? line : undefined;
 }
 
+export function parseLuauErrorColumn(msg: string): number | undefined {
+  if (!msg) return undefined;
+  const m = msg.match(/:(\d+):(\d+):/);
+  if (!m) return undefined;
+  const col = Number(m[2]);
+  return Number.isFinite(col) && col > 0 ? col : undefined;
+}
+
 export function formatLuauErrorMessage(raw: string): string {
-  const cleaned = raw.replace(/\[string "([^"]*)"\]:(\d+):/g, '$1:$2:').trim();
-  return cleaned;
+  return raw.replace(/\[string "([^"]*)"\]:(\d+):/g, '$1:$2:').trim();
 }
 
 function isInternalInteropNoise(message: string): boolean {
@@ -114,6 +270,7 @@ function formatLuauPrintArg(value: unknown, depth = 0): string {
   if (value === null || value === undefined) return 'nil';
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'function') return 'function';
   if (depth >= 2) return '{...}';
 
   if (Array.isArray(value)) {
@@ -135,7 +292,7 @@ function formatLuauPrintArg(value: unknown, depth = 0): string {
     const anyVal = value as any;
     if (typeof anyVal.keys === 'function' && typeof anyVal.get === 'function') {
       try {
-        const keys = anyVal.keys() as any[];
+        const keys = Array.from(anyVal.keys());
         const parts: string[] = [];
         for (const k of keys) {
           parts.push(`${String(k)} = ${formatLuauPrintArg(anyVal.get(k), depth + 1)}`);
@@ -158,15 +315,104 @@ function formatLuauPrintArg(value: unknown, depth = 0): string {
   return String(value);
 }
 
-function safeCloneJson(value: unknown): unknown {
+function safeCloneJson(value: unknown, depth = 0, seen?: WeakSet<object>): unknown {
   if (value === null || value === undefined) return value;
   const t = typeof value;
   if (t === 'number' || t === 'string' || t === 'boolean') return value;
-  try {
-    return JSON.parse(JSON.stringify(value));
-  } catch {
-    return String(value);
+  if (t === 'function' || t === 'symbol' || t === 'bigint') return undefined;
+  if (depth > 16) return undefined;
+  if (t === 'object') {
+    const obj = value as any;
+    const tracker = seen ?? new WeakSet<object>();
+    if (tracker.has(obj)) return undefined;
+    tracker.add(obj);
+    // luau-web exposes Lua tables as JS proxies with .keys() and .get(k)
+    if (typeof obj.keys === 'function' && typeof obj.get === 'function') {
+      try {
+        const entries: Array<[string | number, unknown]> = [];
+        let allSeqInt = true;
+        let maxIdx = 0;
+        let count = 0;
+        for (const rawKey of obj.keys()) {
+          if (count++ >= 256) break;
+          const v = safeCloneJson(obj.get(rawKey), depth + 1, tracker);
+          if (v === undefined) continue;
+          if (typeof rawKey === 'number' && Number.isInteger(rawKey) && rawKey >= 1) {
+            if (rawKey > maxIdx) maxIdx = rawKey;
+            entries.push([rawKey, v]);
+          } else {
+            allSeqInt = false;
+            entries.push([String(rawKey), v]);
+          }
+        }
+        if (allSeqInt && entries.length > 0 && maxIdx === entries.length) {
+          const arr = new Array(maxIdx);
+          for (const [k, v] of entries) arr[(k as number) - 1] = v;
+          return arr;
+        }
+        const plain: Record<string, unknown> = {};
+        for (const [k, v] of entries) plain[String(k)] = v;
+        return plain;
+      } catch {
+        return {};
+      }
+    }
+    if (Array.isArray(obj)) {
+      return obj.slice(0, 256).map((item) => safeCloneJson(item, depth + 1, tracker));
+    }
+    const plain: Record<string, unknown> = {};
+    let count = 0;
+    for (const k of Object.keys(obj)) {
+      if (count++ >= 256) break;
+      const v = safeCloneJson(obj[k], depth + 1, tracker);
+      if (v !== undefined) plain[k] = v;
+    }
+    return plain;
   }
+  return String(value);
+}
+
+function readLuauGlobals(env: any): LuauWatchedVariable[] {
+  if (!env || typeof env.keys !== 'function' || typeof env.get !== 'function') return [];
+  const out: LuauWatchedVariable[] = [];
+  try {
+    for (const rawKey of env.keys()) {
+      const name = String(rawKey);
+      if (HOOK_NAME_SET.has(name)) continue;
+      const val = env.get(rawKey);
+      const t = val === null || val === undefined ? 'nil' : typeof val;
+      if (t === 'function') continue;
+      const typeLabel =
+        val instanceof Map
+          ? 'table'
+          : Array.isArray(val)
+            ? 'array'
+            : t === 'object' && val !== null
+              ? 'table'
+              : t;
+      out.push({
+        name,
+        type: typeLabel,
+        value: formatLuauPrintArg(val),
+      });
+      if (out.length >= 40) break;
+    }
+  } catch {
+    // Ignore transient env inspection issues
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function readVecComponent(obj: any, key: 'x' | 'y' | 'z'): number {
+  if (!obj) return 0;
+  const raw = typeof obj.get === 'function' ? obj.get(key) : obj[key];
+  return Number(raw) || 0;
+}
+
+function packLuaList(items: any[]): Record<string, any> {
+  const out: Record<string, any> = { n: items.length };
+  for (let i = 0; i < items.length; i++) out[`_${i + 1}`] = items[i];
+  return out;
 }
 
 /**
@@ -194,7 +440,7 @@ function withColonSupport<T extends Record<string, any>>(obj: T, useMutable = fa
   return target;
 }
 
-// Shared serialized compiler state for fast real-time syntax checking via official Luau WASM.
+// Shared serialized compiler state for real-time syntax checking via official Luau WASM.
 let sharedCompilerState: LuauState | null = null;
 let compileQueue: Promise<void> = Promise.resolve();
 
@@ -221,20 +467,23 @@ export function compileLuauScript(
   const safeChunk = (chunkName || 'script.luau').trim() || 'script.luau';
 
   const run = async (): Promise<LuauCompileCheckResult> => {
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
       const state = await getCompilerState();
       const result = state.loadstring(normalized, safeChunk, false);
+      const durationMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
       if (typeof result === 'string') {
         const cleaned = formatLuauErrorMessage(result);
         return {
           valid: false,
           error: cleaned,
           line: parseLuauErrorLine(result) ?? parseLuauErrorLine(cleaned),
+          column: parseLuauErrorColumn(result) ?? parseLuauErrorColumn(cleaned),
+          durationMs,
         };
       }
-      return { valid: true };
+      return { valid: true, durationMs };
     } catch (err) {
-      // Reset compiler state on fatal WASM error so subsequent checks recover cleanly
       try {
         if (sharedCompilerState && !sharedCompilerState.destroyed) {
           sharedCompilerState.destroy();
@@ -243,12 +492,15 @@ export function compileLuauScript(
         // Ignore cleanup failure
       }
       sharedCompilerState = null;
+      const durationMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
       const raw = err instanceof Error ? err.message : String(err);
       const cleaned = formatLuauErrorMessage(raw);
       return {
         valid: false,
         error: cleaned,
         line: parseLuauErrorLine(raw) ?? parseLuauErrorLine(cleaned),
+        column: parseLuauErrorColumn(raw) ?? parseLuauErrorColumn(cleaned),
+        durationMs,
       };
     }
   };
@@ -281,21 +533,69 @@ export class LuauRuntime {
   private customEventQueue: Array<{ name: string; payload?: unknown }> = [];
   private logs: LuauLogEntry[] = [];
   private logListeners = new Set<LogListener>();
-  private prevKeysDown = new Set<string>();
+  private liveKeysDown = new Set<string>();
+  private pendingKeyDowns: string[] = [];
+  private pendingKeyUps: string[] = [];
+  private prevKeysFallback = new Set<string>();
+  private prevActionsDown = new Set<string>();
+  private keyListenersAttached = false;
   private unsubscribes: Array<() => void> = [];
   private initPromise: Promise<void> | null = null;
   private initGeneration = 0;
   private isReady = false;
   private isBusy = false;
+  private paused = false;
   private elapsedSec = 0;
   private fixedAccum = 0;
   private frameCounter = 0;
+  private lastFrameMs = 0;
   private currentHost: BlueprintExecutionHost | null = null;
   private currentProject: Project | null = null;
   private logCounter = 0;
+  private timerCounter = 0;
 
   constructor() {
     this.bindEngineEvents();
+  }
+
+  private onWinKeyDown = (e: KeyboardEvent) => {
+    const code = e.code || e.key;
+    if (!code) return;
+    if (!this.liveKeysDown.has(code)) {
+      this.liveKeysDown.add(code);
+      if (this.pendingKeyDowns.length < 64) this.pendingKeyDowns.push(code);
+    }
+  };
+
+  private onWinKeyUp = (e: KeyboardEvent) => {
+    const code = e.code || e.key;
+    if (!code) return;
+    if (this.liveKeysDown.delete(code)) {
+      if (this.pendingKeyUps.length < 64) this.pendingKeyUps.push(code);
+    }
+  };
+
+  private onWinBlur = () => {
+    for (const k of this.liveKeysDown) {
+      if (this.pendingKeyUps.length < 64) this.pendingKeyUps.push(k);
+    }
+    this.liveKeysDown.clear();
+  };
+
+  private attachKeyListeners() {
+    if (this.keyListenersAttached || typeof window === 'undefined') return;
+    window.addEventListener('keydown', this.onWinKeyDown);
+    window.addEventListener('keyup', this.onWinKeyUp);
+    window.addEventListener('blur', this.onWinBlur);
+    this.keyListenersAttached = true;
+  }
+
+  private detachKeyListeners() {
+    if (!this.keyListenersAttached || typeof window === 'undefined') return;
+    window.removeEventListener('keydown', this.onWinKeyDown);
+    window.removeEventListener('keyup', this.onWinKeyUp);
+    window.removeEventListener('blur', this.onWinBlur);
+    this.keyListenersAttached = false;
   }
 
   private bindEngineEvents() {
@@ -328,6 +628,94 @@ export class LuauRuntime {
 
   clearLogs() {
     this.logs = [];
+  }
+
+  setPaused(paused: boolean) {
+    this.paused = Boolean(paused);
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  /**
+   * Executes a single simulation frame while paused (real step-frame debugger control).
+   */
+  stepSingleFrame(dt = 1 / 60): boolean {
+    if (!this.isReady || this.isBusy || this.instances.size === 0 || !this.currentHost) {
+      return false;
+    }
+    const clampedDt = Math.max(0.0001, Math.min(0.1, dt));
+    this.isBusy = true;
+    this.elapsedSec += clampedDt;
+    this.frameCounter++;
+    this.fixedAccum += clampedDt;
+    const gen = this.initGeneration;
+    const host = this.currentHost;
+    void this.runFrameAsync(clampedDt, host, gen).finally(() => {
+      if (gen === this.initGeneration) this.isBusy = false;
+    });
+    return true;
+  }
+
+  /**
+   * Hot-reloads a single Luau script inside the running VM (calls old OnDestroy, swaps hooks).
+   */
+  async reloadScript(script: LuauScriptAsset): Promise<boolean> {
+    if (!this.isReady) return false;
+    const gen = this.initGeneration;
+    const existing = this.instances.get(script.id);
+    if (existing) {
+      await this.invokeOnDestroy(existing);
+      this.removeHandlersForInstance(existing);
+      this.instances.delete(script.id);
+    }
+    if (!script.enabled) return true;
+
+    let vm = script.runContext === 'server' ? this.serverVm : this.clientVm;
+    let runner = script.runContext === 'server' ? this.serverRunner : this.clientRunner;
+    if (!vm || vm.destroyed || !runner) {
+      const created = await LuauState.createAsync({});
+      silenceLuauInteropWarnings();
+      const rRes = await created.loadstring(
+        ISOLATED_RUNNER_LUA,
+        script.runContext === 'server' ? '__prism_server_runner' : '__prism_client_runner',
+        true,
+      )();
+      if (gen !== this.initGeneration) {
+        try { created.destroy(); } catch { /* noop */ }
+        return false;
+      }
+      const rFn = Array.isArray(rRes) ? rRes[0] : rRes;
+      if (script.runContext === 'server') {
+        this.serverVm = created;
+        this.serverRunner = rFn;
+      } else {
+        this.clientVm = created;
+        this.clientRunner = rFn;
+      }
+      vm = created;
+      runner = rFn;
+    }
+
+    const ok = await this.loadScriptIntoVm(script, vm, runner!, gen);
+    if (ok) {
+      this.pushLog(script.id, script.name, script.runContext, 'info', 'Script recarregado (hot-reload).');
+    }
+    return ok;
+  }
+
+  private removeHandlersForInstance(inst: CompiledScriptInstance) {
+    const prune = (map: Map<string, Array<{ inst: CompiledScriptInstance; fn: (...args: any[]) => any }>>) => {
+      for (const [k, list] of map.entries()) {
+        const next = list.filter((h) => h.inst !== inst);
+        if (next.length === 0) map.delete(k);
+        else map.set(k, next);
+      }
+    };
+    prune(this.serverRemoteHandlers);
+    prune(this.clientRemoteHandlers);
+    prune(this.customEventHandlers);
   }
 
   private pushLog(
@@ -375,30 +763,64 @@ export class LuauRuntime {
 
   getDebugSnapshot(): LuauDebugSnapshot {
     const scriptErrors: Record<string, string> = {};
+    const scripts: LuauScriptRuntimeInfo[] = [];
     let errorCount = 0;
     for (const inst of this.instances.values()) {
       if (inst.error) {
         scriptErrors[inst.script.id] = inst.error;
         errorCount++;
       }
+      scripts.push({
+        id: inst.script.id,
+        name: inst.script.name,
+        runContext: inst.script.runContext,
+        targetObjectId: inst.script.targetObjectId,
+        started: inst.started,
+        error: inst.error,
+        errorLine: inst.error ? parseLuauErrorLine(inst.error) : undefined,
+        hooks: inst.hooks,
+        lastExecMs: inst.lastExecMs,
+        totalExecMs: inst.totalExecMs,
+        callCount: inst.callCount,
+        pendingTimers: inst.timers.filter((t) => !t.cancelled).length,
+        globals: readLuauGlobals(inst.luauEnv),
+      });
     }
     return {
-      running: this.isReady,
+      running: this.isReady && !this.paused,
+      paused: this.paused,
       ready: this.isReady,
       clientVmActive: Boolean(this.clientVm && !this.clientVm.destroyed),
       serverVmActive: Boolean(this.serverVm && !this.serverVm.destroyed),
       activeScriptCount: this.instances.size,
       errorCount,
+      elapsedSec: this.elapsedSec,
+      frameCount: this.frameCounter,
+      lastFrameMs: this.lastFrameMs,
+      scripts,
       logs: [...this.logs],
       scriptErrors,
     };
   }
 
-  reset() {
+  private async invokeOnDestroy(inst: CompiledScriptInstance) {
+    if (!inst.onDestroyFn || inst.error) return;
+    const vm = inst.script.runContext === 'server' ? this.serverVm : this.clientVm;
+    if (!vm || vm.destroyed) return;
+    try {
+      await inst.onDestroyFn();
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : String(err);
+      this.pushLog(inst.script.id, inst.script.name, inst.script.runContext, 'error', raw);
+    }
+  }
+
+  private clearRuntimeState() {
     this.initGeneration++;
     this.initPromise = null;
     this.isReady = false;
     this.isBusy = false;
+    this.paused = false;
     this.serverRunner = null;
     this.clientRunner = null;
     this.instances.clear();
@@ -410,10 +832,16 @@ export class LuauRuntime {
     this.collisionQueue = [];
     this.triggerQueue = [];
     this.customEventQueue = [];
-    this.prevKeysDown.clear();
+    this.liveKeysDown.clear();
+    this.pendingKeyDowns = [];
+    this.pendingKeyUps = [];
+    this.prevKeysFallback.clear();
+    this.prevActionsDown.clear();
     this.elapsedSec = 0;
     this.fixedAccum = 0;
     this.frameCounter = 0;
+    this.lastFrameMs = 0;
+    this.detachKeyListeners();
     try {
       if (this.serverVm && !this.serverVm.destroyed) this.serverVm.destroy();
     } catch {
@@ -426,6 +854,33 @@ export class LuauRuntime {
     }
     this.serverVm = null;
     this.clientVm = null;
+  }
+
+  /**
+   * Gracefully runs every script's OnDestroy hook before tearing down the VMs.
+   */
+  async shutdown(): Promise<void> {
+    const toDestroy = [...this.instances.values()].filter((i) => i.started && i.onDestroyFn && !i.error);
+    for (const inst of toDestroy) {
+      await this.invokeOnDestroy(inst);
+    }
+    this.clearRuntimeState();
+  }
+
+  reset() {
+    // Attempt synchronous invocation of OnDestroy hooks before destroying VMs
+    for (const inst of this.instances.values()) {
+      if (!inst.started || !inst.onDestroyFn || inst.error) continue;
+      try {
+        const res = inst.onDestroyFn();
+        if (res && typeof res.catch === 'function') {
+          res.catch(() => { /* swallow during teardown */ });
+        }
+      } catch {
+        /* swallow during teardown */
+      }
+    }
+    this.clearRuntimeState();
   }
 
   dispose() {
@@ -450,6 +905,14 @@ export class LuauRuntime {
     return out;
   }
 
+  private resolveActiveInputMap() {
+    const fromHost = this.currentHost?.getInputMap?.();
+    if (Array.isArray(fromHost)) return resolveInputMap(fromHost);
+    const fromProj = this.currentProject?.inputMap;
+    if (Array.isArray(fromProj)) return resolveInputMap(fromProj);
+    return [];
+  }
+
   private makeObjectHandle(objectId: string) {
     const getProj = () => this.currentProject;
     const getHost = () => this.currentHost;
@@ -463,12 +926,42 @@ export class LuauRuntime {
         id: resolvedId,
         name: objMeta?.name ?? resolvedId,
         kind: objMeta?.kind ?? 'empty',
+        GetName: () => findObj()?.name ?? resolvedId,
+        GetKind: () => findObj()?.kind ?? 'empty',
+        GetParent: () => {
+          const pid = findObj()?.parentId;
+          return pid ? this.makeObjectHandle(pid) : null;
+        },
+        GetChildren: () => {
+          const proj = getProj();
+          if (!proj) return packLuaList([]);
+          return packLuaList(
+            proj.objects
+              .filter((o) => o.parentId === resolvedId)
+              .map((o) => this.makeObjectHandle(o.id)),
+          );
+        },
+        HasTag: (tag: string) => {
+          const t = String(tag ?? '').trim();
+          return Boolean(t && findObj()?.tags?.includes(t));
+        },
+        Destroy: () => {
+          getHost()?.destroyObject?.(resolvedId);
+        },
         GetPosition: () => {
           const p = getHost()?.getPosition(resolvedId) ?? [0, 0, 0];
           return { x: p[0], y: p[1], z: p[2] };
         },
         SetPosition: (x: number, y: number, z: number) => {
           getHost()?.setPosition(resolvedId, Number(x) || 0, Number(y) || 0, Number(z) || 0);
+        },
+        GetPosition2D: () => {
+          const p = getHost()?.getPosition(resolvedId) ?? [0, 0, 0];
+          return { x: p[0], y: p[1] };
+        },
+        SetPosition2D: (x: number, y: number) => {
+          const cur = getHost()?.getPosition(resolvedId) ?? [0, 0, 0];
+          getHost()?.setPosition(resolvedId, Number(x) || 0, Number(y) || 0, cur[2]);
         },
         Move: (dx: number, dy: number, dz: number) => {
           getHost()?.move(resolvedId, Number(dx) || 0, Number(dy) || 0, Number(dz) || 0);
@@ -560,6 +1053,9 @@ export class LuauRuntime {
         SetExpression: (expr: string, weight: number) => {
           getHost()?.setExpression?.(resolvedId, expr as keyof ExpressionWeights, Number(weight) || 0);
         },
+        PlayAnimation: (actionId: string, speed = 1, loop = true) => {
+          getHost()?.playAnimation?.(String(actionId), { speed: Number(speed) || 1, loop: Boolean(loop) });
+        },
         SetActiveCamera: () => getHost()?.setActiveCamera?.(resolvedId),
         SetFOV: (fov: number) => getHost()?.setCameraFov?.(resolvedId, Number(fov) || 50),
         SetText: (text: string) => getHost()?.setUiText?.(resolvedId, String(text ?? '')),
@@ -583,13 +1079,7 @@ export class LuauRuntime {
     const remoteApi = withColonSupport({
       FireServer: (eventName: string, payload?: unknown) => {
         if (runContext === 'server') {
-          this.pushLog(
-            ownerScript.id,
-            ownerScript.name,
-            runContext,
-            'warn',
-            'FireServer ignorado dentro da VM Server.',
-          );
+          this.pushLog(ownerScript.id, ownerScript.name, runContext, 'warn', 'FireServer ignorado dentro da VM Server.');
           return;
         }
         if (this.pendingToServer.length < MAX_REMOTE_QUEUE) {
@@ -598,13 +1088,7 @@ export class LuauRuntime {
       },
       OnServerEvent: (eventName: string, fn: (...args: any[]) => any) => {
         if (runContext === 'client') {
-          this.pushLog(
-            ownerScript.id,
-            ownerScript.name,
-            runContext,
-            'warn',
-            'OnServerEvent só pode ser registrado na VM Server.',
-          );
+          this.pushLog(ownerScript.id, ownerScript.name, runContext, 'warn', 'OnServerEvent só pode ser registrado na VM Server.');
           return;
         }
         if (typeof fn !== 'function') return;
@@ -614,13 +1098,7 @@ export class LuauRuntime {
       },
       FireClient: (eventName: string, payload?: unknown) => {
         if (runContext === 'client') {
-          this.pushLog(
-            ownerScript.id,
-            ownerScript.name,
-            runContext,
-            'warn',
-            'FireClient ignorado dentro da VM Client.',
-          );
+          this.pushLog(ownerScript.id, ownerScript.name, runContext, 'warn', 'FireClient ignorado dentro da VM Client.');
           return;
         }
         if (this.pendingToClient.length < MAX_REMOTE_QUEUE) {
@@ -629,13 +1107,7 @@ export class LuauRuntime {
       },
       OnClientEvent: (eventName: string, fn: (...args: any[]) => any) => {
         if (runContext === 'server') {
-          this.pushLog(
-            ownerScript.id,
-            ownerScript.name,
-            runContext,
-            'warn',
-            'OnClientEvent só pode ser registrado na VM Client.',
-          );
+          this.pushLog(ownerScript.id, ownerScript.name, runContext, 'warn', 'OnClientEvent só pode ser registrado na VM Client.');
           return;
         }
         if (typeof fn !== 'function') return;
@@ -655,9 +1127,24 @@ export class LuauRuntime {
         const foundId = host?.findObject?.(String(query), false);
         return foundId ? this.makeObjectHandle(foundId) : null;
       },
+      GetObjects: () => {
+        const proj = getProj();
+        if (!proj) return packLuaList([]);
+        return packLuaList(proj.objects.map((o) => this.makeObjectHandle(o.id)));
+      },
+      GetObjectCount: () => getProj()?.objects.length ?? 0,
+      GetEngineMode: () => (getProj()?.engineMode === '2d' ? '2d' : '3d'),
       FindObjectByTag: (tag: string) => {
         const foundId = getHost()?.findObject?.(String(tag), true);
-        return foundId ? this.makeObjectHandle(foundId) : null;
+        if (foundId) return this.makeObjectHandle(foundId);
+        const direct = getProj()?.objects.find((o) => o.tags?.includes(String(tag)));
+        return direct ? this.makeObjectHandle(direct.id) : null;
+      },
+      GetObjectsByTag: (tag: string) => {
+        const proj = getProj();
+        if (!proj) return packLuaList([]);
+        const t = String(tag);
+        return packLuaList(proj.objects.filter((o) => o.tags?.includes(t)).map((o) => this.makeObjectHandle(o.id)));
       },
       GetPlayer: () => {
         const pid = getHost()?.getPlayerId?.();
@@ -685,6 +1172,27 @@ export class LuauRuntime {
       },
     });
 
+    const makeVector2 = (x = 0, y = 0) => {
+      const vx = Number(x) || 0;
+      const vy = Number(y) || 0;
+      const mag = Math.hypot(vx, vy);
+      return withColonSupport({
+        x: vx,
+        y: vy,
+        magnitude: mag,
+        normalized: () => (mag > 1e-6 ? makeVector2(vx / mag, vy / mag) : makeVector2(0, 0)),
+        distance: (other: any) => Math.hypot(vx - readVecComponent(other, 'x'), vy - readVecComponent(other, 'y')),
+        dot: (other: any) => vx * readVecComponent(other, 'x') + vy * readVecComponent(other, 'y'),
+        lerp: (other: any, t: number) => {
+          const k = Number(t) || 0;
+          return makeVector2(
+            vx + (readVecComponent(other, 'x') - vx) * k,
+            vy + (readVecComponent(other, 'y') - vy) * k,
+          );
+        },
+      });
+    };
+
     const makeVector3 = (x = 0, y = 0, z = 0) => {
       const vx = Number(x) || 0;
       const vy = Number(y) || 0;
@@ -695,35 +1203,33 @@ export class LuauRuntime {
         y: vy,
         z: vz,
         magnitude: mag,
-        distance: (other: any) => {
-          const ox = typeof other?.get === 'function' ? other.get('x') : other?.x;
-          const oy = typeof other?.get === 'function' ? other.get('y') : other?.y;
-          const oz = typeof other?.get === 'function' ? other.get('z') : other?.z;
-          return Math.hypot(vx - (Number(ox) || 0), vy - (Number(oy) || 0), vz - (Number(oz) || 0));
-        },
-        dot: (other: any) => {
-          const ox = typeof other?.get === 'function' ? other.get('x') : other?.x;
-          const oy = typeof other?.get === 'function' ? other.get('y') : other?.y;
-          const oz = typeof other?.get === 'function' ? other.get('z') : other?.z;
-          return vx * (Number(ox) || 0) + vy * (Number(oy) || 0) + vz * (Number(oz) || 0);
+        normalized: () => (mag > 1e-6 ? makeVector3(vx / mag, vy / mag, vz / mag) : makeVector3(0, 0, 0)),
+        distance: (other: any) =>
+          Math.hypot(
+            vx - readVecComponent(other, 'x'),
+            vy - readVecComponent(other, 'y'),
+            vz - readVecComponent(other, 'z'),
+          ),
+        dot: (other: any) =>
+          vx * readVecComponent(other, 'x') +
+          vy * readVecComponent(other, 'y') +
+          vz * readVecComponent(other, 'z'),
+        cross: (other: any) => {
+          const ox = readVecComponent(other, 'x');
+          const oy = readVecComponent(other, 'y');
+          const oz = readVecComponent(other, 'z');
+          return makeVector3(vy * oz - vz * oy, vz * ox - vx * oz, vx * oy - vy * ox);
         },
         lerp: (other: any, t: number) => {
-          const ox = typeof other?.get === 'function' ? other.get('x') : other?.x;
-          const oy = typeof other?.get === 'function' ? other.get('y') : other?.y;
-          const oz = typeof other?.get === 'function' ? other.get('z') : other?.z;
           const k = Number(t) || 0;
           return makeVector3(
-            vx + ((Number(ox) || 0) - vx) * k,
-            vy + ((Number(oy) || 0) - vy) * k,
-            vz + ((Number(oz) || 0) - vz) * k,
+            vx + (readVecComponent(other, 'x') - vx) * k,
+            vy + (readVecComponent(other, 'y') - vy) * k,
+            vz + (readVecComponent(other, 'z') - vz) * k,
           );
         },
       });
     };
-
-    const vector3Api = withColonSupport({
-      new: (x = 0, y = 0, z = 0) => makeVector3(x, y, z),
-    });
 
     const timeTable = Mutable({
       deltaTime: 0.016,
@@ -731,14 +1237,48 @@ export class LuauRuntime {
       frame: this.frameCounter,
     });
 
+    const isKeyPressedNow = (key: string) => {
+      const h = getHost();
+      if (!h || typeof key !== 'string') return false;
+      if (this.liveKeysDown.has(key) || h.isKeyDown(key)) return true;
+      if (key.startsWith('Key')) return h.isKeyDown(key.slice(3).toLowerCase());
+      if (key === 'Space') return h.isKeyDown(' ');
+      return false;
+    };
+
     const inputApi = withColonSupport({
-      IsKeyDown: (key: string) => {
-        const h = getHost();
-        if (!h || typeof key !== 'string') return false;
-        if (h.isKeyDown(key)) return true;
-        if (key.startsWith('Key')) return h.isKeyDown(key.slice(3).toLowerCase());
-        if (key === 'Space') return h.isKeyDown(' ');
-        return false;
+      IsKeyDown: isKeyPressedNow,
+      IsActionPressed: (action: string) => {
+        if (typeof window === 'undefined') return false;
+        return isInputActionPressed(String(action), this.resolveActiveInputMap(), this.liveKeysDown.size ? this.liveKeysDown : null);
+      },
+      GetActionStrength: (action: string) => {
+        if (typeof window === 'undefined') return 0;
+        return getInputActionStrength(String(action), this.resolveActiveInputMap(), this.liveKeysDown.size ? this.liveKeysDown : null);
+      },
+      GetAxis: (negAction: string, posAction: string) => {
+        if (typeof window === 'undefined') return 0;
+        return getInputAxis(String(negAction), String(posAction), this.resolveActiveInputMap(), this.liveKeysDown.size ? this.liveKeysDown : null);
+      },
+      GetVector: (negX: string, posX: string, negY: string, posY: string) => {
+        if (typeof window === 'undefined') return { x: 0, y: 0 };
+        const v = getInputVector(
+          String(negX),
+          String(posX),
+          String(negY),
+          String(posY),
+          this.resolveActiveInputMap(),
+          this.liveKeysDown.size ? this.liveKeysDown : null,
+        );
+        return { x: v.x, y: v.y };
+      },
+      GetMouseDelta: () => {
+        if (typeof window === 'undefined') return { x: 0, y: 0 };
+        return consumeMouseLookDelta();
+      },
+      GetGamepadVector: (deadzone = 0.15) => {
+        if (typeof window === 'undefined') return { x: 0, y: 0 };
+        return getGamepadLookVector(Number(deadzone) || 0.15);
       },
       GetMobileVector: () => {
         const m = getHost()?.getMobileInput?.();
@@ -759,6 +1299,7 @@ export class LuauRuntime {
           bodyId: hit.bodyId,
           distance: hit.distance,
           point: { x: hit.point[0], y: hit.point[1], z: hit.point[2] },
+          normal: hit.normal ? { x: hit.normal[0], y: hit.normal[1], z: hit.normal[2] } : { x: 0, y: 1, z: 0 },
         };
       },
       GetTerrainHeight: (x: number, z: number) =>
@@ -807,9 +1348,20 @@ export class LuauRuntime {
 
     const taskApi = withColonSupport({
       delay: (seconds: number, fn: (...args: any[]) => any) => {
-        if (typeof fn !== 'function') return;
+        if (typeof fn !== 'function') return null;
         const inst = getInstance();
-        inst.timers.push({ remaining: Math.max(0, Number(seconds) || 0), fn });
+        const entry = {
+          id: ++this.timerCounter,
+          remaining: Math.max(0, Number(seconds) || 0),
+          cancelled: false,
+          fn,
+        };
+        inst.timers.push(entry);
+        return withColonSupport({
+          cancel: () => {
+            entry.cancelled = true;
+          },
+        });
       },
     });
 
@@ -835,7 +1387,8 @@ export class LuauRuntime {
       Prism: { Remote: remoteApi, RunContext: runContext },
       Orvia: { Remote: remoteApi, RunContext: runContext },
       game: gameApi,
-      Vector3: vector3Api,
+      Vector2: withColonSupport({ new: (x = 0, y = 0) => makeVector2(x, y) }),
+      Vector3: withColonSupport({ new: (x = 0, y = 0, z = 0) => makeVector3(x, y, z) }),
       Time: timeTable,
       Input: inputApi,
       Physics: physicsApi,
@@ -857,6 +1410,64 @@ export class LuauRuntime {
     return { env, timeTable };
   }
 
+  private async loadScriptIntoVm(
+    sc: LuauScriptAsset,
+    vm: LuauState,
+    runner: (chunk: any, sandbox: any) => Promise<any>,
+    generation: number,
+  ): Promise<boolean> {
+    let instRef!: CompiledScriptInstance;
+    const { env, timeTable } = this.buildSandboxEnv(sc.runContext, sc, () => instRef);
+    instRef = {
+      script: sc,
+      envTable: env,
+      luauEnv: null,
+      timeTable,
+      hooks: [],
+      started: false,
+      error: null,
+      lastExecMs: 0,
+      totalExecMs: 0,
+      callCount: 0,
+      timers: [],
+    };
+    this.instances.set(sc.id, instRef);
+
+    try {
+      const normalizedSource = normalizeLuauSource(sc.source);
+      const chunk = vm.loadstring(normalizedSource, sc.name || 'script.luau', true);
+      const res = await runner(chunk, env);
+      if (generation !== this.initGeneration) return false;
+
+      const exportsObj = Array.isArray(res) ? res[0] : res;
+      const envObj = Array.isArray(res) ? res[1] : null;
+      instRef.luauEnv = envObj;
+
+      if (exportsObj && typeof exportsObj === 'object') {
+        const getExp = (key: string) =>
+          typeof exportsObj.get === 'function' ? exportsObj.get(key) : exportsObj[key];
+        instRef.startFn = getExp('Start');
+        instRef.updateFn = getExp('Update');
+        instRef.fixedUpdateFn = getExp('FixedUpdate');
+        instRef.onCollisionFn = getExp('OnCollision');
+        instRef.onTriggerFn = getExp('OnTrigger');
+        instRef.onKeyDownFn = getExp('OnKeyDown');
+        instRef.onKeyUpFn = getExp('OnKeyUp');
+        instRef.onActionPressedFn = getExp('OnActionPressed');
+        instRef.onDestroyFn = getExp('OnDestroy');
+        instRef.hooks = HOOK_NAMES.filter((n) => typeof getExp(n) === 'function');
+      }
+      return true;
+    } catch (err) {
+      if (generation !== this.initGeneration) return false;
+      const raw = err instanceof Error ? err.message : String(err);
+      const formatted = formatLuauErrorMessage(raw);
+      instRef.error = formatted;
+      this.pushLog(sc.id, sc.name, sc.runContext, 'error', raw);
+      return false;
+    }
+  }
+
   private async initializeForProject(project: Project, generation: number) {
     silenceLuauInteropWarnings();
     const scripts = this.collectScripts(project);
@@ -865,7 +1476,8 @@ export class LuauRuntime {
       return;
     }
 
-    // Silence luau-web internal warnings; real user print/warn/errors go through sandbox/catch.
+    this.attachKeyListeners();
+
     InternalLuauWasmModule.fprint = () => {};
     InternalLuauWasmModule.fprintwarn = (msg: any) => {
       const s = String(msg ?? '');
@@ -902,44 +1514,7 @@ export class LuauRuntime {
       const vm = sc.runContext === 'server' ? serverVm : clientVm;
       const runner = sc.runContext === 'server' ? this.serverRunner : this.clientRunner;
       if (!runner) continue;
-
-      let instRef!: CompiledScriptInstance;
-      const { env, timeTable } = this.buildSandboxEnv(sc.runContext, sc, () => instRef);
-      instRef = {
-        script: sc,
-        envTable: env,
-        timeTable,
-        started: false,
-        error: null,
-        timers: [],
-      };
-      this.instances.set(sc.id, instRef);
-
-      try {
-        const normalizedSource = normalizeLuauSource(sc.source);
-        const chunk = vm.loadstring(normalizedSource, sc.name || 'script.luau', true);
-        const res = await runner(chunk, env);
-        if (generation !== this.initGeneration) return;
-
-        const exportsObj = Array.isArray(res) ? res[0] : res;
-        if (exportsObj && typeof exportsObj === 'object') {
-          const getExp = (key: string) =>
-            typeof exportsObj.get === 'function' ? exportsObj.get(key) : exportsObj[key];
-          instRef.startFn = getExp('Start');
-          instRef.updateFn = getExp('Update');
-          instRef.fixedUpdateFn = getExp('FixedUpdate');
-          instRef.onCollisionFn = getExp('OnCollision');
-          instRef.onTriggerFn = getExp('OnTrigger');
-          instRef.onKeyDownFn = getExp('OnKeyDown');
-          instRef.onDestroyFn = getExp('OnDestroy');
-        }
-      } catch (err) {
-        if (generation !== this.initGeneration) return;
-        const raw = err instanceof Error ? err.message : String(err);
-        const formatted = formatLuauErrorMessage(raw);
-        instRef.error = formatted;
-        this.pushLog(sc.id, sc.name, sc.runContext, 'error', raw);
-      }
+      await this.loadScriptIntoVm(sc, vm, runner, generation);
     }
 
     if (generation === this.initGeneration) {
@@ -956,10 +1531,15 @@ export class LuauRuntime {
     if (!fn || inst.error || generation !== this.initGeneration) return;
     const vm = inst.script.runContext === 'server' ? this.serverVm : this.clientVm;
     if (!vm || vm.destroyed) return;
+    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     try {
       inst.timeTable.elapsed = this.elapsedSec;
       inst.timeTable.frame = this.frameCounter;
       await fn(...args);
+      const dtMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
+      inst.lastExecMs = dtMs;
+      inst.totalExecMs += dtMs;
+      inst.callCount++;
     } catch (err) {
       if (generation !== this.initGeneration) return;
       const raw = err instanceof Error ? err.message : String(err);
@@ -990,7 +1570,7 @@ export class LuauRuntime {
       return;
     }
 
-    if (this.instances.size === 0 || this.isBusy) return;
+    if (this.paused || this.instances.size === 0 || this.isBusy) return;
     this.isBusy = true;
     this.elapsedSec += clampedDt;
     this.frameCounter++;
@@ -1006,6 +1586,7 @@ export class LuauRuntime {
 
   private async runFrameAsync(dt: number, host: BlueprintExecutionHost, generation: number) {
     if (generation !== this.initGeneration) return;
+    const frameStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
 
     // 1. Run Start() once per script
     for (const inst of this.instances.values()) {
@@ -1017,7 +1598,7 @@ export class LuauRuntime {
       }
     }
 
-    // 2. Deliver RemoteEvent Client <-> Server messages (isolated queues)
+    // 2. Deliver RemoteEvent Client <-> Server messages
     if (this.pendingToServer.length) {
       const msgs = this.pendingToServer.splice(0, this.pendingToServer.length);
       for (const m of msgs) {
@@ -1084,42 +1665,93 @@ export class LuauRuntime {
       }
     }
 
-    // 5. Key-down edge detection
-    const checkKeys = [
-      'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyQ', 'KeyR',
-      'ShiftLeft', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-    ];
-    for (const key of checkKeys) {
-      const isDown =
-        host.isKeyDown(key) ||
-        (key.startsWith('Key') && host.isKeyDown(key.slice(3).toLowerCase())) ||
-        (key === 'Space' && host.isKeyDown(' '));
-      const wasDown = this.prevKeysDown.has(key);
-      if (isDown && !wasDown) {
-        this.prevKeysDown.add(key);
+    // 5. Dynamic keyboard edge detection (OnKeyDown / OnKeyUp) + host fallback for headless tests
+    if (this.pendingKeyDowns.length) {
+      const pressed = this.pendingKeyDowns.splice(0, this.pendingKeyDowns.length);
+      for (const key of pressed) {
         for (const inst of this.instances.values()) {
           if (inst.onKeyDownFn && !inst.error) {
             await this.safeCall(inst, inst.onKeyDownFn, [key], generation);
           }
         }
-      } else if (!isDown && wasDown) {
-        this.prevKeysDown.delete(key);
       }
     }
-
-    // 6. Advance task.delay timers
-    for (const inst of this.instances.values()) {
-      if (!inst.timers.length || inst.error) continue;
-      for (let i = inst.timers.length - 1; i >= 0; i--) {
-        inst.timers[i].remaining -= dt;
-        if (inst.timers[i].remaining <= 0) {
-          const timer = inst.timers.splice(i, 1)[0];
-          await this.safeCall(inst, timer.fn, [], generation);
+    if (this.pendingKeyUps.length) {
+      const released = this.pendingKeyUps.splice(0, this.pendingKeyUps.length);
+      for (const key of released) {
+        for (const inst of this.instances.values()) {
+          if (inst.onKeyUpFn && !inst.error) {
+            await this.safeCall(inst, inst.onKeyUpFn, [key], generation);
+          }
+        }
+      }
+    }
+    if (!this.keyListenersAttached) {
+      const checkKeys = [
+        'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyF', 'KeyQ', 'KeyR', 'KeyC',
+        'ShiftLeft', 'Enter', 'Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+      ];
+      for (const key of checkKeys) {
+        const isDown =
+          host.isKeyDown(key) ||
+          (key.startsWith('Key') && host.isKeyDown(key.slice(3).toLowerCase())) ||
+          (key === 'Space' && host.isKeyDown(' '));
+        const wasDown = this.prevKeysFallback.has(key);
+        if (isDown && !wasDown) {
+          this.prevKeysFallback.add(key);
+          for (const inst of this.instances.values()) {
+            if (inst.onKeyDownFn && !inst.error) {
+              await this.safeCall(inst, inst.onKeyDownFn, [key], generation);
+            }
+          }
+        } else if (!isDown && wasDown) {
+          this.prevKeysFallback.delete(key);
+          for (const inst of this.instances.values()) {
+            if (inst.onKeyUpFn && !inst.error) {
+              await this.safeCall(inst, inst.onKeyUpFn, [key], generation);
+            }
+          }
         }
       }
     }
 
-    // 7. FixedUpdate (60 Hz) & Update(dt)
+    // 6. Godot-style Input Map action edge detection (OnActionPressed)
+    if (typeof window !== 'undefined') {
+      const map = this.resolveActiveInputMap();
+      for (const entry of map) {
+        const pressed = isInputActionPressed(entry.name, map, this.liveKeysDown.size ? this.liveKeysDown : null);
+        const wasPressed = this.prevActionsDown.has(entry.name);
+        if (pressed && !wasPressed) {
+          this.prevActionsDown.add(entry.name);
+          for (const inst of this.instances.values()) {
+            if (inst.onActionPressedFn && !inst.error) {
+              await this.safeCall(inst, inst.onActionPressedFn, [entry.name], generation);
+            }
+          }
+        } else if (!pressed && wasPressed) {
+          this.prevActionsDown.delete(entry.name);
+        }
+      }
+    }
+
+    // 7. Advance task.delay timers (supports cancellation)
+    for (const inst of this.instances.values()) {
+      if (!inst.timers.length || inst.error) continue;
+      for (let i = inst.timers.length - 1; i >= 0; i--) {
+        const t = inst.timers[i];
+        if (t.cancelled) {
+          inst.timers.splice(i, 1);
+          continue;
+        }
+        t.remaining -= dt;
+        if (t.remaining <= 0) {
+          inst.timers.splice(i, 1);
+          await this.safeCall(inst, t.fn, [], generation);
+        }
+      }
+    }
+
+    // 8. FixedUpdate (60 Hz) & Update(dt)
     const runFixed = this.fixedAccum >= 1 / 60;
     if (runFixed) this.fixedAccum %= 1 / 60;
     for (const inst of this.instances.values()) {
@@ -1133,5 +1765,7 @@ export class LuauRuntime {
         await this.safeCall(inst, inst.updateFn, [dt], generation);
       }
     }
+
+    this.lastFrameMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - frameStart;
   }
 }

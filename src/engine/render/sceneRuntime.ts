@@ -37,7 +37,12 @@ import { buildTerrainGeometry, createDefaultTerrainData, updateTerrainGeometryIn
 import { assetManager } from '../core/AssetManager';
 import { stepMobileControls } from '../input/mobileControlsState';
 import { getInputVector, isInputActionPressed, resolveCharacterConfig } from '../input/inputMap';
-import { useSettings } from '../../settings/settingsStore';
+import { useSettings, type ResourcesPrefs } from '../../settings/settingsStore';
+import {
+  DEFAULT_PERFORMANCE_PREFS,
+  resolveEffectivePerformancePrefs,
+  type PerformancePrefs,
+} from '../core/performanceOptimizer';
 import { isMobileControlsAllowed, isMobileDevice } from '../../lib/uiMode';
 import { detectSoftwareGl } from './PostPipeline';
 import { initKtx2Support } from '../io/gltfHelpers';
@@ -378,6 +383,19 @@ export class SceneRuntime {
   private lastReflectionAt = 0;
   private envReflectionIntensity = 0.75;
   private envRealtimeReflections = true;
+  private perfPrefs: PerformancePrefs = resolveEffectivePerformancePrefs(DEFAULT_PERFORMANCE_PREFS);
+  private resourcePrefs: ResourcesPrefs = {
+    autoPruneOnSave: false,
+    maxTextureSize: 2048,
+    textureFilter: 'linear',
+    textureAnisotropy: 4,
+  };
+  private currentProbeSize = 0;
+  private _cullCamPos = new THREE.Vector3();
+  private _cullObjPos = new THREE.Vector3();
+  private liveFpsEstimate = 60;
+  public lastCulledMeshes = 0;
+  public lastSkippedSims = 0;
   private readonly isMobile = isMobileDevice();
   private readonly isSoftwareGl = detectSoftwareGl();
   private readonly _savedStaticScratch = new Map<string, boolean>();
@@ -1454,10 +1472,16 @@ export class SceneRuntime {
     this.scene.environmentIntensity = is2d ? 0.35 : Math.min(3, this.envReflectionIntensity * envMult);
     this.lastWeatherEnvIntensity = this.scene.environmentIntensity;
 
-    const gridOn = this.gridEnabled && env.gridVisible;
+    const edSettings = useSettings.getState();
+    const gridOn = this.gridEnabled && env.gridVisible && edSettings.editor.defaultGridVisible;
+    const gridOpacity = Math.max(0.05, Math.min(1, edSettings.themePrefs.gridOpacity ?? 0.85));
     this.gridMaterial.uniforms.uIs2d.value = is2d ? 1 : 0;
-    this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? 1 : 0;
+    this.gridMaterial.uniforms.uGridAlpha.value = gridOn ? gridOpacity : 0;
     this.grid.visible = !this.playHelpersHidden && gridOn;
+
+    if (!is2d && edSettings.themePrefs.viewportBgOverride && edSettings.themePrefs.viewportBgColor && !this.playHelpersHidden) {
+      this.scene.background = new THREE.Color(edSettings.themePrefs.viewportBgColor);
+    }
 
     this.syncEditorSkyAndLighting();
   }
@@ -1578,12 +1602,164 @@ export class SceneRuntime {
   private getMaxAnisotropy(): number {
     if (!this.rendererRef || this.isSoftwareGl) return 1;
     const cap = this.rendererRef.capabilities.getMaxAnisotropy();
-    return this.isMobile ? Math.min(4, Math.max(1, cap)) : Math.min(8, Math.max(1, cap));
+    const pref = Math.max(1, Math.min(16, this.resourcePrefs.textureAnisotropy || 4));
+    const deviceCap = this.isMobile ? Math.min(4, Math.max(1, cap)) : Math.max(1, cap);
+    return Math.min(pref, deviceCap);
+  }
+
+  applyPerformanceSettings(perf: PerformancePrefs, resources: ResourcesPrefs) {
+    const resolved = resolveEffectivePerformancePrefs(perf);
+    const texChanged =
+      resolved.textureStreaming !== this.perfPrefs.textureStreaming ||
+      resolved.generateMipmaps !== this.perfPrefs.generateMipmaps ||
+      resolved.lazyResourceLoading !== this.perfPrefs.lazyResourceLoading ||
+      resources.maxTextureSize !== this.resourcePrefs.maxTextureSize ||
+      resources.textureFilter !== this.resourcePrefs.textureFilter ||
+      resources.textureAnisotropy !== this.resourcePrefs.textureAnisotropy;
+
+    const prevProbe = this.perfPrefs.reflectionProbeQuality;
+    this.perfPrefs = resolved;
+    this.resourcePrefs = { ...resources };
+
+    if (resolved.reflectionProbeQuality !== prevProbe) {
+      if (this.cubeTarget) { this.cubeTarget.dispose(); this.cubeTarget = null; this.cubeCamera = null; }
+      if (this.realtimeEnvTarget) { this.realtimeEnvTarget.dispose(); this.realtimeEnvTarget = null; this.realtimeEnvTex = null; }
+      this.currentProbeSize = 0;
+      this.reflectionDirty = resolved.reflectionProbeQuality !== 'off';
+    }
+
+    if (!resolved.distanceCullingEnabled) {
+      this.restoreAllDistanceCulled();
+    }
+
+    if (texChanged && this.project) {
+      this.rebuildMaterials(this.project);
+    }
+  }
+
+  setLiveFpsEstimate(fps: number) {
+    if (Number.isFinite(fps) && fps > 0) this.liveFpsEstimate = fps;
+  }
+
+  private restoreAllDistanceCulled() {
+    let restored = 0;
+    for (const rt of this.runtimes.values()) {
+      if (rt.group.userData.__perfCulled) {
+        rt.group.visible = Boolean(rt.group.userData.__origVisibleBeforeCull ?? true);
+        rt.group.userData.__perfCulled = false;
+        delete rt.group.userData.__origVisibleBeforeCull;
+        restored += 1;
+      }
+    }
+    this.lastCulledMeshes = 0;
+    return restored;
+  }
+
+  applyDistanceCulling(camera: THREE.Camera | null | undefined) {
+    if (!this.perfPrefs.distanceCullingEnabled || !camera) {
+      if (this.lastCulledMeshes > 0) this.restoreAllDistanceCulled();
+      return;
+    }
+    const maxDist = Math.max(20, this.perfPrefs.maxDrawDistance || 250);
+    const maxDistSq = maxDist * maxDist;
+    camera.getWorldPosition(this._cullCamPos);
+    let culled = 0;
+    for (const rt of this.runtimes.values()) {
+      // Never distance-cull cameras, lights, sky/terrain, armatures, or currently selected objects
+      if (
+        rt.kind === 'camera' ||
+        rt.kind === 'light' ||
+        rt.kind === 'terrain' ||
+        rt.kind === 'armature' ||
+        this.selectedIds.has(rt.id)
+      ) {
+        if (rt.group.userData.__perfCulled) {
+          rt.group.visible = Boolean(rt.group.userData.__origVisibleBeforeCull ?? true);
+          rt.group.userData.__perfCulled = false;
+          delete rt.group.userData.__origVisibleBeforeCull;
+        }
+        continue;
+      }
+      const obj = this.objById.get(rt.id);
+      if (obj && !obj.visible) continue;
+      rt.group.getWorldPosition(this._cullObjPos);
+      const dSq = this._cullCamPos.distanceToSquared(this._cullObjPos);
+      if (dSq > maxDistSq) {
+        if (!rt.group.userData.__perfCulled) {
+          rt.group.userData.__origVisibleBeforeCull = rt.group.visible;
+          rt.group.userData.__perfCulled = true;
+        }
+        rt.group.visible = false;
+        culled += 1;
+      } else if (rt.group.userData.__perfCulled) {
+        rt.group.visible = Boolean(rt.group.userData.__origVisibleBeforeCull ?? true);
+        rt.group.userData.__perfCulled = false;
+        delete rt.group.userData.__origVisibleBeforeCull;
+      }
+    }
+    this.lastCulledMeshes = culled;
+  }
+
+  pruneUnusedGpuMemory(): { freedTextures: number; freedReflectionProbe: boolean; freedShadowMaps: number } {
+    let freedTextures = 0;
+    let freedReflectionProbe = false;
+    let freedShadowMaps = 0;
+
+    // Collect texture asset IDs actively referenced by compiled materials
+    const activeTexIds = new Set<string>();
+    if (this.project) {
+      for (const m of this.project.materials) {
+        if (!this.materials.has(m.id)) continue;
+        if (m.textureId) activeTexIds.add(m.textureId);
+        if (m.normalTextureId) activeTexIds.add(m.normalTextureId);
+        if (m.bumpTextureId) activeTexIds.add(m.bumpTextureId);
+        if (m.roughnessTextureId) activeTexIds.add(m.roughnessTextureId);
+        if (m.metalnessTextureId) activeTexIds.add(m.metalnessTextureId);
+        if (m.aoTextureId) activeTexIds.add(m.aoTextureId);
+        if (m.emissiveTextureId) activeTexIds.add(m.emissiveTextureId);
+        if (m.alphaTextureId) activeTexIds.add(m.alphaTextureId);
+      }
+    }
+    const maxTexKey = this.perfPrefs.textureStreaming ? (this.resourcePrefs.maxTextureSize || 0) : 0;
+    for (const [key, tex] of [...this.imageCache]) {
+      const [id, , sz] = key.split(':');
+      const isOutdatedSize = sz !== undefined && Number(sz) !== maxTexKey;
+      if (!activeTexIds.has(id) || isOutdatedSize) {
+        tex.dispose();
+        this.imageCache.delete(key);
+        freedTextures += 1;
+      }
+    }
+
+    if (this.perfPrefs.reflectionProbeQuality === 'off') {
+      if (this.cubeTarget) { this.cubeTarget.dispose(); this.cubeTarget = null; this.cubeCamera = null; freedReflectionProbe = true; }
+      if (this.realtimeEnvTarget) { this.realtimeEnvTarget.dispose(); this.realtimeEnvTarget = null; this.realtimeEnvTex = null; freedReflectionProbe = true; }
+      this.currentProbeSize = 0;
+    }
+
+    if (this.rendererRef && !this.rendererRef.shadowMap.enabled) {
+      this.scene.traverse((obj) => {
+        if ((obj instanceof THREE.DirectionalLight || obj instanceof THREE.SpotLight || obj instanceof THREE.PointLight) && obj.shadow?.map) {
+          obj.shadow.map.dispose();
+          obj.shadow.map = null;
+          freedShadowMaps += 1;
+        }
+      });
+    }
+
+    return { freedTextures, freedReflectionProbe, freedShadowMaps };
   }
 
   updateRealtimeReflections(force = false, extraHidden: THREE.Object3D[] = []) {
     if (!this.rendererRef || !this.project) return;
-    if (this.isSoftwareGl || !this.envRealtimeReflections || this.shading === 'solid' || this.shading === 'wireframe') {
+    const probeQuality = this.perfPrefs.reflectionProbeQuality;
+    if (
+      probeQuality === 'off' ||
+      this.isSoftwareGl ||
+      !this.envRealtimeReflections ||
+      this.shading === 'solid' ||
+      this.shading === 'wireframe'
+    ) {
       const baseEnv = (this.editorSkyActive && this.editorSkyEnvTex)
         ? this.editorSkyEnvTex
         : (this.skyboxEnvTex ?? this.defaultEnvTex);
@@ -1594,16 +1770,24 @@ export class SceneRuntime {
     }
     if (!force && !this.reflectionDirty) return;
     const now = performance.now();
-    const minIntervalMs = this.isMobile ? 500 : 250;
+    const minIntervalMs =
+      probeQuality === 'low' ? 1200 :
+      probeQuality === 'medium' ? 500 :
+      this.isMobile ? 400 : 250;
     if (!force && now - this.lastReflectionAt < minIntervalMs) return;
 
     try {
-      if (!this.cubeTarget) {
-        const probeSize = this.isMobile ? 128 : 256;
-        this.cubeTarget = new THREE.WebGLCubeRenderTarget(probeSize, {
+      const desiredProbeSize =
+        probeQuality === 'low' ? 64 :
+        probeQuality === 'medium' ? 128 :
+        this.isMobile ? 128 : 256;
+      if (!this.cubeTarget || this.currentProbeSize !== desiredProbeSize) {
+        if (this.cubeTarget) this.cubeTarget.dispose();
+        this.currentProbeSize = desiredProbeSize;
+        this.cubeTarget = new THREE.WebGLCubeRenderTarget(desiredProbeSize, {
           type: THREE.HalfFloatType,
-          generateMipmaps: true,
-          minFilter: THREE.LinearMipmapLinearFilter,
+          generateMipmaps: probeQuality !== 'low',
+          minFilter: probeQuality === 'low' ? THREE.LinearFilter : THREE.LinearMipmapLinearFilter,
         });
         this.cubeCamera = new THREE.CubeCamera(0.2, 260, this.cubeTarget);
       }
@@ -1686,6 +1870,16 @@ export class SceneRuntime {
   private rebuildMaterials(project: Project) {
     const alive = new Set(project.materials.map((m) => m.id));
     const maxAniso = this.getMaxAnisotropy();
+    const maxTexSize = this.perfPrefs.textureStreaming ? (this.resourcePrefs.maxTextureSize || 0) : 0;
+    const texOpts = {
+      maxTextureSize: maxTexSize,
+      textureFilter: this.resourcePrefs.textureFilter,
+      generateMipmaps: this.perfPrefs.generateMipmaps,
+    };
+    const visibleMaterialIds = this.perfPrefs.lazyResourceLoading
+      ? new Set(project.objects.filter((o) => o.visible && o.mesh?.materialId).map((o) => o.mesh!.materialId!))
+      : null;
+
     for (const [id, entry] of [...this.materials]) {
       if (!alive.has(id)) {
         entry.mat.dispose();
@@ -1694,11 +1888,14 @@ export class SceneRuntime {
       }
     }
     for (const mat of project.materials) {
-      const key = `${JSON.stringify(mat)}|aniso:${maxAniso}`;
+      if (visibleMaterialIds && !visibleMaterialIds.has(mat.id) && !this.materials.has(mat.id)) {
+        continue;
+      }
+      const key = `${JSON.stringify(mat)}|aniso:${maxAniso}|max:${maxTexSize}|flt:${texOpts.textureFilter}|mip:${texOpts.generateMipmaps ? 1 : 0}`;
       const hit = this.materials.get(mat.id);
       if (hit && hit.key === key) continue;
       if (hit) { hit.mat.dispose(); hit.textures.forEach((t) => t.dispose()); }
-      const compiled = compileMaterial(mat, project.textures, this.imageCache, maxAniso);
+      const compiled = compileMaterial(mat, project.textures, this.imageCache, maxAniso, texOpts);
       this.materials.set(mat.id, { key, mat: compiled.material, textures: compiled.textures });
     }
   }
@@ -4000,7 +4197,25 @@ export class SceneRuntime {
 
   stepSims(dt: number, playing: boolean, advanceCrowd = true, camera?: THREE.Camera) {
     if (!this.project) return;
+    const skipFar = this.perfPrefs.skipOffscreenSims;
+    const simDistSq = Math.pow(Math.max(30, this.perfPrefs.maxDrawDistance * 0.75), 2);
+    if (skipFar && camera) camera.getWorldPosition(this._cullCamPos);
+    let skipped = 0;
+
     for (const rt of this.runtimes.values()) {
+      const hasSim = Boolean((rt.particles && rt.particlePoints) || rt.vfx || (rt.cloth && rt.clothMesh) || (rt.hair && rt.hairLines));
+      if (!hasSim) continue;
+      if (skipFar && !rt.group.visible) {
+        skipped += 1;
+        continue;
+      }
+      if (skipFar && camera) {
+        rt.group.getWorldPosition(this._cullObjPos);
+        if (this._cullCamPos.distanceToSquared(this._cullObjPos) > simDistSq) {
+          skipped += 1;
+          continue;
+        }
+      }
       if (rt.particles && rt.particlePoints && playing) {
         rt.particles.step(dt);
         this.syncParticleGeometry(rt);
@@ -4017,6 +4232,7 @@ export class SceneRuntime {
         rt.hair.updateGeometry(rt.hairLines.geometry);
       }
     }
+    this.lastSkippedSims = skipped;
     if (playing && advanceCrowd) {
       for (const crt of this.crowdRuntimes.values()) crt.step(dt);
     }
@@ -4052,7 +4268,8 @@ export class SceneRuntime {
       this.rebuildStepSurfaceCache();
       this._stepSurfaceCacheActive = true;
       try {
-        const substeps = Math.max(1, Math.min(8, Math.round(this.project.physics.substeps ?? 1)));
+        const baseSubsteps = Math.max(1, Math.min(8, Math.round(this.project.physics.substeps ?? 1)));
+        const substeps = this.perfPrefs.physicsThrottleOnLowFps && this.liveFpsEstimate < 25 ? 1 : baseSubsteps;
         const subDt = dt / substeps;
         for (let s = 0; s < substeps; s++) {
           this.physics.step(

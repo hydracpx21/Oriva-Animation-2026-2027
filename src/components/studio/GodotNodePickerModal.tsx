@@ -207,8 +207,10 @@ export function GodotNodePickerModal({
   onClose: () => void;
 }) {
   const is2d = mode === '2d';
-  const [targetParentId, setTargetParentId] = useState<string>(initialParentId ?? '');
+  const [targetParentId, setTargetParentId] = useState<string>(is2d ? (initialParentId ?? '') : '');
   const [targetCollectionId, setTargetCollectionId] = useState<string>(initialCollectionId ?? collections?.[0]?.id ?? '');
+  const showLocalSelector = is2d && (Boolean(collections?.length) || Boolean(parentOptions?.length));
+  const showGroupSelector = Boolean(collections && collections.length > 1);
   const totalCount = useMemo(() => getGodotNodesForMode(mode).length, [mode]);
   const allCategories = useMemo(() => getGodotCategoryOrder(mode), [mode]);
 
@@ -269,14 +271,14 @@ export function GodotNodePickerModal({
       if (e.key === 'Enter' && activeNode) {
         e.preventDefault();
         onPick(activeNode, {
-          parentId: targetParentId || null,
+          parentId: is2d ? (targetParentId || null) : null,
           collectionId: targetCollectionId || null,
         });
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [flatVisible, activeNode, onPick, onClose, targetParentId, targetCollectionId]);
+  }, [flatVisible, activeNode, onPick, onClose, is2d, targetParentId, targetCollectionId]);
 
   const toggleCategory = (cat: string) => {
     setCollapsed((prev) => {
@@ -355,7 +357,7 @@ export function GodotNodePickerModal({
           )}
         </div>
 
-        {(Boolean(collections?.length) || Boolean(parentOptions?.length)) && (
+        {(showLocalSelector || showGroupSelector) && (
           <div
             style={{
               display: 'flex',
@@ -367,31 +369,33 @@ export function GodotNodePickerModal({
               fontSize: 10.5,
             }}
           >
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
-              <span className="muted" style={{ flex: 'none' }}>Local:</span>
-              <select
-                value={targetParentId}
-                onChange={(e) => setTargetParentId(e.target.value)}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  height: 22,
-                  borderRadius: 4,
-                  border: '1px solid var(--line)',
-                  background: 'var(--bg-1, #0d111a)',
-                  color: 'var(--text)',
-                  fontSize: 10.5,
-                  padding: '0 4px',
-                }}
-              >
-                <option value="">Raiz da cena</option>
-                {(parentOptions ?? []).map((p) => (
-                  <option key={p.id} value={p.id}>Filho de: {p.name}</option>
-                ))}
-              </select>
-            </label>
-            {collections && collections.length > 1 && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: 140 }}>
+            {showLocalSelector && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, minWidth: 0 }}>
+                <span className="muted" style={{ flex: 'none' }}>Local:</span>
+                <select
+                  value={targetParentId}
+                  onChange={(e) => setTargetParentId(e.target.value)}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    height: 22,
+                    borderRadius: 4,
+                    border: '1px solid var(--line)',
+                    background: 'var(--bg-1, #0d111a)',
+                    color: 'var(--text)',
+                    fontSize: 10.5,
+                    padding: '0 4px',
+                  }}
+                >
+                  <option value="">Raiz da cena</option>
+                  {(parentOptions ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>Filho de: {p.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
+            {showGroupSelector && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, flex: showLocalSelector ? undefined : 1, minWidth: 0, maxWidth: showLocalSelector ? 140 : undefined }}>
                 <span className="muted" style={{ flex: 'none' }}>Grupo:</span>
                 <select
                   value={targetCollectionId}
@@ -408,7 +412,7 @@ export function GodotNodePickerModal({
                     padding: '0 4px',
                   }}
                 >
-                  {collections.map((c) => (
+                  {collections!.map((c) => (
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
                 </select>
@@ -458,7 +462,7 @@ export function GodotNodePickerModal({
                             onMouseEnter={() => setActiveId(def.id)}
                             onFocus={() => setActiveId(def.id)}
                             onClick={() => onPick(def, {
-                              parentId: targetParentId || null,
+                              parentId: is2d ? (targetParentId || null) : null,
                               collectionId: targetCollectionId || null,
                             })}
                             title={def.description}

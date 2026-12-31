@@ -223,8 +223,8 @@ export default function App() {
       {phase === 'ready' && (
         project ? (
           mode === 'mobile'
-            ? <MobileStudio onExit={exitStudio} />
-            : <Studio onExit={exitStudio} />
+            ? <MobileStudio onExit={exitStudio} onLogout={handleLogout} />
+            : <Studio onExit={exitStudio} onLogout={handleLogout} />
         ) : (
           <ProjectManager
             onOpenProject={openProjectWithTransition}

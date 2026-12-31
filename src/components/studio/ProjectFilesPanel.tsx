@@ -5,6 +5,7 @@ import { notify } from '../../store/toastStore';
 import { resolveEngineMode } from '../../engine/scene/modeIsolation';
 import { clock } from '../../store/clock';
 import { importModelFiles, importSkyboxFile } from '../../engine/io/modelIO';
+import { getImportOptionsFromSettings } from '../../settings/settingsStore';
 import { audioEngine } from '../../engine/audio/audioEngine';
 import {
   type PrismFsEntry,
@@ -953,12 +954,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         const st = useStudio.getState();
         const colId = st.activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
         const companions = allFiles.filter((f) => isImageFile(f) && modelFiles.some((m) => /\.(gltf|obj|dae|fbx)$/i.test(m.name)));
-        const payload = await importModelFiles([...modelFiles, ...companions], colId, {
-          unitScale: 1,
-          autoNormalizeScale: true,
-          centerOrigin: true,
-          placeOnFloor: false,
-        });
+        const payload = await importModelFiles([...modelFiles, ...companions], colId, getImportOptionsFromSettings());
         importIntoTarget(payload, { mode: 'root', collectionId: colId });
         if (destFolder) {
           for (const file of modelFiles) {

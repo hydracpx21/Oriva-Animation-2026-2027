@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { ID, MaterialData, ShaderLink, ShaderNode, TextureAsset } from '../../types';
 import { uid } from '../../lib/utils';
+import { downscaleImageForVram } from '../core/performanceOptimizer';
 
 export type PortType = 'color' | 'scalar' | 'vector' | 'texture' | 'shader';
 
@@ -587,11 +588,18 @@ export interface CompiledMaterial {
   textures: THREE.Texture[];
 }
 
+export interface TextureCompileOptions {
+  maxTextureSize?: number;
+  textureFilter?: 'linear' | 'nearest';
+  generateMipmaps?: boolean;
+}
+
 export function compileMaterial(
   mat: MaterialData,
   textureAssets: TextureAsset[],
   imageCache: Map<string, THREE.Texture>,
   maxAnisotropy = 8,
+  textureOpts?: TextureCompileOptions,
 ): CompiledMaterial {
   const isTransparent = mat.transparent || mat.opacity < 0.995;
   const transmissionVal = Math.max(0, Math.min(1, mat.transmission ?? 0));
@@ -675,31 +683,54 @@ export function compileMaterial(
     }
   } else {
     const aniso = Math.max(1, Math.min(16, maxAnisotropy));
+    const maxTexSize = textureOpts?.maxTextureSize ?? 0;
+    const isNearest = textureOpts?.textureFilter === 'nearest';
+    const wantMipmaps = !isNearest && (textureOpts?.generateMipmaps ?? true);
+    const minFilter = isNearest
+      ? THREE.NearestFilter
+      : wantMipmaps
+        ? THREE.LinearMipmapLinearFilter
+        : THREE.LinearFilter;
+    const magFilter = isNearest ? THREE.NearestFilter : THREE.LinearFilter;
+
     const loadAsset = (id: ID | null | undefined, srgb: boolean): THREE.Texture | null => {
       if (!id) return null;
       const asset = textureAssets.find((t) => t.id === id);
       if (!asset) return null;
-      const key = `${asset.id}:${srgb ? 'srgb' : 'linear'}`;
+      const key = `${asset.id}:${srgb ? 'srgb' : 'linear'}:${maxTexSize}`;
       let tex = imageCache.get(key);
       if (!tex) {
+        const pendingClones: THREE.Texture[] = [];
         tex = new THREE.TextureLoader().load(asset.dataUrl, (loaded) => {
+          if (maxTexSize > 0 && loaded.image) {
+            const scaled = downscaleImageForVram(loaded.image, maxTexSize);
+            if (scaled) {
+              loaded.image = scaled;
+            }
+          }
           loaded.needsUpdate = true;
+          for (const c of pendingClones) {
+            c.image = loaded.image;
+            c.needsUpdate = true;
+          }
+          pendingClones.length = 0;
         });
+        tex.userData.__pendingClones = pendingClones;
         tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         tex.flipY = asset.flipY ?? true;
         tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = wantMipmaps;
+        tex.minFilter = minFilter;
+        tex.magFilter = magFilter;
         tex.anisotropy = aniso;
         imageCache.set(key, tex);
       }
       const clone = tex.clone();
       clone.flipY = asset.flipY ?? true;
       clone.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-      clone.generateMipmaps = true;
-      clone.minFilter = THREE.LinearMipmapLinearFilter;
-      clone.magFilter = THREE.LinearFilter;
+      clone.generateMipmaps = wantMipmaps;
+      clone.minFilter = minFilter;
+      clone.magFilter = magFilter;
       clone.anisotropy = aniso;
       clone.repeat.set(
         mat.textureRepeat?.[0] ?? mat.textureScale,
@@ -713,7 +744,11 @@ export function compileMaterial(
         mat.textureWrap === 'clamp' ||
         (isTransparent && !mat.textureWrap && repX <= 1.001 && repY <= 1.001);
       clone.wrapS = clone.wrapT = useClamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-      if (clone.image) clone.needsUpdate = true;
+      if (clone.image) {
+        clone.needsUpdate = true;
+      } else if (Array.isArray(tex.userData.__pendingClones)) {
+        (tex.userData.__pendingClones as THREE.Texture[]).push(clone);
+      }
       out.textures.push(clone);
       return clone;
     };

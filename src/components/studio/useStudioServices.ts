@@ -6,8 +6,8 @@ import { audioEngine } from '../../engine/audio/audioEngine';
 import { renderFarm } from '../../engine/render/renderFarm';
 import { getViewportRenderer } from '../../engine/render/bridge';
 import { hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
-import { useAuthStore } from '../../store/authStore';
 import { getPlatformInputState, noteExternalKeyboardEvent } from '../../lib/uiMode';
+import { matchesShortcut, useSettings } from '../../settings/settingsStore';
 
 export function useStudioServices(options: {
   onSave: () => Promise<void>;
@@ -15,7 +15,8 @@ export function useStudioServices(options: {
   onNotify: (msg: string) => void;
 }) {
   const project = useStudio((s) => s.project);
-  const authUserId = useAuthStore((s) => s.user?.id ?? null);
+  const autoSaveMinutes = useSettings((s) => s.editor.autoSaveMinutes);
+  const saveOnPlay = useSettings((s) => s.editor.saveOnPlay);
   const { frame, fps } = useClock();
   const playStatus = usePlayMode((s) => s.status);
   const playSpeed = usePlayMode((s) => s.speed);
@@ -23,9 +24,31 @@ export function useStudioServices(options: {
   const saveRef = useRef(options.onSave);
   const saveAllRef = useRef(options.onSaveAll ?? options.onSave);
   const notifyRef = useRef(options.onNotify);
+  const prevPlayStatusRef = useRef(playStatus);
   saveRef.current = options.onSave;
   saveAllRef.current = options.onSaveAll ?? options.onSave;
   notifyRef.current = options.onNotify;
+
+  // Auto-save timer driven by Editor settings (0 = disabled)
+  useEffect(() => {
+    if (!project?.id || !autoSaveMinutes || autoSaveMinutes <= 0) return;
+    const ms = Math.max(15000, autoSaveMinutes * 60 * 1000);
+    const timer = window.setInterval(() => {
+      if (hasAnyUnsavedChanges()) {
+        void saveRef.current();
+      }
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [project?.id, autoSaveMinutes]);
+
+  // Save on Play option
+  useEffect(() => {
+    const prev = prevPlayStatusRef.current;
+    prevPlayStatusRef.current = playStatus;
+    if (prev === 'stopped' && playStatus === 'playing' && saveOnPlay && hasAnyUnsavedChanges()) {
+      void saveRef.current();
+    }
+  }, [playStatus, saveOnPlay]);
 
   useEffect(() => {
     const pointer = { x: -1, y: -1 };
@@ -43,22 +66,48 @@ export function useStudioServices(options: {
       const target = e.target as HTMLElement | null;
       const typing = Boolean(target && (/INPUT|TEXTAREA|SELECT/.test(target.tagName) || target.isContentEditable));
       const st = useStudio.getState();
+      const settings = useSettings.getState();
+      const sc = settings.shortcuts;
       const r = getViewportRenderer();
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+
+      if (matchesShortcut(e, sc.openSettings)) {
         e.preventDefault();
-        if (e.shiftKey) void saveAllRef.current();
-        else void saveRef.current();
+        settings.setOpen(!settings.open);
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      if (matchesShortcut(e, sc.openInputMap)) {
+        e.preventDefault();
+        settings.openToTab('inputMap');
+        return;
+      }
+      if (settings.open) return;
+
+      if (matchesShortcut(e, sc.saveAll)) {
+        e.preventDefault();
+        void saveAllRef.current();
+        return;
+      }
+      if (matchesShortcut(e, sc.save)) {
+        e.preventDefault();
+        void saveRef.current();
+        return;
+      }
+      if (matchesShortcut(e, sc.blueprint)) {
         e.preventDefault();
         if (st.blueprintWorkspaceOpen) st.closeBlueprintWorkspace();
         else st.openBlueprintWorkspace();
         return;
       }
+      if (matchesShortcut(e, sc.toggleFullscreen)) {
+        e.preventDefault();
+        if (document.fullscreenElement) void document.exitFullscreen().catch(() => {});
+        else void document.documentElement.requestFullscreen?.().catch(() => {});
+        return;
+      }
       if (st.blueprintWorkspaceOpen) return;
       if (typing) return;
-      if (e.key === ' ') {
+
+      if (matchesShortcut(e, sc.playPause)) {
         if (usePlayMode.getState().status !== 'playing') {
           e.preventDefault();
           usePlayMode.getState().play();
@@ -76,18 +125,43 @@ export function useStudioServices(options: {
         return;
       }
       if (usePlayMode.getState().status !== 'stopped') return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) st.redo();
-        else st.undo();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+
+      if (matchesShortcut(e, sc.redo) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y')) {
         e.preventDefault();
         st.redo();
         return;
       }
-      if (e.key === 'Tab') {
+      if (matchesShortcut(e, sc.undo)) {
+        e.preventDefault();
+        st.undo();
+        return;
+      }
+      if (matchesShortcut(e, sc.toggleGrid)) {
+        e.preventDefault();
+        const next = !settings.editor.defaultGridVisible;
+        settings.updateEditorPrefs({ defaultGridVisible: next });
+        notifyRef.current(next ? 'Grade da viewport ativada.' : 'Grade da viewport ocultada.');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggleColliders)) {
+        e.preventDefault();
+        const next = !settings.debug.showPhysicsColliders;
+        settings.updateDebugPrefs({ showPhysicsColliders: next });
+        if (st.project) {
+          st.mutate('Alternar colisores', (p) => {
+            p.debugConfig = {
+              showStats: p.debugConfig?.showStats ?? settings.debug.showStats,
+              showPhysicsColliders: next,
+              showPlaySkeleton: p.debugConfig?.showPlaySkeleton ?? settings.debug.showPlaySkeleton,
+              showAxes: p.debugConfig?.showAxes ?? settings.debug.showAxes,
+              verboseLogs: p.debugConfig?.verboseLogs ?? settings.debug.verboseLogs,
+            };
+          }, true);
+        }
+        notifyRef.current(next ? 'Colisores visíveis.' : 'Colisores ocultos.');
+        return;
+      }
+      if (matchesShortcut(e, sc.toggleEditMode)) {
         e.preventDefault();
         st.setMode(st.mode === 'edit' ? 'object' : 'edit');
         return;
@@ -103,7 +177,7 @@ export function useStudioServices(options: {
         for (const id of st.selection.objectIds) st.keyframeObject(id, ['position', 'rotation', 'scale']);
         return;
       }
-      if (key === 'f') { r?.focusSelection(); return; }
+      if (matchesShortcut(e, sc.focusSelection)) { r?.focusSelection(); return; }
       if (key === 'a' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         if (e.altKey) {
@@ -154,11 +228,11 @@ export function useStudioServices(options: {
       if (e.code === 'Numpad3') { r?.setView('right'); return; }
       if (e.code === 'Numpad7') { r?.setView('top'); return; }
       if (e.code === 'Numpad5' || e.key === '5') { st.setOrthographic(!st.orthographic); return; }
-      if (e.shiftKey && key === 'd') { st.duplicateSelected(); return; }
-      if (key === 'q') { st.setTool('select'); return; }
-      if (key === 'g') { st.setTool('move'); return; }
-      if (key === 'r') { st.setTool('rotate'); return; }
-      if (key === 's' && !e.ctrlKey && !e.metaKey) { st.setTool('scale'); return; }
+      if (matchesShortcut(e, sc.duplicate)) { st.duplicateSelected(); return; }
+      if (matchesShortcut(e, sc.toolSelect)) { st.setTool('select'); return; }
+      if (matchesShortcut(e, sc.toolMove)) { st.setTool('move'); return; }
+      if (matchesShortcut(e, sc.toolRotate)) { st.setTool('rotate'); return; }
+      if (matchesShortcut(e, sc.toolScale)) { st.setTool('scale'); return; }
       if (key === 'e') { st.setTool('extrude'); if (st.mode !== 'edit') st.setMode('edit'); return; }
       if (key === 'i') { st.setTool('inset'); if (st.mode !== 'edit') st.setMode('edit'); }
     };

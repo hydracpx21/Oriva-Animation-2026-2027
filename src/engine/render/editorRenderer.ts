@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { AIState, BlueprintGraph, CameraData, ExpressionWeights, MeshData, PivotMode, PostProcessingSettings, Project, SelectionState, Transform, Vec3 } from '../../types';
+import type { AIState, BlueprintGraph, CameraData, ExpressionWeights, LuauScriptAsset, MeshData, PivotMode, PostProcessingSettings, Project, SelectionState, Transform, Vec3 } from '../../types';
 import { aspectValue, exposureFactor, fitAspect, focalToFov, resolveValidPlayCamera, verticalFov } from '../camera/cinematic';
 import { SceneRuntime } from './sceneRuntime';
 import { cloneMeshData, edgesOf, visibleVertices } from '../geometry/meshData';
@@ -25,6 +25,19 @@ import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { clearAllMobileControls, peekMobileControls, stepMobileControls } from '../input/mobileControlsState';
 import { isMobileControlsAllowed, isMobileDevice, isMobileOnlyUiKind, isPlayKeyboardAllowed } from '../../lib/uiMode';
+import { consumeMouseLookDelta, getGamepadLookVector, resolveCharacterConfig } from '../input/inputMap';
+import { useSettings, type StoredSettings } from '../../settings/settingsStore';
+import {
+  DEFAULT_PERFORMANCE_PREFS,
+  DynamicResolutionController,
+  estimateGpuMemoryMb,
+  readJsHeapMb,
+  registerPerformanceHost,
+  resolveEffectivePerformancePrefs,
+  type MemoryCleanupResult,
+  type PerformancePrefs,
+} from '../core/performanceOptimizer';
+import { assetManager } from '../core/AssetManager';
 
 RectAreaLightUniformsLib.init();
 
@@ -127,7 +140,22 @@ export class EditorRenderer {
   private outputSize = { width: 1, height: 1 };
   private postPipeline: PostPipeline;
   private roomEnvTarget: THREE.WebGLRenderTarget | null = null;
-  private readonly maxDpr: number;
+  private maxDpr: number;
+  private editorShadowOverride: boolean | null = null;
+  private editorFpsEstimate = 60;
+  private targetFpsCap = 0;
+  private pauseWhenUnfocused = false;
+  private lastRenderAt = 0;
+  private savedFog: THREE.Fog | THREE.FogExp2 | null = null;
+  private fogSuppressed = false;
+  private perfPrefs: PerformancePrefs = resolveEffectivePerformancePrefs(DEFAULT_PERFORMANCE_PREFS);
+  private dynRes = new DynamicResolutionController();
+  private baseResScale = 1.0;
+  private lastMemorySweepAt = 0;
+  private lastPerfCleanup: MemoryCleanupResult | null = null;
+  private unregisterPerfHost: (() => void) | null = null;
+  private readonly _lookSpherical = new THREE.Spherical();
+  private readonly _lookOffset = new THREE.Vector3();
   private readonly _dragDelta = new THREE.Matrix4();
   private readonly _dragNextWorld = new THREE.Matrix4();
   private readonly _dragNextLocal = new THREE.Matrix4();
@@ -198,20 +226,30 @@ export class EditorRenderer {
   constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks) {
     this.canvas = canvas;
     this.callbacks = callbacks;
+    const initRen = useSettings.getState().rendering;
     const isSw = detectSoftwareGl();
-    this.maxDpr = isSw ? 1 : isMobileDevice() ? 2 : 2.5;
+    const effMobileCap = initRen.lowPowerMobileMode && isMobileDevice() ? 1.5 : 2.5;
+    this.maxDpr = isSw ? 1 : Math.min(effMobileCap, Math.max(0.5, initRen.maxDpr));
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: !isSw,
-      preserveDrawingBuffer: true,
-      powerPreference: 'high-performance',
+      antialias: !isSw && initRen.hardwareMsaa !== 'off' && initRen.rendererBackend !== 'compatibility',
+      preserveDrawingBuffer: initRen.preserveDrawingBuffer,
+      powerPreference: initRen.gpuPowerPreference,
     });
-    this.renderer.setPixelRatio(Math.min(this.maxDpr, window.devicePixelRatio || 1));
-    this.renderer.shadowMap.enabled = !isSw;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
-    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.setPixelRatio(Math.min(this.maxDpr, window.devicePixelRatio || 1) * initRen.resolutionScale);
+    this.renderer.shadowMap.enabled = !isSw && initRen.shadowsEnabled;
+    this.renderer.shadowMap.type =
+      initRen.shadowType === 'basic' ? THREE.BasicShadowMap :
+      initRen.shadowType === 'pcf' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = initRen.shadowAutoUpdate;
+    this.renderer.toneMapping =
+      initRen.toneMapping === 'agx' ? THREE.AgXToneMapping :
+      initRen.toneMapping === 'reinhard' ? THREE.ReinhardToneMapping :
+      initRen.toneMapping === 'linear' ? THREE.LinearToneMapping : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = initRen.exposure;
+    this.renderer.outputColorSpace = initRen.outputColorSpace === 'srgb-linear'
+      ? THREE.LinearSRGBColorSpace
+      : THREE.SRGBColorSpace;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color('#4a4e54');
@@ -230,6 +268,26 @@ export class EditorRenderer {
     this.runtime = new SceneRuntime(this.scene);
     this.runtime.setRenderer(this.renderer, this.scene.environment);
     this.postPipeline = new PostPipeline(this.renderer, this.scene, isSw);
+    this.unregisterPerfHost = registerPerformanceHost({
+      kind: 'editor',
+      getSnapshot: () => {
+        const info = this.renderer.info;
+        return {
+          fps: Math.round(this.editorFpsEstimate || clock.fps || 0),
+          frameMs: Math.round(this.dynRes.averageFrameMs * 10) / 10,
+          dynamicResFactor: this.dynRes.currentScale,
+          drawCalls: info.render.calls,
+          triangles: info.render.triangles,
+          geometries: info.memory.geometries,
+          textures: info.memory.textures,
+          estimatedVramMb: estimateGpuMemoryMb(this.renderer),
+          culledMeshes: this.runtime.lastCulledMeshes,
+          skippedSims: this.runtime.lastSkippedSims,
+          lastCleanup: this.lastPerfCleanup,
+        };
+      },
+      cleanupMemory: () => this.runMemoryCleanup(),
+    });
     this.scene.add(this.editOverlay);
     this.editOverlay.name = 'editOverlay';
     this.editPivot.name = 'editPivot';
@@ -678,6 +736,186 @@ export class EditorRenderer {
     this.refreshSelectionVisuals();
   }
 
+  applyEditorSettings(s: StoredSettings) {
+    if (this.disposed) return;
+    // Camera FOV, clipping planes & Orbit dynamics
+    let camChanged = false;
+    if (Math.abs(this.perspCamera.fov - s.editor.cameraFov) > 0.05) {
+      this.perspCamera.fov = s.editor.cameraFov;
+      camChanged = true;
+    }
+    const nextNear = Math.max(0.01, Math.min(2, s.editor.cameraNear || 0.05));
+    const nextFar = Math.max(50, Math.min(10000, s.editor.cameraFar || 5000));
+    if (Math.abs(this.perspCamera.near - nextNear) > 0.001 || Math.abs(this.perspCamera.far - nextFar) > 0.5) {
+      this.perspCamera.near = nextNear;
+      this.perspCamera.far = nextFar;
+      camChanged = true;
+    }
+    if (camChanged) this.perspCamera.updateProjectionMatrix();
+
+    this.orbit.dampingFactor = Math.max(0.01, Math.min(0.4, s.editor.orbitDamping));
+    const speed = Math.max(0.2, Math.min(5, s.editor.cameraSpeed));
+    this.orbit.panSpeed = speed;
+    this.orbit.zoomSpeed = s.editor.invertZoom ? -speed : speed;
+    this.orbit.rotateSpeed = Math.max(0.4, Math.min(2.2, 0.75 + speed * 0.25));
+
+    // Renderer backend, DPR & resolution scale
+    const isSw = detectSoftwareGl();
+    const backendCap = s.rendering.rendererBackend === 'compatibility' ? 1.25 : s.rendering.rendererBackend === 'mobile' ? 1.75 : 3;
+    const mobileCap = s.rendering.lowPowerMobileMode && isMobileDevice() ? 1.5 : 3;
+    this.maxDpr = isSw ? 1 : Math.max(0.5, Math.min(backendCap, mobileCap, s.rendering.maxDpr));
+    const resScale = Math.max(0.5, Math.min(1, s.rendering.resolutionScale || 1));
+    this.baseResScale = resScale;
+    this.perfPrefs = resolveEffectivePerformancePrefs(s.performance);
+    if (!this.perfPrefs.dynamicResolution) this.dynRes.reset();
+    this.renderer.setPixelRatio(
+      Math.min(this.maxDpr, window.devicePixelRatio || 1) * resScale * this.dynRes.currentScale,
+    );
+    this.postPipeline.setOptimization({ disablePostMsaa: this.perfPrefs.disablePostMsaa });
+    this.runtime.applyPerformanceSettings(s.performance, s.resources);
+
+    // Shadows (enable, type, auto-update, map size, bias, distance)
+    const allowShadows = s.rendering.shadowsEnabled && !isSw && s.rendering.rendererBackend !== 'compatibility';
+    this.editorShadowOverride = allowShadows;
+    this.renderer.shadowMap.enabled = allowShadows && this.runtime.shadowsEnabled;
+    const nextShadowType =
+      s.rendering.shadowType === 'basic' ? THREE.BasicShadowMap :
+      s.rendering.shadowType === 'pcf' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    if (this.renderer.shadowMap.type !== nextShadowType) {
+      this.renderer.shadowMap.type = nextShadowType;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.renderer.shadowMap.autoUpdate = s.rendering.shadowAutoUpdate;
+    if (!s.rendering.shadowAutoUpdate) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    // Tone mapping, exposure, output color space & environment intensity
+    const nextTm =
+      s.rendering.toneMapping === 'agx' ? THREE.AgXToneMapping :
+      s.rendering.toneMapping === 'reinhard' ? THREE.ReinhardToneMapping :
+      s.rendering.toneMapping === 'linear' ? THREE.LinearToneMapping : THREE.ACESFilmicToneMapping;
+    if (this.renderer.toneMapping !== nextTm) {
+      this.renderer.toneMapping = nextTm;
+    }
+    this.renderer.toneMappingExposure = s.rendering.exposure;
+    const nextColorSpace = s.rendering.outputColorSpace === 'srgb-linear'
+      ? THREE.LinearSRGBColorSpace
+      : THREE.SRGBColorSpace;
+    if (this.renderer.outputColorSpace !== nextColorSpace) {
+      this.renderer.outputColorSpace = nextColorSpace;
+    }
+    this.scene.environmentIntensity = Math.max(0, Math.min(3, s.rendering.environmentIntensity));
+
+    // Fog override
+    if (!s.rendering.fogEnabled) {
+      if (this.scene.fog) {
+        this.savedFog = this.scene.fog;
+        this.scene.fog = null;
+        this.fogSuppressed = true;
+      }
+    } else if (this.fogSuppressed) {
+      this.scene.fog = this.savedFog;
+      this.fogSuppressed = false;
+    }
+
+    // Apply live light, shadow map, ambient scaling, frustum culling, and wireframe settings
+    const targetMapSize = s.rendering.rendererBackend === 'compatibility'
+      ? Math.min(1024, s.rendering.shadowMapSize)
+      : s.rendering.shadowMapSize;
+    const ambientScale = Math.max(0.2, Math.min(2.5, s.rendering.ambientIntensityScale || 1));
+    const shadowDist = Math.max(10, Math.min(200, s.rendering.shadowDistance || 40));
+    const wantWire = Boolean(s.debug.showWireframeOverlay);
+
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.AmbientLight || obj instanceof THREE.HemisphereLight) {
+        if (typeof obj.userData.__baseIntensity !== 'number') {
+          obj.userData.__baseIntensity = obj.intensity;
+        }
+        obj.intensity = obj.userData.__baseIntensity * ambientScale;
+      }
+      if (obj instanceof THREE.DirectionalLight || obj instanceof THREE.SpotLight || obj instanceof THREE.PointLight) {
+        if (obj.shadow) {
+          obj.shadow.bias = s.rendering.shadowBias;
+          obj.shadow.normalBias = s.rendering.shadowNormalBias;
+          if (obj.shadow.mapSize.x !== targetMapSize || obj.shadow.mapSize.y !== targetMapSize) {
+            obj.shadow.mapSize.set(targetMapSize, targetMapSize);
+            if (obj.shadow.map) {
+              obj.shadow.map.dispose();
+              obj.shadow.map = null;
+            }
+            obj.shadow.needsUpdate = true;
+          }
+          if (obj instanceof THREE.DirectionalLight && obj.shadow.camera instanceof THREE.OrthographicCamera) {
+            const half = shadowDist * 0.5;
+            if (Math.abs(obj.shadow.camera.right - half) > 0.5) {
+              obj.shadow.camera.left = -half;
+              obj.shadow.camera.right = half;
+              obj.shadow.camera.top = half;
+              obj.shadow.camera.bottom = -half;
+              obj.shadow.camera.far = Math.max(120, shadowDist * 3.5);
+              obj.shadow.camera.updateProjectionMatrix();
+            }
+          }
+        }
+      }
+      if (obj instanceof THREE.Mesh && !obj.userData?.helper) {
+        obj.frustumCulled = s.rendering.frustumCulling;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of mats) {
+          if (m && 'wireframe' in m) {
+            const mat = m as THREE.MeshStandardMaterial;
+            if (typeof mat.userData.__origWireframe !== 'boolean') {
+              mat.userData.__origWireframe = Boolean(mat.wireframe);
+            }
+            mat.wireframe = wantWire ? true : mat.userData.__origWireframe;
+          }
+        }
+      }
+    });
+
+    // Frame pacing & background pause
+    this.targetFpsCap = s.rendering.targetFps;
+    this.pauseWhenUnfocused = s.rendering.pauseWhenUnfocused;
+
+    // Live grid & sync
+    this.runtime.setGridVisible(s.editor.defaultGridVisible);
+    if (this.project) {
+      this.runtime.sync(this.project);
+    }
+  }
+
+  runMemoryCleanup(): MemoryCleanupResult {
+    const freedRegistryAssets = assetManager.pruneUnused();
+    const gpu = this.runtime.pruneUnusedGpuMemory();
+    const freedPostBuffers = !this.getEffectivePostSettings()?.bloomEnabled
+      ? this.postPipeline.releaseBuffers()
+      : false;
+    const res: MemoryCleanupResult = {
+      freedRegistryAssets,
+      freedTextures: gpu.freedTextures,
+      freedShadowMaps: gpu.freedShadowMaps,
+      freedPostBuffers,
+      freedReflectionProbe: gpu.freedReflectionProbe,
+      timestamp: Date.now(),
+    };
+    this.lastPerfCleanup = res;
+    this.lastMemorySweepAt = performance.now();
+    return res;
+  }
+
+  getDebugStats() {
+    const info = this.renderer.info;
+    return {
+      fps: Math.round(this.editorFpsEstimate || clock.fps || 0),
+      drawCalls: info.render.calls,
+      triangles: info.render.triangles,
+      geometries: info.memory.geometries,
+      textures: info.memory.textures,
+      objects: this.project?.objects.length ?? 0,
+    };
+  }
+
   setState(input: Partial<EditorStateInput>) {
     let modeChanged = false;
     if (input.mode !== undefined && input.mode !== this.mode) { this.mode = input.mode; modeChanged = true; }
@@ -849,6 +1087,18 @@ export class EditorRenderer {
 
   getLuauDebugSnapshot(): LuauDebugSnapshot {
     return this.luauRuntime.getDebugSnapshot();
+  }
+
+  setLuauPaused(paused: boolean) {
+    this.luauRuntime.setPaused(paused);
+  }
+
+  stepLuauFrame(dt = 1 / 60): boolean {
+    return this.luauRuntime.stepSingleFrame(dt);
+  }
+
+  reloadLuauScript(script: LuauScriptAsset): Promise<boolean> {
+    return this.luauRuntime.reloadScript(script);
   }
 
   clearLuauLogs() {
@@ -1824,6 +2074,29 @@ export class EditorRenderer {
       usePlayMode.getState().playerMovementEnabled,
     );
 
+    // Mouse look (pointer lock / RMB-MMB drag) & Gamepad right-stick camera look in Play Mode
+    if (this.playStatus === 'playing' && !this.playUseActiveCam) {
+      const charObj = activePlayerId ? proj.objects.find((o) => o.id === activePlayerId) : null;
+      const charCfg = resolveCharacterConfig(charObj?.character);
+      const mDelta = consumeMouseLookDelta();
+      const gpLook = charCfg.gamepadEnabled ? getGamepadLookVector(0.15) : { x: 0, y: 0 };
+      const invertSign = charCfg.invertY ? -1 : 1;
+      const sens = Math.max(0.1, charCfg.mouseSensitivity);
+      const dYaw = (-mDelta.x * 0.0038 - gpLook.x * 2.2 * simDt) * sens;
+      const dPitch = (-mDelta.y * 0.0032 - gpLook.y * 1.6 * simDt) * sens * invertSign;
+      if (Math.abs(dYaw) > 1e-5 || Math.abs(dPitch) > 1e-5) {
+        this._lookOffset.copy(this.perspCamera.position).sub(this.orbit.target);
+        if (this._lookOffset.lengthSq() > 1e-5) {
+          this._lookSpherical.setFromVector3(this._lookOffset);
+          this._lookSpherical.theta += dYaw;
+          this._lookSpherical.phi = Math.max(0.08, Math.min(Math.PI - 0.08, this._lookSpherical.phi + dPitch));
+          this._lookOffset.setFromSpherical(this._lookSpherical);
+          this.perspCamera.position.copy(this.orbit.target).add(this._lookOffset);
+          this.perspCamera.lookAt(this.orbit.target);
+        }
+      }
+    }
+
     // AI Navigation & FSM agents
     const aiT = performance.now();
     const agents = proj.objects.filter((o) => o.visible && o.aiAgent?.enabled);
@@ -2074,6 +2347,11 @@ export class EditorRenderer {
         this.playKeys.has(k) ||
         this.playKeys.has(k.toLowerCase())
       ),
+      getInputMap: () => {
+        const fromProj = proj.inputMap;
+        if (fromProj && fromProj.length > 0) return fromProj;
+        return useSettings.getState().defaultInputMap;
+      },
     };
 
     this.blueprintRunner.stepProject(proj, simDt, host);
@@ -2145,10 +2423,59 @@ export class EditorRenderer {
   private loop = () => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
-    engineProfiler.beginFrame();
     const now = performance.now();
-    const dt = this.lastTime ? Math.min(0.1, (now - this.lastTime) / 1000) : 0.016;
+    if (this.pauseWhenUnfocused && typeof document !== 'undefined' && document.hidden) {
+      this.lastTime = now;
+      return;
+    }
+    if (this.targetFpsCap > 0) {
+      const minMs = 1000 / this.targetFpsCap;
+      if (now - this.lastRenderAt < minMs - 1) return;
+    }
+    this.lastRenderAt = now;
+    engineProfiler.beginFrame();
+    const rawFrameMs = this.lastTime ? (now - this.lastTime) : 16.6;
+    const dt = this.lastTime ? Math.min(0.1, rawFrameMs / 1000) : 0.016;
     this.lastTime = now;
+
+    // Smooth dynamic resolution & FPS estimate feed
+    const dynUpdate = this.dynRes.update(
+      rawFrameMs,
+      this.perfPrefs.dynamicResolution,
+      this.perfPrefs.adaptiveTargetFps,
+      this.perfPrefs.minResolutionScale,
+      now,
+    );
+    if (dynUpdate.changed) {
+      this.renderer.setPixelRatio(
+        Math.min(this.maxDpr, window.devicePixelRatio || 1) * this.baseResScale * dynUpdate.scale,
+      );
+    }
+    if (this.playStatus !== 'playing' && rawFrameMs > 0) {
+      const est = Math.min(240, Math.round(1000 / Math.max(4, this.dynRes.averageFrameMs)));
+      this.editorFpsEstimate = est;
+      this.runtime.setLiveFpsEstimate(est);
+    } else if (this.playStatus === 'playing') {
+      this.runtime.setLiveFpsEstimate(this.editorFpsEstimate || 60);
+    }
+
+    // Periodic automatic RAM/VRAM cleanup when enabled or over budget
+    if (this.perfPrefs.autoMemoryCleanup) {
+      const intervalMs = Math.max(10, this.perfPrefs.cleanupIntervalSec || 45) * 1000;
+      if (!this.lastMemorySweepAt) this.lastMemorySweepAt = now;
+      if (now - this.lastMemorySweepAt >= intervalMs) {
+        const heap = readJsHeapMb();
+        const vram = estimateGpuMemoryMb(this.renderer);
+        const overBudget =
+          (heap.usedMb !== null && heap.usedMb >= this.perfPrefs.ramBudgetMb * 0.85) ||
+          vram >= this.perfPrefs.vramBudgetMb * 0.85;
+        if (overBudget || now - this.lastMemorySweepAt >= intervalMs * 2) {
+          this.runMemoryCleanup();
+        } else {
+          this.lastMemorySweepAt = now;
+        }
+      }
+    }
 
     let view = this.resolveRenderView(false);
     const hidePlayHelpers = this.playStatus !== 'stopped';
@@ -2164,6 +2491,7 @@ export class EditorRenderer {
         if (!this.fpsLastAt) this.fpsLastAt = now;
         if (now - this.fpsLastAt >= 350) {
           const fps = Math.round((this.fpsFrames * 1000) / Math.max(1, now - this.fpsLastAt));
+          this.editorFpsEstimate = fps;
           this.fpsFrames = 0;
           this.fpsLastAt = now;
           usePlayMode.getState().setLiveFps(fps);
@@ -2295,7 +2623,9 @@ export class EditorRenderer {
     }
     const timeSec = now / 1000;
     if (this.dragging) this.runtime.markReflectionsDirty();
-    this.renderer.shadowMap.enabled = this.runtime.shadowsEnabled;
+    this.renderer.shadowMap.enabled = this.editorShadowOverride !== null
+      ? (this.editorShadowOverride && this.runtime.shadowsEnabled)
+      : this.runtime.shadowsEnabled;
     const activeCamView = this.cameraView || (this.playStatus !== 'stopped' && !view.missingPlayCamera);
     view.camera.updateMatrixWorld();
     const viewCamFar = (view.camera as THREE.PerspectiveCamera | THREE.OrthographicCamera).far || 500;
@@ -2310,6 +2640,7 @@ export class EditorRenderer {
       ...this.selectionEdges.values(),
     ]);
     const gridFocus = activeCamView ? view.camera.getWorldPosition(this.gridFocus) : this.orbit.target;
+    this.runtime.applyDistanceCulling(view.camera);
     this.runtime.updateGrid(view.camera, gridFocus);
     this.runtime.updateEditorShadows(gridFocus, this._weatherCamWorldPos);
     const baseExposure = view.data
@@ -2793,6 +3124,8 @@ export class EditorRenderer {
     this.blueprintRunner.dispose();
     this.luauRuntime.dispose();
     this.engineCore.stopSession(this.project?.id ?? 'editor');
+    this.unregisterPerfHost?.();
+    this.unregisterPerfHost = null;
     this.runtime.dispose();
     this.roomEnvTarget?.dispose();
     this.roomEnvTarget = null;

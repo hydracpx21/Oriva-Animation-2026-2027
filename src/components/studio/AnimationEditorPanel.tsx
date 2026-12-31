@@ -91,7 +91,6 @@ export function AnimationEditorPanel() {
   const mutate = useStudio((s) => s.mutate);
   const setObjectCharacter = useStudio((s) => s.setObjectCharacter);
   const addLuauScript = useStudio((s) => s.addLuauScript);
-  const updateLuauScript = useStudio((s) => s.updateLuauScript);
   const openLuauEditor = useStudio((s) => s.openLuauEditor);
   const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
@@ -588,46 +587,38 @@ export function AnimationEditorPanel() {
     const idleName = (project?.actions.find((a) => a.id === charCfg?.idleActionId)?.name ?? action.name).replace(/"/g, '\\"');
     const walkName = (project?.actions.find((a) => a.id === charCfg?.walkActionId)?.name ?? action.name).replace(/"/g, '\\"');
     const jumpName = (project?.actions.find((a) => a.id === charCfg?.jumpActionId)?.name ?? action.name).replace(/"/g, '\\"');
-    const scriptId = addLuauScript(
-      { kind: 'object', objectId: targetObj.id },
-      { name: `AnimController_${action.name.replace(/[^\w]+/g, '') || 'Rig'}.luau`, runContext: 'client' },
-    );
-    if (scriptId) {
-      updateLuauScript(
-        { kind: 'object', objectId: targetObj.id },
-        scriptId,
-        {
-          code: `--!strict
--- Controlador de Animações do Personagem (${targetObj.name})
+    const source = `-- Controlador de Animações (${targetObj.name})
 local currentAnim: string = ""
 
 local function playState(name: string, speed: number, loop: boolean)
-  if currentAnim == name then return end
-  currentAnim = name
-  Engine.PlayAnimation(name, speed, loop)
+\tif currentAnim == name then return end
+\tcurrentAnim = name
+\tAnimation:Play(name, speed, loop)
 end
 
 function Start()
-  playState("${clipName}", ${playbackSpeed}, ${loop ? 'true' : 'false'})
+\tplayState("${clipName}", ${playbackSpeed}, ${loop ? 'true' : 'false'})
 end
 
 function Update(dt: number)
-  local move = Input.GetVector("move_left", "move_right", "move_backward", "move_forward")
-  local moving = math.abs(move.x) > 0.1 or math.abs(move.y) > 0.1
-  if Input.IsActionPressed("jump") then
-    playState("${jumpName}", 1.0, false)
-  elseif moving and Input.IsActionPressed("sprint") then
-    playState("${walkName}", 1.45, true)
-  elseif moving then
-    playState("${walkName}", 1.0, true)
-  else
-    playState("${idleName}", 1.0, true)
-  end
+\tlocal move = Input:GetVector("move_left", "move_right", "move_backward", "move_forward")
+\tlocal moving = math.abs(move.x) > 0.1 or math.abs(move.y) > 0.1
+\tif Input:IsActionPressed("jump") then
+\t\tplayState("${jumpName}", 1.0, false)
+\telseif moving and Input:IsActionPressed("sprint") then
+\t\tplayState("${walkName}", 1.45, true)
+\telseif moving then
+\t\tplayState("${walkName}", 1.0, true)
+\telse
+\t\tplayState("${idleName}", 1.0, true)
+\tend
 end
-`,
-        },
-        false,
-      );
+`;
+    const scriptId = addLuauScript(
+      { kind: 'object', objectId: targetObj.id },
+      { name: `AnimController_${action.name.replace(/[^\w]+/g, '') || 'Rig'}.luau`, runContext: 'client', source },
+    );
+    if (scriptId) {
       openLuauEditor({ kind: 'object', objectId: targetObj.id, scriptId });
     }
   };
@@ -940,7 +931,15 @@ end
               title="Programar transição visual em Blueprint"
               onClick={openClipBlueprint}
             >
-              <PrismIcons.Nodes size={11} /> Blueprint
+              <PrismIcons.NodesRight size={11} /> Blueprint
+            </button>
+            <button
+              type="button"
+              className="btn small ghost"
+              title="Abrir mapeamento de teclas, mouse e controle (Input Map)"
+              onClick={() => void import('../../settings/settingsStore').then(({ useSettings }) => useSettings.getState().openToTab('inputMap'))}
+            >
+              <PrismIcons.Compass size={11} /> Controles
             </button>
           </div>
         </div>

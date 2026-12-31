@@ -7,9 +7,9 @@ import type {
   Ui2DData, Ui2DKind, Vec3, VfxEffectData, Workspace,
 } from '../types';
 import { resolveCharacterConfig } from '../engine/input/inputMap';
+import { useSettings } from '../settings/settingsStore';
 import { createEmptyBlueprint } from '../engine/blueprint/blueprintNodes';
 import { createDefaultVfxData } from '../engine/vfx/vfxEngine';
-import { LUAU_TEMPLATES } from '../engine/luau/luauLanguage';
 import { getViewportRenderer } from '../engine/render/bridge';
 import {
   DEFAULT_ENVIRONMENT, baseObject, clamp, cloneObjectDeep, createEmptyProject, createMeshObject, defaultMaterial, hexToRgb, uid,
@@ -318,9 +318,10 @@ interface StudioState {
   removeObjectBlueprint: (objectId: ID) => void;
   openLuauEditor: (target?: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null) => void;
   closeLuauEditor: () => void;
-  addLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, opts?: { name?: string; templateId?: string; runContext?: LuauScriptRunContext }) => ID | null;
+  addLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, opts?: { name?: string; source?: string; runContext?: LuauScriptRunContext }) => ID | null;
   updateLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, patch: Partial<LuauScriptAsset>, coalesce?: boolean) => void;
   deleteLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID) => void;
+  reassignLuauScript: (from: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, to: { kind: 'object'; objectId: ID } | { kind: 'project' }) => void;
   addProjectFolder: (path: string) => void;
   removeProjectFolder: (path: string) => void;
 
@@ -775,7 +776,8 @@ export const useStudio = create<StudioState>((set, get) => ({
     const now = Date.now();
     let past = get().past;
     const coalescing = coalesce && coalesceState.label === label && now - coalesceState.time < 900;
-    if (!coalescing) past = [...past, project].slice(-80);
+    const undoCap = Math.max(10, Math.min(200, useSettings.getState().editor.undoLimit || 60));
+    if (!coalescing) past = [...past, project].slice(-undoCap);
     coalesceState = { label, time: now };
     set({ project: next, revision: get().revision + 1, past, future: [], dirty: true, historyLabel: label });
     const action = activeActionOf(next);
@@ -785,7 +787,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   pushHistory: () => {
     const project = get().project;
     if (!project) return;
-    set({ past: [...get().past, project].slice(-80), future: [], dirty: true });
+    const undoCap = Math.max(10, Math.min(200, useSettings.getState().editor.undoLimit || 60));
+    set({ past: [...get().past, project].slice(-undoCap), future: [], dirty: true });
     coalesceState = { label: '__push__', time: 0 };
   },
 
@@ -3006,14 +3009,18 @@ export const useStudio = create<StudioState>((set, get) => ({
       clock.setRange(actions[0].frameStart, actions[0].frameEnd);
     }
     const armRoot = roots.find((r) => r.kind === 'armature') ?? objects.find((o) => o.kind === 'armature');
+    const stSettings = useSettings.getState();
+    const autoBind = stSettings.importDefaults.autoBindCharacterStates !== false;
+    const autoOpenAnim = stSettings.editor.autoOpenAnimDock !== false;
     if (armRoot && !armRoot.character) {
       const pickAction = (re: RegExp) => actions.find((a) => re.test(a.name))?.id ?? null;
       armRoot.character = resolveCharacterConfig({
         enabled: true,
-        idleActionId: pickAction(/\b(idle|stand|breath|rest|parado)\b/i) ?? actions[0]?.id ?? null,
-        walkActionId: pickAction(/\b(walk|andar|caminhar|stroll)\b/i) ?? null,
-        runActionId: pickAction(/\b(run|sprint|correr|jog)\b/i) ?? null,
-        jumpActionId: pickAction(/\b(jump|leap|pular|salto)\b/i) ?? null,
+        autoAnimate: autoBind,
+        idleActionId: autoBind ? (pickAction(/(idle|stand|breath|rest|parado|espera|t-?pose)/i) ?? actions[0]?.id ?? null) : null,
+        walkActionId: autoBind ? pickAction(/(walk|andar|caminhar|stroll|passo)/i) : null,
+        runActionId: autoBind ? pickAction(/(run|sprint|correr|jog|dash)/i) : null,
+        jumpActionId: autoBind ? pickAction(/(jump|leap|pular|salto|hop)/i) : null,
       });
     }
     const primaryId = armRoot?.id ?? roots[0]?.id ?? objects[0]?.id;
@@ -3021,10 +3028,14 @@ export const useStudio = create<StudioState>((set, get) => ({
         selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
         activeMaterialId: materials[0]?.id ?? get().activeMaterialId,
         ...(get().shading === 'wireframe' ? { shading: 'material' } : {}),
-        ...(armRoot || actions.length ? { bottomTab: 'anim' } : {}),
+        ...(autoOpenAnim && (armRoot || actions.length) ? { bottomTab: 'anim' } : {}),
       });
     });
-    if ((payload.actions?.length || payload.objects.some((o) => o.kind === 'armature')) && typeof window !== 'undefined') {
+    if (
+      useSettings.getState().editor.autoOpenAnimDock !== false
+      && (payload.actions?.length || payload.objects.some((o) => o.kind === 'armature'))
+      && typeof window !== 'undefined'
+    ) {
       window.dispatchEvent(new CustomEvent('prism:open-dock', { detail: { tab: 'anim' } }));
     }
   },
@@ -3501,17 +3512,18 @@ export const useStudio = create<StudioState>((set, get) => ({
   addLuauScript: (target, opts) => {
     const project = get().project;
     if (!project) return null;
-    const tpl = LUAU_TEMPLATES.find((t) => t.id === (opts?.templateId ?? 'basic')) ?? LUAU_TEMPLATES[0];
     const existingCount = target.kind === 'project'
       ? (project.luauScripts?.length ?? 0)
       : (findObjectContainer(project, target.objectId)?.obj.luauScripts?.length ?? 0);
-    const scriptName = (opts?.name ?? `${tpl.name.replace(/[^\p{L}\p{N}_-]+/gu, '_')}_${existingCount + 1}.luau`).trim();
+    const defaultName = `Script_${existingCount + 1}.luau`;
+    const scriptName = (opts?.name ?? defaultName).trim() || defaultName;
+    const initialSource = opts?.source ?? '-- Script Luau (PRISM ENGINE)\n\nfunction Start()\n\t\nend\n\nfunction Update(dt: number)\n\t\nend\n';
     const asset: LuauScriptAsset = {
       id: uid('luau_'),
       name: scriptName.endsWith('.luau') ? scriptName : `${scriptName}.luau`,
-      source: tpl.source,
+      source: initialSource,
       enabled: true,
-      runContext: opts?.runContext ?? tpl.runContext,
+      runContext: opts?.runContext ?? 'shared',
       targetObjectId: target.kind === 'object' ? target.objectId : null,
       compileValid: undefined,
       compileError: null,
@@ -3564,6 +3576,43 @@ export const useStudio = create<StudioState>((set, get) => ({
         luauEditorTarget: target.kind === 'object'
           ? { kind: 'object', objectId: target.objectId }
           : { kind: 'project' },
+      });
+    }
+  },
+
+  reassignLuauScript: (from, scriptId, to) => {
+    if (from.kind === to.kind && (from.kind === 'project' || from.objectId === (to as { kind: 'object'; objectId: ID }).objectId)) {
+      return;
+    }
+    let moved: LuauScriptAsset | null = null;
+    get().mutate('Mover script Luau', (p) => {
+      if (from.kind === 'project') {
+        const idx = (p.luauScripts ?? []).findIndex((s) => s.id === scriptId);
+        if (idx === -1) return;
+        moved = p.luauScripts!.splice(idx, 1)[0];
+      } else {
+        const obj = findObjectContainer(p, from.objectId)?.obj;
+        const idx = (obj?.luauScripts ?? []).findIndex((s) => s.id === scriptId);
+        if (!obj || idx === -1) return;
+        moved = obj.luauScripts!.splice(idx, 1)[0];
+      }
+      if (!moved) return;
+      moved.targetObjectId = to.kind === 'object' ? to.objectId : null;
+      if (to.kind === 'project') {
+        if (!p.luauScripts) p.luauScripts = [];
+        p.luauScripts.push(moved);
+      } else {
+        const dest = findObjectContainer(p, to.objectId)?.obj;
+        if (!dest) return;
+        if (!dest.luauScripts) dest.luauScripts = [];
+        dest.luauScripts.push(moved);
+      }
+    });
+    if (moved) {
+      set({
+        luauEditorTarget: to.kind === 'object'
+          ? { kind: 'object', objectId: to.objectId, scriptId }
+          : { kind: 'project', scriptId },
       });
     }
   },
@@ -3656,9 +3705,11 @@ export const useStudio = create<StudioState>((set, get) => ({
         if (m.textureId) usedTexIds.add(m.textureId);
         if (m.normalTextureId) usedTexIds.add(m.normalTextureId);
         if (m.roughnessTextureId) usedTexIds.add(m.roughnessTextureId);
-        if (m.metallicTextureId) usedTexIds.add(m.metallicTextureId);
+        if (m.metalnessTextureId) usedTexIds.add(m.metalnessTextureId);
         if (m.emissiveTextureId) usedTexIds.add(m.emissiveTextureId);
+        if (m.alphaTextureId) usedTexIds.add(m.alphaTextureId);
         if (m.aoTextureId) usedTexIds.add(m.aoTextureId);
+        if (m.bumpTextureId) usedTexIds.add(m.bumpTextureId);
       }
 
       const beforeTex = p.textures.length;

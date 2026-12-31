@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { PrismIcons } from '../ui/PrismIcons';
 import { EditorRenderer } from '../../engine/render/editorRenderer';
@@ -33,6 +33,8 @@ import {
   usePlatformInput,
 } from '../../lib/uiMode';
 import { clearAllMobileControls } from '../../engine/input/mobileControlsState';
+import { getConnectedGamepads } from '../../engine/input/inputMap';
+import { getImportOptionsFromSettings, useSettings } from '../../settings/settingsStore';
 import { ColorField, Field, NumberField, Toast, useToast } from '../ui/controls';
 
 export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean } = {}) {
@@ -55,6 +57,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
   const snap = useStudio((s) => s.snap);
   const sculpt = useStudio((s) => s.sculpt);
   const terrainBrush = useStudio((s) => s.terrainBrush);
+  const showAxes = useSettings((s) => s.debug.showAxes);
   const setSelectMode = useStudio((s) => s.setSelectMode);
   const setTool = useStudio((s) => s.setTool);
   const setSculpt = useStudio((s) => s.setSculpt);
@@ -213,6 +216,10 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     });
     rendererRef.current = r;
     setViewportRenderer(r);
+    r.applyEditorSettings(useSettings.getState());
+    const unsubSettings = useSettings.subscribe((state) => {
+      r.applyEditorSettings(state);
+    });
     const project0 = useStudio.getState().project;
     if (project0) {
       r.setProject(project0);
@@ -221,6 +228,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     const ro = new ResizeObserver(() => r.resize());
     if (containerRef.current) ro.observe(containerRef.current);
     return () => {
+      unsubSettings();
       ro.disconnect();
       r.dispose();
       setViewportRenderer(null);
@@ -447,12 +455,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     }
     try {
       const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
-      const result = await importModelFiles(arr, colId, {
-        unitScale: 1,
-        autoNormalizeScale: true,
-        centerOrigin: true,
-        placeOnFloor: false,
-      });
+      const result = await importModelFiles(arr, colId, getImportOptionsFromSettings());
       if (dropWorldPoint) {
         const importedIds = new Set(result.objects.map((o) => o.id));
         const roots = result.objects.filter((o) => !o.parentId || !importedIds.has(o.parentId));
@@ -1173,7 +1176,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
           </div>
         )}
 
-        {playStatus === 'stopped' && (
+        {playStatus === 'stopped' && showAxes && (
         <div className={`vp-right${!is2d ? ' has-axis-gizmo' : ''}`}>
           {!is2d ? (
             <AxisGizmo3D
@@ -1442,6 +1445,8 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
 
         {playStatus === 'stopped' && <ViewportZoomBar rendererRef={rendererRef} />}
 
+        <ViewportDebugStatsOverlay rendererRef={rendererRef} />
+
       </div>
       {ctxMenu && playStatus === 'stopped' && (
         <ViewportContextMenu
@@ -1467,3 +1472,51 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     </div>
   );
 }
+
+function ViewportDebugStatsOverlay({ rendererRef }: { rendererRef: RefObject<EditorRenderer | null> }) {
+  const showStatsSetting = useSettings((s) => s.debug.showStats);
+  const projectShowStats = useStudio((s) => s.project?.debugConfig?.showStats);
+  const enabled = Boolean(projectShowStats ?? showStatsSetting);
+  const [stats, setStats] = useState({ fps: 0, drawCalls: 0, triangles: 0, objects: 0, gamepads: 0 });
+
+  useEffect(() => {
+    if (!enabled) return;
+    let raf = 0;
+    let last = 0;
+    let frames = 0;
+    let fpsLast = performance.now();
+    let measuredFps = 0;
+    const tick = (now: number) => {
+      frames += 1;
+      if (now - fpsLast >= 500) {
+        measuredFps = Math.round((frames * 1000) / Math.max(1, now - fpsLast));
+        frames = 0;
+        fpsLast = now;
+      }
+      if (now - last >= 250) {
+        last = now;
+        const ds = rendererRef.current?.getDebugStats();
+        setStats({
+          fps: measuredFps || ds?.fps || 0,
+          drawCalls: ds?.drawCalls ?? 0,
+          triangles: ds?.triangles ?? 0,
+          objects: ds?.objects ?? 0,
+          gamepads: getConnectedGamepads().length,
+        });
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [enabled, rendererRef]);
+
+  if (!enabled) return null;
+  return (
+    <div className="vp-debug-stats" aria-label="Estatísticas de depuração">
+      <span>FPS: <b>{stats.fps}</b></span>
+      <span>Calls: <b>{stats.drawCalls}</b> · Tris: <b>{stats.triangles.toLocaleString()}</b></span>
+      <span>Objetos: <b>{stats.objects}</b> · Controles: <b>{stats.gamepads}</b></span>
+    </div>
+  );
+}
+

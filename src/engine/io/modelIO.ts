@@ -32,6 +32,9 @@ export interface ModelImportOptions {
   importAnimations?: boolean;
   doubleSidedMaterials?: boolean;
   animSamplingFps?: number;
+  generateColliders?: boolean;
+  maxTextureSize?: 0 | 512 | 1024 | 2048 | 4096;
+  textureFilter?: 'linear' | 'nearest';
 }
 
 export interface ModelInspectInfo {
@@ -2002,6 +2005,55 @@ async function buildImportedModel(
   const actions = importAnims && animations.length
     ? buildActionsFromClips(animations, nodeNameToObjectId, boneNameLookup, samplingFps)
     : [];
+  if (options?.generateColliders) {
+    for (const obj of objects) {
+      if (obj.kind === 'mesh' && obj.mesh && !obj.physics?.collider) {
+        obj.physics = {
+          enabled: true,
+          bodyType: obj.skin ? 'kinematic' : 'static',
+          mass: obj.skin ? 70 : 1,
+          gravity: Boolean(obj.skin),
+          isStatic: !obj.skin,
+          friction: 0.7,
+          restitution: 0.2,
+          collider: {
+            id: `col_${obj.id}`,
+            name: `${obj.name} Collider`,
+            enabled: true,
+            shape: obj.skin ? 'capsule' : 'box',
+            center: [0, 0, 0],
+            rotation: [0, 0, 0],
+            size: [1, 1, 1],
+            radius: 0.4,
+            height: 1.6,
+            isTrigger: false,
+          },
+        };
+      } else if (obj.kind === 'armature' && !obj.physics?.collider) {
+        obj.physics = {
+          enabled: true,
+          bodyType: 'dynamic',
+          mass: 70,
+          gravity: true,
+          lockRotation: true,
+          friction: 0.7,
+          restitution: 0.05,
+          collider: {
+            id: `col_${obj.id}`,
+            name: `${obj.name} Capsule`,
+            enabled: true,
+            shape: 'capsule',
+            center: [0, 0.9, 0],
+            rotation: [0, 0, 0],
+            size: [0.7, 1.8, 0.7],
+            radius: 0.35,
+            height: 1.8,
+            isTrigger: false,
+          },
+        };
+      }
+    }
+  }
   return { objects, materials, textures, actions };
 }
 

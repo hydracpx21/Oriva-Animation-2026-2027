@@ -33,6 +33,7 @@ import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator
 import { Modal, Toast, useToast } from '../ui/controls';
 import { tryLockLandscapeOrientation, useFullscreenEditor } from '../../hooks/useFullscreenEditor';
 import { isMobileDevice, useIsMobileDevice } from '../../lib/uiMode';
+import { getImportOptionsFromSettings, useSettings } from '../../settings/settingsStore';
 
 function computeMobileDockSizes(viewportWidth: number, mobileDev = isMobileDevice()) {
   const safeW = Math.max(360, viewportWidth);
@@ -66,7 +67,7 @@ function computeMobileDockSizes(viewportWidth: number, mobileDev = isMobileDevic
   };
 }
 
-export function MobileStudio({ onExit }: { onExit?: () => void }) {
+export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogout?: () => void }) {
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
   const screenMode = useStudio((s) => s.screenMode);
@@ -170,7 +171,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
   if (!project) return null;
 
   const back = () => {
-    if (hasAnyUnsavedChanges()) setShowExit(true);
+    if (useSettings.getState().editor.confirmOnExit && hasAnyUnsavedChanges()) setShowExit(true);
     else exit();
   };
 
@@ -197,16 +198,13 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
     if (!p) return;
     const targetColId = st.activeCollectionId ?? p.collections[0].id;
     try {
-      const res = await importModelFiles(files, targetColId, {
-        unitScale: 1,
-        autoNormalizeScale: true,
-        centerOrigin: true,
-        placeOnFloor: false,
-      });
+      const res = await importModelFiles(files, targetColId, getImportOptionsFromSettings());
       useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
+      const rigCount = res.objects.filter((o) => o.kind === 'armature').length;
+      const rigInfo = rigCount ? ' · esqueleto detectado' : '';
       const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
-      show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
-      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}`);
+      show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${rigInfo}${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
+      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}${rigInfo}${animInfo}`);
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
@@ -437,7 +435,7 @@ export function MobileStudio({ onExit }: { onExit?: () => void }) {
       <VfxEditorWorkspace />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
-      <SettingsMenu hideTrigger onCloseApp={back} />
+      <SettingsMenu hideTrigger onCloseApp={back} onLogout={onLogout} />
 
       {showExit && (
         <Modal title="Sair do projeto" onClose={() => setShowExit(false)}

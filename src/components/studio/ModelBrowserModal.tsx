@@ -23,6 +23,7 @@ import {
 import { boneLabel } from '../../engine/rig/humanoid';
 import { formatDimensionsMeters } from '../../engine/scene/worldUnits';
 import { Modal, SelectField, useToast, Toast } from '../ui/controls';
+import { useSettings } from '../../settings/settingsStore';
 
 type BrowserFilter = 'all' | AssetCategory | 'custom';
 
@@ -181,16 +182,20 @@ export function ModelBrowserModal({
   };
 
   const resolveImportOptions = (): ModelImportOptions => {
+    const def = useSettings.getState().importDefaults;
     const isAutoHumanoid = Boolean(inspectInfo?.isHumanoid);
     const parsedUnit = Number(unitScale);
     const numeric = isAutoHumanoid
       ? 1
-      : (Number.isFinite(parsedUnit) && parsedUnit > 0 ? parsedUnit : (inspectInfo?.recommendedScale || 1));
+      : (Number.isFinite(parsedUnit) && parsedUnit > 0 ? parsedUnit : (def.unitScale || inspectInfo?.recommendedScale || 1));
     return {
       unitScale: numeric,
-      autoNormalizeScale: isAutoHumanoid,
+      autoNormalizeScale: isAutoHumanoid ? true : def.autoNormalizeScale,
       centerOrigin,
       placeOnFloor,
+      generateColliders: def.generateColliders,
+      maxTextureSize: def.maxTextureSize,
+      textureFilter: def.textureFilter,
     };
   };
 

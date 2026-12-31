@@ -30,10 +30,11 @@ import {
   importSkyboxFiles,
 } from '../../engine/io/modelIO';
 import { executeSave, hasAnyUnsavedChanges } from '../../storage/saveCoordinator';
+import { getImportOptionsFromSettings, useSettings } from '../../settings/settingsStore';
 import { Modal, Toast, useToast } from '../ui/controls';
 import { useFullscreenEditor } from '../../hooks/useFullscreenEditor';
 
-export function Studio({ onExit }: { onExit?: () => void }) {
+export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: () => void }) {
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
   const screenMode = useStudio((s) => s.screenMode);
@@ -52,7 +53,13 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   const [runnerAspect, setRunnerAspect] = useState<PlayRunnerAspect>('free');
   const { isFullscreen: editorFullscreen, toggleFullscreen } = useFullscreenEditor(false);
   useEffect(() => {
-    const onOpenDock = () => setDockMode('open');
+    const onOpenDock = (e: Event) => {
+      const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
+      if (tab && ['console', 'profiler', 'audio', 'anim', 'shader'].includes(tab)) {
+        useStudio.getState().setBottomTab(tab as any);
+      }
+      setDockMode('open');
+    };
     window.addEventListener('prism:open-dock', onOpenDock);
     return () => window.removeEventListener('prism:open-dock', onOpenDock);
   }, []);
@@ -105,7 +112,8 @@ export function Studio({ onExit }: { onExit?: () => void }) {
   saveAllRef.current = async () => { await save(false, true); };
 
   const back = () => {
-    if (hasAnyUnsavedChanges()) setShowExit(true);
+    const confirmExit = useSettings.getState().editor.confirmOnExit !== false;
+    if (confirmExit && hasAnyUnsavedChanges()) setShowExit(true);
     else exit();
   };
 
@@ -132,15 +140,13 @@ export function Studio({ onExit }: { onExit?: () => void }) {
     if (!p) return;
     const targetColId = st.activeCollectionId ?? p.collections[0].id;
     try {
-      const res = await importModelFiles(files, targetColId, {
-        unitScale: 1,
-        autoNormalizeScale: true,
-        placeOnFloor: false,
-      });
+      const res = await importModelFiles(files, targetColId, getImportOptionsFromSettings());
       useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
+      const rigCount = res.objects.filter((o) => o.kind === 'armature').length;
+      const rigInfo = rigCount ? ` · esqueleto detectado` : '';
       const animInfo = res.actions?.length ? ` · ${res.actions.length} animação(ões)` : '';
-      show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
-      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}`);
+      show(`${res.objects.length} objeto(s) importado(s) de “${files[0].name}”${rigInfo}${animInfo}.`, { title: 'Modelo importado', variant: 'success' });
+      useStudio.getState().log(`Modelo importado: ${files.map((f) => f.name).join(', ')}${rigInfo}${animInfo}`);
     } catch (e: any) {
       show(e?.message ?? 'Falha ao importar modelo.', { title: 'Erro ao importar', variant: 'error' });
     } finally {
@@ -355,7 +361,7 @@ export function Studio({ onExit }: { onExit?: () => void }) {
       <VfxEditorWorkspace />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
-      <SettingsMenu hideTrigger onCloseApp={back} />
+      <SettingsMenu hideTrigger onCloseApp={back} onLogout={onLogout} />
 
       {showExit && (
         <Modal

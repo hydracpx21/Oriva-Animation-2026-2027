@@ -480,6 +480,8 @@ export interface CharacterMovementConfig {
 export type InputBinding =
   | { kind: 'key'; code: string }
   | { kind: 'mouse'; button: number }
+  | { kind: 'mouse_wheel'; dir: 1 | -1 }
+  | { kind: 'mouse_axis'; axis: 'x' | 'y'; dir: -1 | 1 }
   | { kind: 'gamepad_button'; index: number }
   | { kind: 'gamepad_axis'; axis: number; dir: -1 | 1 };
 
@@ -496,12 +498,14 @@ export interface ProjectAudioConfig {
   sfxVolume: number;
   dialogueVolume: number;
   muted: boolean;
+  distanceModel?: 'linear' | 'inverse' | 'exponential';
 }
 
 export interface ProjectDebugConfig {
   showStats: boolean;
   showPhysicsColliders: boolean;
   showPlaySkeleton: boolean;
+  showAxes?: boolean;
   verboseLogs: boolean;
 }
 

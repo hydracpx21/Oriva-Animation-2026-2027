@@ -123,6 +123,8 @@ export class PostPipeline {
   private stylePass: ShaderPass | null = null;
   private fxaaPass: ShaderPass | null = null;
   private sizeKey = '';
+  private disablePostMsaa = false;
+  private composerMsaaSamples = -1;
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -130,13 +132,39 @@ export class PostPipeline {
     public readonly isSoftwareGl = detectSoftwareGl(),
   ) {}
 
+  setOptimization(opts: { disablePostMsaa?: boolean }) {
+    const nextDisable = Boolean(opts.disablePostMsaa);
+    if (nextDisable === this.disablePostMsaa) return;
+    this.disablePostMsaa = nextDisable;
+    // Recreate composer on next render with updated MSAA sample count to genuinely reclaim/apply VRAM
+    if (this.composer) {
+      this.dispose();
+    }
+  }
+
+  hasAllocatedBuffers(): boolean {
+    return this.composer !== null;
+  }
+
+  releaseBuffers(): boolean {
+    if (!this.composer) return false;
+    this.dispose();
+    return true;
+  }
+
   private ensureComposer(width: number, height: number, camera: THREE.Camera) {
     const key = `${width}x${height}`;
-    if (!this.composer) {
+    const wantSamples =
+      this.renderer.capabilities.isWebGL2 && !this.isSoftwareGl && !isMobileDevice() && !this.disablePostMsaa
+        ? 4
+        : 0;
+    if (!this.composer || this.composerMsaaSamples !== wantSamples) {
+      if (this.composer) this.dispose();
       const hdrTarget = new THREE.WebGLRenderTarget(Math.max(1, width), Math.max(1, height), {
         type: THREE.HalfFloatType,
-        samples: this.renderer.capabilities.isWebGL2 && !this.isSoftwareGl && !isMobileDevice() ? 4 : 0,
+        samples: wantSamples,
       });
+      this.composerMsaaSamples = wantSamples;
       this.composer = new EffectComposer(this.renderer, hdrTarget);
       this.renderPass = new RenderPass(this.scene, camera);
       this.bloomPass = new UnrealBloomPass(
@@ -296,5 +324,7 @@ export class PostPipeline {
     this.proGradePass = null;
     this.stylePass = null;
     this.fxaaPass = null;
+    this.sizeKey = '';
+    this.composerMsaaSamples = -1;
   }
 }

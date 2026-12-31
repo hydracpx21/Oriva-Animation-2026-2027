@@ -1,4 +1,4 @@
-import type { BlueprintGraph, BlueprintLink, BlueprintNode, ExpressionWeights, PostProcessingSettings, Project, Vec3 } from '../../types';
+import type { BlueprintGraph, BlueprintLink, BlueprintNode, ExpressionWeights, InputActionMapEntry, PostProcessingSettings, Project, Vec3 } from '../../types';
 import { engineEvents } from '../core/EventBus';
 import { BLUEPRINT_NODE_DEFS } from './blueprintNodes';
 import type { MergedMobileInput } from '../input/mobileControlsState';
@@ -71,6 +71,7 @@ export interface BlueprintExecutionHost {
   getUiText?: (id: string) => string;
   getUiValue?: (id: string) => number;
   isKeyDown: (key: string) => boolean;
+  getInputMap?: () => InputActionMapEntry[];
   getMobileInput?: () => MergedMobileInput;
   onLog?: (entry: { blueprintId: string; blueprintName: string; message: string; level: 'info' | 'warn' | 'error' }) => void;
 }

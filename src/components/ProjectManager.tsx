@@ -9,7 +9,6 @@ import {
   syncFolderProjects, updateProjectAppearance,
 } from '../storage/projectStorage';
 import { Brand } from './ui/Brand';
-import { SettingsMenu } from './settings/SettingsMenu';
 import { SupportOrviaPage } from './SupportOrviaPage';
 import { OrviaFileBrowser, type BrowserSection } from './ui/OrviaFileBrowser';
 import { useT } from '../i18n/useT';
@@ -253,7 +252,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           <span>{t('supportOrvia')}</span>
         </button>
         <button className="btn primary" onClick={() => setShowNew(true)}><PrismIcons.Plus size={14} /> {t('newProject')}</button>
-        <SettingsMenu onCloseApp={onCloseApp} onLogout={onLogout} />
       </div>
 
       {showSupport ? (
