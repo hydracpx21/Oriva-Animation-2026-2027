@@ -62,7 +62,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(rootDir, 'dist');
+    const distDir = process.env['PRISM_DIST_DIR']
+      ? path.resolve(process.env['PRISM_DIST_DIR'])
+      : path.resolve(rootDir, 'dist');
     const indexHtml = path.resolve(distDir, 'index.html');
     app.use(express.static(distDir, { index: false }));
     app.get(/.*/, (_req: Request, res: Response) => {

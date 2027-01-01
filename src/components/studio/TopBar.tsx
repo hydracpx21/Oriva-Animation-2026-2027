@@ -15,6 +15,7 @@ import { openAboutLegal } from '../../data/aboutLegalDocs';
 import { useCollab } from '../../store/collabStore';
 import { CollabAvatar } from './CollabPanel';
 import { usePlatformInput } from '../../lib/uiMode';
+import { BetaBadge } from '../beta/BetaProgram';
 import type { ToolId, Workspace } from '../../types';
 
 const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
@@ -631,6 +632,7 @@ export function TopBar({
         <span className="topbar-strip-spacer" aria-hidden="true" />
 
         <div className="topbar-strip-actions">
+          <BetaBadge />
           <div className="topbar-collab-group" role="group" aria-label="Plugins e Colaboração">
             <button
               type="button"

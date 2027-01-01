@@ -1,0 +1,79 @@
+name: Desktop Release (Windows EXE)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Tag da release que receberá o instalador (ex.: v1.2.0-beta.1)'
+        required: true
+        default: 'v1.2.0-beta.1'
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows-installer:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag_name=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck, web build and installer
+        run: |
+          npm run lint
+          npm run build
+          npm run desktop:build
+
+      - name: Verify installer and checksums
+        id: pkg
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          EXE="release/desktop/PRISM-ENGINE-${VERSION}-Setup.exe"
+          test -f "$EXE"
+          cp "$EXE" "PRISM-ENGINE-${VERSION}-Setup.exe"
+          sha256sum "PRISM-ENGINE-${VERSION}-Setup.exe" > "PRISM-ENGINE-${VERSION}-Setup.exe.sha256"
+          echo "exe_file=PRISM-ENGINE-${VERSION}-Setup.exe" >> "$GITHUB_OUTPUT"
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prism-engine-desktop-exe
+          path: |
+            ${{ steps.pkg.outputs.exe_file }}
+            ${{ steps.pkg.outputs.exe_file }}.sha256
+
+      - name: Attach installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: ${{ format('PRISM ENGINE {0}', steps.meta.outputs.tag_name) }}
+          prerelease: false
+          make_latest: 'true'
+          files: |
+            ${{ steps.pkg.outputs.exe_file }}
+            ${{ steps.pkg.outputs.exe_file }}.sha256

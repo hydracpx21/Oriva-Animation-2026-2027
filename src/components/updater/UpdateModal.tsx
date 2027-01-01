@@ -1,12 +1,13 @@
 import { useEffect } from 'react';
 import { PrismIcons } from '../ui/PrismIcons';
 import { Modal } from '../ui/controls';
-import { formatBytes, useUpdaterStore } from '../../updater/updateService';
+import { formatBytes, selectPlatformAsset, useUpdaterStore } from '../../updater/updateService';
 
 export function UpdateModal() {
   const modalOpen = useUpdaterStore((s) => s.modalOpen);
   const currentVersion = useUpdaterStore((s) => s.currentVersion);
   const isAndroidNative = useUpdaterStore((s) => s.isAndroidNative);
+  const platform = useUpdaterStore((s) => s.platform);
   const status = useUpdaterStore((s) => s.status);
   const release = useUpdaterStore((s) => s.release);
   const error = useUpdaterStore((s) => s.error);
@@ -32,12 +33,14 @@ export function UpdateModal() {
 
   const isBusy = status === 'downloading';
   const pct = progress?.percent ?? 0;
+  const asset = selectPlatformAsset(release, platform);
+  const fileLabel = platform === 'desktop' ? 'instalador' : 'APK';
   const phaseLabel =
     progress?.phase === 'connecting'
-      ? 'Conectando ao GitHub Releases...'
+      ? 'Conectando ao servidor de atualização...'
       : progress?.phase === 'verifying'
-        ? 'Verificando integridade do APK...'
-        : 'Baixando nova versão...';
+        ? `Verificando integridade do ${fileLabel}...`
+        : `Baixando nova versão do ${fileLabel}...`;
 
   return (
     <Modal
@@ -107,8 +110,8 @@ export function UpdateModal() {
           <span className="updater-version-pill">v{currentVersion}</span>
           <PrismIcons.ArrowRight size={14} aria-hidden="true" />
           <span className="updater-version-pill is-new">v{release.version}</span>
-          {release.apk.size > 0 && (
-            <span className="updater-size">{formatBytes(release.apk.size)}</span>
+          {asset && asset.size > 0 && (
+            <span className="updater-size">{formatBytes(asset.size)}</span>
           )}
         </div>
 
@@ -158,7 +161,9 @@ export function UpdateModal() {
             <span>
               {isAndroidNative
                 ? 'Instalador do Android aberto. Confirme para concluir a atualização.'
-                : 'Download do APK iniciado. No Android, abra o arquivo baixado para atualizar por cima da versão atual.'}
+                : platform === 'desktop'
+                  ? 'Instalador do PC baixado e iniciado. Conclua a instalação para atualizar por cima da versão atual — projetos e configurações são preservados.'
+                  : 'Download do APK iniciado. No Android, abra o arquivo baixado para atualizar por cima da versão atual.'}
             </span>
           </div>
         )}

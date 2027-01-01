@@ -10017,3 +10017,113 @@ html[data-hw-keyboard="false"] .kbd {
 .mecanim-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
 .mecanim-row-3 { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 
+
+/* ---- Beta program badge + modal ---- */
+.beta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 176, 32, 0.45);
+  background: rgba(255, 176, 32, 0.12);
+  color: #ffcf7a;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.beta-badge:hover {
+  background: rgba(255, 176, 32, 0.2);
+  border-color: rgba(255, 176, 32, 0.7);
+}
+.beta-badge.is-ended {
+  border-color: rgba(148, 163, 184, 0.5);
+  background: rgba(148, 163, 184, 0.12);
+  color: #cbd5e1;
+}
+.beta-badge-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 0 rgba(255, 176, 32, 0.5);
+  animation: beta-pulse 2.4s ease-out infinite;
+}
+.beta-badge.is-ended .beta-badge-dot {
+  animation: none;
+}
+.beta-badge-time {
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  opacity: 0.85;
+}
+@keyframes beta-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 176, 32, 0.45); }
+  70% { box-shadow: 0 0 0 6px rgba(255, 176, 32, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 176, 32, 0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .beta-badge-dot { animation: none; }
+}
+
+.beta-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 12.5px;
+  color: var(--text-dim, #9aa6b8);
+}
+.beta-modal-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 176, 32, 0.35);
+  background: rgba(255, 176, 32, 0.1);
+  color: #ffd48f;
+  font-weight: 600;
+}
+.beta-modal-status.is-ended {
+  border-color: rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.1);
+  color: #d7dee8;
+}
+.beta-modal-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.beta-modal-facts > div {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+}
+.beta-modal-facts dt {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.7;
+}
+.beta-modal-facts dd {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text, #e6ecf5);
+}
+.beta-modal-text {
+  margin: 0;
+  line-height: 1.55;
+}
+.beta-modal-list {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}

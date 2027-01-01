@@ -71,7 +71,7 @@ const DEFAULT_DOCS: PrismInstitutionalDocs = {
   identity: {
     appName: 'PRISM ENGINE',
     engineVersion: '2026.1.0-lts',
-    packageVersion: '1.1.3',
+    packageVersion: '1.2.0-beta.1',
     primaryTech: 'React + Three.js + Luau',
     developer: 'PRISM',
     owner: 'PRISM ENGINE',

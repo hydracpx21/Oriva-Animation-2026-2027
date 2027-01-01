@@ -1,6 +1,7 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core';
 import { create } from 'zustand';
 import { isStandaloneApp } from '../lib/appRuntime';
+import { getDesktopApi } from '../desktop/desktopBridge';
 
 export interface ReleaseAssetInfo {
   name: string;
@@ -16,7 +17,21 @@ export interface LatestReleaseInfo {
   notes: string;
   publishedAt: string;
   htmlUrl: string;
-  apk: ReleaseAssetInfo;
+  apk: ReleaseAssetInfo | null;
+  desktop: ReleaseAssetInfo | null;
+}
+
+export type UpdatePlatform = 'android' | 'desktop' | 'web';
+
+/** Release assets are platform specific: APK for Android, installer for the PC build. */
+export function selectPlatformAsset(release: LatestReleaseInfo, platform: UpdatePlatform): ReleaseAssetInfo | null {
+  return platform === 'desktop' ? release.desktop : release.apk;
+}
+
+function resolvePlatform(): UpdatePlatform {
+  if (getDesktopApi()) return 'desktop';
+  if (isNativeAndroid()) return 'android';
+  return 'web';
 }
 
 interface UpdateCheckApiResponse {
@@ -54,7 +69,7 @@ interface OrviaUpdaterPlugin {
 
 const OrviaUpdater = registerPlugin<OrviaUpdaterPlugin>('OrviaUpdater');
 
-const FALLBACK_VERSION = '1.1.3';
+const FALLBACK_VERSION = '1.2.0-beta.1';
 const DISMISSED_KEY = 'prism.updater.dismissedVersion';
 const LEGACY_DISMISSED_KEY = 'orvia.updater.dismissedVersion';
 const ALLOWED_HOSTS = new Set([
@@ -114,6 +129,7 @@ export type UpdaterStatus =
 
 interface UpdaterState {
   currentVersion: string;
+  platform: UpdatePlatform;
   isAndroidNative: boolean;
   repo: string;
   status: UpdaterStatus;
@@ -135,6 +151,14 @@ let progressListener: PluginListenerHandle | null = null;
 let autoCheckStarted = false;
 
 async function resolveCurrentVersion(): Promise<string> {
+  const desktop = getDesktopApi();
+  if (desktop) {
+    try {
+      return (await desktop.getVersion()) || FALLBACK_VERSION;
+    } catch {
+      return FALLBACK_VERSION;
+    }
+  }
   if (!isNativeAndroid()) return FALLBACK_VERSION;
   try {
     const info = await OrviaUpdater.getAppVersion();
@@ -255,6 +279,7 @@ async function fetchReleaseFromGithub(currentVersion: string, repo: string): Pro
       downloadUrl: apkAsset.browser_download_url,
       sha256,
     },
+    desktop: null,
   };
 
   return {
@@ -269,6 +294,7 @@ async function fetchReleaseFromGithub(currentVersion: string, repo: string): Pro
 
 export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   currentVersion: FALLBACK_VERSION,
+  platform: resolvePlatform(),
   isAndroidNative: isNativeAndroid(),
   repo: 'hydracpx21/Oriva-Animation-2026-2027',
   status: 'idle',
@@ -285,7 +311,8 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
 
     set({ status: 'checking', error: null });
     const currentVersion = await resolveCurrentVersion();
-    set({ currentVersion, isAndroidNative: isNativeAndroid() });
+    const platform = resolvePlatform();
+    set({ currentVersion, platform, isAndroidNative: isNativeAndroid() });
 
     try {
       const data = isStandaloneApp()
@@ -319,7 +346,22 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
         return;
       }
 
-      if (!isAllowedGithubUrl(data.latest.apk.downloadUrl)) {
+      const asset = selectPlatformAsset(data.latest, platform);
+      if (data.updateAvailable && !asset) {
+        set({
+          repo: data.repo ?? get().repo,
+          status: 'no_release',
+          release: null,
+          lastCheckedAt: now,
+          error:
+            platform === 'desktop'
+              ? 'A release mais recente ainda não inclui o instalador para PC.'
+              : 'A release mais recente ainda não inclui o APK do Android.',
+        });
+        return;
+      }
+
+      if (asset && !isAllowedGithubUrl(asset.downloadUrl)) {
         throw new Error('Link de download fora do domínio oficial do GitHub Releases.');
       }
 
@@ -371,19 +413,62 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   },
 
   startUpdate: async () => {
-    const { release } = get();
+    const { release, platform } = get();
     if (!release) return;
-    if (!isAllowedGithubUrl(release.apk.downloadUrl)) {
+    const asset = selectPlatformAsset(release, platform);
+    if (!asset) {
+      set({ status: 'error', error: 'Esta release não tem arquivo para a sua plataforma.' });
+      return;
+    }
+    if (!isAllowedGithubUrl(asset.downloadUrl)) {
       set({ status: 'error', error: 'Endereço de download não permitido.' });
       return;
     }
 
+    const desktop = getDesktopApi();
+    if (desktop) {
+      set({
+        status: 'downloading',
+        error: null,
+        progress: { percent: 0, downloadedBytes: 0, totalBytes: asset.size || -1, phase: 'connecting' },
+      });
+      const unsubscribe = desktop.onDownloadProgress((payload) => {
+        set({
+          status: 'downloading',
+          progress: {
+            percent: Math.max(0, Math.min(100, payload.percent ?? 0)),
+            downloadedBytes: payload.downloadedBytes ?? 0,
+            totalBytes: payload.totalBytes ?? -1,
+            phase: payload.phase ?? 'downloading',
+          },
+        });
+      });
+      try {
+        const result = await desktop.downloadAndInstall({
+          url: asset.downloadUrl,
+          fileName: asset.name,
+          ...(asset.sha256 ? { sha256: asset.sha256 } : {}),
+        });
+        set({
+          status: 'installer_opened',
+          downloadedFileName: result.filePath,
+          progress: null,
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Falha ao baixar ou executar o instalador.';
+        set({ status: 'error', error: message, progress: null });
+      } finally {
+        unsubscribe();
+      }
+      return;
+    }
+
     if (!isNativeAndroid()) {
-      // Browser/desktop fallback: trigger safe direct download from official GitHub Release
+      // Browser fallback: trigger safe direct download from the official GitHub Release
       const anchor = document.createElement('a');
-      anchor.href = release.apk.downloadUrl;
+      anchor.href = asset.downloadUrl;
       anchor.rel = 'noopener noreferrer';
-      anchor.download = release.apk.name;
+      anchor.download = asset.name;
       document.body.appendChild(anchor);
       anchor.click();
       anchor.remove();
@@ -398,16 +483,16 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
       progress: {
         percent: 0,
         downloadedBytes: 0,
-        totalBytes: release.apk.size || -1,
+        totalBytes: asset.size || -1,
         phase: 'connecting',
       },
     });
 
     try {
       const result = await OrviaUpdater.downloadAndInstallApk({
-        url: release.apk.downloadUrl,
-        fileName: release.apk.name,
-        ...(release.apk.sha256 ? { sha256: release.apk.sha256 } : {}),
+        url: asset.downloadUrl,
+        fileName: asset.name,
+        ...(asset.sha256 ? { sha256: asset.sha256 } : {}),
       });
       if (result.status === 'permission_required') {
         set({
@@ -443,7 +528,9 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   },
 
   retryInstall: async () => {
-    const fileName = get().downloadedFileName || get().release?.apk.name;
+    const state = get();
+    const fileName = state.downloadedFileName
+      || (state.release ? selectPlatformAsset(state.release, state.platform)?.name : undefined);
     if (!isNativeAndroid() || !fileName) return;
     set({ error: null });
     try {

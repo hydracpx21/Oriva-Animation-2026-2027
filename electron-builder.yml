@@ -1,0 +1,52 @@
+appId: com.prism.engine
+productName: PRISM ENGINE
+copyright: PRISM ENGINE
+
+directories:
+  output: release/desktop
+  buildResources: electron/build
+
+files:
+  - dist/**/*
+  - electron/*.cjs
+  - dist-electron/**/*
+  - package.json
+  - '!node_modules/**/*'
+
+asar: false
+compression: normal
+
+win:
+  executableName: prism-engine
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: electron/build/icon.ico
+  artifactName: PRISM-ENGINE-${version}-Setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: PRISM ENGINE
+  uninstallDisplayName: PRISM ENGINE
+  deleteAppDataOnUninstall: false
+  artifactName: PRISM-ENGINE-${version}-Setup.${ext}
+
+linux:
+  executableName: prism-engine
+  target:
+    - AppImage
+  category: Graphics
+  icon: electron/build/icons
+  artifactName: PRISM-ENGINE-${version}-${arch}.${ext}
+
+mac:
+  target:
+    - dmg
+  category: public.app-category.graphics-design
+  icon: electron/build/icon.png
+  artifactName: PRISM-ENGINE-${version}-${arch}.${ext}

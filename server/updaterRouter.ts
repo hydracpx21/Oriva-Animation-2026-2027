@@ -25,7 +25,8 @@ export interface LatestReleaseInfo {
   notes: string;
   publishedAt: string;
   htmlUrl: string;
-  apk: ReleaseAssetInfo;
+  apk: ReleaseAssetInfo | null;
+  desktop: ReleaseAssetInfo | null;
 }
 
 interface CacheEntry {
@@ -133,6 +134,29 @@ async function fetchSha256FromAsset(shaUrl: string): Promise<string | null> {
   }
 }
 
+async function describeAsset(assets: GithubAsset[], asset: GithubAsset | undefined): Promise<ReleaseAssetInfo | null> {
+  if (!asset?.name || !asset.browser_download_url) return null;
+  const assetName = asset.name.replace(/[^A-Za-z0-9._-]/g, '_');
+  const expectedShaAsset = assets.find((candidate) => {
+    const name = (candidate.name ?? '').toLowerCase();
+    const target = asset.name!.toLowerCase();
+    return (
+      (name === `${target}.sha256` || name === `${target}.sha256sum`) &&
+      typeof candidate.browser_download_url === 'string' &&
+      isAllowedGithubUrl(candidate.browser_download_url)
+    );
+  });
+  const sha256 = expectedShaAsset?.browser_download_url
+    ? await fetchSha256FromAsset(expectedShaAsset.browser_download_url)
+    : null;
+  return {
+    name: assetName,
+    size: typeof asset.size === 'number' && asset.size >= 0 ? asset.size : 0,
+    downloadUrl: asset.browser_download_url,
+    sha256,
+  };
+}
+
 async function fetchLatestOfficialRelease(repo: string, force: boolean): Promise<LatestReleaseInfo | null> {
   const now = Date.now();
   if (!force && cache && cache.repo === repo && now - cache.fetchedAt < CACHE_TTL_MS) {
@@ -168,35 +192,32 @@ async function fetchLatestOfficialRelease(repo: string, force: boolean): Promise
   }
 
   const assets = Array.isArray(data.assets) ? data.assets : [];
-  const apkAssets = assets.filter((a) => {
-    const name = (a.name ?? '').toLowerCase();
-    const url = a.browser_download_url ?? '';
-    return name.endsWith('.apk') && isAllowedGithubUrl(url);
-  });
+  const allowed = (a: GithubAsset) => isAllowedGithubUrl(a.browser_download_url ?? '');
+  const lowerName = (a: GithubAsset) => (a.name ?? '').toLowerCase();
+
+  const apkAssets = assets.filter((a) => lowerName(a).endsWith('.apk') && allowed(a));
+  const exeAssets = assets.filter((a) => lowerName(a).endsWith('.exe') && allowed(a));
 
   const chosenApk =
-    apkAssets.find((a) => (a.name ?? '').toLowerCase().includes('prism'))
-    ?? apkAssets.find((a) => (a.name ?? '').toLowerCase().includes('orvia'))
+    apkAssets.find((a) => lowerName(a).includes('prism'))
+    ?? apkAssets.find((a) => lowerName(a).includes('orvia'))
     ?? apkAssets[0];
 
-  if (!chosenApk?.name || !chosenApk.browser_download_url) {
+  const chosenExe =
+    exeAssets.find((a) => lowerName(a).includes('prism') && lowerName(a).includes('setup'))
+    ?? exeAssets.find((a) => lowerName(a).includes('prism'))
+    ?? exeAssets.find((a) => lowerName(a).includes('setup'))
+    ?? exeAssets[0];
+
+  if ((!chosenApk?.name || !chosenApk.browser_download_url) && (!chosenExe?.name || !chosenExe.browser_download_url)) {
     cache = { fetchedAt: now, repo, release: null };
     return null;
   }
 
-  const expectedShaAsset = assets.find((a) => {
-    const name = (a.name ?? '').toLowerCase();
-    const apkName = chosenApk.name!.toLowerCase();
-    return (
-      (name === `${apkName}.sha256` || name === `${apkName}.sha256sum`) &&
-      typeof a.browser_download_url === 'string' &&
-      isAllowedGithubUrl(a.browser_download_url)
-    );
-  });
-
-  const sha256 = expectedShaAsset?.browser_download_url
-    ? await fetchSha256FromAsset(expectedShaAsset.browser_download_url)
-    : null;
+  const [apk, desktop] = await Promise.all([
+    describeAsset(assets, chosenApk),
+    describeAsset(assets, chosenExe),
+  ]);
 
   const htmlUrl = typeof data.html_url === 'string' && isAllowedGithubUrl(data.html_url)
     ? data.html_url
@@ -209,12 +230,8 @@ async function fetchLatestOfficialRelease(repo: string, force: boolean): Promise
     notes: typeof data.body === 'string' ? data.body.trim().slice(0, 2000) : '',
     publishedAt: typeof data.published_at === 'string' ? data.published_at : '',
     htmlUrl,
-    apk: {
-      name: chosenApk.name.replace(/[^A-Za-z0-9._-]/g, '_'),
-      size: typeof chosenApk.size === 'number' && chosenApk.size >= 0 ? chosenApk.size : 0,
-      downloadUrl: chosenApk.browser_download_url,
-      sha256,
-    },
+    apk,
+    desktop,
   };
 
   cache = { fetchedAt: now, repo, release: info };
