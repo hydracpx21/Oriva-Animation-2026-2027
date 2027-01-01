@@ -1121,7 +1121,27 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
     { id: 'audio', label: 'Áudios', icon: <PrismIcons.Music size={20} /> },
   ];
 
+  useEffect(() => {
+    if (!onCloseStore) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (selectedFab) setSelectedFab(null);
+        else if (selectedImported) setSelectedImported(null);
+        else onCloseStore();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onCloseStore, selectedFab, selectedImported]);
+
   return (
+    <div
+      className="fab-store-backdrop"
+      role="presentation"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && onCloseStore) onCloseStore();
+      }}
+    >
     <div
       className={`fab-store${dragOver ? ' drag-over' : ''}`}
       role="dialog"
@@ -2707,6 +2727,7 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
         }}
       />
       <Toast message={message} />
+    </div>
     </div>
   );
 }

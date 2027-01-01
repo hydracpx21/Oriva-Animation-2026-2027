@@ -95,6 +95,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
   const workspace = useStudio((s) => s.workspace);
   const screenMode = useStudio((s) => s.screenMode);
   const toggleScreenMode = useStudio((s) => s.toggleScreenMode);
+  const assetStoreOpen = useStudio((s) => s.assetStoreOpen);
   const assetStoreCategory = useStudio((s) => s.assetStoreCategory);
   const assetStoreTargetMode = useStudio((s) => s.assetStoreTargetMode);
   const closeAssetStore = useStudio((s) => s.closeAssetStore);
@@ -440,7 +441,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
               )}
             </div>
           </div>
-          {workspace !== 'nodes' && workspace !== 'store' && dockMode !== 'closed' && (
+          {workspace !== 'nodes' && dockMode !== 'closed' && (
             <BottomDock
               compact
               minimized={dockMode === 'minimized'}
@@ -575,7 +576,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
       <VisualScriptingEditor />
       <PrismScriptEditor />
       <VfxEditorWorkspace />
-      {!isPlayingUi && !screenMode && workspace === 'store' && (
+      {!isPlayingUi && !screenMode && assetStoreOpen && (
         <PrismAssetStore
           initialCategory={assetStoreCategory}
           initialTargetMode={assetStoreTargetMode}

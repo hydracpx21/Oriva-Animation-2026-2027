@@ -10584,22 +10584,36 @@ html[data-hw-keyboard="false"] .kbd {
 }
 
 /* ================================================================== */
-/* PRISM Asset Store — Full-screen Layout (Original PRISM Palette)    */
+/* PRISM Asset Store — Windowed Modal Store (Original PRISM Palette)  */
 /* ================================================================== */
 
-.fab-store {
+.fab-store-backdrop {
   position: fixed;
   inset: 0;
   z-index: 70;
   display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(5, 7, 11, 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.fab-store {
+  position: relative;
+  display: flex;
   flex-direction: row;
-  width: 100%;
-  height: 100%;
-  height: var(--prism-vh, 100dvh);
+  width: min(1140px, 93vw);
+  height: min(740px, 86dvh);
+  max-width: 100%;
+  max-height: 100%;
   min-height: 0;
   background: var(--bg);
   color: var(--text);
   font-family: "Plus Jakarta Sans", var(--font);
+  border-radius: 14px;
+  border: 1px solid var(--line-strong);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
   overflow: hidden;
 }
 
@@ -12062,15 +12076,15 @@ html[data-hw-keyboard="false"] .kbd {
 
 /* Drop Overlay */
 .fab-drop-overlay {
-  position: fixed;
-  inset: 16px;
+  position: absolute;
+  inset: 12px;
   z-index: 95;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  border-radius: 14px;
+  border-radius: 12px;
   background: rgba(7, 9, 13, 0.88);
   color: var(--white);
   pointer-events: none;
@@ -12122,9 +12136,54 @@ html[data-hw-keyboard="false"] .kbd {
   }
 }
 
-/* ---------------- Responsive: Horizontal Mobile (Short Viewport) ---------------- */
+@media (max-width: 760px) {
+  .fab-store-backdrop {
+    padding: 12px;
+  }
+  .fab-store {
+    width: 100%;
+    height: min(680px, 86dvh);
+    border-radius: 12px;
+  }
+  .fab-header {
+    height: auto;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    padding: 8px 10px 0;
+    gap: 6px;
+  }
+  .fab-header-right {
+    order: 1;
+    width: 100%;
+    gap: 6px;
+  }
+  .fab-search-wrap {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+  }
+  .fab-nav {
+    order: 2;
+    width: 100%;
+    height: 36px;
+    gap: 2px;
+    border-top: 1px solid var(--line-soft);
+  }
+  .fab-nav-link {
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+}
 
 @media (max-height: 540px) {
+  .fab-store-backdrop {
+    padding: 10px 14px;
+  }
+  .fab-store {
+    width: min(880px, 94vw);
+    height: min(460px, 88dvh);
+    border-radius: 12px;
+  }
   .fab-sidebar {
     width: 144px;
     flex: 0 0 144px;
@@ -12150,8 +12209,20 @@ html[data-hw-keyboard="false"] .kbd {
   .fab-header {
     height: 44px;
     flex: 0 0 44px;
+    flex-wrap: nowrap;
     padding: 0 12px;
     gap: 10px;
+  }
+  .fab-header-right {
+    order: 0;
+    width: auto;
+  }
+  .fab-nav {
+    order: 0;
+    width: auto;
+    flex: 1 1 auto;
+    height: 100%;
+    border-top: 0;
   }
   .fab-nav-link {
     padding: 0 8px;
@@ -12163,6 +12234,7 @@ html[data-hw-keyboard="false"] .kbd {
   }
   .fab-search-wrap {
     width: clamp(140px, 26vw, 220px);
+    flex: 0 0 auto;
   }
   .fab-header-icon-btn {
     width: 30px;
@@ -12256,16 +12328,24 @@ html[data-hw-keyboard="false"] .kbd {
 }
 
 @media (max-width: 660px) {
+  .fab-store-backdrop {
+    padding: 10px;
+  }
+  .fab-store {
+    width: 100%;
+    height: min(680px, 84dvh);
+    border-radius: 12px;
+  }
   .fab-sidebar {
-    width: 52px;
-    flex: 0 0 52px;
-    padding: 10px 6px;
+    width: 48px;
+    flex: 0 0 48px;
+    padding: 8px 5px;
     align-items: center;
   }
   .fab-side-item,
   .fab-side-back {
-    width: 38px;
-    height: 36px;
+    width: 36px;
+    height: 34px;
     padding: 0;
     justify-content: center;
   }
@@ -12281,9 +12361,6 @@ html[data-hw-keyboard="false"] .kbd {
   .fab-hero-content {
     padding: 14px 40px;
     max-width: 100%;
-  }
-  .fab-search-wrap {
-    width: 138px;
   }
 }
 

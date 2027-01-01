@@ -99,6 +99,7 @@ interface StudioState {
   pivotMode: PivotMode;
   cursor3d: Vec3;
   activeCollectionId: string | null;
+  assetStoreOpen: boolean;
   assetStoreCategory?: 'all' | 'models' | 'characters' | 'animations' | 'textures' | 'materials' | 'environments' | 'audio' | '2d' | 'imported';
   assetStoreTargetMode?: 'root' | 'bone' | 'replace';
   snap: boolean;
@@ -469,6 +470,7 @@ export const useStudio = create<StudioState>((set, get) => ({
   pivotMode: 'median',
   cursor3d: [0, 0, 0],
   activeCollectionId: null,
+  assetStoreOpen: false,
   assetStoreCategory: 'all',
   assetStoreTargetMode: 'root',
   snap: false,
@@ -552,6 +554,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       screenMode: false,
       activeCollectionId: normalizedProject.collections[0]?.id ?? null,
       activeMaterialId: normalizedProject.materials[0]?.id ?? null,
+      assetStoreOpen: false,
       console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto no PRISM ENGINE.`],
     });
   },
@@ -847,6 +850,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       psEditorOpen: false,
       psEditorTarget: null,
       screenMode: false,
+      assetStoreOpen: false,
     });
   },
   markSaved: (savedRevision, savedAt) => set((state) => {
@@ -951,16 +955,18 @@ export const useStudio = create<StudioState>((set, get) => ({
   setSelectMode: (selectMode) => set({ selectMode, selection: { ...get().selection, vertices: [], edges: [], faces: [] } }),
   setTool: (tool) => set({ tool }),
   setWorkspace: (workspace) => {
+    if (workspace === 'store') {
+      set({ assetStoreOpen: true });
+      return;
+    }
     const is2d = resolveEngineMode(get().project) === '2d';
     const safeWs: Workspace = is2d && (workspace === 'sculpt' || workspace === 'rig' || workspace === 'model')
       ? 'layout'
       : workspace;
-    const curWs = get().workspace;
-    const prevWs = safeWs === 'store' && curWs !== 'store' ? curWs : get().previousWorkspace;
     const mode: EditMode = safeWs === 'sculpt' ? 'sculpt' : safeWs === 'rig' ? 'pose' : safeWs === 'model' ? 'edit' : 'object';
     set({
       workspace: safeWs,
-      previousWorkspace: prevWs,
+      previousWorkspace: safeWs,
       mode,
       selection: { ...emptySelection(), objectIds: get().selection.objectIds },
     });
@@ -998,17 +1004,14 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
   setActiveCollection: (activeCollectionId) => set({ activeCollectionId }),
   openAssetStore: (opts) => {
-    const curWs = get().workspace;
     set({
-      workspace: 'store',
-      previousWorkspace: curWs !== 'store' ? curWs : get().previousWorkspace,
+      assetStoreOpen: true,
       assetStoreCategory: opts?.category ?? 'all',
       assetStoreTargetMode: opts?.targetMode ?? 'root',
     });
   },
   closeAssetStore: () => {
-    const prev = get().previousWorkspace;
-    set({ workspace: prev === 'store' ? 'layout' : prev });
+    set({ assetStoreOpen: false });
   },
   setSnap: (snap) => set({ snap }),
   setShowOverlays: (showOverlays) => set({ showOverlays }),

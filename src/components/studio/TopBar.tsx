@@ -142,6 +142,7 @@ export function TopBar({
   const addGodotNode = useStudio((s) => s.addGodotNode);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
+  const assetStoreOpen = useStudio((s) => s.assetStoreOpen);
   const openAssetStore = useStudio((s) => s.openAssetStore);
   const closeAssetStore = useStudio((s) => s.closeAssetStore);
   const deleteSelected = useStudio((s) => s.deleteSelected);
@@ -803,10 +804,10 @@ export function TopBar({
           )}
           <button
             type="button"
-            className={`rbs-ico-btn${workspace === 'store' ? ' active' : ''}`}
+            className={`rbs-ico-btn${assetStoreOpen ? ' active' : ''}`}
             title="PRISM Asset Store (Epic Games Fab)"
             aria-label="PRISM Asset Store"
-            onClick={() => (workspace === 'store' ? closeAssetStore() : openAssetStore())}
+            onClick={() => (assetStoreOpen ? closeAssetStore() : openAssetStore())}
           >
             <PrismIcons.Boxes3 size={14} />
           </button>
