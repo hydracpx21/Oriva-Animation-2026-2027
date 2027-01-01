@@ -39,12 +39,12 @@ import { getImportOptionsFromSettings, useSettings } from '../../settings/settin
 import { Modal, Toast, useToast } from '../ui/controls';
 import { useFullscreenEditor } from '../../hooks/useFullscreenEditor';
 
-const STUDIO_LAYOUT_KEY = 'prism:editor:layout:v1';
+const STUDIO_LAYOUT_KEY = 'prism:editor:layout:v4';
 
 function defaultStudioLayout() {
   return {
-    rightWidth: Math.round(Math.max(256, Math.min(312, window.innerWidth * 0.22))),
-    rightSplitPct: 52,
+    rightWidth: Math.round(Math.max(284, Math.min(380, window.innerWidth * 0.26))),
+    rightSplitPct: 46,
     rightCollapsed: false,
   };
 }

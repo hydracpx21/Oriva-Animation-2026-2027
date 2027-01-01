@@ -72,7 +72,12 @@ function computeMobileDockSizes(viewportWidth: number, mobileDev = isMobileDevic
   };
 }
 
-const MOBILE_LAYOUT_KEY = 'prism:mobile:layout:v1';
+const MOBILE_LAYOUT_KEY = 'prism:mobile:layout:v4';
+
+function defaultMobileRightWidth(viewportWidth: number) {
+  const safeW = Math.max(360, viewportWidth);
+  return Math.round(Math.max(252, Math.min(316, safeW * 0.295)));
+}
 
 function readMobileLayout() {
   try {
@@ -125,14 +130,14 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
     const stored = readMobileLayout();
     return typeof stored?.leftSplitPct === 'number' && Number.isFinite(stored.leftSplitPct)
       ? Math.max(24, Math.min(76, Math.round(stored.leftSplitPct)))
-      : 52;
+      : 48;
   });
   const [rightWidth, setRightWidth] = useState(() => {
     const safeW = Math.max(360, window.innerWidth);
     const stored = readMobileLayout();
-    const base = Math.round(Math.max(200, Math.min(286, safeW * 0.29)));
+    const base = defaultMobileRightWidth(safeW);
     if (stored && typeof stored.rightRatio === 'number' && Number.isFinite(stored.rightRatio)) {
-      return Math.round(Math.max(180, Math.min(Math.round(safeW * 0.44), safeW * stored.rightRatio)));
+      return Math.round(Math.max(224, Math.min(Math.round(safeW * 0.40), safeW * stored.rightRatio)));
     }
     return base;
   });
@@ -140,7 +145,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
     const stored = readMobileLayout();
     return typeof stored?.leftSplitPct === 'number' && Number.isFinite(stored.leftSplitPct)
       ? Math.max(24, Math.min(76, Math.round(stored.leftSplitPct)))
-      : 52;
+      : 46;
   });
   const [activeSplit, setActiveSplit] = useState<'right' | 'rightY' | null>(null);
   const [rightCollapsed, setRightCollapsed] = useState(false);
@@ -202,6 +207,10 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
       const minL = isMob ? 148 : 112;
       const minR = isMob ? 168 : 122;
       const minCenter = isMob ? 210 : 196;
+      setRightWidth((rw) => {
+        const maxR = Math.max(240, Math.min(340, Math.round(safeW * 0.40)));
+        return Math.max(224, Math.min(maxR, rw));
+      });
       setDockSizes((prev) => {
         if (prev.left + prev.right <= safeW - minCenter) return prev;
         const maxBudget = Math.max(minL + minR, safeW - minCenter);
@@ -450,7 +459,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
               aria-orientation="vertical"
               aria-label="Redimensionar painel lateral direito"
               aria-valuenow={Math.round(rightWidth)}
-              onDoubleClick={() => setRightWidth(Math.round(Math.max(200, Math.min(286, window.innerWidth * 0.29))))}
+              onDoubleClick={() => setRightWidth(defaultMobileRightWidth(window.innerWidth))}
               onPointerDown={(e) => {
                 (e.target as HTMLElement).setPointerCapture(e.pointerId);
                 setActiveSplit('right');
@@ -459,8 +468,8 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
               onPointerMove={(e) => {
                 const d = dragSplitRef.current;
                 if (!d || d.type !== 'right') return;
-                const maxRight = Math.max(190, Math.min(380, window.innerWidth - 220));
-                setRightWidth(Math.round(Math.max(176, Math.min(maxRight, d.startVal - (e.clientX - d.startPos)))));
+                const maxRight = Math.max(240, Math.min(340, window.innerWidth - 260));
+                setRightWidth(Math.round(Math.max(224, Math.min(maxRight, d.startVal - (e.clientX - d.startPos)))));
               }}
               onPointerUp={() => { dragSplitRef.current = null; setActiveSplit(null); }}
               onPointerCancel={() => { dragSplitRef.current = null; setActiveSplit(null); }}
@@ -493,7 +502,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
                   aria-orientation="horizontal"
                   aria-label="Redimensionar divisão entre Explorer e Properties"
                   aria-valuenow={Math.round(rightSplitPct)}
-                  onDoubleClick={() => setRightSplitPct(52)}
+                  onDoubleClick={() => setRightSplitPct(46)}
                   onPointerDown={(e) => {
                     (e.target as HTMLElement).setPointerCapture(e.pointerId);
                     setActiveSplit('rightY');

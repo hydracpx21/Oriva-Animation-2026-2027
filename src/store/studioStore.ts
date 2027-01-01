@@ -214,6 +214,7 @@ interface StudioState {
   addCloth: () => void;
   addHair: () => void;
   addEmpty: () => void;
+  addFolder: (opts?: { name?: string; parentId?: ID | null; collectionId?: ID | null }) => ID | null;
   duplicateSelected: () => void;
   duplicateHierarchy: (rootIds?: ID[]) => void;
   deleteSelected: () => void;
@@ -1638,6 +1639,27 @@ export const useStudio = create<StudioState>((set, get) => ({
       set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
     });
     notify('Objeto vazio adicionado à cena.', { title: 'Objeto adicionado', variant: 'success' });
+  },
+
+  addFolder: (opts) => {
+    const st = get();
+    const p = st.project;
+    if (!p) return null;
+    const targetColId = opts?.collectionId ?? st.activeCollectionId ?? p.collections[0]?.id ?? '';
+    let parentId: ID | null = opts?.parentId ?? null;
+    if (parentId && !p.objects.some((o) => o.id === parentId)) parentId = null;
+    let createdId: ID | null = null;
+    get().mutate('Nova pasta na hierarquia', (proj) => {
+      const colId = proj.collections.some((c) => c.id === targetColId)
+        ? targetColId
+        : (proj.collections[0]?.id ?? '');
+      const obj = baseObject('group', nextName(proj, opts?.name ?? 'Pasta'), colId);
+      obj.parentId = parentId;
+      proj.objects.push(obj);
+      createdId = obj.id;
+      set({ selection: { ...emptySelection(), objectIds: [obj.id] } });
+    });
+    return createdId;
   },
 
   duplicateSelected: () => {

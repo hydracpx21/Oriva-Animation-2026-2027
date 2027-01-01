@@ -137,6 +137,7 @@ export function TopBar({
   const addCloth = useStudio((s) => s.addCloth);
   const addHair = useStudio((s) => s.addHair);
   const addEmpty = useStudio((s) => s.addEmpty);
+  const addFolder = useStudio((s) => s.addFolder);
   const addUi2D = useStudio((s) => s.addUi2D);
   const addGodotNode = useStudio((s) => s.addGodotNode);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
@@ -373,6 +374,7 @@ export function TopBar({
                 <Row label="Camera 2D" icon={PrismIcons.Camera} onClick={() => run(addCamera)} />
                 <Row label="Outline2D (Contorno)" icon={PrismIcons.Frame} onClick={() => run(() => addGodotNode('2d:Outline2D'))} />
                 <Row label="Efeito VFX (Cena Separada)" icon={PrismIcons.Flame} onClick={() => run(() => addVfx({ openEditor: true }))} />
+                <Row label="Pasta (Organizar)" icon={PrismIcons.FolderPlus} onClick={() => run(() => addFolder())} />
                 <Row label="Empty 2D" icon={PrismIcons.Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Iluminação</div>
@@ -403,6 +405,7 @@ export function TopBar({
                 <Row label="Ambient light" icon={PrismIcons.Sun} onClick={() => run(() => addLight('ambient'))} />
                 <Row label="Camera3D" icon={PrismIcons.Camera} onClick={() => run(() => addCamera('camera3d'))} />
                 <Row label="XRCamera3D" icon={PrismIcons.Camera} onClick={() => run(() => addCamera('xrcamera3d'))} />
+                <Row label="Pasta (Organizar)" icon={PrismIcons.FolderPlus} onClick={() => run(() => addFolder())} />
                 <Row label="Empty" icon={PrismIcons.Plus} onClick={() => run(addEmpty)} />
                 <div className="menu-sep" />
                 <div className="menu-title">Effects</div>
@@ -609,12 +612,6 @@ export function TopBar({
     }
   };
 
-  const openAddNode = () => {
-    const btn = document.querySelector<HTMLElement>('[data-add-object]');
-    if (btn) btn.click();
-    else window.dispatchEvent(new CustomEvent('prism:open-add-modal'));
-  };
-
   const canDelete = Boolean(selectedCollider) || selection.objectIds.length > 0;
   const openCategoryMenu = (cat: MenuCategoryId, e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -751,14 +748,6 @@ export function TopBar({
             >
               <PrismIcons.Stop size={11} />
             </button>
-            <button
-              type="button"
-              className="rbs-restart-ico"
-              title="Reiniciar execução"
-              onClick={restartPlay}
-            >
-              <PrismIcons.Refresh size={12} />
-            </button>
           </div>
         </div>
 
@@ -775,30 +764,21 @@ export function TopBar({
               {rt.label}
             </button>
           ))}
-          <button
-            type="button"
-            className="rbs-tab rbs-tab-add"
-            title="Adicionar objeto ou nó à cena"
-            aria-label="Adicionar objeto ou nó à cena"
-            onClick={openAddNode}
-          >
-            <PrismIcons.Plus size={12} />
-          </button>
         </nav>
 
         <div className="rbs-strip-right">
           <button
             type="button"
-            className={`rbs-collab-pill${collabStatus === 'connected' ? ' is-online' : ''}`}
+            className={`rbs-ico-btn rbs-collab-ico${collabStatus === 'connected' ? ' active' : ''}`}
             title={
               collabTeam
                 ? `Colaboração Online · ${collabTeam.onlineCount}/${collabTeam.maxMembers} online · Código ${collabTeam.inviteCode}`
                 : 'Colaboração Online'
             }
+            aria-label="Colaboração Online"
             onClick={() => onOpenExtensions?.('collab')}
           >
-            <PrismIcons.Persons size={12} />
-            <span className="tb-hide-md">Colaborar</span>
+            <PrismIcons.Person size={14} />
             {pendingReqCount > 0 && (
               <span className="collab-req-badge">{pendingReqCount}</span>
             )}
@@ -932,7 +912,6 @@ export function TopBar({
                 label={is2d ? 'Cena 2D' : 'Cena 3D'}
                 icon={is2d ? PrismIcons.Square : PrismIcons.Cube}
                 active
-                accent="blue"
                 title={`Alternar entre 2D e 3D (atual: ${is2d ? '2D' : '3D'})`}
                 onClick={() => setEngineMode(is2d ? '3d' : '2d')}
               />
@@ -949,6 +928,7 @@ export function TopBar({
 
           {ribbonTab === 'model' && (
             <div className="rbs-group">
+              <RibbonBtn label="Pasta" icon={PrismIcons.FolderPlus} onClick={() => addFolder()} />
               <RibbonBtn label="Cubo" icon={PrismIcons.Cube} onClick={() => addPrimitive('cube')} />
               <RibbonBtn label="Esfera" icon={PrismIcons.Circle} onClick={() => addPrimitive('sphere')} />
               <RibbonBtn label="Plano" icon={PrismIcons.LayoutCells} onClick={() => addPrimitive('plane')} />

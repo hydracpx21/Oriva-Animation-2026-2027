@@ -86,7 +86,7 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   cloth: 'Tecido',
   hair: 'Cabelo',
   terrain: 'Terreno',
-  group: 'Grupo',
+  group: 'Pasta',
   empty: 'Vazio',
 };
 

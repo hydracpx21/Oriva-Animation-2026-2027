@@ -35,7 +35,7 @@ const KIND_LABELS: Record<ObjectKind, string> = {
   cloth: 'Tecido',
   hair: 'Cabelo',
   terrain: 'Terreno',
-  group: 'Grupo',
+  group: 'Pasta',
   empty: 'Vazio',
 };
 
@@ -133,6 +133,7 @@ export function Outliner({
   const openVfxEditor = useStudio((s) => s.openVfxEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addGodotNode = useStudio((s) => s.addGodotNode);
+  const addFolder = useStudio((s) => s.addFolder);
   const playTargetId = usePlayMode((s) => s.targetId);
   const collabTeam = useCollab((s) => s.team);
   const collabMemberId = useCollab((s) => s.memberId);
@@ -411,11 +412,16 @@ export function Outliner({
   const onDrop = (target: SceneObject | null, collectionId?: string, boneDrop?: { armatureId: string; boneId: string }) => {
     const id = (window as any).__overDragId as string | undefined;
     if (!id) return;
+    const draggedObj = objects.find((o) => o.id === id);
     if (boneDrop && boneDrop.armatureId !== id) {
       attachToBone(id, boneDrop.armatureId, boneDrop.boneId);
     } else if (collectionId) {
+      if (draggedObj?.parentId) setParent(id, null);
       setCollection(id, collectionId);
     } else if (target && target.id !== id) {
+      if (draggedObj && draggedObj.collectionId !== target.collectionId) {
+        setCollection(id, target.collectionId);
+      }
       setParent(id, target.id);
     }
     setDragOver(null);
@@ -483,16 +489,22 @@ export function Outliner({
           </button>
 
           <span className={`kind-glyph kind-${obj.kind}${obj.isSprite2d ? ' kind-sprite' : ''}${obj.ui2d ? ' kind-ui2d' : ''}`} title={obj.godotNode ? `${obj.godotNode.className} · ${obj.godotNode.category}` : obj.ui2d ? `UI 2D · ${obj.ui2d.kind}` : obj.isSprite2d ? 'Imagem / Sprite 2D' : KIND_LABELS[obj.kind]}>
-            <KindIcon
-              kind={obj.kind}
-              godotClassName={obj.godotNode?.className}
-              godotIconName={obj.godotNode?.iconName}
-              isSprite2d={obj.isSprite2d}
-              isUi2d={Boolean(obj.ui2d)}
-              ui2dKind={obj.ui2d?.kind}
-              lightType={obj.light?.type}
-              size={13}
-            />
+            {obj.kind === 'group' ? (
+              !isCollapsed && children.length > 0
+                ? <PrismIcons.FolderOpen size={13} className="folder-node-ico" />
+                : <PrismIcons.Folder size={13} className="folder-node-ico" />
+            ) : (
+              <KindIcon
+                kind={obj.kind}
+                godotClassName={obj.godotNode?.className}
+                godotIconName={obj.godotNode?.iconName}
+                isSprite2d={obj.isSprite2d}
+                isUi2d={Boolean(obj.ui2d)}
+                ui2dKind={obj.ui2d?.kind}
+                lightType={obj.light?.type}
+                size={13}
+              />
+            )}
           </span>
 
           {editing === obj.id ? (
@@ -590,6 +602,16 @@ export function Outliner({
             className={`row-actions${!obj.visible || obj.locked ? ' pinned' : ''}`}
             onClick={(e) => e.stopPropagation()}
           >
+            {obj.parentId && (
+              <button
+                type="button"
+                className="mini"
+                title="Remover da pasta (mover para raiz da cena)"
+                onClick={() => setParent(obj.id, null)}
+              >
+                <PrismIcons.FolderArrowUpIn size={11} />
+              </button>
+            )}
             <button
               type="button"
               className={`mini${!obj.visible ? ' is-off' : ''}`}
@@ -794,6 +816,24 @@ export function Outliner({
               >
                 <PrismIcons.Plus size={14} />
               </button>
+              <button
+                type="button"
+                className="outliner-folder-btn"
+                title="Nova pasta na hierarquia (arraste objetos para organizar)"
+                aria-label="Nova pasta na hierarquia"
+                onClick={() => {
+                  const selObj = objects.find((o) => o.id === selection.objectIds[0]);
+                  const parentId = selObj?.kind === 'group' ? selObj.id : (selObj?.parentId ?? null);
+                  const colId = selObj?.collectionId ?? activeCollectionId ?? project.collections[0]?.id ?? null;
+                  const id = addFolder({ parentId, collectionId: colId });
+                  if (id) {
+                    setEditing(id);
+                    setEditText('Pasta');
+                  }
+                }}
+              >
+                <PrismIcons.FolderPlus size={13} />
+              </button>
               <div className="outliner-search-box">
                 <input
                   className="outliner-search-input"
@@ -875,7 +915,7 @@ export function Outliner({
                             setCollectionColor(col.id, next);
                           }}
                         >
-                          <PrismIcons.Globe size={13} className="col-world-icon" aria-hidden="true" style={{ color: col.color || '#7c5cff', flex: 'none' }} />
+                          <PrismIcons.Globe size={13} className="col-world-icon" aria-hidden="true" style={{ color: col.color || '#35d6c8', flex: 'none' }} />
                         </button>
                         {editingCol === col.id ? (
                           <input

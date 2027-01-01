@@ -435,7 +435,7 @@ export function resolveObjectIconName({
     case 'hair':
       return 'RibbonTrailMesh';
     case 'group':
-      return 'Groups';
+      return 'Folder';
     default:
       return 'Node3D';
   }
