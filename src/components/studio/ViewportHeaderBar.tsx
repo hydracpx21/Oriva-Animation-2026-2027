@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PrismIcons } from '../ui/PrismIcons';
+import { EditorToolIcon } from '../ui/EditorIcon';
 import { useStudio } from '../../store/studioStore';
 import { getViewportRenderer, openViewportContextMenu } from '../../engine/render/bridge';
 import { usePlatformInput } from '../../lib/uiMode';
@@ -225,7 +226,7 @@ export function ViewportHeaderBar({
               title="Selecionar"
               onClick={() => setTool('select')}
             >
-              <PrismIcons.Hand size={13} />
+              <EditorToolIcon name="ToolSelect" size={14} />
             </button>
             <button
               type="button"
@@ -233,7 +234,7 @@ export function ViewportHeaderBar({
               title={showKbd ? 'Mover (G)' : 'Mover'}
               onClick={() => setTool('move')}
             >
-              <PrismIcons.Move size={13} />
+              <EditorToolIcon name="ToolMove" size={14} />
             </button>
             <button
               type="button"
@@ -241,7 +242,7 @@ export function ViewportHeaderBar({
               title={showKbd ? 'Girar (R)' : 'Girar'}
               onClick={() => setTool('rotate')}
             >
-              <PrismIcons.Refresh size={13} />
+              <EditorToolIcon name="ToolRotate" size={14} />
             </button>
             <button
               type="button"
@@ -249,7 +250,7 @@ export function ViewportHeaderBar({
               title={showKbd ? 'Escalar (S)' : 'Escalar'}
               onClick={() => setTool('scale')}
             >
-              <PrismIcons.Expand size={13} />
+              <EditorToolIcon name="ToolScale" size={14} />
             </button>
           </div>
 
@@ -270,7 +271,7 @@ export function ViewportHeaderBar({
               title="Encaixe (Snap)"
               onClick={() => setSnap(!snap)}
             >
-              <PrismIcons.Magnet size={12} />
+              <EditorToolIcon name={snap ? 'Snap' : 'SnapDisable'} size={13} />
             </button>
             <button
               type="button"
@@ -326,7 +327,7 @@ export function ViewportHeaderBar({
               onClick={() => setShowColliders(!showColliders)}
               style={showColliders ? { color: '#14d8b4' } : undefined}
             >
-              <PrismIcons.ShieldCheck size={12} />
+              <EditorToolIcon name="CollisionShape3D" size={14} />
             </button>
             <button
               type="button"
@@ -342,7 +343,7 @@ export function ViewportHeaderBar({
               title={orbitLocked ? 'Destravar câmera' : 'Travar câmera'}
               onClick={() => setOrbitLocked(!orbitLocked)}
             >
-              {orbitLocked ? <PrismIcons.Lock size={12} /> : <PrismIcons.LockOpen size={12} />}
+              {orbitLocked ? <EditorToolIcon name="LockViewport" size={13} /> : <PrismIcons.LockOpen size={12} />}
             </button>
             <button
               type="button"

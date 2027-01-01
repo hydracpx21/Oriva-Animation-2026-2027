@@ -433,10 +433,13 @@
 }
 
 .ofs-folder-emoji {
-  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
   width: 15px;
-  text-align: center;
+  height: 15px;
+  flex: none;
 }
 
 .ofs-ico.folder { color: #e2b86b; }

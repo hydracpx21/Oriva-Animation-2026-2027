@@ -673,6 +673,9 @@ input[type="range"]::-moz-range-thumb {
   width: 18px; height: 18px; display: grid; place-items: center; flex: none;
   color: var(--muted);
 }
+.kind-glyph img {
+  display: block; width: 14px; height: 14px; object-fit: contain;
+}
 .kind-mesh { color: #9ea8f8; }
 .kind-light { color: #f6c453; }
 .kind-camera { color: #3dd5c8; }
@@ -859,6 +862,9 @@ input[type="range"]::-moz-range-thumb {
   width: 34px; height: 34px; border-radius: 8px; flex: none;
   display: grid; place-items: center;
   background: var(--bg-2); border: 1px solid var(--line);
+}
+.inspector-hero-icon img {
+  display: block; width: 18px; height: 18px; object-fit: contain;
 }
 .inspector-hero-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .inspector-hero-name {
@@ -8126,11 +8132,13 @@ input[type="range"]::-moz-range-thumb {
   color: var(--muted);
   overflow: visible;
 }
-.prism-godot-ico svg {
+.prism-godot-ico svg,
+.prism-godot-ico img {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   flex: none;
+  object-fit: contain;
 }
 .prism-godot-ico.mode-2d { color: #60a5fa; }
 .prism-godot-ico.mode-3d { color: #fb7185; }

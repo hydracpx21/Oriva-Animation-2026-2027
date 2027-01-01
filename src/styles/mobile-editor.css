@@ -468,6 +468,7 @@ html[data-mobile-device="true"] .studio.studio-mobile .kind-glyph {
   height: 20px;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .kind-glyph svg,
+html[data-mobile-device="true"] .studio.studio-mobile .kind-glyph img,
 html[data-mobile-device="true"] .studio.studio-mobile .col-world-icon {
   width: 15px;
   height: 15px;
@@ -814,7 +815,8 @@ html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-icon {
   height: 32px;
   border-radius: 8px;
 }
-html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-icon svg {
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-icon svg,
+html[data-mobile-device="true"] .studio.studio-mobile .inspector-hero-icon img {
   width: 18px;
   height: 18px;
 }

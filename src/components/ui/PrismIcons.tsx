@@ -1,4 +1,5 @@
 import type { ComponentProps } from 'react';
+import { EditorIcon, resolveFileIconName, resolveObjectIconName } from './EditorIcon';
 import {
   Aperture,
   ArrowDown,
@@ -402,6 +403,7 @@ export const PrismIcons = {
 export function PrismObjectIcon({
   kind,
   godotClassName,
+  godotIconName,
   isSprite2d,
   isUi2d,
   ui2dKind,
@@ -411,6 +413,7 @@ export function PrismObjectIcon({
 }: {
   kind: ObjectKind;
   godotClassName?: string;
+  godotIconName?: string;
   isSprite2d?: boolean;
   isUi2d?: boolean;
   ui2dKind?: Ui2DKind;
@@ -418,69 +421,16 @@ export function PrismObjectIcon({
   size?: number;
   className?: string;
 }) {
-  if (godotClassName === 'Outline3D' || godotClassName === 'Outline2D') {
-    return <PrismIcons.Frame size={size} className={className} />;
-  }
-  if (isUi2d) {
-    switch (ui2dKind) {
-      case 'label':
-      case 'line_edit':
-        return <PrismIcons.Font size={size} className={className} />;
-      case 'button':
-        return <PrismIcons.Square size={size} className={className} />;
-      case 'check_box':
-        return <PrismIcons.SquareCheck size={size} className={className} />;
-      case 'progress_bar':
-      case 'slider':
-        return <PrismIcons.SquareBars size={size} className={className} />;
-      case 'texture_rect':
-        return <PrismIcons.Picture size={size} className={className} />;
-      case 'color_rect':
-        return <PrismIcons.Palette size={size} className={className} />;
-      case 'panel':
-      case 'margin':
-        return <PrismIcons.SquareDashed size={size} className={className} />;
-      case 'center':
-        return <PrismIcons.Target size={size} className={className} />;
-      case 'vbox':
-        return <PrismIcons.LayoutRows size={size} className={className} />;
-      case 'hbox':
-        return <PrismIcons.LayoutColumns size={size} className={className} />;
-      case 'grid':
-        return <PrismIcons.LayoutCells size={size} className={className} />;
-      default:
-        return <PrismIcons.LayoutCells size={size} className={className} />;
-    }
-  }
-  if (isSprite2d) return <PrismIcons.Picture size={size} className={className} />;
-  switch (kind) {
-    case 'mesh':
-      return <PrismIcons.Cube size={size} className={className} />;
-    case 'terrain':
-      return <PrismIcons.Terrain size={size} className={className} />;
-    case 'light':
-      if (lightType === 'directional') return <PrismIcons.Sun size={size} className={className} />;
-      if (lightType === 'spot') return <PrismIcons.Target size={size} className={className} />;
-      if (lightType === 'area') return <PrismIcons.SquareDashed size={size} className={className} />;
-      if (lightType === 'ambient') return <PrismIcons.Globe size={size} className={className} />;
-      return <PrismIcons.Bulb size={size} className={className} />;
-    case 'camera':
-      return <PrismIcons.Camera size={size} className={className} />;
-    case 'armature':
-      return <PrismIcons.PersonRig size={size} className={className} />;
-    case 'particles':
-      return <PrismIcons.Flame size={size} className={className} />;
-    case 'vfx':
-      return <PrismIcons.Flame size={size} className={className} />;
-    case 'cloth':
-      return <PrismIcons.Layers3D size={size} className={className} />;
-    case 'hair':
-      return <PrismIcons.Brush size={size} className={className} />;
-    case 'group':
-      return <PrismIcons.Layers size={size} className={className} />;
-    default:
-      return <PrismIcons.Empty size={Math.max(10, size - 1)} className={className} />;
-  }
+  const iconName = resolveObjectIconName({
+    kind,
+    godotClassName,
+    godotIconName,
+    isSprite2d,
+    isUi2d,
+    ui2dKind,
+    lightType,
+  });
+  return <EditorIcon name={iconName} size={size} className={className} />;
 }
 
 export function PrismFileIcon({
@@ -494,101 +444,6 @@ export function PrismFileIcon({
   size?: number;
   className?: string;
 }) {
-  if (name === 'Projeto.prism' || name === 'Projeto.orvia') {
-    return <PrismIcons.Boxes3 size={size} className={className} />;
-  }
-  const e = (ext ?? (name && name.includes('.') ? `.${name.split('.').pop()}` : '')).toLowerCase();
-  switch (e) {
-    case '.pscene':
-    case '.oscene':
-    case '.tscn':
-    case '.escn':
-    case '.scn':
-      return <PrismIcons.Layers3D size={size} className={className} />;
-    case '.pmodel':
-    case '.omodel':
-    case '.glb':
-    case '.gltf':
-    case '.obj':
-    case '.fbx':
-    case '.stl':
-    case '.dae':
-      return <PrismIcons.Cube size={size} className={className} />;
-    case '.psprite':
-    case '.osprite':
-      return <PrismIcons.Picture size={size} className={className} />;
-    case '.pmat':
-    case '.omat':
-    case '.tres':
-    case '.res':
-      return <PrismIcons.Palette size={size} className={className} />;
-    case '.pvfx':
-    case '.ovfx':
-      return <PrismIcons.Flame size={size} className={className} />;
-    case '.pbp':
-    case '.obp':
-      return <PrismIcons.NodesRight size={size} className={className} />;
-    case '.ps':
-      return <PrismIcons.FileCode size={size} className={className} />;
-    case '.ptex':
-    case '.otex':
-    case '.png':
-    case '.jpg':
-    case '.jpeg':
-    case '.webp':
-    case '.gif':
-    case '.svg':
-    case '.hdr':
-    case '.exr':
-    case '.tga':
-      return <PrismIcons.Picture size={size} className={className} />;
-    case '.paudio':
-    case '.oaudio':
-    case '.mp3':
-    case '.wav':
-    case '.ogg':
-    case '.flac':
-      return <PrismIcons.Music size={size} className={className} />;
-    case '.mp4':
-    case '.webm':
-    case '.mov':
-      return <PrismIcons.Filmstrip size={size} className={className} />;
-    case '.panim':
-    case '.oanim':
-    case '.anim':
-      return <PrismIcons.Clock size={size} className={className} />;
-    case '.json':
-    case '.cfg':
-    case '.toml':
-    case '.yaml':
-    case '.yml':
-      return <PrismIcons.SquareBrackets size={size} className={className} />;
-    case '.zip':
-    case '.tar':
-    case '.gz':
-    case '.7z':
-      return <PrismIcons.Archive size={size} className={className} />;
-    case '.js':
-    case '.mjs':
-    case '.ts':
-    case '.tsx':
-    case '.jsx':
-    case '.gd':
-    case '.cs':
-    case '.ps':
-    case '.py':
-      return <PrismIcons.FileCode size={size} className={className} />;
-    case '.gdshader':
-    case '.shader':
-    case '.glsl':
-    case '.frag':
-    case '.vert':
-    case '.wgsl':
-      return <PrismIcons.Droplet size={size} className={className} />;
-    case '.txt':
-    case '.md':
-      return <PrismIcons.FileText size={size} className={className} />;
-    default:
-      return <PrismIcons.File size={size} className={className} />;
-  }
+  const iconName = resolveFileIconName(ext, name);
+  return <EditorIcon name={iconName} size={size} className={className} />;
 }

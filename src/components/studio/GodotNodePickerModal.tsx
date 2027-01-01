@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PrismIcons } from '../ui/PrismIcons';
+import { CATEGORY_ICON_MAP, EditorIcon, resolveResourceIconName } from '../ui/EditorIcon';
 import {
   getGodotCategoryOrder,
   getGodotNodesForMode,
@@ -10,183 +11,14 @@ import {
 } from '../../engine/scene/godotNodesCatalog';
 
 /**
- * Maps every individual 3D/2D node class and control (all 231+ entries in
- * "Adicionar à cena (3D)" and all 121 in 2D) to a specific @gravity-ui/icons
- * glyph so no resource is ever left without an appropriate icon.
+ * Mapeia cada recurso 2D/3D e controle do seletor para seu ícone vetorial oficial.
  */
-function GodotNodeIcon({ def, size = 14 }: { def: GodotNodeDef; size?: number }) {
-  const n = def.className.toLowerCase();
-  const s = size;
-
-  // --- Controls & UI 2D (used in 2D scenes and HUD/UI in 3D scenes) ---
-  if (n === 'label' || n === 'richtextlabel') return <PrismIcons.Font size={s} />;
-  if (n === 'lineedit' || n === 'textedit') return <PrismIcons.FileText size={s} />;
-  if (n === 'codeedit') return <PrismIcons.Code size={s} />;
-  if (n === 'button' || n === 'touchscreenbutton') return <PrismIcons.SquareCheck size={s} />;
-  if (n === 'texturebutton') return <PrismIcons.Picture size={s} />;
-  if (n === 'linkbutton') return <PrismIcons.Link size={s} />;
-  if (n === 'checkbox' || n === 'checkbutton') return <PrismIcons.SquareCheck size={s} />;
-  if (n === 'optionbutton' || n === 'menubutton') return <PrismIcons.LayoutList size={s} />;
-  if (n === 'spinbox') return <PrismIcons.SlidersVertical size={s} />;
-  if (n === 'hslider') return <PrismIcons.Sliders size={s} />;
-  if (n === 'vslider') return <PrismIcons.SlidersVertical size={s} />;
-  if (n === 'progressbar' || n === 'textureprogressbar') return <PrismIcons.SquareBars size={s} />;
-  if (n === 'colorrect') return <PrismIcons.Palette size={s} />;
-  if (n === 'texturerect' || n === 'ninepatchrect') return <PrismIcons.Picture size={s} />;
-  if (n === 'panel' || n === 'panelcontainer') return <PrismIcons.Square size={s} />;
-  if (n === 'vboxcontainer') return <PrismIcons.LayoutRows size={s} />;
-  if (n === 'hboxcontainer') return <PrismIcons.LayoutColumns size={s} />;
-  if (n === 'gridcontainer') return <PrismIcons.LayoutCells size={s} />;
-  if (n === 'centercontainer') return <PrismIcons.Target size={s} />;
-  if (n === 'margincontainer') return <PrismIcons.SquareDashed size={s} />;
-  if (n === 'scrollcontainer') return <PrismIcons.ExpandVertical size={s} />;
-  if (n === 'tabcontainer') return <PrismIcons.Bars size={s} />;
-  if (n === 'canvaslayer' || n === 'canvasgroup') return <PrismIcons.Layers size={s} />;
-  if (n === 'control') return <PrismIcons.LayoutCells size={s} />;
-
-  // --- Lights & Shadows ---
-  if (n.includes('sunrig') || n.includes('directionallight')) return <PrismIcons.Sun size={s} />;
-  if (n.includes('omnilight') || n.includes('pointlight')) return <PrismIcons.Bulb size={s} />;
-  if (n.includes('spotlight')) return <PrismIcons.Aperture size={s} />;
-  if (n.includes('arealight') || n.includes('ambientlight') || n.includes('hemisphere')) return <PrismIcons.Sun size={s} />;
-  if (n.includes('rimlight') || n.includes('glowsprite')) return <PrismIcons.Sun size={s} />;
-  if (n.includes('lightoccluder')) return <PrismIcons.Moon size={s} />;
-
-  // --- Cameras & Visibility ---
-  if (n.includes('cinematiccamera') || n.includes('screenshake')) return <PrismIcons.Video size={s} />;
-  if (n.includes('orbitcamera') || n.includes('followcamera')) return <PrismIcons.Aperture size={s} />;
-  if (n.includes('splitscreen')) return <PrismIcons.LayoutColumns size={s} />;
-  if (n.includes('xrcamera')) return <PrismIcons.Display size={s} />;
-  if (n.includes('camera')) return <PrismIcons.Camera size={s} />;
-  if (n.includes('visibleonscreen')) return <PrismIcons.Eye size={s} />;
-  if (n.includes('occluder') || n.includes('boundslimiter')) return <PrismIcons.EyeSlash size={s} />;
-
-  // --- Audio ---
-  if (n.includes('listener')) return <PrismIcons.Headphones size={s} />;
-  if (n.includes('reverb') || n.includes('ambient')) return <PrismIcons.Music size={s} />;
-  if (n.includes('acousticoccluder')) return <PrismIcons.VolumeSlash size={s} />;
-  if (n.includes('footstep')) return <PrismIcons.Volume size={s} />;
-  if (n.includes('audio')) return <PrismIcons.Volume size={s} />;
-
-  // --- Particles, VFX, Cloth & Hair ---
-  if (n.includes('gpuparticlescollision') || n.includes('attractor')) return <PrismIcons.Magnet size={s} />;
-  if (n.includes('gpuparticles') || n.includes('cpuparticles') || n.includes('spark')) return <PrismIcons.Flame size={s} />;
-  if (n.includes('cloth')) return <PrismIcons.Layers3D size={s} />;
-  if (n.includes('hair')) return <PrismIcons.Brush size={s} />;
-  if (n.includes('volumetric') || n.includes('shockwave')) return <PrismIcons.Bolt size={s} />;
-  if (n.includes('rain') || n.includes('snow')) return <PrismIcons.Droplet size={s} />;
-  if (n.includes('trail')) return <PrismIcons.Route size={s} />;
-
-  // --- Environment, GI & Post ---
-  if (n.includes('worldenvironment') || n.includes('skydome')) return <PrismIcons.Globe size={s} />;
-  if (n.includes('reflection')) return <PrismIcons.Diamond size={s} />;
-  if (n.includes('voxel') || n.includes('lightmap')) return <PrismIcons.Boxes3 size={s} />;
-  if (n.includes('fog') || n.includes('cloud')) return <PrismIcons.Cloud size={s} />;
-  if (n.includes('decal')) return <PrismIcons.BucketPaint size={s} />;
-  if (n.includes('colorgrading')) return <PrismIcons.Palette size={s} />;
-  if (n.includes('outline')) return <PrismIcons.Frame size={s} />;
-
-  // --- Rigging, Skeleton & XR ---
-  if (n.includes('skeleton') || n.includes('bone') || n.includes('ik')) return <PrismIcons.PersonRig size={s} />;
-  if (n.includes('lookat') || n.includes('retarget') || n.includes('morph')) return <PrismIcons.Person size={s} />;
-  if (n.includes('xrcontroller')) return <PrismIcons.Hand size={s} />;
-  if (n.includes('xranchor')) return <PrismIcons.Target size={s} />;
-  if (n.includes('xrorigin') || n.includes('xrnode')) return <PrismIcons.Display size={s} />;
-
-  // --- Navigation, AI & Paths ---
-  if (n.includes('aiagent') || n.includes('steering')) return <PrismIcons.Cpu size={s} />;
-  if (n.includes('navigationagent') || n.includes('navigationregion')) return <PrismIcons.Compass size={s} />;
-  if (n.includes('navigationobstacle') || n.includes('covernode')) return <PrismIcons.Shield size={s} />;
-  if (n.includes('navigationlink')) return <PrismIcons.Link size={s} />;
-  if (n.includes('waypoint') || n.includes('marker')) return <PrismIcons.Target size={s} />;
-  if (n.includes('path') || n.includes('patrol') || n.includes('spline')) return <PrismIcons.Route size={s} />;
-
-  // --- Physics ---
-  if (n.includes('characterbody')) return <PrismIcons.Person size={s} />;
-  if (n.includes('rigidbody')) return <PrismIcons.Box size={s} />;
-  if (n.includes('staticbody') || n.includes('worldboundary') || n.includes('oneway')) return <PrismIcons.Lock size={s} />;
-  if (n.includes('animatablebody')) return <PrismIcons.Move size={s} />;
-  if (n.includes('softbody')) return <PrismIcons.Sphere size={s} />;
-  if (n.includes('vehicle')) return <PrismIcons.Rocket size={s} />;
-  if (n.includes('joint') || n.includes('springarm')) return <PrismIcons.Link size={s} />;
-  if (n.includes('raycast') || n.includes('shapecast')) return <PrismIcons.ArrowRight size={s} />;
-  if (n.includes('area') || n.includes('trigger')) return <PrismIcons.SquareDashed size={s} />;
-  if (n.includes('collision') || n.includes('physicsmaterial')) return <PrismIcons.Shield size={s} />;
-
-  // --- CSG ---
-  if (n.includes('csgcombiner')) return <PrismIcons.Cubes3Overlap size={s} />;
-  if (n.includes('csgsphere')) return <PrismIcons.Sphere size={s} />;
-  if (n.includes('csgcylinder') || n.includes('csgtorus')) return <PrismIcons.Circle size={s} />;
-  if (n.includes('csgpolygon')) return <PrismIcons.Shapes3 size={s} />;
-  if (n.includes('csg')) return <PrismIcons.Cubes3 size={s} />;
-
-  // --- Terrain, Water, Foliage, GridMap ---
-  if (n.includes('terrain')) return <PrismIcons.Terrain size={s} />;
-  if (n.includes('water')) return <PrismIcons.Droplet size={s} />;
-  if (n.includes('foliage') || n.includes('grass')) return <PrismIcons.Shapes4 size={s} />;
-  if (n.includes('rock')) return <PrismIcons.Shapes4 size={s} />;
-  if (n.includes('building')) return <PrismIcons.Boxes3 size={s} />;
-  if (n.includes('gridmap') || n.includes('tilemap')) return <PrismIcons.LayoutCells size={s} />;
-  if (n.includes('lodgroup')) return <PrismIcons.LayersVertical size={s} />;
-
-  // --- Core / Utility Nodes ---
-  if (n.includes('animationplayer') || n.includes('animationtree')) return <PrismIcons.Filmstrip size={s} />;
-  if (n.includes('timer')) return <PrismIcons.Clock size={s} />;
-  if (n.includes('http')) return <PrismIcons.Globe size={s} />;
-  if (n.includes('resourcepreloader')) return <PrismIcons.Database size={s} />;
-  if (n.includes('shader')) return <PrismIcons.Droplet size={s} />;
-  if (n.includes('multiplayer')) return <PrismIcons.Persons size={s} />;
-  if (n.includes('statusindicator')) return <PrismIcons.Info size={s} />;
-
-  // --- Materials & Shaders ---
-  if (def.builder.type === 'material') {
-    if (n.includes('glass') || n.includes('water')) return <PrismIcons.Droplet size={s} />;
-    if (n.includes('emissive')) return <PrismIcons.Bulb size={s} />;
-    if (n.includes('shadermaterial')) return <PrismIcons.Code size={s} />;
-    if (n.includes('toon')) return <PrismIcons.Brush size={s} />;
-    if (n.includes('chrome') || n.includes('gold') || n.includes('metal') || n.includes('iridescent')) {
-      return <PrismIcons.Diamond size={s} />;
-    }
-    return <PrismIcons.Palette size={s} />;
-  }
-
-  // --- Geometry & Sprites by builder primitive ---
-  if (def.builder.type === 'mesh') {
-    const p = def.builder.primitive;
-    if (p === 'sphere' || p === 'icosphere') return <PrismIcons.Sphere size={s} />;
-    if (p === 'circle' || p === 'ring' || p === 'torus') return <PrismIcons.Circle size={s} />;
-    if (p === 'cone' || p === 'prism' || p === 'wedge') return <PrismIcons.Terrain size={s} />;
-    if (p === 'arch') return <PrismIcons.Shapes3 size={s} />;
-    if (p === 'plane' || p === 'quad' || p === 'grid') return <PrismIcons.Layers size={s} />;
-    return <PrismIcons.Cube size={s} />;
-  }
-  if (def.builder.type === 'sprite2d') return <PrismIcons.Picture size={s} />;
-
-  return <GodotCategoryGlyph iconKey={def.iconKey} size={s} />;
+function GodotNodeIcon({ def, size = 15 }: { def: GodotNodeDef; size?: number }) {
+  return <EditorIcon name={resolveResourceIconName(def.className, def.iconKey, def.iconName)} size={size} />;
 }
 
-function GodotCategoryGlyph({ iconKey, size = 13 }: { iconKey: GodotNodeGroupKind; size?: number }) {
-  switch (iconKey) {
-    case 'node': return <PrismIcons.Circle size={size - 2} />;
-    case 'node2d': return <PrismIcons.Circle size={size - 1} />;
-    case 'node3d': return <PrismIcons.Cube size={size} />;
-    case 'material': return <PrismIcons.Palette size={size} />;
-    case 'csg': return <PrismIcons.Cubes3 size={size} />;
-    case 'control': return <PrismIcons.LayoutCells size={size} />;
-    case 'canvas': return <PrismIcons.Layers size={size} />;
-    case 'physics': return <PrismIcons.Shield size={size} />;
-    case 'light': return <PrismIcons.Sun size={size} />;
-    case 'camera': return <PrismIcons.Camera size={size} />;
-    case 'fx': return <PrismIcons.Flame size={size} />;
-    case 'outline': return <PrismIcons.Frame size={size} />;
-    case 'nav': return <PrismIcons.Compass size={size} />;
-    case 'rig': return <PrismIcons.PersonRig size={size} />;
-    case 'audio': return <PrismIcons.Volume size={size} />;
-    case 'env': return <PrismIcons.Globe size={size} />;
-    case 'terrain': return <PrismIcons.Terrain size={size} />;
-    case 'xr': return <PrismIcons.Display size={size} />;
-    default: return <PrismIcons.Cube size={size - 1} />;
-  }
+function GodotCategoryGlyph({ iconKey, size = 14 }: { iconKey: GodotNodeGroupKind; size?: number }) {
+  return <EditorIcon name={CATEGORY_ICON_MAP[iconKey] ?? 'Node'} size={size} />;
 }
 
 export function GodotNodePickerModal({
@@ -215,7 +47,10 @@ export function GodotNodePickerModal({
   const allCategories = useMemo(() => getGodotCategoryOrder(mode), [mode]);
 
   const [query, setQuery] = useState('');
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    const cats = getGodotCategoryOrder(mode);
+    return new Set(cats.slice(2));
+  });
   const [activeId, setActiveId] = useState<string>(() => getGodotNodesForMode(mode)[0]?.id ?? '');
   const listRef = useRef<HTMLDivElement>(null);
 

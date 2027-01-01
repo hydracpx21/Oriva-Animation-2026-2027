@@ -23,6 +23,8 @@ import { worldStreamingSystem } from '../world/WorldStreamingSystem';
 import { proceduralAnimationSystem } from '../anim/ProceduralAnimationSystem';
 import { destructionSystem } from '../physics/DestructionSystem';
 import { spatialAudioSystem, type ReverbPreset } from '../audio/SpatialAudioSystem';
+import { resourceRuntimeEngine } from '../runtime/ResourceRuntimeEngine';
+import { ALL_GODOT_NODES } from '../scene/godotNodesCatalog';
 import { multiplayerSystem } from '../network/MultiplayerSystem';
 import {
   consumeMouseLookDelta,
@@ -1357,6 +1359,31 @@ export class PrismScriptRuntime {
     vm.defineGlobal('values', (v: any) => (v && typeof v === 'object' ? Object.values(v) : []), true);
     vm.defineGlobal('parseJson', (text: string) => JSON.parse(String(text)), true);
     vm.defineGlobal('toJson', (v: any) => JSON.stringify(v), true);
+    vm.defineGlobal('Resources', {
+      Count: () => ALL_GODOT_NODES.length,
+      List: (domain?: string) => {
+        const d = domain ? String(domain).trim().toLowerCase() : '';
+        return ALL_GODOT_NODES
+          .filter((n) => !d || (n.domain || 'core').toLowerCase() === d)
+          .map((n) => n.className);
+      },
+      Get: (target: string, key: string) =>
+        resourceRuntimeEngine.getProperty(this.currentProject, String(target), String(key)),
+      Set: (target: string, key: string, value: string | number | boolean) =>
+        resourceRuntimeEngine.setProperty(this.currentProject, String(target), String(key), value),
+      Trigger: (target: string, action = 'pulse', payload?: number) =>
+        resourceRuntimeEngine.trigger(this.currentProject, String(target), String(action), typeof payload === 'number' ? payload : undefined),
+      GetState: (targetId: string) => resourceRuntimeEngine.getState(String(targetId)) ?? null,
+      Reset: () => resourceRuntimeEngine.reset(),
+      GetMetrics: () => resourceRuntimeEngine.getMetrics(),
+      SnapToGrid: (x: number, y: number, z: number, cellSize = 1) =>
+        resourceRuntimeEngine.snapToGrid([Number(x) || 0, Number(y) || 0, Number(z) || 0], Number(cellSize) || 1),
+      MeasureDistance: (x1: number, y1: number, z1: number, x2: number, y2: number, z2: number) =>
+        resourceRuntimeEngine.measureDistance(
+          [Number(x1) || 0, Number(y1) || 0, Number(z1) || 0],
+          [Number(x2) || 0, Number(y2) || 0, Number(z2) || 0],
+        ),
+    }, true);
   }
 
   private createScriptEnv(sc: PrismScriptAsset, vm: PrismScriptVM, getInst: () => CompiledScriptInstance): Map<string, PsValue> {

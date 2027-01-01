@@ -6,6 +6,7 @@ import { normalizeMaterialStyle, normalizeObjectMotionStyle, normalizeProjectSty
 import { syncUi2DToTransform, UI2D_DEFAULT_VIEW } from '../engine/scene/ui2dSync';
 import { deleteDiskProject, fetchDiskProjects, loadDiskProject, syncProjectToDisk } from './orviaFsClient';
 import { isStandaloneApp } from '../lib/appRuntime';
+import { notify } from '../store/toastStore';
 
 const DB_NAME = 'over-studio-animation';
 const DB_VERSION = 1;
@@ -182,14 +183,20 @@ export async function saveProject(project: Project, thumbnail?: string, icon?: s
   };
   const json = JSON.stringify(projectToSave);
   const record: StoredProject = { id: projectToSave.id, meta, json, thumb: nextThumb, icon: nextIcon };
-  await tx('projects', 'readwrite', (s) => s.put(record));
 
   // Always persist real .prism project directory, Projeto.prism, full snapshot, and resources on disk.
   // Propagate real server/disk errors so the UI never fakes a successful save.
   // The packaged app has no backend, so IndexedDB stays the source of truth there.
   if (!isStandaloneApp()) {
-    await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
+    const synced = await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
+    meta.storage = 'disk';
+    meta.path = synced.manifest.diskPath
+      ? `${synced.manifest.diskPath}/Projeto.prism`
+      : `data/projects/${projectToSave.id}/Projeto.prism`;
+    record.meta = meta;
   }
+
+  await tx('projects', 'readwrite', (s) => s.put(record));
 
   const dir = await getStorageFolder();
   if (dir) {
@@ -268,11 +275,17 @@ export async function updateProjectAppearance(
   };
   const json = JSON.stringify(project);
   const record: StoredProject = { id: project.id, meta, json, thumb: nextThumb, icon: nextIcon };
-  await tx('projects', 'readwrite', (s) => s.put(record));
-
   if (!isStandaloneApp()) {
-    await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
+    const synced = await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
+    if (meta.storage !== 'folder') {
+      meta.storage = 'disk';
+      meta.path = synced.manifest.diskPath
+        ? `${synced.manifest.diskPath}/Projeto.prism`
+        : `data/projects/${project.id}/Projeto.prism`;
+    }
+    record.meta = meta;
   }
+  await tx('projects', 'readwrite', (s) => s.put(record));
 
   const dir = await getStorageFolder();
   if (dir) {
@@ -363,43 +376,63 @@ export async function processHdProjectImage(file: File, kind: 'cover' | 'icon'):
 }
 
 export async function listProjects(): Promise<ProjectMeta[]> {
-  const byId = new Map<string, ProjectMeta>();
-  try {
-    const all = await getAll<StoredProject>('projects');
-    for (const p of all) {
-      byId.set(p.id, {
-        ...p.meta,
-        thumbnail: p.thumb || p.meta.thumbnail,
-        icon: p.icon || p.meta.icon,
-      });
-    }
-  } catch { /* continue and recover from disk */ }
+  const cachedRecords = await getAll<StoredProject>('projects').catch(() => [] as StoredProject[]);
+  const cachedById = new Map<string, StoredProject>();
+  for (const rec of cachedRecords) cachedById.set(rec.id, rec);
 
-  try {
-    const diskProjects = await fetchDiskProjects();
-    for (const dp of diskProjects) {
-      const existing = byId.get(dp.id);
-      const diskMeta: ProjectMeta = {
-        id: dp.id,
-        name: dp.name,
-        createdAt: dp.createdAt || dp.updatedAt || Date.now(),
-        updatedAt: dp.updatedAt || dp.createdAt || Date.now(),
-        thumbnail: dp.thumbnail || existing?.thumbnail,
-        icon: dp.icon || existing?.icon,
-        storage: existing?.storage ?? 'local',
-        path: existing?.path,
-        objectCount: typeof dp.objectCount === 'number' ? dp.objectCount : (existing?.objectCount ?? 0),
-        engineMode: dp.engineMode === '2d' ? '2d' : '3d',
-      };
-      if (!existing || diskMeta.updatedAt > existing.updatedAt) {
-        byId.set(dp.id, diskMeta);
-      } else if (!existing.thumbnail && dp.thumbnail) {
-        byId.set(dp.id, { ...existing, thumbnail: dp.thumbnail, icon: existing.icon || dp.icon });
+  if (!isStandaloneApp()) {
+    try {
+      const diskProjects = await fetchDiskProjects();
+      const diskIds = new Set(diskProjects.map((dp) => dp.id));
+      const result: ProjectMeta[] = [];
+
+      // Disk is the authoritative source of truth online.
+      for (const dp of diskProjects) {
+        const cached = cachedById.get(dp.id);
+        const diskPath = dp.diskPath ? `${dp.diskPath}/Projeto.prism` : `data/projects/${dp.id}/Projeto.prism`;
+        const meta: ProjectMeta = {
+          id: dp.id,
+          name: dp.name,
+          createdAt: dp.createdAt || dp.updatedAt || Date.now(),
+          updatedAt: dp.updatedAt || dp.createdAt || Date.now(),
+          thumbnail: dp.thumbnail || cached?.thumb || cached?.meta?.thumbnail,
+          icon: dp.icon || cached?.icon || cached?.meta?.icon,
+          storage: cached?.meta?.storage === 'folder' ? 'folder' : 'disk',
+          path: cached?.meta?.storage === 'folder' ? cached.meta.path : diskPath,
+          objectCount: typeof dp.objectCount === 'number' ? dp.objectCount : (cached?.meta?.objectCount ?? 0),
+          engineMode: dp.engineMode === '2d' ? '2d' : '3d',
+        };
+        result.push(meta);
       }
-    }
-  } catch { /* offline fallback to IndexedDB */ }
 
-  return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+      // Keep explicitly connected folder-handle projects if not on server disk,
+      // and prune stale disk-backed ghost entries whose folders were removed externally.
+      for (const rec of cachedRecords) {
+        if (diskIds.has(rec.id)) continue;
+        if (rec.meta.storage === 'folder') {
+          result.push({
+            ...rec.meta,
+            thumbnail: rec.thumb || rec.meta.thumbnail,
+            icon: rec.icon || rec.meta.icon,
+          });
+        } else {
+          void tx('projects', 'readwrite', (s) => s.delete(rec.id)).catch(() => undefined);
+        }
+      }
+
+      return result.sort((a, b) => b.updatedAt - a.updatedAt);
+    } catch {
+      // Server offline/unreachable: fall back to IndexedDB mirror.
+    }
+  }
+
+  return cachedRecords
+    .map((p) => ({
+      ...p.meta,
+      thumbnail: p.thumb || p.meta.thumbnail,
+      icon: p.icon || p.meta.icon,
+    }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function loadProject(id: string): Promise<Project | null> {
@@ -412,17 +445,38 @@ export async function loadProject(id: string): Promise<Project | null> {
   let remoteProject: Project | null = null;
   let remoteThumb = '';
   let remoteIcon = '';
-  try {
-    const remote = await loadDiskProject(id);
-    if (remote?.project) {
-      remoteProject = normalizeProject(remote.project);
-      remoteThumb = remote.thumbnail ?? '';
-      remoteIcon = remote.icon ?? '';
+  let remoteDiskPath = `data/projects/${id}/Projeto.prism`;
+  let diskReachable = false;
+  if (!isStandaloneApp()) {
+    try {
+      const remote = await loadDiskProject(id);
+      diskReachable = true;
+      if (remote?.project) {
+        remoteProject = normalizeProject(remote.project);
+        remoteThumb = remote.thumbnail ?? '';
+        remoteIcon = remote.icon ?? '';
+        if (remote.manifest?.diskPath) {
+          remoteDiskPath = `${remote.manifest.diskPath}/Projeto.prism`;
+        }
+        if (remote.recovered) {
+          const sourceLabel = remote.recoverySource === 'backup' ? 'backup automático' : 'Projeto.prism';
+          notify(`Projeto “${remoteProject.name}” recuperado automaticamente via ${sourceLabel}.`, {
+            title: 'Projeto recuperado',
+            variant: 'warning',
+            duration: 5000,
+          });
+        }
+      }
+    } catch (err) {
+      if (!(err instanceof TypeError)) {
+        // Real server error while trying to load from disk
+        diskReachable = true;
+      }
     }
-  } catch { /* fallback to local IndexedDB copy */ }
+  }
 
   if (!localProject && !remoteProject) return null;
-  if (remoteProject && (!localProject || (remoteProject.updatedAt || 0) > (localProject.updatedAt || 0))) {
+  if (remoteProject && (diskReachable || !localProject || (remoteProject.updatedAt || 0) >= (localProject.updatedAt || 0))) {
     const thumb = remoteThumb || rec?.thumb || rec?.meta?.thumbnail || '';
     const icon = remoteIcon || rec?.icon || rec?.meta?.icon || '';
     const meta: ProjectMeta = {
@@ -432,8 +486,8 @@ export async function loadProject(id: string): Promise<Project | null> {
       updatedAt: remoteProject.updatedAt,
       thumbnail: thumb || undefined,
       icon: icon || undefined,
-      storage: rec?.meta?.storage ?? 'local',
-      path: rec?.meta?.path,
+      storage: rec?.meta?.storage === 'folder' ? 'folder' : 'disk',
+      path: rec?.meta?.storage === 'folder' ? rec.meta.path : remoteDiskPath,
       objectCount: remoteProject.objects.length,
       engineMode: remoteProject.engineMode === '2d' ? '2d' : '3d',
     };
@@ -451,10 +505,10 @@ export async function loadProject(id: string): Promise<Project | null> {
 
 export async function deleteProject(id: string): Promise<void> {
   const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id));
-  await tx('projects', 'readwrite', (s) => s.delete(id));
   if (!isStandaloneApp()) {
     await deleteDiskProject(id);
   }
+  await tx('projects', 'readwrite', (s) => s.delete(id));
   if (rec) {
     const dir = await getStorageFolder();
     if (dir) {

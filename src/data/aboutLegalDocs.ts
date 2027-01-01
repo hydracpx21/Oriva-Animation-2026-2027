@@ -188,6 +188,16 @@ const DEFAULT_DOCS: PrismInstitutionalDocs = {
         notice: 'Ferramenta de desenvolvimento e empacotamento frontend.',
         url: 'https://github.com/vitejs/vite/blob/main/LICENSE',
       },
+      {
+        id: 'godot-editor-icons',
+        name: 'Godot Editor Icons (SVG)',
+        version: '4.x (master)',
+        role: 'Ícones de Editor',
+        license: 'MIT',
+        copyright: 'Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md). Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.',
+        notice: 'Ícones vetoriais SVG distribuídos sob a licença MIT. Texto integral da licença preservado em /icons/editor/LICENSE.txt.',
+        url: 'https://github.com/godotengine/godot/tree/master/editor/icons',
+      },
     ],
   },
   terms: {
@@ -251,6 +261,11 @@ export function loadInstitutionalDocs(): PrismInstitutionalDocs {
     const parsed = JSON.parse(raw) as Partial<PrismInstitutionalDocs>;
     if (!parsed.identity || !parsed.about || !parsed.credits || !parsed.terms || !parsed.privacy) {
       return cloneDefaults();
+    }
+    const existingIds = new Set((parsed.credits.thirdPartyLicenses ?? []).map((l) => l.id));
+    const missingDefaults = DEFAULT_DOCS.credits.thirdPartyLicenses.filter((l) => !existingIds.has(l.id));
+    if (missingDefaults.length > 0) {
+      parsed.credits.thirdPartyLicenses = [...(parsed.credits.thirdPartyLicenses ?? []), ...missingDefaults];
     }
     return parsed as PrismInstitutionalDocs;
   } catch {

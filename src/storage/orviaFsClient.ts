@@ -27,6 +27,17 @@ export interface PrismProjectManifest {
   updatedAt: number;
   ownerId?: string | null;
   folders: string[];
+  diskPath?: string;
+  vcs?: 'git' | 'none';
+  objectCount?: number;
+  recovered?: boolean;
+  physics?: {
+    enabled: boolean;
+    gravity: number;
+    groundY: number;
+    restitution: number;
+    friction: number;
+  };
 }
 
 export type OrviaProjectManifest = PrismProjectManifest;
@@ -51,18 +62,68 @@ export interface PrismFileReadResponse {
 
 export type OrviaFileReadResponse = PrismFileReadResponse;
 
+export interface PrismManifestInspectResponse {
+  manifest: PrismProjectManifest;
+  diskPath: string;
+  raw: string;
+}
+
+export interface PrismRecoverResponse {
+  projects: PrismProjectListItem[];
+  totalScanned: number;
+  recoveredCount: number;
+}
+
+export interface PrismWatchTreeEvent {
+  projectId: string;
+  exists: boolean;
+  entries: PrismFsEntry[];
+  manifest?: PrismProjectManifest | null;
+  changedPath?: string;
+  ts?: number;
+}
+
 type TreeListener = (projectId: string, entries: PrismFsEntry[]) => void;
 const listeners = new Set<TreeListener>();
 
+const FS_BROADCAST_CHANNEL = 'prism:project-fs';
+let fsBroadcast: BroadcastChannel | null = null;
+const tabClientId = `tab_${Math.random().toString(36).slice(2, 10)}`;
+
+function getFsBroadcast(): BroadcastChannel | null {
+  if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
+  if (!fsBroadcast) {
+    try {
+      fsBroadcast = new BroadcastChannel(FS_BROADCAST_CHANNEL);
+      fsBroadcast.addEventListener('message', (event: MessageEvent) => {
+        const msg = event.data as { sender?: string; projectId?: string; entries?: PrismFsEntry[] } | undefined;
+        if (!msg || msg.sender === tabClientId || !msg.projectId || !Array.isArray(msg.entries)) return;
+        listeners.forEach((fn) => {
+          try { fn(msg.projectId!, msg.entries!); } catch { /* ignore */ }
+        });
+      });
+    } catch {
+      fsBroadcast = null;
+    }
+  }
+  return fsBroadcast;
+}
+
 export function subscribeProjectFs(fn: TreeListener): () => void {
+  getFsBroadcast();
   listeners.add(fn);
   return () => { listeners.delete(fn); };
 }
 
-function emitTree(projectId: string, entries: PrismFsEntry[]) {
+function emitTree(projectId: string, entries: PrismFsEntry[], broadcast = true) {
   listeners.forEach((fn) => {
     try { fn(projectId, entries); } catch { /* ignore */ }
   });
+  if (broadcast) {
+    try {
+      getFsBroadcast()?.postMessage({ sender: tabClientId, projectId, entries });
+    } catch { /* ignore */ }
+  }
 }
 
 function headers(includeJson = false): HeadersInit {
@@ -316,8 +377,6 @@ function materializeLocalProject(
   existing: LocalFsProjectRecord | null,
 ): LocalFsProjectRecord {
   const engineMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
-  const preserveOriginal = Boolean(project.preserveOriginalFolders);
-  const emptyRoot = Boolean(project.emptyRoot);
   const now = project.updatedAt || Date.now();
   const foldersSet = new Set<string>(existing?.folders ?? []);
   for (const f of project.projectFolders ?? []) {
@@ -332,131 +391,10 @@ function materializeLocalProject(
     files[clean] = { content, binary: false, size: content.length, mtimeMs: now };
   };
 
-  const collections = Array.isArray(project.collections) ? project.collections : [];
   const objects = Array.isArray(project.objects) ? project.objects : [];
-  const materials = Array.isArray(project.materials) ? project.materials : [];
-  const blueprints = Array.isArray(project.blueprints) ? project.blueprints : [];
-  const textures = Array.isArray(project.textures) ? project.textures : [];
-  const audioClips = Array.isArray(project.audioClips) ? project.audioClips : [];
 
-  const writtenScenes: string[] = [];
-  const hasRealContent =
-    objects.length > 0
-    || materials.length > 0
-    || textures.length > 0
-    || blueprints.length > 0
-    || audioClips.length > 0;
-
-  if (!preserveOriginal && !emptyRoot && hasRealContent) {
-    for (const col of collections) {
-      const colName = sanitizeSlug(col.name || 'Principal', 'Principal');
-      const sceneObjects = objects.filter((o) => o.collectionId === col.id);
-      if (sceneObjects.length === 0 && collections.length <= 1) continue;
-      const rel = `Scenes/${colName}.pscene`;
-      putText(rel, JSON.stringify({
-        format: '.pscene',
-        version: 1,
-        id: col.id,
-        name: col.name ?? colName,
-        visible: col.visible !== false,
-        objectCount: sceneObjects.length,
-        objects: sceneObjects.map((o) => ({
-          id: o.id,
-          name: o.name,
-          kind: o.kind,
-          materialId: o.mesh?.materialId ?? null,
-          hasBlueprint: Boolean(o.blueprint),
-        })),
-      }, null, 2));
-      writtenScenes.push(`res://${rel}`);
-    }
-
-    for (const obj of objects) {
-      const objName = sanitizeSlug(obj.name || obj.id || 'Objeto', 'Objeto');
-      if (obj.kind === 'vfx' && obj.vfx) {
-        putText(`VFX/${objName}.pvfx`, JSON.stringify({ format: '.pvfx', version: 1, ...obj.vfx }, null, 2));
-      } else if (obj.isSprite2d) {
-        putText(`Sprites/${objName}.psprite`, JSON.stringify({
-          format: '.psprite',
-          version: 1,
-          id: obj.id,
-          name: obj.name,
-          transform: obj.transform,
-          materialId: obj.mesh?.materialId ?? null,
-          ui2d: obj.ui2d ?? null,
-          visible: obj.visible !== false,
-        }, null, 2));
-      } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
-        putText(`Models/${objName}.pmodel`, JSON.stringify({
-          format: '.pmodel',
-          version: 1,
-          id: obj.id,
-          name: obj.name,
-          kind: obj.kind,
-          primitive: obj.mesh?.primitive ?? null,
-          transform: obj.transform,
-          materialId: obj.mesh?.materialId ?? null,
-          vertexCount: obj.mesh?.positions ? Math.floor(obj.mesh.positions.length / 3) : 0,
-        }, null, 2));
-      }
-      if (obj.blueprint) {
-        const bpName = sanitizeSlug(obj.blueprint.name || `BP_${objName}`, 'Blueprint');
-        putText(`Blueprints/${bpName}.pbp`, JSON.stringify({
-          format: '.pbp',
-          version: 1,
-          scope: 'object',
-          objectId: obj.id,
-          ...obj.blueprint,
-        }, null, 2));
-      }
-    }
-
-    for (const mat of materials) {
-      const matName = sanitizeSlug(mat.name || mat.id || 'Material', 'Material');
-      putText(`Materials/${matName}.pmat`, JSON.stringify({ format: '.pmat', version: 1, ...mat }, null, 2));
-    }
-
-    for (const bp of blueprints) {
-      const bpName = sanitizeSlug(bp.name || bp.id || 'Blueprint', 'Blueprint');
-      putText(`Blueprints/${bpName}.pbp`, JSON.stringify({ format: '.pbp', version: 1, scope: 'project', ...bp }, null, 2));
-    }
-
-    for (const tex of textures) {
-      const texName = sanitizeSlug(tex.name || tex.id || 'Textura', 'Textura');
-      const dataUrl = typeof tex.dataUrl === 'string' ? tex.dataUrl : '';
-      const extMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.exec(dataUrl);
-      if (extMatch) {
-        const ext = extMatch[1] === 'jpeg' ? 'jpg' : extMatch[1];
-        const base = texName.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
-        const rel = `Textures/${base}.${ext}`;
-        ensureParentFolders(foldersSet, rel);
-        files[rel] = { content: dataUrl, binary: true, size: Math.floor(dataUrl.length * 0.75), mtimeMs: now };
-      } else {
-        putText(`Textures/${texName}.ptex`, JSON.stringify({
-          format: '.ptex',
-          version: 1,
-          id: tex.id,
-          name: tex.name,
-          width: tex.width,
-          height: tex.height,
-        }, null, 2));
-      }
-    }
-
-    for (const clip of audioClips) {
-      const clipName = sanitizeSlug(clip.name || clip.id || 'Audio', 'Audio');
-      putText(`Audio/${clipName}.paudio`, JSON.stringify({
-        format: '.paudio',
-        version: 1,
-        id: clip.id,
-        name: clip.name,
-        duration: clip.duration ?? 0,
-        volume: clip.volume ?? 1,
-      }, null, 2));
-    }
-  }
-
-  // Sync only user-placed .ps scripts that already carry a real filePath
+  // Sync only user-placed .ps scripts that already carry a real filePath.
+  // Never auto-create synthetic folders (Scenes/, Models/, Textures/, etc.).
   const scriptsToSync = [
     ...(Array.isArray(project.prismScripts) ? project.prismScripts : []),
     ...objects.flatMap((o) => (Array.isArray(o.prismScripts) ? o.prismScripts : [])),
@@ -469,7 +407,6 @@ function materializeLocalProject(
   }
 
   delete files[LEGACY_MANIFEST_FILE];
-  const hasVisibleManifest = Boolean(files[MANIFEST_FILE]);
   const manifest: PrismProjectManifest = {
     format: '.prism',
     version: 1,
@@ -477,15 +414,23 @@ function materializeLocalProject(
     id: project.id,
     name: project.name || 'Novo Projeto',
     engineMode,
-    mainScene: writtenScenes[0] ?? (emptyRoot && !hasVisibleManifest ? 'res://' : `res://${MANIFEST_FILE}`),
+    mainScene: `res://${MANIFEST_FILE}`,
     createdAt: project.createdAt || now,
     updatedAt: now,
     ownerId: existing?.manifest?.ownerId ?? null,
     folders: Array.from(foldersSet),
+    vcs: project.vcs === 'none' ? 'none' : 'git',
+    objectCount: objects.length,
+    physics: project.physics ? {
+      enabled: Boolean(project.physics.enabled),
+      gravity: Number(project.physics.gravity ?? 9.81),
+      groundY: Number(project.physics.groundY ?? 0),
+      restitution: Number(project.physics.restitution ?? 0.35),
+      friction: Number(project.physics.friction ?? 0.6),
+    } : undefined,
   };
-  if (!emptyRoot || hasVisibleManifest) {
-    putText(MANIFEST_FILE, JSON.stringify(manifest, null, 2));
-  }
+  // Always persist visible root Projeto.prism (Godot 4 style)
+  putText(MANIFEST_FILE, JSON.stringify(manifest, null, 2));
 
   return {
     projectId: project.id,
@@ -558,8 +503,12 @@ export async function syncProjectToDisk(
     void localSync().catch(() => {});
     emitTree(project.id, data.entries);
     return data;
-  } catch {
-    return localSync();
+  } catch (err) {
+    // Only fall back to IndexedDB on genuine network failures, never mask real server/disk errors.
+    if (err instanceof TypeError) {
+      return localSync();
+    }
+    throw err;
   }
 }
 
@@ -603,8 +552,11 @@ export async function uploadDiskBinary(
     await localUpload().catch(() => {});
     emitTree(projectId, data.entries);
     return data;
-  } catch {
-    return localUpload();
+  } catch (err) {
+    if (err instanceof TypeError) {
+      return localUpload();
+    }
+    throw err;
   }
 }
 
@@ -730,6 +682,7 @@ export async function preserveImportedProjectFiles(
 
 export interface PrismProjectListItem extends PrismProjectManifest {
   objectCount?: number;
+  recovered?: boolean;
   thumbnail?: string;
   icon?: string;
 }
@@ -739,6 +692,8 @@ export type OrviaProjectListItem = PrismProjectListItem;
 export interface PrismDiskProjectResponse {
   project: Project;
   manifest: PrismProjectManifest | null;
+  recovered?: boolean;
+  recoverySource?: 'primary' | 'backup' | 'manifest';
   thumbnail?: string;
   icon?: string;
 }
@@ -754,6 +709,110 @@ export async function fetchDiskProjects(): Promise<OrviaProjectListItem[]> {
   });
   const data = await parseJson<{ projects: OrviaProjectListItem[] }>(res);
   return Array.isArray(data.projects) ? data.projects : [];
+}
+
+export async function recoverDiskProjects(): Promise<PrismRecoverResponse> {
+  if (isStandaloneApp()) {
+    return { projects: [], totalScanned: 0, recoveredCount: 0 };
+  }
+  const res = await fetch('/api/projects/recover', {
+    method: 'POST',
+    credentials: 'include',
+    headers: headers(true),
+    body: JSON.stringify({}),
+  });
+  return parseJson<PrismRecoverResponse>(res);
+}
+
+export async function fetchProjectManifest(projectId: string): Promise<PrismManifestInspectResponse> {
+  if (isStandaloneApp()) {
+    const rec = await getLocalFsRecord(projectId);
+    if (!rec) throw new Error('Arquivo Projeto.prism não encontrado.');
+    return {
+      manifest: rec.manifest,
+      diskPath: `data/projects/${projectId}`,
+      raw: JSON.stringify(rec.manifest, null, 2),
+    };
+  }
+  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/manifest`, {
+    method: 'GET',
+    credentials: 'include',
+    headers: headers(false),
+  });
+  return parseJson<PrismManifestInspectResponse>(res);
+}
+
+/**
+ * Opens a live Server-Sent Events stream watching the real project folder on disk.
+ * Automatically reconnects on transient drops and emits updates across tabs.
+ */
+export function watchProjectFs(
+  projectId: string,
+  handlers: {
+    onTree?: (evt: PrismWatchTreeEvent) => void;
+    onDeleted?: () => void;
+    onError?: () => void;
+  },
+): () => void {
+  if (isStandaloneApp() || typeof window === 'undefined' || typeof EventSource === 'undefined') {
+    return () => {};
+  }
+  let closed = false;
+  let source: EventSource | null = null;
+  let reconnectTimer: number | null = null;
+
+  const connect = () => {
+    if (closed) return;
+    try {
+      source = new EventSource(`/api/projects/${encodeURIComponent(projectId)}/watch`, {
+        withCredentials: true,
+      });
+    } catch {
+      handlers.onError?.();
+      return;
+    }
+
+    source.addEventListener('tree', (raw: Event) => {
+      if (closed) return;
+      try {
+        const msg = JSON.parse((raw as MessageEvent<string>).data) as PrismWatchTreeEvent;
+        if (Array.isArray(msg.entries)) {
+          handlers.onTree?.(msg);
+          emitTree(projectId, msg.entries, false);
+        }
+      } catch { /* ignore malformed event */ }
+    });
+
+    source.addEventListener('deleted', () => {
+      if (closed) return;
+      handlers.onDeleted?.();
+    });
+
+    source.onerror = () => {
+      if (closed) return;
+      handlers.onError?.();
+      source?.close();
+      source = null;
+      if (reconnectTimer === null) {
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          connect();
+        }, 2500);
+      }
+    };
+  };
+
+  connect();
+
+  return () => {
+    closed = true;
+    if (reconnectTimer !== null) {
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    source?.close();
+    source = null;
+  };
 }
 
 export async function loadDiskProject(projectId: string): Promise<OrviaDiskProjectResponse | null> {
@@ -1176,13 +1235,17 @@ export async function deleteDiskEntry(projectId: string, entryPath: string): Pro
 }
 
 export async function deleteDiskProject(projectId: string): Promise<void> {
+  if (!isStandaloneApp()) {
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
+      method: 'DELETE',
+      credentials: 'include',
+      headers: headers(false),
+    });
+    if (res.status !== 404) {
+      await parseJson<{ ok?: boolean }>(res);
+    }
+  }
   await deleteLocalFsRecord(projectId);
-  if (isStandaloneApp()) return;
-  await fetch(`/api/projects/${encodeURIComponent(projectId)}`, {
-    method: 'DELETE',
-    credentials: 'include',
-    headers: headers(false),
-  }).catch(() => undefined);
 }
 
 export function formatFsSize(bytes: number): string {

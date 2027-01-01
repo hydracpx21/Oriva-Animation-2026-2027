@@ -258,6 +258,9 @@ function buildGodotMeta(def: GodotNodeDef): GodotNodeMeta {
     inheritance: [...def.inheritance],
     description: def.description,
     iconKey: def.iconKey,
+    iconName: def.iconName,
+    domain: def.domain,
+    runtimeBehavior: def.runtimeBehavior,
     properties: def.properties ? { ...def.properties } : undefined,
   };
 }

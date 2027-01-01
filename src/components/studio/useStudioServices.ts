@@ -61,6 +61,16 @@ export function useStudioServices(options: {
       e.preventDefault();
       e.returnValue = '';
     };
+    const onPageHide = () => {
+      if (hasAnyUnsavedChanges()) {
+        void saveRef.current();
+      }
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && hasAnyUnsavedChanges()) {
+        void saveRef.current();
+      }
+    };
     const onKey = (e: KeyboardEvent) => {
       if (!noteExternalKeyboardEvent(e) && !getPlatformInputState().showKeyboardCommands) return;
       const target = e.target as HTMLElement | null;
@@ -239,10 +249,14 @@ export function useStudioServices(options: {
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     window.addEventListener('keydown', onKey);
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
+    document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, []);
 

@@ -1,4 +1,10 @@
 import type { LightData, Ui2DKind } from '../../types';
+import {
+  PACK_2D_CATEGORIES,
+  PACK_3D_CATEGORIES,
+  RESOURCE_PACK_2D,
+  RESOURCE_PACK_3D,
+} from './resourcePack';
 
 export type GodotNodeGroupKind =
   | 'node'
@@ -104,6 +110,9 @@ export interface GodotNodeDef {
   iconKey: GodotNodeGroupKind;
   builder: GodotNodeBuilder;
   properties?: Record<string, string | number | boolean>;
+  iconName?: string;
+  domain?: string;
+  runtimeBehavior?: string;
 }
 
 /** Exact Godot 4 creation order for 2D scenes. */
@@ -120,6 +129,7 @@ export const GODOT_2D_CATEGORIES: string[] = [
   'Node2D / Parallax & Cenário 2D',
   'Control',
   'CanvasLayer',
+  ...PACK_2D_CATEGORIES,
 ];
 
 /** Exact Godot 4 creation order for 3D scenes. */
@@ -139,6 +149,7 @@ export const GODOT_3D_CATEGORIES: string[] = [
   'Node3D / Áudio 3D',
   'Node3D / Terreno, Folhagem & Rede 3D',
   'Control',
+  ...PACK_3D_CATEGORIES,
 ];
 
 const n2 = (
@@ -527,7 +538,12 @@ export const GODOT_3D_NODES: GodotNodeDef[] = [
   n3('GridMap', 'Node3D / Terreno, Folhagem & Rede 3D', ['Node', 'Node3D', 'GridMap'], 'Grade 3D estilo voxel para construção de fases por blocos.', 'terrain', { type: 'mesh', primitive: 'grid', scale: [3, 1, 3], color: '#475569', physics: { enabled: false, isStatic: true } }, { cellSize: 1 }),
 ];
 
-export const ALL_GODOT_NODES: GodotNodeDef[] = [...GODOT_2D_NODES, ...GODOT_3D_NODES];
+export const ALL_GODOT_NODES: GodotNodeDef[] = [
+  ...GODOT_2D_NODES,
+  ...GODOT_3D_NODES,
+  ...RESOURCE_PACK_2D,
+  ...RESOURCE_PACK_3D,
+];
 
 const BY_ID = new Map<string, GodotNodeDef>(ALL_GODOT_NODES.map((n) => [n.id, n]));
 
@@ -536,12 +552,12 @@ export function getGodotNodeDef(id: string): GodotNodeDef | undefined {
 }
 
 export function getGodotNodesForMode(mode: '2d' | '3d'): GodotNodeDef[] {
-  if (mode === '2d') return GODOT_2D_NODES;
+  if (mode === '2d') return [...GODOT_2D_NODES, ...RESOURCE_PACK_2D];
   // Include all 2D Control/UI elements so users can place Text, ProgressBar, Button, TextureRect, etc. manually anywhere in a 3D scene
   const ui2dControls = GODOT_2D_NODES
     .filter((n) => n.builder.type === 'ui2d')
     .map((n) => (n.category === 'Control' ? n : { ...n, category: 'Control' }));
-  return [...GODOT_3D_NODES, ...ui2dControls];
+  return [...GODOT_3D_NODES, ...RESOURCE_PACK_3D, ...ui2dControls];
 }
 
 export function getGodotCategoryOrder(mode: '2d' | '3d'): string[] {

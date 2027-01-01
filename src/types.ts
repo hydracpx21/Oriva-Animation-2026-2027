@@ -742,6 +742,9 @@ export interface GodotNodeMeta {
   inheritance: string[];
   description: string;
   iconKey: string;
+  iconName?: string;
+  domain?: string;
+  runtimeBehavior?: string;
   properties?: Record<string, string | number | boolean>;
 }
 
@@ -1750,7 +1753,7 @@ export interface ProjectMeta {
   updatedAt: number;
   thumbnail?: string;
   icon?: string;
-  storage: 'local' | 'folder';
+  storage: 'local' | 'folder' | 'disk';
   path?: string;
   objectCount: number;
   engineMode?: '2d' | '3d';

@@ -42,6 +42,7 @@ const KIND_LABELS: Record<ObjectKind, string> = {
 function KindIcon({
   kind,
   godotClassName,
+  godotIconName,
   isSprite2d,
   isUi2d,
   ui2dKind,
@@ -50,6 +51,7 @@ function KindIcon({
 }: {
   kind: ObjectKind;
   godotClassName?: string;
+  godotIconName?: string;
   isSprite2d?: boolean;
   isUi2d?: boolean;
   ui2dKind?: Ui2DKind;
@@ -60,6 +62,7 @@ function KindIcon({
     <PrismObjectIcon
       kind={kind}
       godotClassName={godotClassName}
+      godotIconName={godotIconName}
       isSprite2d={isSprite2d}
       isUi2d={isUi2d}
       ui2dKind={ui2dKind}
@@ -475,6 +478,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
             <KindIcon
               kind={obj.kind}
               godotClassName={obj.godotNode?.className}
+              godotIconName={obj.godotNode?.iconName}
               isSprite2d={obj.isSprite2d}
               isUi2d={Boolean(obj.ui2d)}
               ui2dKind={obj.ui2d?.kind}

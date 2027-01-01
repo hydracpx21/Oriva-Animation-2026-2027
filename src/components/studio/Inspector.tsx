@@ -913,7 +913,15 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                       className={`inspector-comp-row${obj.id === rootOwner.id ? ' active' : ''}`}
                       onClick={() => setSelection([rootOwner.id])}
                     >
-                      <ObjectGlyph kind={rootOwner.kind} size={12} />
+                      <ObjectGlyph
+                        kind={rootOwner.kind}
+                        godotClassName={rootOwner.godotNode?.className}
+                        isSprite2d={rootOwner.isSprite2d}
+                        isUi2d={Boolean(rootOwner.ui2d)}
+                        ui2dKind={rootOwner.ui2d?.kind}
+                        lightType={rootOwner.light?.type}
+                        size={14}
+                      />
                       <span className="comp-name">{rootOwner.name}</span>
                       <span className="comp-tag">Raiz</span>
                     </div>
@@ -927,7 +935,15 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           className={`inspector-comp-row${obj.id === part.id ? ' active' : ''}`}
                           onClick={() => setSelection([part.id])}
                         >
-                          <ObjectGlyph kind={part.kind} size={12} />
+                          <ObjectGlyph
+                            kind={part.kind}
+                            godotClassName={part.godotNode?.className}
+                            isSprite2d={part.isSprite2d}
+                            isUi2d={Boolean(part.ui2d)}
+                            ui2dKind={part.ui2d?.kind}
+                            lightType={part.light?.type}
+                            size={14}
+                          />
                           <span className="comp-name" title={part.name}>{part.name}</span>
                           <span className="comp-tag">
                             {boneName ? boneLabel(boneName) : part.skin ? 'Skinned' : KIND_LABELS[part.kind]}

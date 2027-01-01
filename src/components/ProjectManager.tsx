@@ -9,6 +9,7 @@ import {
   listProjects, loadProject, placeholderThumbnail, processHdProjectImage, saveProject,
   syncFolderProjects, updateProjectAppearance,
 } from '../storage/projectStorage';
+import { recoverDiskProjects } from '../storage/orviaFsClient';
 import { Brand } from './ui/Brand';
 import { SupportOrviaPage } from './SupportOrviaPage';
 import { OrviaFileBrowser, type BrowserSection } from './ui/OrviaFileBrowser';
@@ -65,10 +66,30 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
     setBrowserState({ open: true, section, mode });
   };
 
+  const [rescanning, setRescanning] = useState(false);
+
   const refresh = async () => {
     const list = await listProjects();
     setProjects(list);
     setLoading(false);
+  };
+
+  const handleRescan = async () => {
+    if (rescanning) return;
+    setRescanning(true);
+    try {
+      const res = await recoverDiskProjects();
+      await refresh();
+      if (res.recoveredCount > 0) {
+        show(`${res.projects.length} projeto(s) encontrado(s) no disco (${res.recoveredCount} recuperado(s)).`);
+      } else {
+        show(`${res.projects.length} projeto(s) sincronizado(s) com o disco.`);
+      }
+    } catch (err) {
+      show(err instanceof Error ? err.message : 'Falha ao reescanear projetos no disco.');
+    } finally {
+      setRescanning(false);
+    }
   };
 
   useEffect(() => {
@@ -122,7 +143,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
     setCreating(true);
     try {
       const slug = safeFileName(trimmed);
-      const basePath = folder || localFallbackLabel || 'Documentos/PrismProjects';
+      const basePath = folder || localFallbackLabel || 'data/projects';
       const resolvedPath = createFolderToggle ? `${basePath}/${slug}` : basePath;
       const project = createEmptyProject(
         trimmed,
@@ -275,6 +296,16 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
               <input className="input" style={{ paddingLeft: 28 }} placeholder={t('searchProjects')}
                 value={search} onChange={(e) => setSearch(e.target.value)} />
             </div>
+            <button
+              type="button"
+              className="btn small"
+              disabled={rescanning}
+              title="Reescanear pastas locais e recuperar projetos com Projeto.prism"
+              onClick={() => void handleRescan()}
+            >
+              <PrismIcons.Refresh size={13} />
+              <span>{rescanning ? 'Verificando…' : 'Reescanear'}</span>
+            </button>
             <SelectField
               style={{ width: 138 }}
               align="right"
@@ -294,7 +325,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           <div className="pm-grid">
             {visible.map((p) => {
               const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
-              const storageLabel = p.storage === 'folder' ? t('file') : t('local');
+              const storageLabel = p.storage === 'folder' ? t('file') : p.storage === 'disk' ? 'Disco' : t('local');
               const isBusy = busy === p.id;
               return (
                 <article className="pm-card" key={p.id}>
@@ -422,8 +453,8 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           ? `/${folder}`
           : localFallbackLabel
             ? `/${localFallbackLabel}`
-            : '/Documentos/PrismProjects';
-        const resolvedPath = createFolderToggle ? `${basePath}/${fileSlug}` : basePath;
+            : 'data/projects';
+        const resolvedPath = createFolderToggle ? `${basePath}/${fileSlug}/Projeto.prism` : `${basePath}/Projeto.prism`;
         const rendererMethods = [
           {
             id: 'final' as const,

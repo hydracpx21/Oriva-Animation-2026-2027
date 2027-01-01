@@ -24,12 +24,15 @@ export interface PrismProjectManifest {
   name: string;
   engineMode: '2d' | '3d';
   mainScene: string;
+  diskPath?: string;
+  vcs?: 'git' | 'none';
   createdAt: number;
   updatedAt: number;
   ownerId?: string | null;
   objectCount?: number;
   render?: Record<string, unknown>;
   environment?: Record<string, unknown>;
+  physics?: Record<string, unknown>;
   folders: string[];
   emptyRoot?: boolean;
 }
@@ -39,6 +42,7 @@ export type OrviaProjectManifest = PrismProjectManifest;
 export interface PrismProjectListItem extends PrismProjectManifest {
   thumbnail?: string;
   icon?: string;
+  recovered?: boolean;
 }
 
 export type OrviaProjectListItem = PrismProjectListItem;
@@ -49,6 +53,7 @@ const SETTINGS_FILE = path.resolve(DATA_ROOT, 'settings.json');
 const PROJECT_CACHE_DIR = '.prism-cache';
 const LEGACY_CACHE_DIR = '.orvia-cache';
 const PROJECT_FULL_CACHE_REL = `${PROJECT_CACHE_DIR}/project.full.json`;
+const PROJECT_BACKUP_CACHE_REL = `${PROJECT_CACHE_DIR}/project.backup.json`;
 const LEGACY_FULL_CACHE_REL = `${LEGACY_CACHE_DIR}/project.full.json`;
 const INTERNAL_MANIFEST_REL = `${PROJECT_CACHE_DIR}/manifest.json`;
 const MANIFEST_FILE_NAME = 'Projeto.prism';
@@ -302,14 +307,272 @@ function findFullCachePath(projectDir: string): string | null {
   return null;
 }
 
-function touchManifestUpdatedAt(projectDir: string): void {
+function relativeDiskPath(projectId: string): string {
+  return `data/projects/${projectId}`;
+}
+
+function listProjectFolders(projectDir: string): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (!d.isDirectory()) continue;
+      if (d.name === PROJECT_CACHE_DIR || d.name === LEGACY_CACHE_DIR) continue;
+      const full = path.resolve(dir, d.name);
+      if (!full.startsWith(projectDir + path.sep)) continue;
+      try {
+        if (fs.lstatSync(full).isSymbolicLink()) continue;
+      } catch {
+        continue;
+      }
+      out.push(toPosixRelative(projectDir, full));
+      walk(full);
+    }
+  };
+  walk(projectDir);
+  out.sort((a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' }));
+  return out;
+}
+
+function readManifestFromDir(projectDir: string): PrismProjectManifest | null {
+  const manifestPath = findManifestPath(projectDir);
+  if (!manifestPath || !fs.existsSync(manifestPath)) return null;
   try {
-    const manifestPath = findManifestPath(projectDir);
-    if (!manifestPath) return;
-    const prev = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest;
-    prev.updatedAt = Date.now();
-    writeFileAtomic(manifestPath, JSON.stringify(prev, null, 2));
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest;
+    if (!parsed || typeof parsed !== 'object') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function promoteManifestToRoot(projectDir: string): PrismProjectManifest | null {
+  const prismPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
+  if (fs.existsSync(prismPath)) {
+    return readManifestFromDir(projectDir);
+  }
+  const source = readManifestFromDir(projectDir);
+  if (!source) return null;
+  const normalized: PrismProjectManifest = {
+    ...source,
+    format: '.prism',
+    engine: 'PRISM ENGINE',
+    diskPath: source.diskPath || relativeDiskPath(path.basename(projectDir)),
+    folders: listProjectFolders(projectDir),
+  };
+  writeFileAtomic(prismPath, JSON.stringify(normalized, null, 2));
+  const legacyPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
+  if (fs.existsSync(legacyPath)) {
+    try { fs.unlinkSync(legacyPath); } catch { /* ignore */ }
+  }
+  return normalized;
+}
+
+function syncManifestMetadata(projectDir: string, patch?: Partial<PrismProjectManifest>): void {
+  try {
+    const prismPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
+    const prev = readManifestFromDir(projectDir);
+    if (!prev) return;
+    const next: PrismProjectManifest = {
+      ...prev,
+      ...patch,
+      format: '.prism',
+      engine: 'PRISM ENGINE',
+      diskPath: relativeDiskPath(path.basename(projectDir)),
+      folders: listProjectFolders(projectDir),
+      updatedAt: Date.now(),
+    };
+    writeFileAtomic(prismPath, JSON.stringify(next, null, 2));
+    const legacyPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
+    if (fs.existsSync(legacyPath)) {
+      try { fs.unlinkSync(legacyPath); } catch { /* ignore */ }
+    }
   } catch { /* ignore */ }
+}
+
+function touchManifestUpdatedAt(projectDir: string): void {
+  syncManifestMetadata(projectDir);
+}
+
+function writeSnapshotWithBackup(projectDir: string, serialized: string): void {
+  const fullPath = resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL);
+  const backupPath = resolveInsideProject(projectDir, PROJECT_BACKUP_CACHE_REL);
+  if (fs.existsSync(fullPath)) {
+    try {
+      const prev = fs.readFileSync(fullPath, 'utf8');
+      if (prev.trim().startsWith('{')) {
+        JSON.parse(prev);
+        writeFileAtomic(backupPath, prev);
+      }
+    } catch { /* keep previous valid backup intact */ }
+  }
+  writeFileAtomic(fullPath, serialized);
+  if (!fs.existsSync(backupPath)) {
+    writeFileAtomic(backupPath, serialized);
+  }
+}
+
+function reconstructProjectFromDisk(
+  projectDir: string,
+  projectId: string,
+  manifest: PrismProjectManifest,
+): Record<string, unknown> {
+  const now = manifest.updatedAt || Date.now();
+  const mode: '2d' | '3d' = manifest.engineMode === '2d' ? '2d' : '3d';
+  const materials: Array<Record<string, unknown>> = [];
+  const blueprints: Array<Record<string, unknown>> = [];
+  const collections: Array<Record<string, unknown>> = [];
+  const objects: Array<Record<string, unknown>> = [];
+  const prismScripts: Array<Record<string, unknown>> = [];
+
+  const scanAssets = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (d.name === PROJECT_CACHE_DIR || d.name === LEGACY_CACHE_DIR) continue;
+      const full = path.resolve(dir, d.name);
+      if (!full.startsWith(projectDir + path.sep)) continue;
+      try {
+        if (fs.lstatSync(full).isSymbolicLink()) continue;
+      } catch {
+        continue;
+      }
+      if (d.isDirectory()) {
+        scanAssets(full);
+        continue;
+      }
+      if (!d.isFile()) continue;
+      const ext = path.extname(d.name).toLowerCase();
+      const rel = toPosixRelative(projectDir, full);
+      if (ext === '.ps') {
+        try {
+          const stat = fs.statSync(full);
+          if (stat.size <= 512 * 1024) {
+            prismScripts.push({
+              id: `ps_${sanitizeSlug(rel)}`,
+              name: d.name.replace(/\.ps$/i, ''),
+              filePath: rel,
+              source: fs.readFileSync(full, 'utf8'),
+              enabled: true,
+              updatedAt: stat.mtimeMs,
+            });
+          }
+        } catch { /* ignore unreadable script */ }
+      } else if (ext === '.pscene' || ext === '.pmat' || ext === '.pbp') {
+        try {
+          const raw = fs.readFileSync(full, 'utf8');
+          if (raw.length > 4 * 1024 * 1024) continue;
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          if (ext === '.pscene') {
+            const colId = typeof parsed.id === 'string' ? parsed.id : `col_${sanitizeSlug(d.name)}`;
+            collections.push({
+              id: colId,
+              name: typeof parsed.name === 'string' ? parsed.name : d.name.replace(/\.pscene$/i, ''),
+              visible: parsed.visible !== false,
+              locked: Boolean(parsed.locked),
+              color: typeof parsed.color === 'string' ? parsed.color : (mode === '2d' ? '#35d6c8' : '#8b7cff'),
+            });
+            if (Array.isArray(parsed.objects)) {
+              for (const o of parsed.objects) {
+                if (o && typeof o === 'object') {
+                  objects.push({ ...(o as Record<string, unknown>), collectionId: colId });
+                }
+              }
+            }
+          } else if (ext === '.pmat' && typeof parsed.id === 'string') {
+            materials.push(parsed);
+          } else if (ext === '.pbp' && typeof parsed.id === 'string') {
+            blueprints.push(parsed);
+          }
+        } catch { /* ignore malformed asset */ }
+      }
+    }
+  };
+  scanAssets(projectDir);
+
+  if (collections.length === 0) {
+    collections.push({
+      id: 'col_default',
+      name: 'Cena',
+      visible: true,
+      color: mode === '2d' ? '#35d6c8' : '#8b7cff',
+    });
+  }
+
+  return {
+    id: projectId,
+    name: manifest.name || projectId,
+    engineMode: mode,
+    createdAt: manifest.createdAt || now,
+    updatedAt: now,
+    objects,
+    collections,
+    materials,
+    textures: [],
+    actions: [{ id: 'act_default', name: 'Ação 1', tracks: [], frameStart: 0, frameEnd: 120, loop: true }],
+    activeActionId: 'act_default',
+    activeCameraId: null,
+    environment: manifest.environment ?? undefined,
+    physics: manifest.physics ?? undefined,
+    render: manifest.render ?? undefined,
+    audioClips: [],
+    dialogues: [],
+    blueprints,
+    prismScripts,
+    vcs: manifest.vcs === 'none' ? 'none' : 'git',
+    projectPath: manifest.diskPath || relativeDiskPath(projectId),
+    projectFolders: listProjectFolders(projectDir),
+    emptyRoot: true,
+  };
+}
+
+function loadProjectSnapshotWithRecovery(
+  projectDir: string,
+  projectId: string,
+): {
+  project: Record<string, unknown>;
+  manifest: PrismProjectManifest | null;
+  recovered: boolean;
+  recoverySource: 'primary' | 'backup' | 'manifest';
+} | null {
+  const manifest = promoteManifestToRoot(projectDir);
+  const candidates: Array<{ rel: string; source: 'primary' | 'backup' }> = [
+    { rel: PROJECT_FULL_CACHE_REL, source: 'primary' },
+    { rel: PROJECT_BACKUP_CACHE_REL, source: 'backup' },
+    { rel: LEGACY_FULL_CACHE_REL, source: 'backup' },
+  ];
+
+  for (const c of candidates) {
+    const full = resolveInsideProject(projectDir, c.rel);
+    if (!fs.existsSync(full)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(full, 'utf8')) as Record<string, unknown>;
+      if (!parsed || typeof parsed !== 'object') continue;
+      if (c.source === 'backup') {
+        writeFileAtomic(resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL), JSON.stringify(parsed));
+      }
+      return {
+        project: { ...parsed, id: projectId },
+        manifest,
+        recovered: c.source !== 'primary',
+        recoverySource: c.source,
+      };
+    } catch {
+      // Try next valid recovery candidate
+    }
+  }
+
+  if (manifest) {
+    const rebuilt = reconstructProjectFromDisk(projectDir, projectId, manifest);
+    writeSnapshotWithBackup(projectDir, JSON.stringify(rebuilt));
+    return {
+      project: rebuilt,
+      manifest,
+      recovered: true,
+      recoverySource: 'manifest',
+    };
+  }
+
+  return null;
 }
 
 function scanTree(projectDir: string, currentDir: string): PrismFsEntry[] {
@@ -389,16 +652,19 @@ function materializeProject(
   project: Record<string, unknown>,
   options: { thumbnail?: string; icon?: string; ownerId?: string | null },
 ): PrismProjectManifest {
+  const projectId = String(project.id);
   const engineMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
   const preserveOriginal = Boolean(project.preserveOriginalFolders);
-  const emptyRoot = Boolean(project.emptyRoot);
 
+  // Always create the real project root directory on disk.
+  // Never auto-generate synthetic subfolders (Scenes, Models, Textures, etc.) —
+  // folders are created strictly when requested by the user or imported from a package.
   fs.mkdirSync(projectDir, { recursive: true });
 
   const customFolders = Array.isArray(project.projectFolders) ? project.projectFolders : [];
   for (const f of customFolders) {
     if (typeof f === 'string' && f.trim()) {
-      if (!preserveOriginal && !emptyRoot && isLegacyAliasPath(f)) continue;
+      if (!preserveOriginal && isLegacyAliasPath(f)) continue;
       try {
         const cleanParts = f.replace(/\\/g, '/').split('/').filter(Boolean).map(sanitizeSegment);
         if (cleanParts.length) {
@@ -408,181 +674,16 @@ function materializeProject(
     }
   }
 
-  const collections = Array.isArray(project.collections) ? project.collections as Array<Record<string, unknown>> : [];
   const objects = Array.isArray(project.objects) ? project.objects as Array<Record<string, unknown>> : [];
-  const materials = Array.isArray(project.materials) ? project.materials as Array<Record<string, unknown>> : [];
-  const blueprints = Array.isArray(project.blueprints) ? project.blueprints as Array<Record<string, unknown>> : [];
-  const textures = Array.isArray(project.textures) ? project.textures as Array<Record<string, unknown>> : [];
-  const audioClips = Array.isArray(project.audioClips) ? project.audioClips as Array<Record<string, unknown>> : [];
   const prismScripts = Array.isArray(project.prismScripts) ? project.prismScripts as Array<Record<string, unknown>> : [];
 
-  const writtenScenes: string[] = [];
-
-  // Only materialize synthetic internal folders when NOT preserving an imported tree
-  // and NOT using an empty-root project.
-  const hasRealContent =
-    objects.length > 0
-    || materials.length > 0
-    || textures.length > 0
-    || blueprints.length > 0
-    || audioClips.length > 0;
-
-  if (!preserveOriginal && !emptyRoot && hasRealContent) {
-    pruneEmptyLegacyFolders(projectDir);
-
-    // 1. Write scene files (.pscene) when scene has objects or multiple collections
-    for (const col of collections) {
-      const colId = String(col.id ?? '');
-      const colName = sanitizeSlug(String(col.name ?? 'Principal'), 'Principal');
-      const sceneObjects = objects.filter((o) => o.collectionId === colId);
-      if (sceneObjects.length === 0 && collections.length <= 1) continue;
-      const rel = `Scenes/${colName}.pscene`;
-      const payload = {
-        format: '.pscene',
-        version: 1,
-        id: colId,
-        name: col.name ?? colName,
-        visible: col.visible !== false,
-        locked: Boolean(col.locked),
-        color: col.color ?? null,
-        objectCount: sceneObjects.length,
-        objects: sceneObjects.map((o) => ({
-          ...o,
-          materialId: o.materialId ?? null,
-          hasBlueprint: Boolean(o.blueprint),
-        })),
-      };
-      ensureFileWritten(resolveInsideProject(projectDir, rel), JSON.stringify(payload, null, 2));
-      writtenScenes.push(`res://${rel}`);
-    }
-
-    // 2. Write model / sprite / vfx / blueprint files
-    for (const obj of objects) {
-      const objName = sanitizeSlug(String(obj.name ?? obj.id ?? 'Objeto'), 'Objeto');
-      if (obj.kind === 'vfx' && obj.vfx) {
-        const rel = `VFX/${objName}.pvfx`;
-        ensureFileWritten(
-          resolveInsideProject(projectDir, rel),
-          JSON.stringify({ format: '.pvfx', version: 1, ...(obj.vfx as Record<string, unknown>) }, null, 2),
-        );
-      } else if (obj.isSprite2d) {
-        const rel = `Sprites/${objName}.psprite`;
-        ensureFileWritten(
-          resolveInsideProject(projectDir, rel),
-          JSON.stringify({
-            format: '.psprite',
-            version: 1,
-            id: obj.id,
-            name: obj.name,
-            transform: obj.transform,
-            sprite: obj.sprite ?? null,
-            visible: obj.visible !== false,
-            tags: obj.tags ?? [],
-            physics: obj.physics ?? null,
-            collider: obj.collider ?? null,
-            colliders: obj.colliders ?? null,
-          }, null, 2),
-        );
-      } else if (obj.kind === 'mesh' || obj.kind === 'armature' || obj.kind === 'group') {
-        const rel = `Models/${objName}.pmodel`;
-        ensureFileWritten(
-          resolveInsideProject(projectDir, rel),
-          JSON.stringify({
-            format: '.pmodel',
-            version: 1,
-            id: obj.id,
-            name: obj.name,
-            kind: obj.kind,
-            primitive: obj.primitive ?? null,
-            transform: obj.transform,
-            materialId: obj.materialId ?? null,
-            mesh: obj.mesh ?? null,
-            armature: obj.armature ?? null,
-            modifiers: obj.modifiers ?? [],
-            physics: obj.physics ?? null,
-            collider: obj.collider ?? null,
-            colliders: obj.colliders ?? null,
-            tags: obj.tags ?? [],
-            vertexCount: Array.isArray((obj.mesh as { positions?: unknown[] } | undefined)?.positions)
-              ? Math.floor(((obj.mesh as { positions: unknown[] }).positions.length) / 3)
-              : 0,
-          }, null, 2),
-        );
-      }
-      if (obj.blueprint && typeof obj.blueprint === 'object') {
-        const bp = obj.blueprint as Record<string, unknown>;
-        const bpName = sanitizeSlug(String(bp.name ?? `BP_${objName}`), 'Blueprint');
-        const rel = `Blueprints/${bpName}.pbp`;
-        ensureFileWritten(
-          resolveInsideProject(projectDir, rel),
-          JSON.stringify({ format: '.pbp', version: 1, scope: 'object', objectId: obj.id, ...bp }, null, 2),
-        );
-      }
-    }
-
-    // 3. Write real material files (.pmat)
-    for (const mat of materials) {
-      const matName = sanitizeSlug(String(mat.name ?? mat.id ?? 'Material'), 'Material');
-      const rel = `Materials/${matName}.pmat`;
-      ensureFileWritten(
-        resolveInsideProject(projectDir, rel),
-        JSON.stringify({ format: '.pmat', version: 1, ...mat }, null, 2),
-      );
-    }
-
-    // 4. Write real visual scripting Blueprint files (.pbp)
-    for (const bp of blueprints) {
-      const bpName = sanitizeSlug(String(bp.name ?? bp.id ?? 'Blueprint'), 'Blueprint');
-      const rel = `Blueprints/${bpName}.pbp`;
-      ensureFileWritten(
-        resolveInsideProject(projectDir, rel),
-        JSON.stringify({ format: '.pbp', version: 1, scope: 'project', ...bp }, null, 2),
-      );
-    }
-
-    // 5. Write real texture metadata / image files
-    for (const tex of textures) {
-      const texName = sanitizeSlug(String(tex.name ?? tex.id ?? 'Textura'), 'Textura');
-      const dataUrl = typeof tex.dataUrl === 'string' ? tex.dataUrl : '';
-      const extMatch = /^data:image\/(png|jpeg|jpg|webp|gif);base64,/.exec(dataUrl);
-      if (extMatch) {
-        const ext = extMatch[1] === 'jpeg' ? 'jpg' : extMatch[1];
-        const base = texName.replace(/\.(png|jpg|jpeg|webp|gif)$/i, '');
-        writeBinaryDataUrl(resolveInsideProject(projectDir, `Textures/${base}.${ext}`), dataUrl);
-      } else {
-        ensureFileWritten(
-          resolveInsideProject(projectDir, `Textures/${texName}.ptex`),
-          JSON.stringify({ format: '.ptex', version: 1, id: tex.id, name: tex.name, width: tex.width, height: tex.height }, null, 2),
-        );
-      }
-    }
-
-    // 6. Write real audio clip descriptor files
-    for (const clip of audioClips) {
-      const clipName = sanitizeSlug(String(clip.name ?? clip.id ?? 'Audio'), 'Audio');
-      ensureFileWritten(
-        resolveInsideProject(projectDir, `Audio/${clipName}.paudio`),
-        JSON.stringify({
-          format: '.paudio',
-          version: 1,
-          id: clip.id,
-          name: clip.name,
-          duration: clip.duration ?? 0,
-          volume: clip.volume ?? 1,
-        }, null, 2),
-      );
-    }
-  }
-
-  // 7. Cache full authoritative project snapshot + cover / icon images inside .prism-cache (hidden from user file tree)
+  // Cache full authoritative project snapshot (with rolling backup) + cover/icon inside .prism-cache
   const updatedAt = typeof project.updatedAt === 'number' && Number.isFinite(project.updatedAt)
     ? project.updatedAt
     : Date.now();
-  const fullProjectSnapshot = { ...project, updatedAt };
-  ensureFileWritten(
-    resolveInsideProject(projectDir, PROJECT_FULL_CACHE_REL),
-    JSON.stringify(fullProjectSnapshot),
-  );
+  const fullProjectSnapshot = { ...project, updatedAt, emptyRoot: true };
+  writeSnapshotWithBackup(projectDir, JSON.stringify(fullProjectSnapshot));
+
   if (typeof options.thumbnail === 'string' && options.thumbnail.startsWith('data:image/')) {
     const ext = options.thumbnail.startsWith('data:image/png') ? 'png' : 'jpg';
     const other = ext === 'png' ? 'jpg' : 'png';
@@ -596,7 +697,7 @@ function materializeProject(
     writeBinaryDataUrl(resolveInsideProject(projectDir, `${PROJECT_CACHE_DIR}/icon.png`), options.icon);
   }
 
-  // Sync only user-placed .ps scripts that carry an explicit filePath
+  // Sync only user-placed .ps scripts that carry an explicit filePath inside the project root
   const allScriptsToSync: Array<Record<string, unknown>> = [...prismScripts];
   for (const obj of objects) {
     if (Array.isArray(obj.prismScripts)) {
@@ -614,52 +715,208 @@ function materializeProject(
     } catch { /* skip invalid script path */ }
   }
 
-  // 8. Preserve ownerId if manifest already exists (including legacy Projeto.orvia)
+  // Preserve ownerId & createdAt if a manifest already exists (including legacy Projeto.orvia)
   const manifestPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
   const legacyManifestPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
   const internalManifestPath = resolveInsideProject(projectDir, INTERNAL_MANIFEST_REL);
-  const prevManifestPath = findManifestPath(projectDir);
-  let existingOwner: string | null | undefined = options.ownerId;
-  if (prevManifestPath && fs.existsSync(prevManifestPath)) {
-    try {
-      const prev = JSON.parse(fs.readFileSync(prevManifestPath, 'utf8')) as Partial<PrismProjectManifest>;
-      if (prev.ownerId) existingOwner = prev.ownerId;
-    } catch { /* overwrite malformed */ }
-  }
+  const prevManifest = readManifestFromDir(projectDir);
+  const existingOwner = prevManifest?.ownerId ?? options.ownerId ?? null;
+  const createdAt = typeof project.createdAt === 'number'
+    ? project.createdAt
+    : (prevManifest?.createdAt ?? updatedAt);
 
-  const persistedFolders = scanTree(projectDir, projectDir)
-    .filter((e) => e.kind === 'folder')
-    .map((e) => e.path);
-
-  const hasVisibleManifest = fs.existsSync(manifestPath) || fs.existsSync(legacyManifestPath);
+  const persistedFolders = listProjectFolders(projectDir);
 
   const manifest: PrismProjectManifest = {
     format: '.prism',
     version: 1,
     engine: 'PRISM ENGINE',
-    id: String(project.id),
-    name: String(project.name ?? 'Novo Projeto'),
+    id: projectId,
+    name: String(project.name ?? prevManifest?.name ?? 'Novo Projeto'),
     engineMode,
-    mainScene: writtenScenes[0] ?? (emptyRoot && !hasVisibleManifest ? 'res://' : `res://${MANIFEST_FILE_NAME}`),
-    createdAt: typeof project.createdAt === 'number' ? project.createdAt : updatedAt,
+    mainScene: typeof prevManifest?.mainScene === 'string' && prevManifest.mainScene.startsWith('res://')
+      ? prevManifest.mainScene
+      : `res://${MANIFEST_FILE_NAME}`,
+    diskPath: relativeDiskPath(projectId),
+    vcs: project.vcs === 'none' ? 'none' : 'git',
+    createdAt,
     updatedAt,
-    ownerId: existingOwner ?? null,
+    ownerId: existingOwner,
     objectCount: objects.length,
     render: stripLargeDataUrls(project.render),
     environment: stripLargeDataUrls(project.environment),
+    physics: stripLargeDataUrls(project.physics),
     folders: persistedFolders,
-    emptyRoot,
+    emptyRoot: true,
   };
 
-  if (emptyRoot && !hasVisibleManifest) {
-    ensureFileWritten(internalManifestPath, JSON.stringify(manifest, null, 2));
-  } else {
-    if (fs.existsSync(legacyManifestPath)) {
-      try { fs.unlinkSync(legacyManifestPath); } catch { /* ignore */ }
-    }
-    ensureFileWritten(manifestPath, JSON.stringify(manifest, null, 2));
+  // Always write the visible root Projeto.prism configuration file (Godot 4 project.godot model).
+  ensureFileWritten(manifestPath, JSON.stringify(manifest, null, 2));
+  if (fs.existsSync(legacyManifestPath)) {
+    try { fs.unlinkSync(legacyManifestPath); } catch { /* ignore */ }
+  }
+  if (fs.existsSync(internalManifestPath)) {
+    try { fs.unlinkSync(internalManifestPath); } catch { /* ignore */ }
   }
   return manifest;
+}
+
+// ---------------------------------------------------------------------------
+// Real-time filesystem watcher hub (SSE /api/projects/:id/watch)
+// ---------------------------------------------------------------------------
+
+interface ProjectWatchChannel {
+  projectDir: string;
+  clients: Set<Response>;
+  watcher: fs.FSWatcher | null;
+  pollTimer: ReturnType<typeof setInterval> | null;
+  debounceTimer: ReturnType<typeof setTimeout> | null;
+  lastSignature: string;
+}
+
+const MAX_WATCH_CLIENTS_PER_PROJECT = 16;
+const watchChannels = new Map<string, ProjectWatchChannel>();
+
+function computeTreeSignature(entries: PrismFsEntry[]): string {
+  const parts: string[] = [];
+  const walk = (list: PrismFsEntry[]) => {
+    for (const e of list) {
+      parts.push(`${e.kind}:${e.path}:${e.size}:${Math.floor(e.mtimeMs)}`);
+      if (e.children?.length) walk(e.children);
+    }
+  };
+  walk(entries);
+  return parts.join('|');
+}
+
+function sendSse(res: Response, event: string, data: unknown): void {
+  try {
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  } catch {
+    // Client closed stream
+  }
+}
+
+function broadcastProjectTree(projectId: string, projectDir: string, changedPath?: string): PrismFsEntry[] {
+  const entries = fs.existsSync(projectDir) ? scanTree(projectDir, projectDir) : [];
+  const manifest = fs.existsSync(projectDir) ? readManifestFromDir(projectDir) : null;
+  const ch = watchChannels.get(projectId);
+  if (ch && ch.clients.size > 0) {
+    ch.lastSignature = computeTreeSignature(entries);
+    const payload = {
+      type: 'tree',
+      projectId,
+      entries,
+      manifest,
+      changedPath: changedPath || undefined,
+      ts: Date.now(),
+    };
+    for (const client of ch.clients) {
+      sendSse(client, 'tree', payload);
+    }
+  }
+  return entries;
+}
+
+function scheduleWatcherBroadcast(projectId: string, ch: ProjectWatchChannel, changedPath?: string): void {
+  if (ch.debounceTimer) clearTimeout(ch.debounceTimer);
+  ch.debounceTimer = setTimeout(() => {
+    ch.debounceTimer = null;
+    if (ch.clients.size === 0) return;
+    if (!fs.existsSync(ch.projectDir)) {
+      for (const client of ch.clients) {
+        sendSse(client, 'deleted', { projectId, ts: Date.now() });
+      }
+      return;
+    }
+    const entries = scanTree(ch.projectDir, ch.projectDir);
+    const sig = computeTreeSignature(entries);
+    if (sig === ch.lastSignature) return;
+    ch.lastSignature = sig;
+    const manifest = readManifestFromDir(ch.projectDir);
+    const payload = {
+      type: 'tree',
+      projectId,
+      entries,
+      manifest,
+      changedPath: changedPath || undefined,
+      ts: Date.now(),
+    };
+    for (const client of ch.clients) {
+      sendSse(client, 'tree', payload);
+    }
+  }, 140);
+}
+
+function isIgnoredWatchFilename(raw?: string | Buffer | null): boolean {
+  if (!raw) return false;
+  const normalized = String(raw).replace(/\\/g, '/');
+  if (normalized.startsWith(`${PROJECT_CACHE_DIR}/`) || normalized === PROJECT_CACHE_DIR) return true;
+  if (normalized.startsWith(`${LEGACY_CACHE_DIR}/`) || normalized === LEGACY_CACHE_DIR) return true;
+  const base = normalized.split('/').pop() ?? '';
+  if (base.startsWith('.') && base.endsWith('.tmp')) return true;
+  return false;
+}
+
+function attachWatchClient(projectId: string, projectDir: string, res: Response): () => void {
+  let ch = watchChannels.get(projectId);
+  if (!ch) {
+    const initialEntries = fs.existsSync(projectDir) ? scanTree(projectDir, projectDir) : [];
+    ch = {
+      projectDir,
+      clients: new Set(),
+      watcher: null,
+      pollTimer: null,
+      debounceTimer: null,
+      lastSignature: computeTreeSignature(initialEntries),
+    };
+    if (fs.existsSync(projectDir)) {
+      try {
+        ch.watcher = fs.watch(projectDir, { recursive: true }, (_eventType, filename) => {
+          if (isIgnoredWatchFilename(filename)) return;
+          scheduleWatcherBroadcast(projectId, ch!, filename ? String(filename).replace(/\\/g, '/') : undefined);
+        });
+        ch.watcher.on('error', () => {
+          try { ch!.watcher?.close(); } catch { /* ignore */ }
+          ch!.watcher = null;
+        });
+      } catch {
+        ch.watcher = null;
+      }
+    }
+    // Lightweight safety poll for environments where recursive fs.watch misses nested changes
+    ch.pollTimer = setInterval(() => {
+      if (ch!.clients.size === 0) return;
+      scheduleWatcherBroadcast(projectId, ch!);
+    }, ch.watcher ? 4000 : 1500);
+    watchChannels.set(projectId, ch);
+  }
+
+  ch.clients.add(res);
+  return () => {
+    const active = watchChannels.get(projectId);
+    if (!active) return;
+    active.clients.delete(res);
+    if (active.clients.size === 0) {
+      if (active.debounceTimer) clearTimeout(active.debounceTimer);
+      if (active.pollTimer) clearInterval(active.pollTimer);
+      try { active.watcher?.close(); } catch { /* ignore */ }
+      watchChannels.delete(projectId);
+    }
+  };
+}
+
+function disposeProjectWatcher(projectId: string): void {
+  const ch = watchChannels.get(projectId);
+  if (!ch) return;
+  if (ch.debounceTimer) clearTimeout(ch.debounceTimer);
+  if (ch.pollTimer) clearInterval(ch.pollTimer);
+  try { ch.watcher?.close(); } catch { /* ignore */ }
+  for (const client of ch.clients) {
+    sendSse(client, 'deleted', { projectId, ts: Date.now() });
+    try { client.end(); } catch { /* ignore */ }
+  }
+  watchChannels.delete(projectId);
 }
 
 export function createProjectsFsRouter(): Router {
@@ -670,7 +927,7 @@ export function createProjectsFsRouter(): Router {
     next();
   });
 
-  // List real .prism (and legacy .orvia) projects physically stored on disk (including cached cover/icon)
+  // List real .prism projects physically stored on disk (promoting legacy manifests to root Projeto.prism)
   router.get('/', (_req: Request, res: Response) => {
     try {
       if (!fs.existsSync(PROJECTS_ROOT)) {
@@ -682,18 +939,18 @@ export function createProjectsFsRouter(): Router {
         if (!entry.isDirectory() || !isValidProjectId(entry.name)) continue;
         const projectDir = path.resolve(PROJECTS_ROOT, entry.name);
         if (!projectDir.startsWith(PROJECTS_ROOT + path.sep)) continue;
-        const manifestPath = findManifestPath(projectDir);
-        if (!manifestPath || !fs.existsSync(manifestPath)) continue;
-        try {
-          const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest;
-          list.push({
-            ...manifest,
-            format: '.prism',
-            engine: 'PRISM ENGINE',
-            thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
-            icon: readCachedImageDataUrl(projectDir, 'icon'),
-          });
-        } catch { /* skip broken manifest */ }
+        const manifest = promoteManifestToRoot(projectDir);
+        if (!manifest) continue;
+        list.push({
+          ...manifest,
+          id: entry.name,
+          format: '.prism',
+          engine: 'PRISM ENGINE',
+          diskPath: relativeDiskPath(entry.name),
+          folders: listProjectFolders(projectDir),
+          thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
+          icon: readCachedImageDataUrl(projectDir, 'icon'),
+        });
       }
       list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       res.json({ projects: list });
@@ -702,7 +959,113 @@ export function createProjectsFsRouter(): Router {
     }
   });
 
-  // Load full saved project JSON from disk for real recovery across reloads/sessions
+  // Scan & recover all real project folders containing Projeto.prism (or valid backups) on disk
+  router.post('/recover', (req: Request, res: Response) => {
+    if (!isValidCsrfOrigin(req)) {
+      res.status(403).json({ error: 'Origem inválida.' });
+      return;
+    }
+    try {
+      fs.mkdirSync(PROJECTS_ROOT, { recursive: true });
+      const list: PrismProjectListItem[] = [];
+      let totalScanned = 0;
+      let recoveredCount = 0;
+      for (const entry of fs.readdirSync(PROJECTS_ROOT, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !isValidProjectId(entry.name)) continue;
+        totalScanned += 1;
+        const projectDir = path.resolve(PROJECTS_ROOT, entry.name);
+        if (!projectDir.startsWith(PROJECTS_ROOT + path.sep)) continue;
+        const loaded = loadProjectSnapshotWithRecovery(projectDir, entry.name);
+        if (!loaded) continue;
+        if (loaded.recovered) recoveredCount += 1;
+        const manifest = loaded.manifest ?? promoteManifestToRoot(projectDir);
+        if (!manifest) continue;
+        list.push({
+          ...manifest,
+          id: entry.name,
+          format: '.prism',
+          engine: 'PRISM ENGINE',
+          diskPath: relativeDiskPath(entry.name),
+          folders: listProjectFolders(projectDir),
+          recovered: loaded.recovered,
+          thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
+          icon: readCachedImageDataUrl(projectDir, 'icon'),
+        });
+      }
+      list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      res.json({ projects: list, totalScanned, recoveredCount });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao recuperar projetos do disco.' });
+    }
+  });
+
+  // Real-time SSE file watcher stream for a project directory
+  router.get('/:id/watch', (req: Request, res: Response) => {
+    try {
+      const projectId = String(req.params.id ?? '');
+      const projectDir = getProjectDir(projectId);
+      const existingChannel = watchChannels.get(projectId);
+      if (existingChannel && existingChannel.clients.size >= MAX_WATCH_CLIENTS_PER_PROJECT) {
+        res.status(429).json({ error: 'Limite de conexões de monitoramento atingido para este projeto.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
+      res.flushHeaders?.();
+
+      const detach = attachWatchClient(projectId, projectDir, res);
+      const exists = fs.existsSync(projectDir);
+      const entries = exists ? scanTree(projectDir, projectDir) : [];
+      const manifest = exists ? readManifestFromDir(projectDir) : null;
+      sendSse(res, 'tree', {
+        type: 'tree',
+        projectId,
+        exists,
+        entries,
+        manifest,
+        ts: Date.now(),
+      });
+
+      const heartbeat = setInterval(() => {
+        try { res.write(': keepalive\n\n'); } catch { /* ignore */ }
+      }, 20000);
+
+      req.on('close', () => {
+        clearInterval(heartbeat);
+        detach();
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Falha ao iniciar monitoramento.' });
+    }
+  });
+
+  // Safe read-only inspection endpoint for root Projeto.prism configuration
+  router.get('/:id/manifest', (req: Request, res: Response) => {
+    try {
+      const projectId = String(req.params.id ?? '');
+      const projectDir = getProjectDir(projectId);
+      if (!fs.existsSync(projectDir)) {
+        res.status(404).json({ error: 'Pasta do projeto não encontrada.' });
+        return;
+      }
+      const manifest = promoteManifestToRoot(projectDir);
+      if (!manifest) {
+        res.status(404).json({ error: 'Arquivo Projeto.prism não encontrado.' });
+        return;
+      }
+      res.json({
+        manifest,
+        diskPath: relativeDiskPath(projectId),
+        raw: JSON.stringify(manifest, null, 2),
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao ler Projeto.prism.' });
+    }
+  });
+
+  // Load full saved project JSON from disk (with automatic backup/manifest recovery)
   router.get('/:id', (req: Request, res: Response) => {
     try {
       const projectId = String(req.params.id ?? '');
@@ -711,20 +1074,16 @@ export function createProjectsFsRouter(): Router {
         res.status(404).json({ error: 'Projeto não encontrado no disco.' });
         return;
       }
-      const manifestPath = findManifestPath(projectDir);
-      const fullPath = findFullCachePath(projectDir);
-      let manifest: PrismProjectManifest | null = null;
-      if (manifestPath && fs.existsSync(manifestPath)) {
-        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest; } catch { /* ignore */ }
-      }
-      if (!fullPath || !fs.existsSync(fullPath)) {
+      const loaded = loadProjectSnapshotWithRecovery(projectDir, projectId);
+      if (!loaded) {
         res.status(404).json({ error: 'Snapshot completo do projeto não encontrado.' });
         return;
       }
-      const project = JSON.parse(fs.readFileSync(fullPath, 'utf8')) as Record<string, unknown>;
       res.json({
-        project,
-        manifest,
+        project: loaded.project,
+        manifest: loaded.manifest,
+        recovered: loaded.recovered,
+        recoverySource: loaded.recoverySource,
         thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
         icon: readCachedImageDataUrl(projectDir, 'icon'),
       });
@@ -733,7 +1092,7 @@ export function createProjectsFsRouter(): Router {
     }
   });
 
-  // Synchronize & scaffold real .prism directory tree + Projeto.prism + assets on disk
+  // Synchronize real project folder + root Projeto.prism + atomic backup snapshot on disk
   router.post('/:id/sync', (req: Request, res: Response) => {
     if (!isValidCsrfOrigin(req)) {
       res.status(403).json({ error: 'Origem inválida.' });
@@ -753,7 +1112,7 @@ export function createProjectsFsRouter(): Router {
         { ...body.project, id: projectId },
         { thumbnail: body.thumbnail, icon: body.icon, ownerId: user?.id ?? null },
       );
-      const entries = scanTree(projectDir, projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, MANIFEST_FILE_NAME);
       res.json({ manifest, entries });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Falha ao sincronizar projeto.' });
@@ -769,14 +1128,7 @@ export function createProjectsFsRouter(): Router {
         res.json({ exists: false, projectId, entries: [] });
         return;
       }
-      let manifest: PrismProjectManifest | null = null;
-      const manifestPath = findManifestPath(projectDir);
-      if (manifestPath && fs.existsSync(manifestPath)) {
-        try { manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as PrismProjectManifest; } catch { /* ignore */ }
-      }
-      if (!manifest?.emptyRoot) {
-        pruneEmptyLegacyFolders(projectDir);
-      }
+      const manifest = promoteManifestToRoot(projectDir);
       const entries = scanTree(projectDir, projectDir);
       res.json({ exists: true, projectId, manifest, entries });
     } catch (err) {
@@ -808,7 +1160,11 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       fs.mkdirSync(target, { recursive: true });
-      res.status(201).json({ path: toPosixRelative(projectDir, target), entries: scanTree(projectDir, projectDir) });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, target);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
+      res.status(201).json({ path: rel, entries });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao criar pasta.' });
     }
@@ -848,9 +1204,13 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       fs.writeFileSync(target, buf, { mode: 0o644 });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, target);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
       res.status(201).json({
-        path: toPosixRelative(projectDir, target),
-        entries: scanTree(projectDir, projectDir),
+        path: rel,
+        entries,
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao salvar imagem no projeto.' });
@@ -885,10 +1245,14 @@ export function createProjectsFsRouter(): Router {
       }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, buf, { mode: 0o644 });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, target);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
       res.status(201).json({
-        path: toPosixRelative(projectDir, target),
+        path: rel,
         size: buf.length,
-        entries: scanTree(projectDir, projectDir),
+        entries,
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao salvar arquivo binário.' });
@@ -942,7 +1306,11 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       ensureFileWritten(target, content);
-      res.status(201).json({ path: toPosixRelative(projectDir, target), entries: scanTree(projectDir, projectDir) });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, target);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
+      res.status(201).json({ path: rel, entries });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao criar arquivo.' });
     }
@@ -1010,8 +1378,11 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       ensureFileWritten(target, content);
-      touchManifestUpdatedAt(projectDir);
-      res.json({ path: toPosixRelative(projectDir, target), entries: scanTree(projectDir, projectDir) });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, target);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
+      res.json({ path: rel, entries });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao salvar arquivo.' });
     }
@@ -1045,7 +1416,11 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       fs.renameSync(from, to);
-      res.json({ path: toPosixRelative(projectDir, to), entries: scanTree(projectDir, projectDir) });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, to);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
+      res.json({ path: rel, entries });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao renomear item.' });
     }
@@ -1088,7 +1463,11 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       fs.renameSync(from, to);
-      res.json({ path: toPosixRelative(projectDir, to), entries: scanTree(projectDir, projectDir) });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, to);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
+      res.json({ path: rel, entries });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao mover item.' });
     }
@@ -1112,7 +1491,11 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       fs.rmSync(target, { recursive: true, force: true });
-      res.json({ ok: true, entries: scanTree(projectDir, projectDir) });
+      const projectId = String(req.params.id ?? '');
+      const rel = toPosixRelative(projectDir, target);
+      syncManifestMetadata(projectDir);
+      const entries = broadcastProjectTree(projectId, projectDir, rel);
+      res.json({ ok: true, entries });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao excluir item.' });
     }
@@ -1125,10 +1508,12 @@ export function createProjectsFsRouter(): Router {
       return;
     }
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const projectId = String(req.params.id ?? '');
+      const projectDir = getProjectDir(projectId);
       if (fs.existsSync(projectDir)) {
         fs.rmSync(projectDir, { recursive: true, force: true });
       }
+      disposeProjectWatcher(projectId);
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao remover pasta do projeto.' });

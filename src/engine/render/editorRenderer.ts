@@ -47,6 +47,7 @@ import { proceduralAnimationSystem } from '../anim/ProceduralAnimationSystem';
 import { destructionSystem } from '../physics/DestructionSystem';
 import { spatialAudioSystem, type ReverbPreset } from '../audio/SpatialAudioSystem';
 import { multiplayerSystem } from '../network/MultiplayerSystem';
+import { resourceRuntimeEngine } from '../runtime/ResourceRuntimeEngine';
 
 RectAreaLightUniformsLib.init();
 
@@ -1211,6 +1212,7 @@ export class EditorRenderer {
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
       this.psRuntime.reset();
+      resourceRuntimeEngine.reset();
       spatialAudioSystem.stop();
       destructionSystem.repairAll();
       proceduralAnimationSystem.reset();
@@ -1230,6 +1232,7 @@ export class EditorRenderer {
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
       this.psRuntime.reset();
+      resourceRuntimeEngine.reset();
       if (this.project) {
         this.aiSystem.reset(this.project);
         this.syncModularSystems(this.project);
@@ -2837,6 +2840,13 @@ export class EditorRenderer {
     const mpT = performance.now();
     multiplayerSystem.step(simDt);
     engineProfiler.addTiming('multiplayerMs', performance.now() - mpT);
+
+    // 1,000-Resource Expansion Pack Runtime Engine (scaled for PC & Android budgets)
+    const meshMap = new Map<string, THREE.Object3D>();
+    for (const [id, rt] of this.runtime.runtimes.entries()) {
+      if (rt?.group) meshMap.set(id, rt.group);
+    }
+    resourceRuntimeEngine.step(simDt, proj, meshMap, camera?.position);
   }
 
   private getEffectivePostSettings(): PostProcessingSettings | undefined {

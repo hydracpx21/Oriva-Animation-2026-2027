@@ -1,5 +1,6 @@
 import { type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PrismFileIcon, PrismIcons } from '../ui/PrismIcons';
+import { EditorIcon } from '../ui/EditorIcon';
 import { useStudio } from '../../store/studioStore';
 import { notify } from '../../store/toastStore';
 import { resolveEngineMode } from '../../engine/scene/modeIsolation';
@@ -17,12 +18,14 @@ import { getImportOptionsFromSettings } from '../../settings/settingsStore';
 import { audioEngine } from '../../engine/audio/audioEngine';
 import {
   type PrismFsEntry,
+  type PrismManifestInspectResponse,
   collectFolders,
   countFsEntries,
   createDiskFile,
   createDiskFolder,
   defaultTemplateForExtension,
   deleteDiskEntry,
+  fetchProjectManifest,
   fetchProjectTree,
   formatFsSize,
   moveDiskEntry,
@@ -31,6 +34,7 @@ import {
   subscribeProjectFs,
   syncProjectToDisk,
   uploadDiskBinary,
+  watchProjectFs,
   writeDiskFile,
 } from '../../storage/orviaFsClient';
 import {
@@ -125,6 +129,8 @@ function findEntryByPath(list: PrismFsEntry[], target: string): PrismFsEntry | n
 const FILE_TEMPLATES = [
   { label: '.ps', suffix: '.ps', sample: 'NovoScript.ps' },
   { label: '.pscene', suffix: '.pscene', sample: 'NovaCena.pscene' },
+  { label: '.pres', suffix: '.pres', sample: 'NovoRecurso.pres' },
+  { label: '.pnode', suffix: '.pnode', sample: 'NovoNo.pnode' },
   { label: '.pvfx', suffix: '.pvfx', sample: 'NovoEfeito.pvfx' },
   { label: '.pmat', suffix: '.pmat', sample: 'NovoMaterial.pmat' },
   { label: '.pbp', suffix: '.pbp', sample: 'NovoBlueprint.pbp' },
@@ -136,7 +142,7 @@ function entryIcon(entry: PrismFsEntry, _isOpen: boolean) {
   if (entry.kind === 'folder') {
     return (
       <span className="ofs-folder-emoji" aria-hidden="true">
-        📁
+        <EditorIcon name="Folder" size={14} />
       </span>
     );
   }
@@ -148,6 +154,7 @@ function entryIcon(entry: PrismFsEntry, _isOpen: boolean) {
         : e === '.pmodel' || e === '.omodel' || e === '.glb' || e === '.gltf' || e === '.obj' || e === '.fbx' || e === '.stl' || e === '.dae' ? 'model'
           : e === '.psprite' || e === '.osprite' ? 'sprite'
             : e === '.pmat' || e === '.omat' || e === '.tres' || e === '.res' ? 'material'
+              : e === '.pres' || e === '.pnode' ? 'material'
               : e === '.pvfx' || e === '.ovfx' ? 'vfx'
                 : e === '.pbp' || e === '.obp' ? 'blueprint'
                   : e === '.ptex' || e === '.otex' || e === '.png' || e === '.jpg' || e === '.jpeg' || e === '.webp' || e === '.gif' || e === '.svg' || e === '.hdr' || e === '.exr' ? 'texture'
@@ -329,6 +336,8 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   // Context menu & modals
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [manifestInfo, setManifestInfo] = useState<PrismManifestInspectResponse | null>(null);
+  const [liveWatching, setLiveWatching] = useState(false);
   const [moveEntry, setMoveEntry] = useState<PrismFsEntry | null>(null);
   const [moveDest, setMoveDest] = useState<string>('');
   const [deleteEntry, setDeleteEntry] = useState<PrismFsEntry | null>(null);
@@ -396,6 +405,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   useEffect(() => {
     if (!project?.id) {
       setEntries([]);
+      setLiveWatching(false);
       lastSyncedSigRef.current = '';
       return;
     }
@@ -407,11 +417,48 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setCtxMenu(null);
     setRenamingPath(null);
     setCreateMode(null);
+    setManifestInfo(null);
     lastSyncedSigRef.current = syncSignature;
     void loadTree(project.id, true);
-    return subscribeProjectFs((id, nextEntries) => {
+    const unsubLocal = subscribeProjectFs((id, nextEntries) => {
       if (id === project.id) setEntries(dedupeEntries(nextEntries));
     });
+    const unsubWatch = watchProjectFs(project.id, {
+      onTree: (evt) => {
+        setLiveWatching(true);
+        setEntries(dedupeEntries(evt.entries));
+        const openEd = editorRef.current;
+        if (openEd && evt.changedPath && openEd.path === evt.changedPath) {
+          const isDirty = !openEd.binary && openEd.content !== openEd.original;
+          if (isDirty) {
+            notify(`“${openEd.name}” foi alterado externamente no disco. Salve ou feche para recarregar.`, {
+              title: 'Arquivo modificado',
+              variant: 'warning',
+            });
+          } else if (!openEd.binary) {
+            void readDiskFile(project.id, openEd.path)
+              .then((fresh) => {
+                setEditor((prev) => (prev && prev.path === fresh.path && prev.content === prev.original
+                  ? { ...prev, content: fresh.content, original: fresh.content, size: fresh.size }
+                  : prev));
+              })
+              .catch(() => undefined);
+          }
+        }
+      },
+      onDeleted: () => {
+        setLiveWatching(false);
+        setError('A pasta deste projeto foi removida do disco.');
+      },
+      onError: () => {
+        setLiveWatching(false);
+      },
+    });
+    return () => {
+      unsubLocal();
+      unsubWatch();
+      setLiveWatching(false);
+    };
   }, [project?.id, loadTree]);
 
   useEffect(() => {
@@ -692,9 +739,19 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     }
   };
 
+  const openManifestInspector = async () => {
+    setError(null);
+    try {
+      const info = await fetchProjectManifest(project.id);
+      setManifestInfo(info);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Não foi possível inspecionar Projeto.prism.');
+    }
+  };
+
   const openEditorModal = async (entry: PrismFsEntry) => {
     if (entry.protected || entry.name === 'Projeto.prism' || entry.name === 'Projeto.orvia') {
-      notify('Projeto.prism é um arquivo principal bloqueado e não pode ser aberto ou editado.');
+      await openManifestInspector();
       return;
     }
     if (entry.ext.toLowerCase() === '.ps') {
@@ -740,7 +797,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       return;
     }
     if (entry.protected || entry.name === 'Projeto.prism' || entry.name === 'Projeto.orvia') {
-      notify('Projeto.prism está bloqueado pelo sistema e não pode ser aberto, editado ou executado.');
+      void openManifestInspector();
       return;
     }
 
@@ -1542,7 +1599,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           >
             <PrismIcons.ChevronRight size={11} />
           </span>
-          <span className="ofs-folder-emoji" aria-hidden="true">📁</span>
+          <span className="ofs-folder-emoji" aria-hidden="true">
+            <EditorIcon name="Folder" size={14} />
+          </span>
           <span className="ofs-name">res://</span>
           <span className="ofs-meta">{totalCount}</span>
           <span className="ofs-row-actions" onClick={(e) => e.stopPropagation()}>
@@ -1588,12 +1647,17 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       </div>
 
       <div className="ofs-footer">
-        <span className="ofs-footer-path" title={`data/projects/${project.id}/`}>
+        <span className="ofs-footer-path" title={`data/projects/${project.id}/Projeto.prism`}>
           {project.name} · res://
         </span>
         <span className="ofs-footer-right">
           <span>{totalCount}</span>
-          <span className={`ofs-sync-dot${loading || syncing ? ' busy' : ''}`} title="Armazenado em disco" />
+          <span
+            className={`ofs-sync-dot${loading || syncing ? ' busy' : ''}`}
+            title={liveWatching
+              ? `Monitoramento em tempo real ativo · data/projects/${project.id}/`
+              : `Armazenado em disco · data/projects/${project.id}/`}
+          />
         </span>
       </div>
 
@@ -1637,9 +1701,14 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
               )}
             </>
           ) : ctxMenu.entry.protected || ctxMenu.entry.name === 'Projeto.prism' || ctxMenu.entry.name === 'Projeto.orvia' ? (
-            <div className="ofs-ctx-locked">
-              <PrismIcons.Lock size={12} /> Arquivo principal bloqueado — não pode ser aberto, editado ou executado.
-            </div>
+            <>
+              <button type="button" className="ofs-ctx-item" onClick={() => { void openManifestInspector(); setCtxMenu(null); }}>
+                <PrismIcons.FileCode size={13} /> Inspecionar Projeto.prism
+              </button>
+              <div className="ofs-ctx-locked">
+                <PrismIcons.Lock size={12} /> Arquivo principal protegido — somente leitura pelo editor.
+              </div>
+            </>
           ) : (
             <>
               <button type="button" className="ofs-ctx-item" onClick={() => { handleOpenEntry(ctxMenu.entry); setCtxMenu(null); }}>
@@ -1787,7 +1856,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                   className={`ofs-folder-opt${moveDest === '' ? ' active' : ''}`}
                   onClick={() => setMoveDest('')}
                 >
-                  <span className="ofs-folder-emoji" aria-hidden="true">📁</span> res:// (raiz)
+                  <span className="ofs-folder-emoji" aria-hidden="true">
+                    <EditorIcon name="Folder" size={14} />
+                  </span> res:// (raiz)
                 </button>
                 {allFolders
                   .filter((f) => f !== moveEntry.path && !f.startsWith(`${moveEntry.path}/`))
@@ -1798,7 +1869,9 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
                       className={`ofs-folder-opt${moveDest === folder ? ' active' : ''}`}
                       onClick={() => setMoveDest(folder)}
                     >
-                      <span className="ofs-folder-emoji" aria-hidden="true">📁</span> res://{folder}/
+                      <span className="ofs-folder-emoji" aria-hidden="true">
+                        <EditorIcon name="Folder" size={14} />
+                      </span> res://{folder}/
                     </button>
                   ))}
               </div>
@@ -1843,6 +1916,39 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
               <button type="button" className="btn small danger" disabled={busyAction} onClick={() => void confirmDelete()}>
                 <PrismIcons.Trash size={12} /> {busyAction ? 'Excluindo…' : 'Excluir'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Read-only Projeto.prism Inspector Modal */}
+      {manifestInfo && (
+        <div className="ofs-modal-backdrop" onClick={() => setManifestInfo(null)}>
+          <div className="ofs-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="ofs-modal-head">
+              <div className="ofs-modal-title">
+                <PrismIcons.Lock size={14} style={{ color: 'var(--accent-2)' }} />
+                <span>Projeto.prism</span>
+                <span className="ofs-modal-sub">{manifestInfo.diskPath}/Projeto.prism · Somente leitura</span>
+              </div>
+              <button type="button" className="ofs-mini-btn" onClick={() => setManifestInfo(null)} aria-label="Fechar">
+                <PrismIcons.Xmark size={14} />
+              </button>
+            </div>
+            <div className="ofs-modal-body">
+              <div className="ofs-field-label" style={{ marginBottom: 8 }}>
+                Pasta local: <strong>{manifestInfo.diskPath}/</strong> · Modo:{' '}
+                <strong>{manifestInfo.manifest.engineMode.toUpperCase()}</strong> · Pastas:{' '}
+                <strong>{manifestInfo.manifest.folders.length}</strong>
+              </div>
+              <textarea
+                className="ofs-editor-area"
+                readOnly
+                spellCheck={false}
+                value={manifestInfo.raw}
+              />
+            </div>
+            <div className="ofs-modal-foot">
+              <button type="button" className="btn small primary" onClick={() => setManifestInfo(null)}>Fechar</button>
             </div>
           </div>
         </div>
