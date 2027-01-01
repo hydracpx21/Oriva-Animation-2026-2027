@@ -18,7 +18,7 @@ import { VisualScriptingEditor } from './VisualScriptingEditor';
 import { PrismScriptEditor } from './PrismScriptEditor';
 import { VfxEditorWorkspace } from './VfxEditorWorkspace';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
-import { ModelBrowserModal } from './ModelBrowserModal';
+import { PrismAssetStore } from './PrismAssetStore';
 import { SettingsMenu } from '../settings/SettingsMenu';
 import { useStudioServices } from './useStudioServices';
 import { extensionManager } from '../../engine/extensions/extensionManager';
@@ -77,8 +77,9 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
   const workspace = useStudio((s) => s.workspace);
   const screenMode = useStudio((s) => s.screenMode);
   const toggleScreenMode = useStudio((s) => s.toggleScreenMode);
-  const modelBrowserOpen = useStudio((s) => s.modelBrowserOpen);
-  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const assetStoreCategory = useStudio((s) => s.assetStoreCategory);
+  const assetStoreTargetMode = useStudio((s) => s.assetStoreTargetMode);
+  const closeAssetStore = useStudio((s) => s.closeAssetStore);
   const playStatus = usePlayMode((s) => s.status);
   const isPlayingUi = playStatus !== 'stopped';
   const mobileDev = useIsMobileDevice();
@@ -379,10 +380,20 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
               />
             )}
             <div className="play-runner-surface">
-              {!isPlayingUi && !screenMode && workspace === 'nodes' ? <NodeEditor /> : <Viewport isMobileStudio />}
+              {!isPlayingUi && !screenMode && workspace === 'nodes' ? (
+                <NodeEditor />
+              ) : !isPlayingUi && !screenMode && workspace === 'store' ? (
+                <PrismAssetStore
+                  initialCategory={assetStoreCategory}
+                  initialTargetMode={assetStoreTargetMode}
+                  onCloseStore={closeAssetStore}
+                />
+              ) : (
+                <Viewport isMobileStudio />
+              )}
             </div>
           </div>
-          {workspace !== 'nodes' && dockMode !== 'closed' && (
+          {workspace !== 'nodes' && workspace !== 'store' && dockMode !== 'closed' && (
             <BottomDock
               compact
               minimized={dockMode === 'minimized'}
@@ -454,7 +465,6 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
       <PrismScriptEditor />
       <VfxEditorWorkspace />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
-      <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />
       <SettingsMenu hideTrigger onCloseApp={back} onLogout={onLogout} />
 
       {showExit && (

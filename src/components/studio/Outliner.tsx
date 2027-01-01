@@ -118,7 +118,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const setCollectionColor = useStudio((s) => s.setCollectionColor);
   const toggleCollection = useStudio((s) => s.toggleCollection);
   const deleteCollection = useStudio((s) => s.deleteCollection);
-  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const openAssetStore = useStudio((s) => s.openAssetStore);
   const openPsEditor = useStudio((s) => s.openPsEditor);
   const openDiskPsInEditor = useStudio((s) => s.openDiskPsInEditor);
   const attachDiskPsToObject = useStudio((s) => s.attachDiskPsToObject);
@@ -270,7 +270,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         thumbLoader: () => renderImageThumbnail(key, tx.dataUrl),
         onClick: () => {
           if (is2d) addImageSprite(tx.name, tx.dataUrl, tx.width || 512, tx.height || 512);
-          else setModelBrowserOpen(true);
+          else openAssetStore({ category: 'textures' });
         },
       });
     }
@@ -331,13 +331,13 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           if (ext === '.ps') {
             void openDiskPsInEditor(f.path);
           } else if (!is2d && kind === 'model' && onImportModel) {
-            setModelBrowserOpen(true);
+            openAssetStore({ category: 'imported' });
           }
         },
       });
     }
     return list;
-  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openPsEditor, openDiskPsInEditor, openVfxEditor, onImportModel]);
+  }, [project, objects, diskFiles, is2d, addImageSprite, openAssetStore, setSelection, openPsEditor, openDiskPsInEditor, openVfxEditor, onImportModel]);
 
   const handleSpriteFile = (file: File | null) => {
     if (!file) return;
@@ -692,21 +692,19 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               onClick={() => {
                 if (is2d) img2dRef.current?.click();
                 else if (onImportModel) onImportModel();
-                else setModelBrowserOpen(true);
+                else openAssetStore();
               }}
             >
               <PrismIcons.Upload size={11} /> Importar
             </button>
-            {!is2d && (
-              <button
-                type="button"
-                className="btn small"
-                onClick={() => setModelBrowserOpen(true)}
-                title="Abrir biblioteca de modelos 3D"
-              >
-                <PrismIcons.Box size={11} /> Modelos
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => openAssetStore()}
+              title="Abrir PRISM Asset Store (Epic Games Fab)"
+            >
+              <PrismIcons.Boxes3 size={11} /> Asset Store
+            </button>
           </div>
           <div className="outliner-search-box" style={{ margin: '0 6px 6px' }}>
             <input
@@ -762,16 +760,14 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               >
                 <PrismIcons.Plus size={14} />
               </button>
-              {!is2d && (
-                <button
-                  type="button"
-                  className="outliner-plus-btn"
-                  title="Abrir biblioteca de modelos 3D"
-                  onClick={() => setModelBrowserOpen(true)}
-                >
-                  <PrismIcons.Box size={12} />
-                </button>
-              )}
+              <button
+                type="button"
+                className="outliner-plus-btn"
+                title="Abrir PRISM Asset Store (Epic Games Fab)"
+                onClick={() => openAssetStore()}
+              >
+                <PrismIcons.Boxes3 size={12} />
+              </button>
               <div className="outliner-search-box">
                 <input
                   className="outliner-search-input"

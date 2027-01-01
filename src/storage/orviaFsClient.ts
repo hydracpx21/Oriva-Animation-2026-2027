@@ -62,12 +62,6 @@ export interface PrismFileReadResponse {
 
 export type OrviaFileReadResponse = PrismFileReadResponse;
 
-export interface PrismManifestInspectResponse {
-  manifest: PrismProjectManifest;
-  diskPath: string;
-  raw: string;
-}
-
 export interface PrismRecoverResponse {
   projects: PrismProjectListItem[];
   totalScanned: number;
@@ -179,7 +173,21 @@ const FS_DB_VERSION = 1;
 const FS_STORE = 'trees';
 const MANIFEST_FILE = 'Projeto.prism';
 const LEGACY_MANIFEST_FILE = 'Projeto.orvia';
-const isManifestFile = (rel: string) => rel === MANIFEST_FILE || rel === LEGACY_MANIFEST_FILE;
+const BLOCKED_SYSTEM_ERROR = 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.';
+const isBlockedSystemSegment = (seg: string): boolean => {
+  const lower = seg.trim().toLowerCase();
+  return (
+    lower === 'projeto.prism' ||
+    lower === 'projeto.orvia' ||
+    lower === '.prism-cache' ||
+    lower === '.orvia-cache'
+  );
+};
+const isBlockedSystemPath = (rel: string): boolean => {
+  const clean = normalizeRelPath(rel);
+  if (!clean) return false;
+  return clean.split('/').some(isBlockedSystemSegment);
+};
 
 interface LocalFsFileRecord {
   content: string;
@@ -332,12 +340,13 @@ function buildLocalTree(record: LocalFsProjectRecord): OrviaFsEntry[] {
   };
 
   for (const folder of record.folders) {
+    if (isBlockedSystemPath(folder)) continue;
     ensureFolderNode(folder);
   }
 
   for (const [rawPath, file] of Object.entries(record.files)) {
     const clean = normalizeRelPath(rawPath);
-    if (!clean) continue;
+    if (!clean || isBlockedSystemPath(clean)) continue;
     const slash = clean.lastIndexOf('/');
     const dir = slash === -1 ? '' : clean.slice(0, slash);
     const name = slash === -1 ? clean : clean.slice(slash + 1);
@@ -349,7 +358,7 @@ function buildLocalTree(record: LocalFsProjectRecord): OrviaFsEntry[] {
       size: file.size,
       mtimeMs: file.mtimeMs,
       ext: extOf(name),
-      protected: isManifestFile(clean),
+      protected: false,
     });
   }
 
@@ -362,8 +371,6 @@ function buildLocalTree(record: LocalFsProjectRecord): OrviaFsEntry[] {
     const combined = [...folders, ...files];
     combined.sort((a, b) => {
       if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1;
-      if (isManifestFile(a.name)) return -1;
-      if (isManifestFile(b.name)) return 1;
       return a.name.localeCompare(b.name, 'pt-BR', { sensitivity: 'base' });
     });
     return combined;
@@ -406,6 +413,10 @@ function materializeLocalProject(
     }
   }
 
+  for (const key of Object.keys(files)) {
+    if (isBlockedSystemPath(key)) delete files[key];
+  }
+  delete files[MANIFEST_FILE];
   delete files[LEGACY_MANIFEST_FILE];
   const manifest: PrismProjectManifest = {
     format: '.prism',
@@ -414,11 +425,11 @@ function materializeLocalProject(
     id: project.id,
     name: project.name || 'Novo Projeto',
     engineMode,
-    mainScene: `res://${MANIFEST_FILE}`,
+    mainScene: 'res://',
     createdAt: project.createdAt || now,
     updatedAt: now,
     ownerId: existing?.manifest?.ownerId ?? null,
-    folders: Array.from(foldersSet),
+    folders: Array.from(foldersSet).filter((f) => !isBlockedSystemPath(f)),
     vcs: project.vcs === 'none' ? 'none' : 'git',
     objectCount: objects.length,
     physics: project.physics ? {
@@ -429,13 +440,11 @@ function materializeLocalProject(
       friction: Number(project.physics.friction ?? 0.6),
     } : undefined,
   };
-  // Always persist visible root Projeto.prism (Godot 4 style)
-  putText(MANIFEST_FILE, JSON.stringify(manifest, null, 2));
 
   return {
     projectId: project.id,
     manifest,
-    folders: Array.from(foldersSet),
+    folders: Array.from(foldersSet).filter((f) => !isBlockedSystemPath(f)),
     files,
   };
 }
@@ -451,7 +460,7 @@ async function ensureLocalRecord(projectId: string): Promise<LocalFsProjectRecor
     id: projectId,
     name: 'Projeto',
     engineMode: '3d',
-    mainScene: `res://${MANIFEST_FILE}`,
+    mainScene: 'res://',
     createdAt: now,
     updatedAt: now,
     ownerId: null,
@@ -461,9 +470,7 @@ async function ensureLocalRecord(projectId: string): Promise<LocalFsProjectRecor
     projectId,
     manifest,
     folders: [],
-    files: {
-      [MANIFEST_FILE]: { content: JSON.stringify(manifest, null, 2), binary: false, size: 120, mtimeMs: now },
-    },
+    files: {},
   };
   await putLocalFsRecord(record);
   return record;
@@ -519,6 +526,7 @@ export async function uploadDiskBinary(
 ): Promise<{ path: string; entries: OrviaFsEntry[] }> {
   const clean = normalizeRelPath(relPath);
   if (!clean) throw new Error('Caminho inválido.');
+  if (isBlockedSystemPath(clean)) throw new Error(BLOCKED_SYSTEM_ERROR);
 
   const localUpload = async () => {
     const rec = await ensureLocalRecord(projectId);
@@ -562,7 +570,7 @@ export async function uploadDiskBinary(
 
 export async function readDiskBinaryUrl(projectId: string, relPath: string): Promise<string | null> {
   const clean = normalizeRelPath(relPath);
-  if (!clean) return null;
+  if (!clean || isBlockedSystemPath(clean)) return null;
   const rec = await getLocalFsRecord(projectId);
   const local = rec?.files[clean];
   if (local?.content && local.content.startsWith('data:')) {
@@ -576,7 +584,7 @@ export async function readDiskBinaryUrl(projectId: string, relPath: string): Pro
 
 export async function readDiskBinaryArrayBuffer(projectId: string, relPath: string): Promise<ArrayBuffer | null> {
   const clean = normalizeRelPath(relPath);
-  if (!clean) return null;
+  if (!clean || isBlockedSystemPath(clean)) return null;
   const rec = await getLocalFsRecord(projectId);
   const local = rec?.files[clean];
   if (local?.content && local.content.startsWith('data:')) {
@@ -626,7 +634,7 @@ export async function preserveImportedProjectFiles(
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
     const rel = normalizeRelPath(file.path);
-    if (!rel || isManifestFile(rel)) continue;
+    if (!rel || isBlockedSystemPath(rel)) continue;
     ensureParentFolders(foldersSet, rel);
     if ((file.kind === 'image' || file.kind === 'binary') && file.dataUrl) {
       rec.files[rel] = {
@@ -722,24 +730,6 @@ export async function recoverDiskProjects(): Promise<PrismRecoverResponse> {
     body: JSON.stringify({}),
   });
   return parseJson<PrismRecoverResponse>(res);
-}
-
-export async function fetchProjectManifest(projectId: string): Promise<PrismManifestInspectResponse> {
-  if (isStandaloneApp()) {
-    const rec = await getLocalFsRecord(projectId);
-    if (!rec) throw new Error('Arquivo Projeto.prism não encontrado.');
-    return {
-      manifest: rec.manifest,
-      diskPath: `data/projects/${projectId}`,
-      raw: JSON.stringify(rec.manifest, null, 2),
-    };
-  }
-  const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/manifest`, {
-    method: 'GET',
-    credentials: 'include',
-    headers: headers(false),
-  });
-  return parseJson<PrismManifestInspectResponse>(res);
 }
 
 /**
@@ -873,6 +863,7 @@ export async function fetchProjectTree(projectId: string): Promise<OrviaTreeResp
 }
 
 export async function createDiskFolder(projectId: string, folderPath: string): Promise<OrviaFsEntry[]> {
+  if (isBlockedSystemPath(folderPath)) throw new Error(BLOCKED_SYSTEM_ERROR);
   const localCreate = async () => {
     const clean = normalizeRelPath(folderPath);
     if (!clean) throw new Error('Nome de pasta inválido.');
@@ -913,6 +904,7 @@ export async function createDiskFolder(projectId: string, folderPath: string): P
 }
 
 export async function createDiskFile(projectId: string, filePath: string, content = ''): Promise<OrviaFsEntry[]> {
+  if (isBlockedSystemPath(filePath)) throw new Error(BLOCKED_SYSTEM_ERROR);
   const localCreateFile = async () => {
     const clean = normalizeRelPath(filePath);
     if (!clean) throw new Error('Nome de arquivo inválido.');
@@ -955,10 +947,13 @@ export async function createDiskFile(projectId: string, filePath: string, conten
 }
 
 export async function readDiskFile(projectId: string, filePath: string): Promise<OrviaFileReadResponse> {
+  if (isBlockedSystemPath(filePath)) {
+    throw new Error(BLOCKED_SYSTEM_ERROR);
+  }
   const localRead = async (): Promise<OrviaFileReadResponse> => {
     const clean = normalizeRelPath(filePath);
-    if (isManifestFile(clean)) {
-      throw new Error('Projeto.prism está bloqueado pelo sistema e não pode ser aberto ou editado manualmente.');
+    if (isBlockedSystemPath(clean)) {
+      throw new Error(BLOCKED_SYSTEM_ERROR);
     }
     const rec = await ensureLocalRecord(projectId);
     const file = rec.files[clean];
@@ -996,10 +991,13 @@ export async function readDiskFile(projectId: string, filePath: string): Promise
 }
 
 export async function writeDiskFile(projectId: string, filePath: string, content: string): Promise<OrviaFsEntry[]> {
+  if (isBlockedSystemPath(filePath)) {
+    throw new Error(BLOCKED_SYSTEM_ERROR);
+  }
   const localWrite = async () => {
     const clean = normalizeRelPath(filePath);
-    if (!clean || isManifestFile(clean)) {
-      throw new Error('Este arquivo não pode ser editado manualmente.');
+    if (!clean || isBlockedSystemPath(clean)) {
+      throw new Error(BLOCKED_SYSTEM_ERROR);
     }
     const rec = await ensureLocalRecord(projectId);
     const set = new Set(rec.folders);
@@ -1044,10 +1042,14 @@ export async function uploadDiskImage(
   dataUrl: string,
   folder = '',
 ): Promise<{ path: string; entries: OrviaFsEntry[] }> {
+  if (isBlockedSystemPath(name) || isBlockedSystemPath(folder)) {
+    throw new Error(BLOCKED_SYSTEM_ERROR);
+  }
   const localUpload = async () => {
     const cleanFolder = normalizeRelPath(folder);
     const cleanName = sanitizeSlug(name, 'imagem.png');
     const rel = cleanFolder ? `${cleanFolder}/${cleanName}` : cleanName;
+    if (isBlockedSystemPath(rel)) throw new Error(BLOCKED_SYSTEM_ERROR);
     const rec = await ensureLocalRecord(projectId);
     const set = new Set(rec.folders);
     ensureParentFolders(set, rel);
@@ -1087,11 +1089,15 @@ export async function uploadDiskImage(
 }
 
 export async function renameDiskEntry(projectId: string, entryPath: string, newName: string): Promise<OrviaFsEntry[]> {
+  if (isBlockedSystemPath(entryPath) || isBlockedSystemPath(newName)) {
+    throw new Error(BLOCKED_SYSTEM_ERROR);
+  }
   const localRename = async () => {
     const from = normalizeRelPath(entryPath);
-    if (!from || isManifestFile(from)) throw new Error('Este item não pode ser renomeado.');
+    if (!from || isBlockedSystemPath(from)) throw new Error(BLOCKED_SYSTEM_ERROR);
     const safeNew = newName.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').trim();
     if (!safeNew || safeNew === '.' || safeNew === '..') throw new Error('Nome inválido.');
+    if (isBlockedSystemSegment(safeNew)) throw new Error(BLOCKED_SYSTEM_ERROR);
     const parent = from.includes('/') ? from.slice(0, from.lastIndexOf('/')) : '';
     const to = parent ? `${parent}/${safeNew}` : safeNew;
     const rec = await ensureLocalRecord(projectId);
@@ -1141,10 +1147,13 @@ export async function moveDiskEntry(
   fromPath: string,
   targetFolder: string,
 ): Promise<OrviaFsEntry[]> {
+  if (isBlockedSystemPath(fromPath) || isBlockedSystemPath(targetFolder)) {
+    throw new Error(BLOCKED_SYSTEM_ERROR);
+  }
   const localMove = async () => {
     const from = normalizeRelPath(fromPath);
     const dest = normalizeRelPath(targetFolder);
-    if (!from || isManifestFile(from)) throw new Error('Este item não pode ser movido.');
+    if (!from || isBlockedSystemPath(from) || isBlockedSystemPath(dest)) throw new Error(BLOCKED_SYSTEM_ERROR);
     const base = from.split('/').pop() ?? from;
     const to = dest ? `${dest}/${base}` : base;
     const rec = await ensureLocalRecord(projectId);
@@ -1193,9 +1202,12 @@ export async function moveDiskEntry(
 }
 
 export async function deleteDiskEntry(projectId: string, entryPath: string): Promise<OrviaFsEntry[]> {
+  if (isBlockedSystemPath(entryPath)) {
+    throw new Error(BLOCKED_SYSTEM_ERROR);
+  }
   const localDelete = async () => {
     const target = normalizeRelPath(entryPath);
-    if (!target || isManifestFile(target)) throw new Error('Projeto.prism não pode ser excluído.');
+    if (!target || isBlockedSystemPath(target)) throw new Error(BLOCKED_SYSTEM_ERROR);
     const rec = await ensureLocalRecord(projectId);
     rec.folders = rec.folders.filter((f) => f !== target && !f.startsWith(`${target}/`));
     const nextFiles: Record<string, LocalFsFileRecord> = {};

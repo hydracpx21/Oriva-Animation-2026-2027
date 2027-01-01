@@ -19,7 +19,7 @@ export function AssetsPanel({ onImportModel }: {
   const selection = useStudio((s) => s.selection);
   const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
   const setWorkspace = useStudio((s) => s.setWorkspace);
-  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const openAssetStore = useStudio((s) => s.openAssetStore);
   const importIntoTarget = useStudio((s) => s.importIntoTarget);
   const addTexture = useStudio((s) => s.addTexture);
   const removeTexture = useStudio((s) => s.removeTexture);
@@ -172,7 +172,7 @@ export function AssetsPanel({ onImportModel }: {
               className={`btn small${subTab === 'models' ? ' primary' : ''}`}
               onClick={() => setSubTab('models')}
             >
-              <PrismIcons.Cube size={12} /> Biblioteca 3D ({modelItems.length})
+              <PrismIcons.Cube size={12} /> Assets Importados ({modelItems.length})
             </button>
             <button
               type="button"
@@ -183,8 +183,8 @@ export function AssetsPanel({ onImportModel }: {
             </button>
           </div>
           <div className="row" style={{ gap: 6 }}>
-            <button type="button" className="btn small" onClick={() => setModelBrowserOpen(true)}>
-              <PrismIcons.FolderOpen size={12} /> Abrir Navegador Completo
+            <button type="button" className="btn small" onClick={() => openAssetStore()}>
+              <PrismIcons.Boxes3 size={12} /> Abrir PRISM Asset Store
             </button>
             {subTab === 'textures' ? (
               <>
@@ -310,9 +310,9 @@ export function AssetsPanel({ onImportModel }: {
             </button>
           ))}
         </div>
-        <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 7 }}>Modelos 3D</div>
+        <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, marginBottom: 7 }}>Asset Store</div>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-          <button className="btn primary" onClick={() => setModelBrowserOpen(true)}><PrismIcons.FolderOpen size={13} /> Abrir Biblioteca 3D</button>
+          <button className="btn primary" onClick={() => openAssetStore()}><PrismIcons.Boxes3 size={13} /> Abrir PRISM Asset Store</button>
           <button className="btn" onClick={onImportModel}><PrismIcons.Upload size={13} /> Importação rápida</button>
         </div>
         <div className="muted" style={{ fontSize: 9.5, letterSpacing: '0.1em', textTransform: 'uppercase', fontWeight: 700, margin: '14px 0 7px' }}>Estatísticas</div>

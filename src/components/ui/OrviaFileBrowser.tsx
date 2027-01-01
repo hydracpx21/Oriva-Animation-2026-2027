@@ -59,6 +59,22 @@ function fileIcon(name: string) {
 const FOLDER_META_MARKER = '.prism-folder';
 const LEGACY_FOLDER_META_MARKER = '.orvia-folder';
 
+const isBlockedBrowserEntry = (nameOrPath: string): boolean => {
+  return nameOrPath
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean)
+    .some((seg) => {
+      const lower = seg.trim().toLowerCase();
+      return (
+        lower === 'projeto.prism' ||
+        lower === 'projeto.orvia' ||
+        lower === '.prism-cache' ||
+        lower === '.orvia-cache'
+      );
+    });
+};
+
 function readFallbackDirectoryEntries(fb: FallbackFolderData, pathParts: string[]): FolderEntry[] {
   const prefix = pathParts.length ? `${pathParts.join('/')}/` : '';
   const dirNames = new Set<string>();
@@ -66,14 +82,14 @@ function readFallbackDirectoryEntries(fb: FallbackFolderData, pathParts: string[
 
   for (const f of fb.files) {
     const clean = f.path.replace(/^\/+|\/+$/g, '');
-    if (!clean) continue;
+    if (!clean || isBlockedBrowserEntry(clean)) continue;
     if (prefix && !clean.startsWith(prefix)) continue;
     const rest = prefix ? clean.slice(prefix.length) : clean;
     if (!rest) continue;
     const slash = rest.indexOf('/');
     if (slash >= 0) {
       const folderName = rest.slice(0, slash);
-      if (folderName) dirNames.add(folderName);
+      if (folderName && !isBlockedBrowserEntry(folderName)) dirNames.add(folderName);
     } else if (rest !== FOLDER_META_MARKER && rest !== LEGACY_FOLDER_META_MARKER) {
       fileEntries.push({
         name: rest,
@@ -168,6 +184,7 @@ export function OrviaFileBrowser({
       }
       const next: FolderEntry[] = [];
       for await (const entry of (handle as any).values()) {
+        if (isBlockedBrowserEntry(entry.name)) continue;
         if (entry.kind === 'directory') {
           next.push({ name: entry.name, kind: 'directory', handle: entry });
         } else {
@@ -496,6 +513,10 @@ export function OrviaFileBrowser({
   };
 
   const openFileEntry = async (entry: FolderEntry) => {
+    if (isBlockedBrowserEntry(entry.name)) {
+      onNotify?.('Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.');
+      return;
+    }
     if (entry.kind === 'directory') {
       enterDirectory(entry);
       return;
@@ -799,7 +820,7 @@ export function OrviaFileBrowser({
             <span className="ov-fb-crumb-root">PRISM</span>
             <PrismIcons.ChevronRight size={12} />
             {section === 'projects' && <span className="ov-fb-crumb active">Projetos Salvos</span>}
-            {section === 'library' && <span className="ov-fb-crumb active">Biblioteca 3D</span>}
+            {section === 'library' && <span className="ov-fb-crumb active">Assets Importados</span>}
             {section === 'import' && <span className="ov-fb-crumb active">Importar</span>}
             {section === 'folder' && (
               folderCrumbs.length > 0 ? (
@@ -885,7 +906,7 @@ export function OrviaFileBrowser({
                 onClick={() => switchSection('library')}
               >
                 <PrismIcons.Box size={14} />
-                <span>Biblioteca 3D</span>
+                <span>Assets Importados</span>
                 <em className="ov-fb-count">{assets.length}</em>
               </button>
               <button
@@ -1206,8 +1227,8 @@ export function OrviaFileBrowser({
               visibleAssets.length === 0 ? (
                 <div className="ov-fb-empty">
                   <PrismIcons.Box size={28} />
-                  <b>Biblioteca 3D vazia</b>
-                  <span>Salve modelos e conjuntos a partir do editor para reutilizá-los em qualquer projeto.</span>
+                  <b>Nenhum asset importado</b>
+                  <span>Salve ou importe assets pela PRISM Asset Store para reutilizá-los em qualquer projeto.</span>
                 </div>
               ) : (
                 <div className="ov-fb-grid">

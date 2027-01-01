@@ -361,7 +361,7 @@ export async function persistPackagePlanToProjectFs(
 
 /**
  * Convenience helper used by model import entry points (Studio, MobileStudio, Viewport,
- * ModelBrowserModal) so importing a `.zip` or multi-file model batch automatically organizes
+ * PrismAssetStore) so importing a `.zip` or multi-file model batch automatically organizes
  * all files into `res://<Pacote>/Models`, `Textures`, `Materials`, etc.
  */
 export async function organizeImportedFilesInProjectFs(

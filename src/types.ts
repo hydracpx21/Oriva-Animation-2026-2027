@@ -1764,7 +1764,7 @@ export interface ProjectMeta {
 /* ------------------------------------------------------------------ */
 
 export type Workspace =
-  | 'layout' | 'model' | 'sculpt' | 'rig' | 'animate' | 'shading' | 'nodes' | 'fx' | 'render';
+  | 'layout' | 'model' | 'sculpt' | 'rig' | 'animate' | 'shading' | 'nodes' | 'fx' | 'render' | 'store';
 
 export type ToolId =
   | 'select' | 'move' | 'rotate' | 'scale'

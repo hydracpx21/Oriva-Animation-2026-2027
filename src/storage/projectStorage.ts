@@ -190,9 +190,7 @@ export async function saveProject(project: Project, thumbnail?: string, icon?: s
   if (!isStandaloneApp()) {
     const synced = await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
     meta.storage = 'disk';
-    meta.path = synced.manifest.diskPath
-      ? `${synced.manifest.diskPath}/Projeto.prism`
-      : `data/projects/${projectToSave.id}/Projeto.prism`;
+    meta.path = synced.manifest.diskPath || `data/projects/${projectToSave.id}`;
     record.meta = meta;
   }
 
@@ -279,9 +277,7 @@ export async function updateProjectAppearance(
     const synced = await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
     if (meta.storage !== 'folder') {
       meta.storage = 'disk';
-      meta.path = synced.manifest.diskPath
-        ? `${synced.manifest.diskPath}/Projeto.prism`
-        : `data/projects/${project.id}/Projeto.prism`;
+      meta.path = synced.manifest.diskPath || `data/projects/${project.id}`;
     }
     record.meta = meta;
   }
@@ -389,7 +385,7 @@ export async function listProjects(): Promise<ProjectMeta[]> {
       // Disk is the authoritative source of truth online.
       for (const dp of diskProjects) {
         const cached = cachedById.get(dp.id);
-        const diskPath = dp.diskPath ? `${dp.diskPath}/Projeto.prism` : `data/projects/${dp.id}/Projeto.prism`;
+        const diskPath = dp.diskPath || `data/projects/${dp.id}`;
         const meta: ProjectMeta = {
           id: dp.id,
           name: dp.name,
@@ -445,7 +441,7 @@ export async function loadProject(id: string): Promise<Project | null> {
   let remoteProject: Project | null = null;
   let remoteThumb = '';
   let remoteIcon = '';
-  let remoteDiskPath = `data/projects/${id}/Projeto.prism`;
+  let remoteDiskPath = `data/projects/${id}`;
   let diskReachable = false;
   if (!isStandaloneApp()) {
     try {
@@ -456,10 +452,10 @@ export async function loadProject(id: string): Promise<Project | null> {
         remoteThumb = remote.thumbnail ?? '';
         remoteIcon = remote.icon ?? '';
         if (remote.manifest?.diskPath) {
-          remoteDiskPath = `${remote.manifest.diskPath}/Projeto.prism`;
+          remoteDiskPath = remote.manifest.diskPath;
         }
         if (remote.recovered) {
-          const sourceLabel = remote.recoverySource === 'backup' ? 'backup automático' : 'Projeto.prism';
+          const sourceLabel = remote.recoverySource === 'backup' ? 'backup automático' : 'armazenamento interno';
           notify(`Projeto “${remoteProject.name}” recuperado automaticamente via ${sourceLabel}.`, {
             title: 'Projeto recuperado',
             variant: 'warning',

@@ -94,11 +94,13 @@ interface StudioState {
   selectMode: SelectMode;
   tool: ToolId;
   workspace: Workspace;
+  previousWorkspace: Workspace;
   transformSpace: 'world' | 'local';
   pivotMode: PivotMode;
   cursor3d: Vec3;
   activeCollectionId: string | null;
-  modelBrowserOpen: boolean;
+  assetStoreCategory?: 'all' | 'models' | 'characters' | 'animations' | 'textures' | 'materials' | 'environments' | 'audio' | '2d' | 'imported';
+  assetStoreTargetMode?: 'root' | 'bone' | 'replace';
   snap: boolean;
   showOverlays: boolean;
   showGrid: boolean;
@@ -152,7 +154,8 @@ interface StudioState {
   setCursor3d: (pos: Vec3) => void;
   snapCursorToSelection: () => void;
   setActiveCollection: (id: ID | null) => void;
-  setModelBrowserOpen: (open: boolean) => void;
+  openAssetStore: (opts?: { category?: 'all' | 'models' | 'characters' | 'animations' | 'textures' | 'materials' | 'environments' | 'audio' | '2d' | 'imported'; targetMode?: 'root' | 'bone' | 'replace' }) => void;
+  closeAssetStore: () => void;
   setSnap: (v: boolean) => void;
   setShowOverlays: (v: boolean) => void;
   setShowGrid: (v: boolean) => void;
@@ -460,11 +463,13 @@ export const useStudio = create<StudioState>((set, get) => ({
   selectMode: 'vertex',
   tool: 'select',
   workspace: 'layout',
+  previousWorkspace: 'layout',
   transformSpace: 'world',
   pivotMode: 'median',
   cursor3d: [0, 0, 0],
   activeCollectionId: null,
-  modelBrowserOpen: false,
+  assetStoreCategory: 'all',
+  assetStoreTargetMode: 'root',
   snap: false,
   showOverlays: true,
   showGrid: true,
@@ -835,7 +840,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       saving: false,
       lastSavedAt: null,
       activeCollectionId: null,
-      modelBrowserOpen: false,
+      previousWorkspace: 'layout',
       blueprintTarget: null,
       blueprintWorkspaceOpen: false,
       psEditorOpen: false,
@@ -949,8 +954,15 @@ export const useStudio = create<StudioState>((set, get) => ({
     const safeWs: Workspace = is2d && (workspace === 'sculpt' || workspace === 'rig' || workspace === 'model')
       ? 'layout'
       : workspace;
+    const curWs = get().workspace;
+    const prevWs = safeWs === 'store' && curWs !== 'store' ? curWs : get().previousWorkspace;
     const mode: EditMode = safeWs === 'sculpt' ? 'sculpt' : safeWs === 'rig' ? 'pose' : safeWs === 'model' ? 'edit' : 'object';
-    set({ workspace: safeWs, mode, selection: { ...emptySelection(), objectIds: get().selection.objectIds } });
+    set({
+      workspace: safeWs,
+      previousWorkspace: prevWs,
+      mode,
+      selection: { ...emptySelection(), objectIds: get().selection.objectIds },
+    });
     if (safeWs === 'animate') clock.pause();
   },
   setTerrainBrush: (patch) => set({ terrainBrush: { ...get().terrainBrush, ...patch } }),
@@ -984,7 +996,19 @@ export const useStudio = create<StudioState>((set, get) => ({
     set({ cursor3d: [...obj.transform.position] as Vec3 });
   },
   setActiveCollection: (activeCollectionId) => set({ activeCollectionId }),
-  setModelBrowserOpen: (modelBrowserOpen) => set({ modelBrowserOpen }),
+  openAssetStore: (opts) => {
+    const curWs = get().workspace;
+    set({
+      workspace: 'store',
+      previousWorkspace: curWs !== 'store' ? curWs : get().previousWorkspace,
+      assetStoreCategory: opts?.category ?? 'all',
+      assetStoreTargetMode: opts?.targetMode ?? 'root',
+    });
+  },
+  closeAssetStore: () => {
+    const prev = get().previousWorkspace;
+    set({ workspace: prev === 'store' ? 'layout' : prev });
+  },
   setSnap: (snap) => set({ snap }),
   setShowOverlays: (showOverlays) => set({ showOverlays }),
   setShowGrid: (showGrid) => set({ showGrid }),
@@ -3411,7 +3435,6 @@ export const useStudio = create<StudioState>((set, get) => ({
       cameraView: false,
       mode: 'object',
       workspace: nextWs,
-      modelBrowserOpen: false,
       selection: emptySelection(),
     });
     getViewportRenderer()?.setView(is2d ? 'front' : 'perspective');

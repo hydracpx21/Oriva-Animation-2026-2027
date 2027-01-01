@@ -214,10 +214,21 @@ function resolveInsideProject(projectDir: string, relPath: string, allowRoot = f
   return resolved;
 }
 
+function isBlockedSystemSegment(seg: string): boolean {
+  const lower = seg.trim().toLowerCase();
+  return (
+    lower === PROJECT_CACHE_DIR ||
+    lower === LEGACY_CACHE_DIR ||
+    lower === 'projeto.prism' ||
+    lower === 'projeto.orvia'
+  );
+}
+
 function isProtectedPath(projectDir: string, target: string): boolean {
   if (target === projectDir) return true;
   const rel = toPosixRelative(projectDir, target);
-  return PROTECTED_ROOT_FILES.has(rel);
+  const segments = rel.split('/').filter(Boolean);
+  return segments.some(isBlockedSystemSegment);
 }
 
 function writeFileAtomic(targetPath: string, content: string): void {
@@ -290,12 +301,12 @@ function readCachedImageDataUrl(projectDir: string, kind: 'cover' | 'icon'): str
 }
 
 function findManifestPath(projectDir: string): string | null {
+  const internalPath = resolveInsideProject(projectDir, INTERNAL_MANIFEST_REL);
+  if (fs.existsSync(internalPath)) return internalPath;
   const prismPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
   if (fs.existsSync(prismPath)) return prismPath;
   const legacyPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
   if (fs.existsSync(legacyPath)) return legacyPath;
-  const internalPath = resolveInsideProject(projectDir, INTERNAL_MANIFEST_REL);
-  if (fs.existsSync(internalPath)) return internalPath;
   return null;
 }
 
@@ -317,7 +328,7 @@ function listProjectFolders(projectDir: string): string[] {
     if (!fs.existsSync(dir)) return;
     for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
       if (!d.isDirectory()) continue;
-      if (d.name === PROJECT_CACHE_DIR || d.name === LEGACY_CACHE_DIR) continue;
+      if (isBlockedSystemSegment(d.name)) continue;
       const full = path.resolve(dir, d.name);
       if (!full.startsWith(projectDir + path.sep)) continue;
       try {
@@ -334,6 +345,15 @@ function listProjectFolders(projectDir: string): string[] {
   return out;
 }
 
+function removeRootManifestFiles(projectDir: string): void {
+  for (const name of [MANIFEST_FILE_NAME, LEGACY_MANIFEST_FILE_NAME]) {
+    const p = resolveInsideProject(projectDir, name);
+    if (fs.existsSync(p)) {
+      try { fs.unlinkSync(p); } catch { /* ignore */ }
+    }
+  }
+}
+
 function readManifestFromDir(projectDir: string): PrismProjectManifest | null {
   const manifestPath = findManifestPath(projectDir);
   if (!manifestPath || !fs.existsSync(manifestPath)) return null;
@@ -347,46 +367,51 @@ function readManifestFromDir(projectDir: string): PrismProjectManifest | null {
 }
 
 function promoteManifestToRoot(projectDir: string): PrismProjectManifest | null {
-  const prismPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
-  if (fs.existsSync(prismPath)) {
-    return readManifestFromDir(projectDir);
-  }
+  const internalPath = resolveInsideProject(projectDir, INTERNAL_MANIFEST_REL);
   const source = readManifestFromDir(projectDir);
-  if (!source) return null;
+  if (!source) {
+    removeRootManifestFiles(projectDir);
+    return null;
+  }
   const normalized: PrismProjectManifest = {
     ...source,
     format: '.prism',
     engine: 'PRISM ENGINE',
+    mainScene: typeof source.mainScene === 'string' && source.mainScene.startsWith('res://') && !/Projeto\.(prism|orvia)$/i.test(source.mainScene)
+      ? source.mainScene
+      : 'res://',
     diskPath: source.diskPath || relativeDiskPath(path.basename(projectDir)),
     folders: listProjectFolders(projectDir),
   };
-  writeFileAtomic(prismPath, JSON.stringify(normalized, null, 2));
-  const legacyPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
-  if (fs.existsSync(legacyPath)) {
-    try { fs.unlinkSync(legacyPath); } catch { /* ignore */ }
+  if (!fs.existsSync(internalPath)) {
+    writeFileAtomic(internalPath, JSON.stringify(normalized, null, 2));
   }
+  removeRootManifestFiles(projectDir);
   return normalized;
 }
 
 function syncManifestMetadata(projectDir: string, patch?: Partial<PrismProjectManifest>): void {
   try {
-    const prismPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
+    const internalPath = resolveInsideProject(projectDir, INTERNAL_MANIFEST_REL);
     const prev = readManifestFromDir(projectDir);
-    if (!prev) return;
+    if (!prev) {
+      removeRootManifestFiles(projectDir);
+      return;
+    }
     const next: PrismProjectManifest = {
       ...prev,
       ...patch,
       format: '.prism',
       engine: 'PRISM ENGINE',
+      mainScene: typeof prev.mainScene === 'string' && prev.mainScene.startsWith('res://') && !/Projeto\.(prism|orvia)$/i.test(prev.mainScene)
+        ? prev.mainScene
+        : 'res://',
       diskPath: relativeDiskPath(path.basename(projectDir)),
       folders: listProjectFolders(projectDir),
       updatedAt: Date.now(),
     };
-    writeFileAtomic(prismPath, JSON.stringify(next, null, 2));
-    const legacyPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
-    if (fs.existsSync(legacyPath)) {
-      try { fs.unlinkSync(legacyPath); } catch { /* ignore */ }
-    }
+    writeFileAtomic(internalPath, JSON.stringify(next, null, 2));
+    removeRootManifestFiles(projectDir);
   } catch { /* ignore */ }
 }
 
@@ -428,7 +453,7 @@ function reconstructProjectFromDisk(
   const scanAssets = (dir: string) => {
     if (!fs.existsSync(dir)) return;
     for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (d.name === PROJECT_CACHE_DIR || d.name === LEGACY_CACHE_DIR) continue;
+      if (isBlockedSystemSegment(d.name)) continue;
       const full = path.resolve(dir, d.name);
       if (!full.startsWith(projectDir + path.sep)) continue;
       try {
@@ -583,7 +608,7 @@ function scanTree(projectDir: string, currentDir: string): PrismFsEntry[] {
   const seenFiles = new Set<string>();
 
   for (const d of dirents) {
-    if (d.name === PROJECT_CACHE_DIR || d.name === LEGACY_CACHE_DIR) continue;
+    if (isBlockedSystemSegment(d.name)) continue;
     const full = path.resolve(currentDir, d.name);
     if (!full.startsWith(projectDir + path.sep)) continue;
     let stat: fs.Stats;
@@ -715,9 +740,7 @@ function materializeProject(
     } catch { /* skip invalid script path */ }
   }
 
-  // Preserve ownerId & createdAt if a manifest already exists (including legacy Projeto.orvia)
-  const manifestPath = resolveInsideProject(projectDir, MANIFEST_FILE_NAME);
-  const legacyManifestPath = resolveInsideProject(projectDir, LEGACY_MANIFEST_FILE_NAME);
+  // Preserve ownerId & createdAt if a manifest already exists
   const internalManifestPath = resolveInsideProject(projectDir, INTERNAL_MANIFEST_REL);
   const prevManifest = readManifestFromDir(projectDir);
   const existingOwner = prevManifest?.ownerId ?? options.ownerId ?? null;
@@ -734,9 +757,9 @@ function materializeProject(
     id: projectId,
     name: String(project.name ?? prevManifest?.name ?? 'Novo Projeto'),
     engineMode,
-    mainScene: typeof prevManifest?.mainScene === 'string' && prevManifest.mainScene.startsWith('res://')
+    mainScene: typeof prevManifest?.mainScene === 'string' && prevManifest.mainScene.startsWith('res://') && !/Projeto\.(prism|orvia)$/i.test(prevManifest.mainScene)
       ? prevManifest.mainScene
-      : `res://${MANIFEST_FILE_NAME}`,
+      : 'res://',
     diskPath: relativeDiskPath(projectId),
     vcs: project.vcs === 'none' ? 'none' : 'git',
     createdAt,
@@ -750,14 +773,9 @@ function materializeProject(
     emptyRoot: true,
   };
 
-  // Always write the visible root Projeto.prism configuration file (Godot 4 project.godot model).
-  ensureFileWritten(manifestPath, JSON.stringify(manifest, null, 2));
-  if (fs.existsSync(legacyManifestPath)) {
-    try { fs.unlinkSync(legacyManifestPath); } catch { /* ignore */ }
-  }
-  if (fs.existsSync(internalManifestPath)) {
-    try { fs.unlinkSync(internalManifestPath); } catch { /* ignore */ }
-  }
+  // Store internal manifest solely inside .prism-cache and remove Projeto.prism from the visible filesystem.
+  ensureFileWritten(internalManifestPath, JSON.stringify(manifest, null, 2));
+  removeRootManifestFiles(projectDir);
   return manifest;
 }
 
@@ -851,8 +869,7 @@ function scheduleWatcherBroadcast(projectId: string, ch: ProjectWatchChannel, ch
 function isIgnoredWatchFilename(raw?: string | Buffer | null): boolean {
   if (!raw) return false;
   const normalized = String(raw).replace(/\\/g, '/');
-  if (normalized.startsWith(`${PROJECT_CACHE_DIR}/`) || normalized === PROJECT_CACHE_DIR) return true;
-  if (normalized.startsWith(`${LEGACY_CACHE_DIR}/`) || normalized === LEGACY_CACHE_DIR) return true;
+  if (normalized.split('/').some(isBlockedSystemSegment)) return true;
   const base = normalized.split('/').pop() ?? '';
   if (base.startsWith('.') && base.endsWith('.tmp')) return true;
   return false;
@@ -1041,28 +1058,11 @@ export function createProjectsFsRouter(): Router {
     }
   });
 
-  // Safe read-only inspection endpoint for root Projeto.prism configuration
-  router.get('/:id/manifest', (req: Request, res: Response) => {
-    try {
-      const projectId = String(req.params.id ?? '');
-      const projectDir = getProjectDir(projectId);
-      if (!fs.existsSync(projectDir)) {
-        res.status(404).json({ error: 'Pasta do projeto não encontrada.' });
-        return;
-      }
-      const manifest = promoteManifestToRoot(projectDir);
-      if (!manifest) {
-        res.status(404).json({ error: 'Arquivo Projeto.prism não encontrado.' });
-        return;
-      }
-      res.json({
-        manifest,
-        diskPath: relativeDiskPath(projectId),
-        raw: JSON.stringify(manifest, null, 2),
-      });
-    } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Erro ao ler Projeto.prism.' });
-    }
+  // Permanently block direct access to Projeto.prism manifest endpoint
+  router.get('/:id/manifest', (_req: Request, res: Response) => {
+    res.status(403).json({
+      error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.',
+    });
   });
 
   // Load full saved project JSON from disk (with automatic backup/manifest recovery)
@@ -1146,6 +1146,10 @@ export function createProjectsFsRouter(): Router {
       const projectDir = getProjectDir(String(req.params.id ?? ''));
       const rawPath = String(req.body?.path ?? '').trim();
       const target = resolveInsideProject(projectDir, rawPath);
+      if (isProtectedPath(projectDir, target)) {
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
+        return;
+      }
       const parentDir = path.dirname(target);
       const baseLower = path.basename(target).toLowerCase();
       if (fs.existsSync(parentDir)) {
@@ -1192,12 +1196,16 @@ export function createProjectsFsRouter(): Router {
       const hasValidExt = /\.(png|jpe?g|webp|gif|svg)$/i.test(safeName);
       const finalFileName = hasValidExt ? safeName : `${safeName}.${fallbackExt}`;
       const folderDir = resolveInsideProject(projectDir, folder, true);
-      fs.mkdirSync(folderDir, { recursive: true });
       const target = path.resolve(folderDir, finalFileName);
       if (!target.startsWith(projectDir + path.sep)) {
         res.status(400).json({ error: 'Destino fora do projeto.' });
         return;
       }
+      if (isProtectedPath(projectDir, target)) {
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
+        return;
+      }
+      fs.mkdirSync(folderDir, { recursive: true });
       const buf = Buffer.from(match[2], 'base64');
       if (buf.length > 15 * 1024 * 1024) {
         res.status(413).json({ error: 'Imagem muito grande (máximo de 15 MB).' });
@@ -1265,6 +1273,10 @@ export function createProjectsFsRouter(): Router {
       const projectDir = getProjectDir(String(req.params.id ?? ''));
       const rawPath = String(req.query.path ?? '');
       const target = resolveInsideProject(projectDir, rawPath);
+      if (isProtectedPath(projectDir, target)) {
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
+        return;
+      }
       if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
         res.status(404).end();
         return;
@@ -1301,6 +1313,10 @@ export function createProjectsFsRouter(): Router {
       const rawPath = String(req.body?.path ?? '').trim();
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
       const target = resolveInsideProject(projectDir, rawPath);
+      if (isProtectedPath(projectDir, target)) {
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
+        return;
+      }
       if (fs.existsSync(target)) {
         res.status(409).json({ error: 'Já existe um arquivo com esse nome.' });
         return;
@@ -1398,7 +1414,7 @@ export function createProjectsFsRouter(): Router {
       const projectDir = getProjectDir(String(req.params.id ?? ''));
       const from = resolveInsideProject(projectDir, String(req.body?.path ?? ''));
       if (isProtectedPath(projectDir, from)) {
-        res.status(403).json({ error: 'Este item principal do projeto não pode ser renomeado.' });
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
         return;
       }
       if (!fs.existsSync(from)) {
@@ -1409,6 +1425,10 @@ export function createProjectsFsRouter(): Router {
       const to = path.resolve(path.dirname(from), nextName);
       if (!to.startsWith(projectDir + path.sep)) {
         res.status(400).json({ error: 'Caminho de destino inválido.' });
+        return;
+      }
+      if (isProtectedPath(projectDir, to)) {
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
         return;
       }
       if (from !== to && fs.existsSync(to)) {
@@ -1436,7 +1456,7 @@ export function createProjectsFsRouter(): Router {
       const projectDir = getProjectDir(String(req.params.id ?? ''));
       const from = resolveInsideProject(projectDir, String(req.body?.fromPath ?? ''));
       if (isProtectedPath(projectDir, from)) {
-        res.status(403).json({ error: 'Este item principal do projeto não pode ser movido.' });
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
         return;
       }
       if (!fs.existsSync(from)) {
@@ -1444,6 +1464,10 @@ export function createProjectsFsRouter(): Router {
         return;
       }
       const destDir = resolveInsideProject(projectDir, String(req.body?.targetFolder ?? ''), true);
+      if (destDir !== projectDir && isProtectedPath(projectDir, destDir)) {
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
+        return;
+      }
       fs.mkdirSync(destDir, { recursive: true });
       if (!fs.statSync(destDir).isDirectory()) {
         res.status(400).json({ error: 'O destino precisa ser uma pasta.' });
@@ -1456,6 +1480,10 @@ export function createProjectsFsRouter(): Router {
       const to = path.resolve(destDir, path.basename(from));
       if (!to.startsWith(projectDir + path.sep)) {
         res.status(400).json({ error: 'Destino fora do projeto.' });
+        return;
+      }
+      if (isProtectedPath(projectDir, to)) {
+        res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
         return;
       }
       if (from !== to && fs.existsSync(to)) {

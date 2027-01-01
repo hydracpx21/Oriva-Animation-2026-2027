@@ -24,6 +24,7 @@ const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
   { id: 'shading', labelKey: 'wsShading', icon: PrismIcons.Palette },
   { id: 'nodes', labelKey: 'wsNodes', icon: PrismIcons.NodesRight },
   { id: 'fx', labelKey: 'wsFx', icon: PrismIcons.Cloud },
+  { id: 'store', labelKey: 'wsStore', icon: PrismIcons.Boxes3 },
 ];
 
 const MENU_CATEGORIES = [
@@ -141,7 +142,8 @@ export function TopBar({
   const addGodotNode = useStudio((s) => s.addGodotNode);
   const duplicateSelected = useStudio((s) => s.duplicateSelected);
   const duplicateHierarchy = useStudio((s) => s.duplicateHierarchy);
-  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const openAssetStore = useStudio((s) => s.openAssetStore);
+  const closeAssetStore = useStudio((s) => s.closeAssetStore);
   const deleteSelected = useStudio((s) => s.deleteSelected);
   const selectedCollider = useStudio((s) => s.selectedCollider);
   const removeObjectCollider = useStudio((s) => s.removeObjectCollider);
@@ -315,9 +317,9 @@ export function TopBar({
             <Row label="Salvar projeto" kbd="Ctrl+S" icon={PrismIcons.Save} onClick={() => run(onSave)} />
             <Row label="Salvar tudo" kbd="Ctrl+Shift+S" icon={PrismIcons.Save} onClick={() => run(() => (onSaveAll ?? onSave)())} />
             <div className="menu-sep" />
+            <Row label="PRISM Asset Store (Fab)" icon={PrismIcons.Boxes3} onClick={() => run(() => openAssetStore())} />
             {!is2d && (
               <>
-                <Row label="Biblioteca de Recursos 3D" icon={PrismIcons.Box} onClick={() => run(() => setModelBrowserOpen(true))} />
                 <Row label="Importar modelo 3D" icon={PrismIcons.Upload} onClick={() => run(onImportModel)} />
                 <Row label="Importar skybox" icon={PrismIcons.Sun} onClick={() => run(onImportSkybox)} />
               </>
@@ -679,17 +681,15 @@ export function TopBar({
               </button>
             )}
           </div>
-          {!is2d && (
-            <button
-              type="button"
-              className="topbar-lib-btn"
-              title="Biblioteca de Recursos 3D"
-              onClick={() => setModelBrowserOpen(true)}
-            >
-              <PrismIcons.Boxes3 size={12} />
-              <span className="tb-hide-md">{t('topModels')}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className={`topbar-lib-btn${workspace === 'store' ? ' active' : ''}`}
+            title="PRISM Asset Store (Epic Games Fab)"
+            onClick={() => (workspace === 'store' ? closeAssetStore() : openAssetStore())}
+          >
+            <PrismIcons.Boxes3 size={12} />
+            <span className="tb-hide-md">{t('topModels')}</span>
+          </button>
           <button
             type="button"
             className="iconbtn tb-btn"

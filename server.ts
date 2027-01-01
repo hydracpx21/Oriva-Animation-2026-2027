@@ -9,6 +9,7 @@ import { createAiRouter } from './server/aiRouter';
 import { createUpdaterRouter } from './server/updaterRouter';
 import { attachCollabWebSocket, createCollabRouter } from './server/collabServer';
 import { createMultiplayerRouter } from './server/multiplayerRouter';
+import { createFabRouter } from './server/fabRouter';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -34,6 +35,7 @@ app.use('/api/ai', createAiRouter());
 app.use('/api/app', createUpdaterRouter());
 app.use('/api/collab', createCollabRouter());
 app.use('/api/mp', createMultiplayerRouter());
+app.use('/api/fab', createFabRouter());
 
 app.use('/api', (_req: Request, res: Response) => {
   res.status(404).json({ error: 'Not found' });

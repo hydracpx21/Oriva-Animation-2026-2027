@@ -208,7 +208,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
   const applyModifier = useStudio((s) => s.applyModifier);
   const applyAllModifiers = useStudio((s) => s.applyAllModifiers);
-  const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
+  const openAssetStore = useStudio((s) => s.openAssetStore);
   const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
   const removeObjectBlueprint = useStudio((s) => s.removeObjectBlueprint);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
@@ -898,10 +898,10 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     <button
                       type="button"
                       className="btn tiny"
-                      title="Adicionar acessório ou roupa da biblioteca"
+                      title="Adicionar acessório ou roupa pela PRISM Asset Store"
                       onClick={() => {
                         setSelection([rootOwner.id]);
-                        setModelBrowserOpen(true);
+                        openAssetStore({ category: 'models', targetMode: 'bone' });
                       }}
                     >
                       <PrismIcons.Plus size={10} /> Acessório
@@ -964,7 +964,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setSelection([part.id]);
-                                setModelBrowserOpen(true);
+                                openAssetStore({ category: 'models', targetMode: 'replace' });
                               }}
                             >
                               <PrismIcons.Refresh size={11} />
@@ -1651,7 +1651,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   </Field>
                   <div className="row" style={{ gap: 6 }}>
                     <button className="btn small" style={{ flex: 1 }} onClick={() => { setMode('edit'); setWorkspace('model'); }}>Editar malha</button>
-                    <button className="btn small" style={{ flex: 1 }} title="Substituir geometria pela Biblioteca" onClick={() => setModelBrowserOpen(true)}>
+                    <button className="btn small" style={{ flex: 1 }} title="Substituir geometria pela PRISM Asset Store" onClick={() => openAssetStore({ category: 'models', targetMode: 'replace' })}>
                       <PrismIcons.Refresh size={11} /> Trocar
                     </button>
                   </div>
@@ -2409,8 +2409,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                 <Section
                   title="Acessórios Acoplados"
                   right={
-                    <button type="button" className="btn tiny" onClick={() => setModelBrowserOpen(true)}>
-                      <PrismIcons.Box size={10} /> Biblioteca
+                    <button type="button" className="btn tiny" onClick={() => openAssetStore({ category: 'models', targetMode: 'bone' })}>
+                      <PrismIcons.Boxes3 size={10} /> Asset Store
                     </button>
                   }
                 >
@@ -2419,7 +2419,7 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     if (!attached.length) {
                       return (
                         <div className="inspector-subtle-note">
-                          Nenhum acessório acoplado aos ossos. Abra a Biblioteca para acoplar capacetes, óculos, mochilas ou armas.
+                          Nenhum acessório acoplado aos ossos. Abra a PRISM Asset Store para acoplar acessórios ou modelos ao esqueleto.
                         </div>
                       );
                     }

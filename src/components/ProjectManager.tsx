@@ -310,7 +310,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
               type="button"
               className="btn small"
               disabled={rescanning}
-              title="Reescanear pastas locais e recuperar projetos com Projeto.prism"
+              title="Reescanear pastas locais e recuperar projetos salvos no disco"
               onClick={() => void handleRescan()}
             >
               <PrismIcons.Refresh size={13} />
@@ -464,7 +464,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           : localFallbackLabel
             ? `/${localFallbackLabel}`
             : 'data/projects';
-        const resolvedPath = createFolderToggle ? `${basePath}/${fileSlug}/Projeto.prism` : `${basePath}/Projeto.prism`;
+        const resolvedPath = createFolderToggle ? `${basePath}/${fileSlug}` : basePath;
         const rendererMethods = [
           {
             id: 'final' as const,
