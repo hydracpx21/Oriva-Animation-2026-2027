@@ -99,7 +99,15 @@ function ImportedItemThumb({
   return <PrismIcons.File size={12} className="imp-ico" />;
 }
 
-export function Outliner({ onImportModel }: { onImportModel?: () => void } = {}) {
+export function Outliner({
+  onImportModel,
+  onClose,
+  filesSlot,
+}: {
+  onImportModel?: () => void;
+  onClose?: () => void;
+  filesSlot?: React.ReactNode;
+} = {}) {
   const t = useT();
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
@@ -144,7 +152,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
     return map;
   }, [collabTeam, collabMemberId, collabPresences]);
 
-  const [leftTab, setLeftTab] = useState<'scene' | 'import'>('scene');
+  const [leftTab, setLeftTab] = useState<'scene' | 'files' | 'import'>('scene');
   const [search, setSearch] = useState('');
   const [importSearch, setImportSearch] = useState('');
   const [showAdd, setShowAdd] = useState(false);
@@ -655,7 +663,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
       )}
 
       <div className="panel-head outliner-head">
-        <div className="outliner-header-tabs" role="tablist" aria-label="Cena e importação">
+        <div className="outliner-header-tabs" role="tablist" aria-label="Explorer e arquivos">
           <button
             type="button"
             role="tab"
@@ -663,8 +671,19 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
             className={`outliner-tab${leftTab === 'scene' ? ' active' : ''}`}
             onClick={() => setLeftTab('scene')}
           >
-            Cena
+            Explorer
           </button>
+          {filesSlot && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={leftTab === 'files'}
+              className={`outliner-tab${leftTab === 'files' ? ' active' : ''}`}
+              onClick={() => setLeftTab('files')}
+            >
+              Arquivos
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -677,12 +696,27 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           </button>
         </div>
         <span className="spacer" />
-        <span className="panel-head-meta" title={leftTab === 'import' ? 'Recursos importados' : t('outlinerTitle')}>
-          {leftTab === 'import' ? importedItems.length : (isFiltering ? `${filtered.length}/${objects.length}` : `${objects.length}`)}
-        </span>
+        {leftTab !== 'files' && (
+          <span className="panel-head-meta" title={leftTab === 'import' ? 'Recursos importados' : t('outlinerTitle')}>
+            {leftTab === 'import' ? importedItems.length : (isFiltering ? `${filtered.length}/${objects.length}` : `${objects.length}`)}
+          </span>
+        )}
+        {onClose && (
+          <button
+            type="button"
+            className="panel-head-close"
+            title="Ocultar Explorer"
+            aria-label="Ocultar Explorer"
+            onClick={onClose}
+          >
+            <PrismIcons.Xmark size={12} />
+          </button>
+        )}
       </div>
 
-      {leftTab === 'import' ? (
+      {leftTab === 'files' && filesSlot ? (
+        <div className="outliner-files-slot">{filesSlot}</div>
+      ) : leftTab === 'import' ? (
         <div className="outliner-import-pane">
           <div className="outliner-import-actions">
             <button
@@ -760,14 +794,6 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               >
                 <PrismIcons.Plus size={14} />
               </button>
-              <button
-                type="button"
-                className="outliner-plus-btn"
-                title="Abrir PRISM Asset Store (Epic Games Fab)"
-                onClick={() => openAssetStore()}
-              >
-                <PrismIcons.Boxes3 size={12} />
-              </button>
               <div className="outliner-search-box">
                 <input
                   className="outliner-search-input"
@@ -839,17 +865,18 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
                         >
                           {isCollapsed ? <PrismIcons.ChevronRight size={11} /> : <PrismIcons.ChevronDown size={11} />}
                         </button>
-                        <span
-                          className="col-swatch"
-                          style={{ background: col.color, cursor: 'pointer' }}
+                        <button
+                          type="button"
+                          className="col-world-btn"
                           title="Clique para alternar cor da coleção"
                           onClick={(e) => {
                             e.stopPropagation();
                             const next = COL_PALETTE[(COL_PALETTE.indexOf(col.color) + 1) % COL_PALETTE.length];
                             setCollectionColor(col.id, next);
                           }}
-                        />
-                        <PrismIcons.Globe size={13} className="col-world-icon" aria-hidden="true" style={{ color: col.color || 'var(--accent-2)', flex: 'none' }} />
+                        >
+                          <PrismIcons.Globe size={13} className="col-world-icon" aria-hidden="true" style={{ color: col.color || '#7c5cff', flex: 'none' }} />
+                        </button>
                         {editingCol === col.id ? (
                           <input
                             className="outliner-rename"

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
-import { getAuthenticatedUser } from './auth';
+import { getAuthenticatedUser } from './auth.ts';
 
 export interface PrismFsEntry {
   name: string;

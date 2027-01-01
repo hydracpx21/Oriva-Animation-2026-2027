@@ -4,7 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import express, { Router, type Request, type Response } from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
-import { getAuthenticatedUser } from './auth';
+import { getAuthenticatedUser } from './auth.ts';
 
 export type CollabRole = 'owner' | 'editor' | 'viewer';
 

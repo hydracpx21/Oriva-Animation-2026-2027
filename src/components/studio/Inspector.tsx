@@ -62,7 +62,7 @@ import { UI2D_KIND_LABELS } from './Ui2DOverlay';
 import { GodotNodeInspectorSection } from './GodotNodeInspectorSection';
 import { useT } from '../../i18n/useT';
 import {
-  ColorField, Field, NumberField, Section, SelectField, SliderField, Tabs, TextField,
+  ColorField, Field, NumberField, Section, SelectField, SliderField, TextField,
   Toggle, ToggleRow, Vec3Field,
 } from '../ui/controls';
 import { PrismIcons, PrismObjectIcon } from '../ui/PrismIcons';
@@ -129,7 +129,15 @@ function ObjectGlyph({
   );
 }
 
-export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () => void; onRenderVideo: () => void }) {
+export function Inspector({
+  onRenderImage,
+  onRenderVideo,
+  onClose,
+}: {
+  onRenderImage: () => void;
+  onRenderVideo: () => void;
+  onClose?: () => void;
+}) {
   const t = useT();
   const { showKeyboardCommands: showKbd } = usePlatformInput();
   const project = useStudio((s) => s.project);
@@ -448,15 +456,18 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   : KIND_LABELS[obj.kind]}
           </span>
         )}
+        {onClose && (
+          <button
+            type="button"
+            className="panel-head-close"
+            title="Ocultar Inspetor"
+            aria-label="Ocultar Inspetor"
+            onClick={onClose}
+          >
+            <PrismIcons.Xmark size={12} />
+          </button>
+        )}
       </div>
-
-      <Tabs
-        value={tab}
-        onChange={setTab}
-        items={[
-          { value: 'object', label: 'Objeto', icon: <PrismIcons.Cube size={12} /> },
-        ]}
-      />
 
       <div className="inspector-filter-box">
         <input

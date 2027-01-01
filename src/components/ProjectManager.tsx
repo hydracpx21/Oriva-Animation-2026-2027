@@ -13,9 +13,9 @@ import { recoverDiskProjects } from '../storage/orviaFsClient';
 import { Brand } from './ui/Brand';
 import { SupportOrviaPage } from './SupportOrviaPage';
 import { OrviaFileBrowser, type BrowserSection } from './ui/OrviaFileBrowser';
+import { PrismAssetStore } from './studio/PrismAssetStore';
 import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
-import { openAboutLegal } from '../data/aboutLegalDocs';
 
 const KAIROS_PROJECT_ID = 'prj_kairos_eclipse_24m';
 const KAIROS_SEED_KEY = 'prism:seeded_kairos_v1';
@@ -36,7 +36,16 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<'recent' | 'name'>('recent');
+  const [modeFilter, setModeFilter] = useState<'all' | '3d' | '2d'>('all');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>(() => {
+    try {
+      return localStorage.getItem('prism:pm_view') === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
   const [showNew, setShowNew] = useState(false);
+  const [showStore, setShowStore] = useState(false);
   const [showSupport, setShowSupport] = useState(false);
   const [confirmDel, setConfirmDel] = useState<ProjectMeta | null>(null);
   const [renaming, setRenaming] = useState<ProjectMeta | null>(null);
@@ -239,222 +248,523 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
     }
   };
 
+  const changeViewMode = (next: 'grid' | 'list') => {
+    setViewMode(next);
+    try { localStorage.setItem('prism:pm_view', next); } catch { /* ignore */ }
+  };
+
+  const count3d = projects.filter((p) => p.engineMode !== '2d').length;
+  const count2d = projects.filter((p) => p.engineMode === '2d').length;
+
   const visible = projects
-    .filter((p) => p.name.toLowerCase().includes(search.toLowerCase()))
+    .filter((p) => {
+      if (modeFilter === '3d' && p.engineMode === '2d') return false;
+      if (modeFilter === '2d' && p.engineMode !== '2d') return false;
+      return p.name.toLowerCase().includes(search.toLowerCase());
+    })
     .sort((a, b) => (sort === 'name' ? a.name.localeCompare(b.name) : b.updatedAt - a.updatedAt));
 
+  const activeStorageLabel = folder || localFallbackLabel || t('local');
+  const sectionTitle = showSupport
+    ? t('supportOrvia')
+    : modeFilter === '3d'
+      ? 'Projetos 3D'
+      : modeFilter === '2d'
+        ? 'Projetos 2D'
+        : t('projects');
+
   return (
-    <div className="pm">
-      <div className="pm-top">
-        <Brand />
-        <span className="spacer" style={{ flex: 1 }} />
-        <div className="pm-storage">
-          {folder || localFallbackLabel ? <span>{t('storage')}: <b>{folder || localFallbackLabel}</b></span> : <span>{t('storage')}: <b>{t('local')}</b></span>}
-          <button className="btn tiny" onClick={() => openBrowser('folder')} title="Abrir armazenamento da PRISM ENGINE">
-            {folder || localFallbackLabel ? t('change') : 'Arquivos Locais'}
+    <div className="pmx">
+      {/* Left Professional Engine Sidebar */}
+      <aside className="pmx-sidebar" aria-label="Navegação do gerenciador de projetos">
+        <div className="pmx-brand-slot">
+          <Brand />
+        </div>
+
+        <nav className="pmx-nav" aria-label="Seções">
+          <button
+            type="button"
+            className={`pmx-nav-item${!showSupport && modeFilter === 'all' ? ' active' : ''}`}
+            onClick={() => { setShowSupport(false); setModeFilter('all'); }}
+          >
+            <PrismIcons.Boxes3 size={16} />
+            <span>{t('projects')}</span>
+            <em className="pmx-nav-count tabular-nums">{projects.length}</em>
+          </button>
+          <button
+            type="button"
+            className={`pmx-nav-item${!showSupport && modeFilter === '3d' ? ' active' : ''}`}
+            onClick={() => { setShowSupport(false); setModeFilter('3d'); }}
+          >
+            <PrismIcons.Cube size={16} />
+            <span>3D</span>
+            <em className="pmx-nav-count tabular-nums">{count3d}</em>
+          </button>
+          <button
+            type="button"
+            className={`pmx-nav-item${!showSupport && modeFilter === '2d' ? ' active' : ''}`}
+            onClick={() => { setShowSupport(false); setModeFilter('2d'); }}
+          >
+            <PrismIcons.Layers size={16} />
+            <span>2D</span>
+            <em className="pmx-nav-count tabular-nums">{count2d}</em>
+          </button>
+          <button
+            type="button"
+            className={`pmx-nav-item${showStore ? ' active' : ''}`}
+            title="PRISM Asset Store (Epic Games Fab)"
+            onClick={() => { setShowSupport(false); setShowStore(true); }}
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z" />
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <path d="M16 10a4 4 0 0 1-8 0" />
+            </svg>
+            <span>Asset Store</span>
+          </button>
+        </nav>
+
+        <div className="pmx-divider" />
+
+        <div className="pmx-nav">
+          <button
+            type="button"
+            className="pmx-nav-item"
+            title={t('import')}
+            onClick={() => openBrowser('import')}
+          >
+            <PrismIcons.Upload size={16} />
+            <span>{t('import')}</span>
+          </button>
+          <button
+            type="button"
+            className="pmx-nav-item"
+            disabled={rescanning}
+            title="Reescanear pastas locais e recuperar projetos salvos no disco"
+            onClick={() => void handleRescan()}
+          >
+            <PrismIcons.Refresh size={16} />
+            <span>{rescanning ? 'Verificando…' : 'Reescanear'}</span>
+          </button>
+          <button
+            type="button"
+            className="pmx-nav-item"
+            title={`${t('storage')}: ${activeStorageLabel}`}
+            onClick={() => openBrowser('folder')}
+          >
+            <PrismIcons.FolderOpen size={16} />
+            <span>Armazenamento</span>
           </button>
         </div>
-        <button className="btn pm-import" title={t('import')} aria-label={t('import')} onClick={() => openBrowser('import')}><PrismIcons.Upload size={14} /> <span>{t('import')}</span></button>
-        <a
-          className="btn pm-discord-btn"
-          href="https://discord.gg/XVK5nkrM9"
-          target="_blank"
-          rel="noopener noreferrer"
-          title="Discord oficial"
-          aria-label="Discord oficial"
-        >
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
-          </svg>
-          <span>Discord</span>
-        </a>
-        <button
-          type="button"
-          className="btn pm-credits-btn"
-          title="Créditos Oficiais da PRISM ENGINE"
-          onClick={() => openAboutLegal('credits')}
-        >
-          <PrismIcons.Medal size={13} />
-          <span>Créditos</span>
-        </button>
-        <button
-          type="button"
-          className={`btn pm-support-btn${showSupport ? ' active' : ''}`}
-          title={t('supportOrvia')}
-          onClick={() => setShowSupport((v) => !v)}
-        >
-          <PrismIcons.Heart size={13} />
-          <span>{t('supportOrvia')}</span>
-        </button>
-        <button className="btn primary pm-top-new" onClick={() => setShowNew(true)}><PrismIcons.Plus size={14} /> {t('newProject')}</button>
-      </div>
 
-      {showSupport ? (
-        <div className="pm-body">
-          <SupportOrviaPage onBack={() => setShowSupport(false)} />
-        </div>
-      ) : (
-      <div className="pm-body">
-        <div className="pm-hero">
-          <div>
-            <h1>{t('projects')}</h1>
-            <p>{t('pmSubtitle')}</p>
-          </div>
-          <div className="pm-actions">
-            <div className="pm-search" style={{ position: 'relative' }}>
-              <PrismIcons.Search size={13} style={{ position: 'absolute', left: 9, top: 9, color: 'var(--dim)' }} />
-              <input className="input" style={{ paddingLeft: 28 }} placeholder={t('searchProjects')}
-                value={search} onChange={(e) => setSearch(e.target.value)} />
-            </div>
+        <div className="pmx-side-footer">
+          <button
+            type="button"
+            className="pmx-storage-card"
+            onClick={() => openBrowser('folder')}
+            title="Alterar pasta de armazenamento"
+          >
+            <PrismIcons.HardDrive size={14} />
+            <span className="pmx-storage-meta">
+              <small>{t('storage')}</small>
+              <b>{activeStorageLabel}</b>
+            </span>
+          </button>
+
+          <div className="pmx-side-links">
+            <a
+              className="pmx-nav-item"
+              href="https://discord.gg/XVK5nkrM9"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Discord oficial"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M20.317 4.37a19.791 19.791 0 0 0-4.885-1.515.074.074 0 0 0-.079.037c-.21.375-.444.864-.608 1.25a18.27 18.27 0 0 0-5.487 0 12.64 12.64 0 0 0-.617-1.25.077.077 0 0 0-.079-.037A19.736 19.736 0 0 0 3.677 4.37a.07.07 0 0 0-.032.027C.533 9.046-.32 13.58.099 18.057a.082.082 0 0 0 .031.057 19.9 19.9 0 0 0 5.993 3.03.078.078 0 0 0 .084-.028 14.09 14.09 0 0 0 1.226-1.994.076.076 0 0 0-.041-.106 13.107 13.107 0 0 1-1.872-.892.077.077 0 0 1-.008-.128 10.2 10.2 0 0 0 .372-.292.074.074 0 0 1 .077-.01c3.928 1.793 8.18 1.793 12.062 0a.074.074 0 0 1 .078.01c.12.098.246.198.373.292a.077.077 0 0 1-.006.127 12.299 12.299 0 0 1-1.873.892.077.077 0 0 0-.041.107c.36.698.772 1.362 1.225 1.993a.076.076 0 0 0 .084.028 19.839 19.839 0 0 0 6.002-3.03.077.077 0 0 0 .032-.054c.5-5.177-.838-9.674-3.549-13.66a.061.061 0 0 0-.031-.028zM8.02 15.33c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.956-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.956 2.418-2.157 2.418zm7.975 0c-1.183 0-2.157-1.085-2.157-2.419 0-1.333.955-2.419 2.157-2.419 1.21 0 2.176 1.096 2.157 2.42 0 1.333-.946 2.418-2.157 2.418z" />
+              </svg>
+              <span>Discord</span>
+            </a>
             <button
               type="button"
-              className="btn small"
-              disabled={rescanning}
-              title="Reescanear pastas locais e recuperar projetos salvos no disco"
-              onClick={() => void handleRescan()}
+              className={`pmx-nav-item${showSupport ? ' active' : ''}`}
+              title={t('supportOrvia')}
+              onClick={() => setShowSupport((v) => !v)}
             >
-              <PrismIcons.Refresh size={13} />
-              <span>{rescanning ? 'Verificando…' : 'Reescanear'}</span>
+              <PrismIcons.Heart size={15} />
+              <span>{t('supportOrvia')}</span>
             </button>
-            <SelectField
-              style={{ width: 138 }}
-              align="right"
-              value={sort}
-              onChange={(v) => setSort(v as any)}
-              options={[
-                { value: 'recent', label: t('recent') },
-                { value: 'name', label: t('byName') },
-              ]}
-            />
-          </div>
-        </div>
-
-        {loading ? (
-          <div className="pm-empty"><div className="loading-bar" style={{ maxWidth: 260, margin: '0 auto' }} /></div>
-        ) : visible.length > 0 ? (
-          <div className="pm-grid">
-            {visible.map((p) => {
-              const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
-              const storageLabel = p.storage === 'folder' ? t('file') : p.storage === 'disk' ? 'Disco' : t('local');
-              const isBusy = busy === p.id;
-              return (
-                <article className="pm-card" key={p.id}>
-                  <div
-                    className="pm-card-main"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${t('open')} ${p.name}`}
-                    onClick={(e) => { if (!isBusy) void open(p.id, e.currentTarget); }}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        if (!isBusy) void open(p.id, e.currentTarget);
-                      }
-                    }}
-                  >
-                    <div className="pm-thumb">
-                      <img
-                        src={p.thumbnail || placeholderThumbnail(p.name, p.engineMode === '2d' ? '2d' : '3d')}
-                        alt=""
-                        draggable={false}
-                        referrerPolicy="no-referrer"
-                      />
-                    </div>
-                    <div className="pm-info">
-                      <div className="pm-card-head">
-                        <span className={`pm-card-icon${p.icon ? '' : ' is-fallback'}`} aria-hidden="true">
-                          {p.icon ? (
-                            <img src={p.icon} alt="" draggable={false} />
-                          ) : p.engineMode === '2d' ? (
-                            <PrismIcons.Layers size={13} />
-                          ) : (
-                            <PrismIcons.Cube size={13} />
-                          )}
-                        </span>
-                        <div className="pm-card-titles">
-                          <h3 className="name" title={p.name}>{p.name}</h3>
-                          <span className="pm-card-sub" title={p.path || storageLabel}>
-                            {p.path || `${storageLabel} · PRISM ENGINE`}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="meta">
-                        <span>{modeLabel}</span>
-                        <span className="pm-meta-sep" aria-hidden="true">·</span>
-                        <span>{p.objectCount} {t('objects')}</span>
-                        <span className="pm-meta-sep" aria-hidden="true">·</span>
-                        <span>{storageLabel}</span>
-                        <span className="pm-meta-sep" aria-hidden="true">·</span>
-                        <span>{formatTime(p.updatedAt)}</span>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="pm-card-footer">
-                    <button
-                      type="button"
-                      className="btn small primary pm-card-open"
-                      disabled={isBusy}
-                      onClick={(e) => void open(p.id, e.currentTarget)}
-                    >
-                      {isBusy ? 'Abrindo…' : t('open')}
-                    </button>
-                    <div className="pm-card-actions">
-                      <button
-                        type="button"
-                        className="btn small icon"
-                        title={t('duplicate')}
-                        aria-label={`${t('duplicate')} ${p.name}`}
-                        disabled={isBusy}
-                        onClick={() => void duplicate(p)}
-                      >
-                        <PrismIcons.Copy size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small icon"
-                        title="Exportar .over.json"
-                        aria-label={`Exportar ${p.name}`}
-                        onClick={() => void doExport(p)}
-                      >
-                        <PrismIcons.Download size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small icon"
-                        title="Editar nome, capa e ícone"
-                        aria-label={`Editar ${p.name}`}
-                        onClick={() => openEditProject(p)}
-                      >
-                        <PrismIcons.Pencil size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="btn small icon danger"
-                        title={t('delete')}
-                        aria-label={`${t('delete')} ${p.name}`}
-                        onClick={() => setConfirmDel(p)}
-                      >
-                        <PrismIcons.Trash size={13} />
-                      </button>
-                    </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="pm-empty">
-            <h3>{projects.length ? t('noResults') : t('noProjects')}</h3>
-            <p>{projects.length ? 'Tente buscar por outro nome ou limpe o filtro atual.' : t('noProjectsHint')}</p>
-            {projects.length > 0 && (
-              <button type="button" className="btn small" onClick={() => setSearch('')}>
-                Limpar busca
+            {onLogout && (
+              <button
+                type="button"
+                className="pmx-nav-item"
+                title="Sair da conta"
+                onClick={onLogout}
+              >
+                <PrismIcons.LogOut size={15} />
+                <span>Sair</span>
               </button>
             )}
           </div>
-        )}
+        </div>
+      </aside>
+
+      {/* Main Engine Workspace Column */}
+      <div className="pmx-main">
+        <header className="pmx-topbar">
+          <div className="pmx-topbar-title">
+            <h1>{sectionTitle}</h1>
+            {!showSupport && (
+              <span className="pmx-count-label tabular-nums">
+                {visible.length} {visible.length === 1 ? 'projeto' : 'projetos'}
+              </span>
+            )}
+          </div>
+
+          <div className="pmx-topbar-controls">
+            {!showSupport && (
+              <>
+                <div className="pmx-search-wrap">
+                  <PrismIcons.Search size={14} className="pmx-search-icon" aria-hidden="true" />
+                  <input
+                    type="search"
+                    className="pmx-search-input"
+                    placeholder={t('searchProjects')}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                  />
+                  {search && (
+                    <button
+                      type="button"
+                      className="pmx-search-clear"
+                      aria-label="Limpar busca"
+                      onClick={() => setSearch('')}
+                    >
+                      <PrismIcons.Xmark size={13} />
+                    </button>
+                  )}
+                </div>
+
+                <SelectField
+                  size="sm"
+                  style={{ width: 128 }}
+                  align="right"
+                  value={sort}
+                  onChange={(v) => setSort(v as 'recent' | 'name')}
+                  options={[
+                    { value: 'recent', label: t('recent') },
+                    { value: 'name', label: t('byName') },
+                  ]}
+                />
+
+                <div className="pmx-view-switch" role="group" aria-label="Modo de exibição">
+                  <button
+                    type="button"
+                    className={`pmx-view-btn${viewMode === 'grid' ? ' active' : ''}`}
+                    title="Grade"
+                    aria-label="Exibir em grade"
+                    aria-pressed={viewMode === 'grid'}
+                    onClick={() => changeViewMode('grid')}
+                  >
+                    <PrismIcons.LayoutGrid3 size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`pmx-view-btn${viewMode === 'list' ? ' active' : ''}`}
+                    title="Lista"
+                    aria-label="Exibir em lista"
+                    aria-pressed={viewMode === 'list'}
+                    onClick={() => changeViewMode('list')}
+                  >
+                    <PrismIcons.LayoutList size={14} />
+                  </button>
+                </div>
+              </>
+            )}
+
+            <button
+              type="button"
+              className="pmx-btn-create pm-top-new"
+              onClick={() => setShowNew(true)}
+            >
+              <PrismIcons.Plus size={14} />
+              <span>{t('newProject')}</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="pmx-canvas">
+          {showSupport ? (
+            <SupportOrviaPage onBack={() => setShowSupport(false)} />
+          ) : loading ? (
+            <div className="pmx-grid">
+              {Array.from({ length: 4 }).map((_, i) => (
+                <div key={`pms-${i}`} className="pmx-skel-card" aria-hidden="true">
+                  <div className="pmx-skel-media" />
+                  <div className="pmx-skel-line w-70" />
+                  <div className="pmx-skel-line w-45" />
+                </div>
+              ))}
+            </div>
+          ) : visible.length > 0 ? (
+            viewMode === 'grid' ? (
+              <div className="pmx-grid">
+                {visible.map((p) => {
+                  const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
+                  const storageLabel = p.storage === 'folder' ? t('file') : p.storage === 'disk' ? 'Disco' : t('local');
+                  const isBusy = busy === p.id;
+                  return (
+                    <article className="pmx-card pm-card" key={p.id}>
+                      <div
+                        className="pmx-card-main"
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`${t('open')} ${p.name}`}
+                        onClick={(e) => { if (!isBusy) void open(p.id, e.currentTarget); }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            if (!isBusy) void open(p.id, e.currentTarget);
+                          }
+                        }}
+                      >
+                        <div className="pmx-card-media">
+                          <img
+                            src={p.thumbnail || placeholderThumbnail(p.name, p.engineMode === '2d' ? '2d' : '3d')}
+                            alt=""
+                            draggable={false}
+                            referrerPolicy="no-referrer"
+                          />
+                          <div className="pmx-card-scrim" aria-hidden="true" />
+                          <span className="pmx-mode-tag">{modeLabel}</span>
+                        </div>
+                        <div className="pmx-card-body">
+                          <div className="pmx-card-head">
+                            <span className={`pmx-card-icon${p.icon ? '' : ' is-fallback'}`} aria-hidden="true">
+                              {p.icon ? (
+                                <img src={p.icon} alt="" draggable={false} />
+                              ) : p.engineMode === '2d' ? (
+                                <PrismIcons.Layers size={13} />
+                              ) : (
+                                <PrismIcons.Cube size={13} />
+                              )}
+                            </span>
+                            <div className="pmx-card-titles">
+                              <h3 title={p.name}>{p.name}</h3>
+                              <span title={p.path || storageLabel}>
+                                {p.path || storageLabel}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="pmx-card-meta tabular-nums">
+                            <span>{p.objectCount} {t('objects')}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{storageLabel}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>{formatTime(p.updatedAt)}</span>
+                          </div>
+                        </div>
+                      </div>
+                      <div className="pmx-card-footer">
+                        <button
+                          type="button"
+                          className="pmx-btn-open"
+                          disabled={isBusy}
+                          onClick={(e) => void open(p.id, e.currentTarget)}
+                        >
+                          {isBusy ? 'Abrindo…' : t('open')}
+                        </button>
+                        <div className="pmx-card-actions">
+                          <button
+                            type="button"
+                            className="pmx-icon-btn"
+                            title={t('duplicate')}
+                            aria-label={`${t('duplicate')} ${p.name}`}
+                            disabled={isBusy}
+                            onClick={() => void duplicate(p)}
+                          >
+                            <PrismIcons.Copy size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="pmx-icon-btn"
+                            title="Exportar .over.json"
+                            aria-label={`Exportar ${p.name}`}
+                            onClick={() => void doExport(p)}
+                          >
+                            <PrismIcons.Download size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="pmx-icon-btn"
+                            title="Editar nome, capa e ícone"
+                            aria-label={`Editar ${p.name}`}
+                            onClick={() => openEditProject(p)}
+                          >
+                            <PrismIcons.Pencil size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="pmx-icon-btn is-danger"
+                            title={t('delete')}
+                            aria-label={`${t('delete')} ${p.name}`}
+                            onClick={() => setConfirmDel(p)}
+                          >
+                            <PrismIcons.Trash size={13} />
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  );
+                })}
+
+                {!search.trim() && (
+                  <button
+                    type="button"
+                    className="pmx-new-card"
+                    onClick={() => setShowNew(true)}
+                  >
+                    <span className="pmx-new-plus" aria-hidden="true">
+                      <PrismIcons.Plus size={20} />
+                    </span>
+                    <b>{t('newProject')}</b>
+                    <span>3D ou 2D limpo</span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="pmx-list" role="table" aria-label="Lista de projetos">
+                <div className="pmx-list-head" role="row">
+                  <span>Projeto</span>
+                  <span>Modo</span>
+                  <span>Objetos</span>
+                  <span>Armazenamento</span>
+                  <span>Modificado</span>
+                  <span />
+                </div>
+                {visible.map((p) => {
+                  const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
+                  const storageLabel = p.storage === 'folder' ? t('file') : p.storage === 'disk' ? 'Disco' : t('local');
+                  const isBusy = busy === p.id;
+                  return (
+                    <div className="pmx-list-row pm-card" role="row" key={p.id}>
+                      <div
+                        className="pmx-list-identity"
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => { if (!isBusy) void open(p.id, e.currentTarget); }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            if (!isBusy) void open(p.id, e.currentTarget);
+                          }
+                        }}
+                      >
+                        <div className="pmx-list-thumb">
+                          <img
+                            src={p.thumbnail || placeholderThumbnail(p.name, p.engineMode === '2d' ? '2d' : '3d')}
+                            alt=""
+                            draggable={false}
+                            referrerPolicy="no-referrer"
+                          />
+                        </div>
+                        <div className="pmx-list-titles">
+                          <b title={p.name}>{p.name}</b>
+                          <span title={p.path || storageLabel}>{p.path || storageLabel}</span>
+                        </div>
+                      </div>
+                      <span className="pmx-list-cell">{modeLabel}</span>
+                      <span className="pmx-list-cell tabular-nums">{p.objectCount}</span>
+                      <span className="pmx-list-cell">{storageLabel}</span>
+                      <span className="pmx-list-cell tabular-nums">{formatTime(p.updatedAt)}</span>
+                      <div className="pmx-list-actions">
+                        <button
+                          type="button"
+                          className="pmx-btn-open"
+                          disabled={isBusy}
+                          onClick={(e) => void open(p.id, e.currentTarget)}
+                        >
+                          {isBusy ? 'Abrindo…' : t('open')}
+                        </button>
+                        <button
+                          type="button"
+                          className="pmx-icon-btn"
+                          title={t('duplicate')}
+                          aria-label={`${t('duplicate')} ${p.name}`}
+                          disabled={isBusy}
+                          onClick={() => void duplicate(p)}
+                        >
+                          <PrismIcons.Copy size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pmx-icon-btn"
+                          title="Exportar .over.json"
+                          aria-label={`Exportar ${p.name}`}
+                          onClick={() => void doExport(p)}
+                        >
+                          <PrismIcons.Download size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pmx-icon-btn"
+                          title="Editar nome, capa e ícone"
+                          aria-label={`Editar ${p.name}`}
+                          onClick={() => openEditProject(p)}
+                        >
+                          <PrismIcons.Pencil size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="pmx-icon-btn is-danger"
+                          title={t('delete')}
+                          aria-label={`${t('delete')} ${p.name}`}
+                          onClick={() => setConfirmDel(p)}
+                        >
+                          <PrismIcons.Trash size={13} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          ) : (
+            <div className="pmx-empty">
+              <span className="pmx-empty-icon" aria-hidden="true">
+                <PrismIcons.FolderOpen size={26} />
+              </span>
+              <h3>{projects.length ? t('noResults') : t('noProjects')}</h3>
+              <p>
+                {projects.length
+                  ? 'Tente buscar por outro nome ou ajuste o filtro de modo.'
+                  : t('noProjectsHint')}
+              </p>
+              <div className="pmx-empty-actions">
+                {projects.length > 0 ? (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => { setSearch(''); setModeFilter('all'); }}
+                  >
+                    Limpar filtros
+                  </button>
+                ) : (
+                  <>
+                    <button type="button" className="pmx-btn-create" onClick={() => setShowNew(true)}>
+                      <PrismIcons.Plus size={14} />
+                      <span>{t('newProject')}</span>
+                    </button>
+                    <button type="button" className="btn" onClick={() => openBrowser('import')}>
+                      <PrismIcons.Upload size={14} />
+                      <span>{t('import')}</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
       </div>
-      )}
 
       {showNew && (() => {
         const trimmedName = name.trim();
@@ -838,6 +1148,12 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         }}
         onNotify={(msg) => show(msg)}
       />
+      {showStore && (
+        <PrismAssetStore
+          standalone
+          onCloseStore={() => setShowStore(false)}
+        />
+      )}
       <Toast message={message} />
     </div>
   );

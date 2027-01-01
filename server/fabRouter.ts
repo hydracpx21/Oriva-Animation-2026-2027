@@ -1,25 +1,31 @@
 import express, { type Request, type Response, type Router } from 'express';
+import { Readable } from 'node:stream';
 
 const FAB_ORIGIN = 'https://www.fab.com';
-const CACHE_TTL_MS = 90 * 1000;
+const CACHE_TTL_MS = 120 * 1000;
+const MAX_DOWNLOAD_BYTES = 120 * 1024 * 1024; // 120 MB safe streaming cap
 
 const BROWSER_UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
 const UID_RE = /^[a-zA-Z0-9_-]{6,80}$/;
 const FORMAT_CODE_RE = /^[a-z0-9-]{2,32}$/;
-const CURSOR_RE = /^[A-Za-z0-9_=+/%-]{1,160}$/;
+const CURSOR_RE = /^[A-Za-z0-9_=+/%-]{1,220}$/;
 
 export type PrismStoreCategory =
   | 'all'
   | 'models'
   | 'characters'
-  | 'animations'
-  | 'textures'
-  | 'materials'
   | 'environments'
+  | 'vehicles'
+  | 'animations'
+  | 'materials'
+  | 'textures'
+  | 'hdri'
+  | 'vfx'
   | 'audio'
   | '2d'
+  | 'favorites'
   | 'imported';
 
 export interface NormalizedFabLicense {
@@ -28,9 +34,13 @@ export interface NormalizedFabLicense {
   slug: string;
   isCc: boolean;
   isCc0: boolean;
+  originalPrice: number;
   price: number;
+  discountPercent: number;
+  discountEndDate: string | null;
   currency: string;
   priceFormatted: string;
+  originalPriceFormatted: string | null;
 }
 
 export interface NormalizedFabFormatFile {
@@ -45,6 +55,7 @@ export interface NormalizedFabFormat {
   groupName: string;
   extensions: string[];
   prismCompatible: boolean;
+  engineVersions: string[];
   fileSizeMin: number | null;
   fileSizeMax: number | null;
   files: NormalizedFabFormatFile[];
@@ -54,23 +65,35 @@ export interface NormalizedFabListing {
   uid: string;
   title: string;
   creator: string;
-  creatorUrl: string | null;
+  creatorAvatarUrl: string | null;
   listingType: string;
   prismCategory: PrismStoreCategory;
   categoryName: string;
   categorySlug: string;
   thumbnailUrl: string | null;
+  thumbnailSmallUrl: string | null;
   previewImages: string[];
   videoPreviewUrl: string | null;
   has3DPreview: boolean;
-  modelPreviewUrl: string | null;
+  modelViewerUrl: string | null;
   fabUrl: string;
   description: string;
   polyCount: { min: number | null; max: number | null } | null;
+  rating: number | null;
+  reviewCount: number;
+  publishedAt: string | null;
+  isAiGenerated: boolean;
   tags: string[];
   licenses: NormalizedFabLicense[];
   isFree: boolean;
+  isDiscounted: boolean;
+  discountPercent: number;
+  discountEndDate: string | null;
+  effectivePrice: number;
+  originalPrice: number;
+  currency: string;
   priceFormatted: string;
+  originalPriceFormatted: string | null;
   formats: NormalizedFabFormat[];
   prismImportableFormats: string[];
 }
@@ -87,7 +110,6 @@ const PRISM_IMPORTABLE_CODES = new Set([
   'dae',
   'ply',
   '3mf',
-  'additional-files',
 ]);
 
 const PRISM_IMPORTABLE_EXTS = new Set([
@@ -113,7 +135,7 @@ const PRISM_IMPORTABLE_EXTS = new Set([
   'm4a',
 ]);
 
-function checkRateLimit(key: string, max = 60, windowMs = 60_000): boolean {
+function checkRateLimit(key: string, max = 90, windowMs = 60_000): boolean {
   const now = Date.now();
   const cur = rateBuckets.get(key);
   if (!cur || cur.resetAt <= now) {
@@ -135,19 +157,19 @@ function getCache<T>(key: string): T | null {
   return hit.data as T;
 }
 
-function setCache(key: string, data: unknown): void {
-  if (responseCache.size > 250) {
+function setCache(key: string, data: unknown, ttlMs = CACHE_TTL_MS): void {
+  if (responseCache.size > 300) {
     const oldest = responseCache.keys().next().value;
     if (oldest) responseCache.delete(oldest);
   }
-  responseCache.set(key, { expiresAt: Date.now() + CACHE_TTL_MS, data });
+  responseCache.set(key, { expiresAt: Date.now() + ttlMs, data });
 }
 
 function isPrivateOrIpHost(hostname: string): boolean {
   const h = hostname.toLowerCase();
   if (!h || h === 'localhost' || h.endsWith('.local') || h.endsWith('.internal')) return true;
   if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) return true;
-  if (h.includes(':')) return true; // IPv6 literal
+  if (h.includes(':')) return true;
   return false;
 }
 
@@ -168,6 +190,28 @@ function isAllowedFabMediaUrl(raw: unknown): raw is string {
       || host.endsWith('.fab.com')
       || host.endsWith('.epicgames.com')
       || host.endsWith('.epicgames.dev')
+      || host.endsWith('.epicgamescdn.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isAllowedFabDownloadUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) {
+      return false;
+    }
+    const host = u.hostname.toLowerCase();
+    if (isPrivateOrIpHost(host)) return false;
+    return (
+      host.endsWith('.epicgamescdn.com')
+      || host.endsWith('.distro.on.epicgames.com')
+      || host.endsWith('.on.epicgames.com')
+      || host === 'media.fab.com'
+      || host.endsWith('.fab.com')
     );
   } catch {
     return false;
@@ -178,18 +222,22 @@ function stripHtml(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<\/li>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
-    .replace(/\s+/g, ' ')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
 
-function formatUsdPrice(price: number, currency = 'USD'): string {
+function formatPrice(price: number, currency = 'USD'): string {
   if (!Number.isFinite(price) || price <= 0) return 'Gratuito';
   try {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(price);
@@ -198,30 +246,58 @@ function formatUsdPrice(price: number, currency = 'USD'): string {
   }
 }
 
+/** Parses Fab's priceTier string format like "45da..._USD_9999_1701881420881" */
+function parsePriceTierString(raw: unknown): { price: number; currency: string } | null {
+  if (typeof raw !== 'string') return null;
+  const match = raw.match(/_([A-Z]{3})_(\d+)_/);
+  if (!match) return null;
+  const currency = match[1];
+  const cents = Number.parseInt(match[2], 10);
+  if (!Number.isFinite(cents)) return null;
+  return { price: cents / 100, currency };
+}
+
+function pickBestImage(
+  images: unknown,
+  minWidth: number,
+  maxWidth: number,
+  fallbackUrl: unknown,
+): string | null {
+  if (Array.isArray(images) && images.length > 0) {
+    const valid = images
+      .filter((im: any) => typeof im?.url === 'string' && isAllowedFabMediaUrl(im.url) && typeof im?.width === 'number')
+      .sort((a: any, b: any) => a.width - b.width);
+    const inRange = valid.find((im: any) => im.width >= minWidth && im.width <= maxWidth);
+    if (inRange) return inRange.url;
+    const larger = valid.find((im: any) => im.width >= minWidth);
+    if (larger) return larger.url;
+    if (valid.length > 0) return valid[valid.length - 1].url;
+  }
+  return isAllowedFabMediaUrl(fallbackUrl) ? fallbackUrl : null;
+}
+
 function inferPrismCategory(raw: any): PrismStoreCategory {
   const lt = String(raw?.listingType ?? '').toLowerCase();
   const catSlug = String(raw?.category?.slug ?? '').toLowerCase();
+  const catPath = String(raw?.category?.path ?? '').toLowerCase();
   const title = String(raw?.title ?? '').toLowerCase();
-  const tags = Array.isArray(raw?.tags) ? raw.tags.map((t: any) => String(t?.slug ?? t?.name ?? '')).join(' ').toLowerCase() : '';
+  const tags = Array.isArray(raw?.tags)
+    ? raw.tags.map((t: any) => String(t?.slug ?? t?.name ?? '')).join(' ').toLowerCase()
+    : '';
 
   if (lt === 'audio' || catSlug.includes('sound') || catSlug.includes('audio') || catSlug.includes('music')) return 'audio';
+  if (lt === 'vfx') return 'vfx';
   if (lt === 'animation' || catSlug.includes('animation')) return 'animations';
-  if (lt === 'hdri' || catSlug === 'skies' || catSlug.startsWith('environments')) return 'environments';
+  if (lt === 'hdri' || catSlug === 'skies') return 'hdri';
   if (lt === 'material') {
-    if (/(pbr|texture|seamless|albedo|normal|roughness|surface|brick|wood|stone|metal|fabric)/.test(`${title} ${tags}`)) {
+    if (/(texture|pbr|seamless|albedo|normal|roughness|brick|wood|stone|grass|rock|fabric|caustics)/.test(`${title} ${tags}`)) {
       return 'textures';
     }
     return 'materials';
   }
-  if (catSlug.includes('characters-creatures') || /\b(character|humanoid|hero|rigged|avatar|npc|monster|creature)\b/.test(title)) {
-    return 'characters';
-  }
-  if (/(2d|sprite|ui kit|hud|icon pack|pixel art|tilemap|gui)/.test(`${title} ${catSlug} ${tags}`)) {
-    return '2d';
-  }
-  if (/(skybox|hdri|panorama|environment|biome|landscape)/.test(`${title} ${catSlug}`)) {
-    return 'environments';
-  }
+  if (catSlug.startsWith('vehicles-transportation') || catPath.startsWith('vehicles-transportation')) return 'vehicles';
+  if (catSlug.startsWith('characters-creatures') || catPath.startsWith('characters-creatures')) return 'characters';
+  if (catSlug.startsWith('environments') || catPath.startsWith('environments')) return 'environments';
   return 'models';
 }
 
@@ -234,11 +310,13 @@ function normalizeFormats(rawFormats: any[]): NormalizedFabFormat[] {
     if (!code) continue;
     const extensions = Array.isArray(ft.extensions) ? ft.extensions.map((x: unknown) => String(x).toLowerCase()) : [];
     const files: NormalizedFabFormatFile[] = Array.isArray(f?.files)
-      ? f.files.map((file: any) => ({
-          uid: String(file?.uid ?? ''),
-          name: String(file?.name ?? 'asset'),
-          fileSize: typeof file?.fileSize === 'number' ? file.fileSize : null,
-        }))
+      ? f.files
+          .filter((file: any) => file && typeof file.uid === 'string' && file.uid.length > 0)
+          .map((file: any) => ({
+            uid: String(file.uid),
+            name: String(file.name ?? `${code}.zip`),
+            fileSize: typeof file.fileSize === 'number' ? file.fileSize : null,
+          }))
       : [];
     const fileHasImportableExt = files.some((fl) => {
       const ext = fl.name.split('.').pop()?.toLowerCase() ?? '';
@@ -247,7 +325,11 @@ function normalizeFormats(rawFormats: any[]): NormalizedFabFormat[] {
     const prismCompatible =
       PRISM_IMPORTABLE_CODES.has(code)
       || extensions.some((ext: string) => PRISM_IMPORTABLE_EXTS.has(ext))
-      || fileHasImportableExt;
+      || (code === 'additional-files' && fileHasImportableExt);
+
+    const engineVersions = Array.isArray(f?.technicalSpecs?.unrealEngineEngineVersions)
+      ? f.technicalSpecs.unrealEngineEngineVersions.slice(-6).map((v: unknown) => String(v).replace('_', ' '))
+      : [];
 
     out.push({
       code,
@@ -255,6 +337,7 @@ function normalizeFormats(rawFormats: any[]): NormalizedFabFormat[] {
       groupName: String(ft.groupName ?? 'Formats'),
       extensions,
       prismCompatible,
+      engineVersions,
       fileSizeMin: typeof f?.fileSizesRange?.lower === 'number' ? f.fileSizesRange.lower : null,
       fileSizeMax: typeof f?.fileSizesRange?.upper === 'number' ? f.fileSizesRange.upper : null,
       files,
@@ -265,39 +348,108 @@ function normalizeFormats(rawFormats: any[]): NormalizedFabFormat[] {
 
 function normalizeListing(raw: any): NormalizedFabListing {
   const uid = String(raw?.uid ?? '');
+  const sp = raw?.startingPrice && typeof raw.startingPrice === 'object' ? raw.startingPrice : null;
+
   const licenses: NormalizedFabLicense[] = Array.isArray(raw?.licenses)
     ? raw.licenses.map((l: any) => {
-        const pt = l?.priceTier ?? {};
-        const effective = typeof pt.discountedPrice === 'number' ? pt.discountedPrice : (typeof pt.price === 'number' ? pt.price : 0);
-        const currency = String(pt.currencyCode ?? 'USD');
+        const ptRaw = l?.priceTier;
+        let originalPrice = 0;
+        let effectivePrice = 0;
+        let currency = 'USD';
+        let discountPercent = 0;
+        let discountEndDate: string | null = null;
+
+        if (ptRaw && typeof ptRaw === 'object') {
+          currency = String(ptRaw.currencyCode ?? 'USD');
+          originalPrice = typeof ptRaw.price === 'number' ? ptRaw.price : 0;
+          effectivePrice = typeof ptRaw.discountedPrice === 'number' ? ptRaw.discountedPrice : originalPrice;
+          discountPercent =
+            typeof ptRaw.effectiveDiscountPercentage === 'number'
+              ? ptRaw.effectiveDiscountPercentage
+              : (originalPrice > 0 && effectivePrice < originalPrice
+                  ? Math.round((1 - effectivePrice / originalPrice) * 100)
+                  : 0);
+          discountEndDate = typeof ptRaw.discountEndDate === 'string' ? ptRaw.discountEndDate : null;
+        } else if (typeof ptRaw === 'string') {
+          const parsed = parsePriceTierString(ptRaw);
+          if (parsed) {
+            originalPrice = parsed.price;
+            effectivePrice = parsed.price;
+            currency = parsed.currency;
+          }
+          // Apply startingPrice discount if this license matches startingPrice's tier
+          if (sp && sp.priceTierId === ptRaw) {
+            if (typeof sp.price === 'number') originalPrice = sp.price;
+            if (typeof sp.discountedPrice === 'number') effectivePrice = sp.discountedPrice;
+            if (typeof sp.effectiveDiscountPercentage === 'number') discountPercent = sp.effectiveDiscountPercentage;
+            if (typeof sp.discountEndDate === 'string') discountEndDate = sp.discountEndDate;
+          }
+        }
+
+        const isCc = Boolean(l?.isCc);
+        const isCc0 = Boolean(l?.isCc0);
+        const hasDiscount = originalPrice > 0 && effectivePrice < originalPrice;
         return {
           uid: String(l?.uid ?? ''),
-          name: String(l?.name ?? 'Standard'),
-          slug: String(l?.slug ?? 'standard'),
-          isCc: Boolean(l?.isCc),
-          isCc0: Boolean(l?.isCc0),
-          price: effective,
+          name: String(l?.name ?? (isCc0 ? 'CC0' : isCc ? 'CC BY 4.0' : 'Standard')),
+          slug: String(l?.slug ?? (isCc ? 'cc-by' : 'standard')).toLowerCase(),
+          isCc,
+          isCc0,
+          originalPrice,
+          price: effectivePrice,
+          discountPercent,
+          discountEndDate,
           currency,
-          priceFormatted: formatUsdPrice(effective, currency),
+          priceFormatted: formatPrice(effectivePrice, currency),
+          originalPriceFormatted: hasDiscount ? formatPrice(originalPrice, currency) : null,
         };
       })
     : [];
 
-  const minPrice = licenses.length ? Math.min(...licenses.map((l) => l.price)) : (raw?.isFree ? 0 : 0);
-  const isFree = Boolean(raw?.isFree) || (licenses.length > 0 && minPrice <= 0);
-  const priceFormatted = isFree ? 'Gratuito' : formatUsdPrice(minPrice, licenses[0]?.currency || 'USD');
+  const spCurrency = String(sp?.currencyCode ?? licenses[0]?.currency ?? 'USD');
+  const spOriginal = typeof sp?.price === 'number' ? sp.price : null;
+  const spDiscounted = typeof sp?.discountedPrice === 'number' ? sp.discountedPrice : null;
+
+  const minLicenseOriginal = licenses.length ? Math.min(...licenses.map((l) => l.originalPrice)) : 0;
+  const minLicenseEffective = licenses.length ? Math.min(...licenses.map((l) => l.price)) : 0;
+
+  const originalPrice = spOriginal !== null ? spOriginal : minLicenseOriginal;
+  const effectivePrice =
+    spDiscounted !== null
+      ? spDiscounted
+      : (licenses.length ? minLicenseEffective : (spOriginal ?? 0));
+
+  const discountPercent =
+    typeof sp?.effectiveDiscountPercentage === 'number'
+      ? Math.round(sp.effectiveDiscountPercentage)
+      : (originalPrice > 0 && effectivePrice < originalPrice
+          ? Math.round((1 - effectivePrice / originalPrice) * 100)
+          : Math.max(0, ...licenses.map((l) => l.discountPercent)));
+
+  const discountEndDate =
+    typeof sp?.discountEndDate === 'string'
+      ? sp.discountEndDate
+      : (licenses.find((l) => l.discountEndDate)?.discountEndDate ?? null);
+
+  const isDiscounted = originalPrice > 0 && effectivePrice < originalPrice;
+  const isFree = Boolean(raw?.isFree) || effectivePrice <= 0;
+  const priceFormatted = isFree ? 'Gratuito' : formatPrice(effectivePrice, spCurrency);
+  const originalPriceFormatted = isDiscounted ? formatPrice(originalPrice, spCurrency) : null;
 
   const previewImages: string[] = [];
+  let thumbnailUrl: string | null = null;
+  let thumbnailSmallUrl: string | null = null;
   let videoPreviewUrl: string | null = null;
-  let modelPreviewUrl: string | null = null;
+  let modelViewerUrl: string | null = null;
   let has3DPreview = false;
 
   if (Array.isArray(raw?.thumbnails)) {
     for (const t of raw.thumbnails) {
-      const candidate = t?.mediaUrl ?? t?.url;
-      if (isAllowedFabMediaUrl(candidate) && !previewImages.includes(candidate)) {
-        previewImages.push(candidate);
-      }
+      const large = pickBestImage(t?.images, 960, 1920, t?.mediaUrl ?? t?.url);
+      const small = pickBestImage(t?.images, 480, 960, t?.mediaUrl ?? t?.url);
+      if (large && !thumbnailUrl) thumbnailUrl = large;
+      if (small && !thumbnailSmallUrl) thumbnailSmallUrl = small;
+      if (large && !previewImages.includes(large)) previewImages.push(large);
     }
   }
   if (Array.isArray(raw?.medias)) {
@@ -305,16 +457,12 @@ function normalizeListing(raw: any): NormalizedFabListing {
       const mType = String(m?.type ?? '').toLowerCase();
       if (mType === 'model') {
         has3DPreview = true;
-        if (isAllowedFabMediaUrl(m?.mediaUrl)) modelPreviewUrl = m.mediaUrl;
+        if (isAllowedFabMediaUrl(m?.mediaUrl)) modelViewerUrl = m.mediaUrl;
       } else if (mType === 'video' && isAllowedFabMediaUrl(m?.mediaUrl)) {
         if (!videoPreviewUrl) videoPreviewUrl = m.mediaUrl;
       } else if (mType === 'image') {
-        const imgs = Array.isArray(m?.images) ? m.images : [];
-        const preferred =
-          imgs.find((im: any) => im?.width >= 640 && im?.width <= 1280)
-          ?? imgs[imgs.length - 1];
-        const candidate = preferred?.url ?? m?.mediaUrl;
-        if (isAllowedFabMediaUrl(candidate) && !previewImages.includes(candidate)) {
+        const candidate = pickBestImage(m?.images, 960, 1920, m?.mediaUrl);
+        if (candidate && !previewImages.includes(candidate)) {
           previewImages.push(candidate);
         }
       }
@@ -338,31 +486,52 @@ function normalizeListing(raw: any): NormalizedFabListing {
     }
   }
 
+  const avgRatingRaw =
+    typeof raw?.ratings?.averageRating === 'number'
+      ? raw.ratings.averageRating
+      : (typeof raw?.averageRating === 'number' ? raw.averageRating : null);
+  const reviewCountRaw =
+    typeof raw?.ratings?.total === 'number'
+      ? raw.ratings.total
+      : (typeof raw?.reviewCount === 'number' ? raw.reviewCount : 0);
+
   const tags: string[] = Array.isArray(raw?.tags)
-    ? raw.tags.map((t: any) => String(t?.name ?? '')).filter(Boolean).slice(0, 12)
+    ? raw.tags.map((t: any) => String(t?.name ?? '')).filter(Boolean).slice(0, 16)
     : [];
 
   return {
     uid,
     title: String(raw?.title ?? 'Asset Fab'),
     creator: String(raw?.user?.sellerName ?? 'Creator Fab'),
-    creatorUrl: isAllowedFabMediaUrl(raw?.user?.profileUrl) ? raw.user.profileUrl : null,
+    creatorAvatarUrl: isAllowedFabMediaUrl(raw?.user?.profileImageUrl) ? raw.user.profileImageUrl : null,
     listingType: String(raw?.listingType ?? '3d-model'),
     prismCategory: inferPrismCategory(raw),
     categoryName: String(raw?.category?.name ?? '3D'),
     categorySlug: String(raw?.category?.slug ?? ''),
-    thumbnailUrl: previewImages[0] ?? null,
-    previewImages: previewImages.slice(0, 8),
+    thumbnailUrl: thumbnailUrl ?? previewImages[0] ?? null,
+    thumbnailSmallUrl: thumbnailSmallUrl ?? thumbnailUrl ?? previewImages[0] ?? null,
+    previewImages: previewImages.slice(0, 14),
     videoPreviewUrl,
     has3DPreview,
-    modelPreviewUrl,
+    modelViewerUrl,
     fabUrl: `${FAB_ORIGIN}/listings/${encodeURIComponent(uid)}`,
     description: stripHtml(raw?.description),
     polyCount,
+    rating: avgRatingRaw !== null && reviewCountRaw > 0 ? Math.round(avgRatingRaw * 10) / 10 : null,
+    reviewCount: reviewCountRaw,
+    publishedAt: typeof raw?.publishedAt === 'string' ? raw.publishedAt : null,
+    isAiGenerated: Boolean(raw?.isAiGenerated),
     tags,
     licenses,
     isFree,
+    isDiscounted,
+    discountPercent,
+    discountEndDate,
+    effectivePrice,
+    originalPrice,
+    currency: spCurrency,
     priceFormatted,
+    originalPriceFormatted,
     formats,
     prismImportableFormats,
   };
@@ -394,6 +563,11 @@ async function fetchFabJson(url: string, init?: RequestInit): Promise<{ status: 
   return { status: res.status, data };
 }
 
+function sanitizeDownloadFilename(name: string): string {
+  const cleaned = name.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_{2,}/g, '_').slice(0, 120);
+  return cleaned || 'fab_asset.zip';
+}
+
 export function createFabRouter(): Router {
   const router = express.Router();
 
@@ -407,7 +581,7 @@ export function createFabRouter(): Router {
           signal: AbortSignal.timeout(6000),
         });
         fabReachable = probe.ok;
-        setCache('fab:ping', fabReachable);
+        setCache('fab:ping', fabReachable, 60_000);
       } catch {
         fabReachable = false;
       }
@@ -422,9 +596,67 @@ export function createFabRouter(): Router {
     });
   });
 
+  /** Curated real featured listings from live Fab API for the Hero showcase banner */
+  router.get('/featured', async (_req: Request, res: Response) => {
+    const cacheKey = 'fab:featured:v3';
+    const cached = getCache<any>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    try {
+      const [envRes, vehRes, topRes, freeRes] = await Promise.all([
+        fetchFabJson(`${FAB_ORIGIN}/i/listings/search?listing_types=3d-model&categories=environments&sort_by=-rating&count=8`, {
+          headers: buildFabHeaders(),
+        }),
+        fetchFabJson(`${FAB_ORIGIN}/i/listings/search?listing_types=3d-model&categories=vehicles-transportation&sort_by=-rating&count=8`, {
+          headers: buildFabHeaders(),
+        }),
+        fetchFabJson(`${FAB_ORIGIN}/i/listings/search?listing_types=3d-model&categories=characters-creatures&sort_by=-rating&count=8`, {
+          headers: buildFabHeaders(),
+        }),
+        fetchFabJson(`${FAB_ORIGIN}/i/listings/search?licenses=cc-by&asset_formats=glb&sort_by=-rating&count=8`, {
+          headers: buildFabHeaders(),
+        }),
+      ]);
+
+      const picks: NormalizedFabListing[] = [];
+      const seen = new Set<string>();
+      const pickBest = (rawList: unknown, max: number) => {
+        if (!Array.isArray(rawList)) return;
+        const normalized = rawList
+          .filter((r) => !r?.isMature)
+          .map((r) => normalizeListing(r))
+          .filter((n) => Boolean(n.uid && n.thumbnailUrl && !seen.has(n.uid)));
+        // Prefer reviewed, high-rated assets so hero slides reflect flagship Fab items
+        normalized.sort((a, b) => {
+          const revDiff = Math.min(b.reviewCount, 50) - Math.min(a.reviewCount, 50);
+          if (revDiff !== 0) return revDiff;
+          return (b.rating ?? 0) - (a.rating ?? 0);
+        });
+        for (const n of normalized.slice(0, max)) {
+          seen.add(n.uid);
+          picks.push(n);
+        }
+      };
+
+      pickBest(envRes.data?.results, 2);
+      pickBest(vehRes.data?.results, 2);
+      pickBest(topRes.data?.results, 1);
+      pickBest(freeRes.data?.results, 1);
+
+      const payload = { ok: true, results: picks.slice(0, 6) };
+      setCache(cacheKey, payload, 5 * 60_000);
+      res.json(payload);
+    } catch {
+      res.status(502).json({ ok: false, results: [], error: 'Falha ao carregar destaques da Fab.' });
+    }
+  });
+
   router.get('/search', async (req: Request, res: Response) => {
     const ip = req.ip || 'local';
-    if (!checkRateLimit(`search:${ip}`, 90, 60_000)) {
+    if (!checkRateLimit(`search:${ip}`, 120, 60_000)) {
       res.status(429).json({ ok: false, error: 'Limite de consultas atingido. Aguarde alguns segundos.' });
       return;
     }
@@ -433,14 +665,16 @@ export function createFabRouter(): Router {
     const category = (typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all') as PrismStoreCategory;
     const format = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'all';
     const license = typeof req.query.license === 'string' ? req.query.license.trim().toLowerCase() : 'all';
-    const isFree = req.query.isFree === '1' || req.query.isFree === 'true';
+    const priceFilter = typeof req.query.priceFilter === 'string'
+      ? req.query.priceFilter.trim().toLowerCase()
+      : (req.query.isFree === '1' || req.query.isFree === 'true' ? 'free' : 'all');
     const has3dPreview = req.query.has3dPreview === '1' || req.query.has3dPreview === 'true';
     const sortRaw = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'relevance';
     const cursor = typeof req.query.cursor === 'string' && CURSOR_RE.test(req.query.cursor) ? req.query.cursor : '';
     const countNum = Math.min(36, Math.max(1, Number.parseInt(String(req.query.count ?? '24'), 10) || 24));
 
     const params = new URLSearchParams();
-    params.set('count', String(countNum));
+    params.set('count', String(Math.min(36, priceFilter === 'free' || priceFilter === 'paid' ? 36 : countNum)));
 
     let effectiveQuery = q;
     switch (category) {
@@ -451,18 +685,29 @@ export function createFabRouter(): Router {
         params.set('listing_types', '3d-model');
         params.set('categories', 'characters-creatures');
         break;
+      case 'environments':
+        params.set('listing_types', '3d-model');
+        params.set('categories', 'environments');
+        break;
+      case 'vehicles':
+        params.set('listing_types', '3d-model');
+        params.set('categories', 'vehicles-transportation');
+        break;
       case 'animations':
         params.set('listing_types', 'animation');
-        break;
-      case 'textures':
-        params.set('listing_types', 'material');
-        if (!effectiveQuery) effectiveQuery = 'seamless pbr texture';
         break;
       case 'materials':
         params.set('listing_types', 'material');
         break;
-      case 'environments':
+      case 'textures':
+        params.set('listing_types', 'material');
+        if (!effectiveQuery) effectiveQuery = 'texture';
+        break;
+      case 'hdri':
         params.set('listing_types', 'hdri');
+        break;
+      case 'vfx':
+        params.set('listing_types', 'vfx');
         break;
       case 'audio':
         params.set('listing_types', 'audio');
@@ -478,24 +723,35 @@ export function createFabRouter(): Router {
     if (format && format !== 'all' && FORMAT_CODE_RE.test(format)) {
       params.set('asset_formats', format);
     }
-    if (isFree) params.set('is_free', '1');
     if (has3dPreview) params.set('has_3d_preview', '1');
-    if (license === 'cc0') params.set('licenses', 'cc0');
-    else if (license === 'cc-by') params.set('licenses', 'cc-by');
+
+    // Only send validated license choices accepted by Fab's API
+    if (license === 'cc-by') params.set('licenses', 'cc-by');
     else if (license === 'standard') params.set('licenses', 'standard');
 
+    // Price filtering using Fab-supported params
+    if (priceFilter === 'discounted') {
+      params.set('is_discounted', '1');
+    }
+
     const sortAllow: Record<string, string> = {
-      relevance: 'relevance',
+      relevance: '',
       newest: '-createdAt',
       popular: '-likesCount',
+      rating: '-rating',
       price_asc: 'price',
+      price_desc: '-price',
     };
-    if (sortRaw && sortAllow[sortRaw] && sortAllow[sortRaw] !== 'relevance') {
-      params.set('sort_by', sortAllow[sortRaw]);
+    const effectiveSort =
+      priceFilter === 'free' && (sortRaw === 'relevance' || sortRaw === 'price_asc')
+        ? 'price'
+        : (sortAllow[sortRaw] ?? '');
+    if (effectiveSort) {
+      params.set('sort_by', effectiveSort);
     }
     if (cursor) params.set('cursor', cursor);
 
-    const cacheKey = `search:${params.toString()}`;
+    const cacheKey = `search:v2:${params.toString()}:${priceFilter}`;
     const cached = getCache<any>(cacheKey);
     if (cached) {
       res.json(cached);
@@ -515,7 +771,17 @@ export function createFabRouter(): Router {
       }
 
       const rawResults = Array.isArray(fabRes.data?.results) ? fabRes.data.results : [];
-      const results = rawResults.map((item: any) => normalizeListing(item));
+      let results = rawResults
+        .filter((item: any) => item && !item.isMature)
+        .map((item: any) => normalizeListing(item));
+
+      // Apply exact client-visible price filtering since Fab's search ignores is_free=1
+      if (priceFilter === 'free') {
+        results = results.filter((r: NormalizedFabListing) => r.isFree || r.effectivePrice <= 0);
+      } else if (priceFilter === 'paid') {
+        results = results.filter((r: NormalizedFabListing) => !r.isFree && r.effectivePrice > 0);
+      }
+
       const payload = {
         ok: true,
         source: 'fab',
@@ -528,7 +794,7 @@ export function createFabRouter(): Router {
     } catch {
       res.status(502).json({
         ok: false,
-        error: 'Não foi possível consultar o catálogo da Epic Games Fab no momento.',
+        error: 'Não foi possível consultar o catálogo oficial da Epic Games Fab no momento.',
         results: [],
       });
     }
@@ -541,7 +807,7 @@ export function createFabRouter(): Router {
       return;
     }
 
-    const cacheKey = `listing:${uid}`;
+    const cacheKey = `listing:v2:${uid}`;
     const cached = getCache<any>(cacheKey);
     if (cached) {
       res.json(cached);
@@ -574,10 +840,161 @@ export function createFabRouter(): Router {
 
       const normalized = normalizeListing(raw);
       const payload = { ok: true, listing: normalized };
-      setCache(cacheKey, payload);
+      setCache(cacheKey, payload, 5 * 60_000);
       res.json(payload);
     } catch {
       res.status(502).json({ ok: false, error: 'Falha ao carregar detalhes do asset na Fab.' });
+    }
+  });
+
+  /** Checks whether Fab authorizes direct download for a specific listing format + file */
+  router.get('/listings/:uid/access', async (req: Request, res: Response) => {
+    const uid = String(req.params.uid ?? '').trim();
+    const format = String(req.query.format ?? '').trim().toLowerCase();
+    const fileUid = String(req.query.fileUid ?? '').trim();
+    if (!UID_RE.test(uid) || !FORMAT_CODE_RE.test(format) || !UID_RE.test(fileUid)) {
+      res.status(400).json({ ok: false, authorized: false, error: 'Parâmetros inválidos.' });
+      return;
+    }
+
+    const cacheKey = `access:${uid}:${format}:${fileUid}`;
+    const cached = getCache<any>(cacheKey);
+    if (cached) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(cached);
+      return;
+    }
+
+    try {
+      const infoUrl = `${FAB_ORIGIN}/i/listings/${encodeURIComponent(uid)}/asset-formats/${encodeURIComponent(format)}/files/${encodeURIComponent(fileUid)}/download-info`;
+      const infoRes = await fetchFabJson(infoUrl, {
+        headers: buildFabHeaders(),
+      });
+      const rawUrl = infoRes.data?.downloadInfo?.[0]?.downloadUrl;
+      const authorized = infoRes.status >= 200 && infoRes.status < 300 && isAllowedFabDownloadUrl(rawUrl);
+      const isDenied = infoRes.status === 401 || infoRes.status === 403;
+
+      const payload = {
+        ok: true,
+        authorized,
+        status: infoRes.status,
+        reason: authorized
+          ? 'Download direto liberado pela Fab.'
+          : isDenied
+            ? 'Este asset é pago ou restrito na Fab. Importe um arquivo local (.glb, .fbx, .obj ou .zip) se já o possuir.'
+            : 'Este formato não permite download direto pela API da Fab.',
+      };
+      setCache(cacheKey, payload, 60_000);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json(payload);
+    } catch {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        authorized: false,
+        reason: 'Não foi possível verificar disponibilidade de download na Fab agora.',
+      });
+    }
+  });
+
+  /** Safe streaming proxy for Fab-authorized downloadable assets (free/CC-BY files) */
+  router.get('/listings/:uid/download', async (req: Request, res: Response) => {
+    const ip = req.ip || 'local';
+    if (!checkRateLimit(`download:${ip}`, 25, 60_000)) {
+      res.status(429).json({ ok: false, error: 'Limite de downloads atingido. Aguarde um momento.' });
+      return;
+    }
+
+    const uid = String(req.params.uid ?? '').trim();
+    const format = String(req.query.format ?? '').trim().toLowerCase();
+    const fileUid = String(req.query.fileUid ?? '').trim();
+    const rawName = String(req.query.name ?? `${format}_asset.zip`);
+    if (!UID_RE.test(uid) || !FORMAT_CODE_RE.test(format) || !UID_RE.test(fileUid)) {
+      res.status(400).json({ ok: false, error: 'Parâmetros de download inválidos.' });
+      return;
+    }
+
+    try {
+      const infoUrl = `${FAB_ORIGIN}/i/listings/${encodeURIComponent(uid)}/asset-formats/${encodeURIComponent(format)}/files/${encodeURIComponent(fileUid)}/download-info`;
+      const infoRes = await fetchFabJson(infoUrl, {
+        headers: buildFabHeaders(),
+      });
+      const signedUrl = infoRes.data?.downloadInfo?.[0]?.downloadUrl;
+
+      if (infoRes.status === 401 || infoRes.status === 403) {
+        res.status(403).json({
+          ok: false,
+          error: 'Este asset é pago ou restrito na Fab e não permite download direto.',
+        });
+        return;
+      }
+      if (infoRes.status < 200 || infoRes.status >= 300 || !isAllowedFabDownloadUrl(signedUrl)) {
+        res.status(403).json({
+          ok: false,
+          error: 'Download direto não autorizado pela Fab para este formato.',
+        });
+        return;
+      }
+
+      const fileRes = await fetch(signedUrl, {
+        headers: { 'User-Agent': BROWSER_UA },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(90_000),
+      });
+
+      if (fileRes.status >= 300 && fileRes.status < 400) {
+        const loc = fileRes.headers.get('location');
+        if (!loc || !isAllowedFabDownloadUrl(loc)) {
+          res.status(502).json({ ok: false, error: 'Redirecionamento de download não permitido.' });
+          return;
+        }
+        const redirectedRes = await fetch(loc, {
+          headers: { 'User-Agent': BROWSER_UA },
+          redirect: 'error',
+          signal: AbortSignal.timeout(90_000),
+        });
+        if (!redirectedRes.ok || !redirectedRes.body) {
+          res.status(502).json({ ok: false, error: `Falha ao baixar arquivo da CDN (${redirectedRes.status}).` });
+          return;
+        }
+        const rLen = Number(redirectedRes.headers.get('content-length') || 0);
+        if (rLen > MAX_DOWNLOAD_BYTES) {
+          res.status(413).json({ ok: false, error: 'Arquivo excede o limite de 120 MB para instalação direta.' });
+          return;
+        }
+        const safeName = sanitizeDownloadFilename(rawName);
+        res.setHeader('Content-Type', redirectedRes.headers.get('content-type') || 'application/octet-stream');
+        res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+        if (rLen > 0) res.setHeader('Content-Length', String(rLen));
+        res.setHeader('Cache-Control', 'no-store');
+        Readable.fromWeb(redirectedRes.body as any).pipe(res);
+        return;
+      }
+
+      if (!fileRes.ok || !fileRes.body) {
+        res.status(502).json({ ok: false, error: `CDN da Fab retornou status ${fileRes.status}.` });
+        return;
+      }
+
+      const contentLen = Number(fileRes.headers.get('content-length') || 0);
+      if (contentLen > MAX_DOWNLOAD_BYTES) {
+        res.status(413).json({
+          ok: false,
+          error: 'Arquivo excede o limite de 120 MB para instalação direta.',
+        });
+        return;
+      }
+
+      const safeName = sanitizeDownloadFilename(rawName);
+      res.setHeader('Content-Type', fileRes.headers.get('content-type') || 'application/octet-stream');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+      if (contentLen > 0) res.setHeader('Content-Length', String(contentLen));
+      res.setHeader('Cache-Control', 'no-store');
+      Readable.fromWeb(fileRes.body as any).pipe(res);
+    } catch {
+      if (!res.headersSent) {
+        res.status(502).json({ ok: false, error: 'Tempo esgotado ou falha ao transferir arquivo autorizado da Fab.' });
+      }
     }
   });
 

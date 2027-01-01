@@ -37,6 +37,11 @@ interface Props {
   onAddClick: () => void;
   screenMode?: boolean;
   onToggleScreenMode?: () => void;
+  leftCollapsed?: boolean;
+  rightCollapsed?: boolean;
+  onToggleLeft?: () => void;
+  onToggleRight?: () => void;
+  hideInlineToolbar?: boolean;
 }
 
 export function ViewportHeaderBar({
@@ -44,6 +49,11 @@ export function ViewportHeaderBar({
   onAddClick,
   screenMode: screenModeProp,
   onToggleScreenMode,
+  leftCollapsed = false,
+  rightCollapsed = false,
+  onToggleLeft,
+  onToggleRight,
+  hideInlineToolbar = false,
 }: Props) {
   const { showKeyboardCommands: showKbd } = usePlatformInput();
   const storeScreenMode = useStudio((s) => s.screenMode);
@@ -213,10 +223,38 @@ export function ViewportHeaderBar({
             <PrismIcons.Plus size={12} />
           </button>
         </div>
+        {(onToggleLeft || onToggleRight) && (
+          <div className="vp-scene-panel-toggles" role="group" aria-label="Painéis laterais">
+            {onToggleLeft && (
+              <button
+                type="button"
+                className={`vp-scene-tab-right${!leftCollapsed ? ' active' : ''}`}
+                title={leftCollapsed ? 'Mostrar Hierarquia e Arquivos' : 'Ocultar Hierarquia e Arquivos'}
+                aria-label={leftCollapsed ? 'Mostrar painel esquerdo' : 'Ocultar painel esquerdo'}
+                aria-pressed={!leftCollapsed}
+                onClick={onToggleLeft}
+              >
+                <PrismIcons.PanelLeft size={12} />
+              </button>
+            )}
+            {onToggleRight && (
+              <button
+                type="button"
+                className={`vp-scene-tab-right${!rightCollapsed ? ' active' : ''}`}
+                title={rightCollapsed ? 'Mostrar Inspector' : 'Ocultar Inspector'}
+                aria-label={rightCollapsed ? 'Mostrar Inspector' : 'Ocultar Inspector'}
+                aria-pressed={!rightCollapsed}
+                onClick={onToggleRight}
+              >
+                <PrismIcons.PanelRight size={12} />
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Viewport Inline Tool Strip */}
-      {workspace !== 'nodes' && (
+      {/* Viewport Inline Tool Strip (hidden when Roblox Studio ribbon hosts the tools) */}
+      {!hideInlineToolbar && workspace !== 'nodes' && (
         <div className="vp-inline-toolbar" role="toolbar" aria-label="Ferramentas da viewport">
           <div className="vp-it-scroll">
             <div className="vp-it-group" role="group" aria-label="Ferramenta de transformação">
@@ -281,14 +319,6 @@ export function ViewportHeaderBar({
             >
               <PrismIcons.SquareDashedCircle size={12} />
             </button>
-            <button
-              type="button"
-              className="vp-it-btn"
-              title={is2d ? 'Levar Cursor 2D para seleção' : 'Levar Cursor 3D para seleção'}
-              onClick={() => snapCursorToSelection()}
-            >
-              <PrismIcons.Target size={12} />
-            </button>
           </div>
 
           <span className="vp-it-sep" aria-hidden="true" />
@@ -325,7 +355,6 @@ export function ViewportHeaderBar({
               className={`vp-it-btn${showColliders ? ' active' : ''}`}
               title={showColliders ? 'Ocultar colisores' : 'Mostrar colisores'}
               onClick={() => setShowColliders(!showColliders)}
-              style={showColliders ? { color: '#14d8b4' } : undefined}
             >
               <EditorToolIcon name="CollisionShape3D" size={14} />
             </button>
@@ -406,6 +435,14 @@ export function ViewportHeaderBar({
               <span>{is2d && p.value === 'cursor' ? 'Cursor 2D' : p.label}</span>
             </button>
           ))}
+          <button
+            type="button"
+            className="menu-row"
+            onClick={() => { snapCursorToSelection(); setPopOpen(null); }}
+          >
+            <PrismIcons.Target size={13} />
+            <span>{is2d ? 'Levar Cursor 2D à seleção' : 'Levar Cursor 3D à seleção'}</span>
+          </button>
           <div className="menu-sep" />
           <div className="menu-title">Dimensão da Cena</div>
           <button type="button" className="menu-row" onClick={() => { setEngineMode('3d'); setPopOpen(null); }}>

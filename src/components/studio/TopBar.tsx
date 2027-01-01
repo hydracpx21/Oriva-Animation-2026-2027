@@ -9,7 +9,6 @@ import { filterObjectsForMode } from '../../engine/scene/modeIsolation';
 import { useSettings } from '../../settings/settingsStore';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
-import { Brand } from '../ui/Brand';
 import { Modal } from '../ui/controls';
 import { openAboutLegal } from '../../data/aboutLegalDocs';
 import { useCollab } from '../../store/collabStore';
@@ -185,7 +184,7 @@ export function TopBar({
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(document.fullscreenElement));
 
   const barRef = useRef<HTMLDivElement>(null);
-  const triggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const tool = useStudio((s) => s.tool);
 
   useEffect(() => {
     const close = (e: PointerEvent) => {
@@ -212,28 +211,9 @@ export function TopBar({
   }, []);
 
   const positionMenu = (cat: MenuCategoryId) => {
-    const btn = triggerRefs.current[cat];
-    if (!btn) return;
-    const r = btn.getBoundingClientRect();
-    const width = 264;
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
-    setMenuPos({ top: r.bottom + 4, left });
+    void cat;
   };
-
-  const toggleMenu = (cat: MenuCategoryId) => {
-    if (openMenu === cat) {
-      setOpenMenu(null);
-      return;
-    }
-    positionMenu(cat);
-    setOpenMenu(cat);
-  };
-
-  const hoverMenu = (cat: MenuCategoryId) => {
-    if (!openMenu || openMenu === cat) return;
-    positionMenu(cat);
-    setOpenMenu(cat);
-  };
+  void positionMenu;
 
   const selectedObjects = (project?.objects ?? []).filter((o) => selection.objectIds.includes(o.id));
   const activeCameraId =
@@ -605,243 +585,464 @@ export function TopBar({
     }
   };
 
+  const [ribbonTab, setRibbonTab] = useState<'home' | 'model' | 'avatar' | 'ui' | 'script' | 'plugins'>('home');
+  const [menuDropdownOpen, setMenuDropdownOpen] = useState(false);
+
+  const openDockTab = (tab: 'console' | 'profiler' | 'audio' | 'anim' | 'shader') => {
+    setBottomTab(tab);
+    window.dispatchEvent(new CustomEvent('prism:open-dock', { detail: { tab } }));
+  };
+
+  const handleTopDelete = () => {
+    const hasGeoSel = mode === 'edit' && (selection.faces.length > 0 || selection.edges.length > 0 || selection.vertices.length > 0);
+    if (selectedCollider) {
+      removeObjectCollider(selectedCollider.objectId, selectedCollider.colliderId);
+      setSelectedCollider(null);
+      return;
+    }
+    if (hasGeoSel) {
+      deleteGeometrySelection();
+      return;
+    }
+    if (selection.objectIds.length > 0) {
+      deleteSelected();
+    }
+  };
+
+  const openAddNode = () => {
+    const btn = document.querySelector<HTMLElement>('[data-add-object]');
+    if (btn) btn.click();
+    else window.dispatchEvent(new CustomEvent('prism:open-add-modal'));
+  };
+
+  const canDelete = Boolean(selectedCollider) || selection.objectIds.length > 0;
+  const openCategoryMenu = (cat: MenuCategoryId, e: React.MouseEvent<HTMLButtonElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const width = 264;
+    const left = Math.max(8, Math.min(r.right + 4, window.innerWidth - width - 8));
+    setMenuPos({ top: Math.max(8, Math.min(r.top, window.innerHeight - 400)), left });
+    setOpenMenu(cat);
+  };
+
+  const RibbonBtn = ({
+    label,
+    icon: Icon,
+    onClick,
+    active,
+    disabled,
+    title,
+    accent,
+  }: {
+    label: string;
+    icon: any;
+    onClick: () => void;
+    active?: boolean;
+    disabled?: boolean;
+    title?: string;
+    accent?: 'blue' | 'amber' | 'red' | 'green';
+  }) => (
+    <button
+      type="button"
+      className={`rbs-btn${active ? ' active' : ''}${accent ? ` is-${accent}` : ''}`}
+      onClick={onClick}
+      disabled={disabled}
+      title={title ?? label}
+      aria-pressed={active}
+    >
+      <span className="rbs-btn-icon"><Icon size={18} /></span>
+      <span className="rbs-btn-label">{label}</span>
+    </button>
+  );
+
+  const RIBBON_TABS: Array<{ id: typeof ribbonTab; label: string }> = [
+    { id: 'home', label: 'Início' },
+    { id: 'model', label: 'Modelo' },
+    { id: 'avatar', label: 'Avatar' },
+    { id: 'ui', label: 'UI' },
+    { id: 'script', label: 'Script' },
+    { id: 'plugins', label: 'Plugins' },
+  ];
+
   return (
-    <header className="topbar topbar-two-row" ref={barRef}>
-      {/* Row 1: PRISM Brand + Menu Categories | Models + Settings */}
-      <div className="topbar-strip">
-        <Brand compact />
-
-        <div className="menubar" role="menubar" aria-label="Menus do Prism Engine">
-          {visibleMenuCategories.map((c) => (
-            <div className="menu-item" key={c.id}>
-              <button
-                ref={(el) => { triggerRefs.current[c.id] = el; }}
-                type="button"
-                role="menuitem"
-                aria-haspopup="menu"
-                aria-expanded={openMenu === c.id}
-                className={`menu-trigger${openMenu === c.id ? ' open' : ''}`}
-                onClick={() => toggleMenu(c.id)}
-                onMouseEnter={() => hoverMenu(c.id)}
-              >
-                {t(c.labelKey)}
-              </button>
-            </div>
-          ))}
-        </div>
-
-        <span className="topbar-strip-spacer" aria-hidden="true" />
-
-        <div className="topbar-strip-actions">
-          <div className="topbar-collab-group" role="group" aria-label="Plugins e Colaboração">
+    <header className="topbar topbar-two-row rbs-topbar" ref={barRef}>
+      {/* Row 1: Test/Menu + Play Transport | Centered Ribbon Tabs | Collaborate + Actions */}
+      <div className="topbar-strip rbs-strip">
+        <div className="rbs-strip-left">
+          <div className="rbs-menu-anchor">
             <button
               type="button"
-              className="topbar-tool-btn"
-              title="Plugins"
-              onClick={() => onOpenExtensions?.('extensions')}
+              className={`rbs-test-btn${menuDropdownOpen || openMenu ? ' open' : ''}`}
+              title="Menus do PRISM ENGINE"
+              onClick={() => {
+                if (menuDropdownOpen) {
+                  setMenuDropdownOpen(false);
+                  setOpenMenu(null);
+                } else {
+                  setMenuDropdownOpen(true);
+                  setOpenMenu(null);
+                }
+              }}
             >
-              <PrismIcons.Puzzle size={12} />
-              <span className="tb-hide-md">Plugins</span>
+              <span>Menu</span>
+              <PrismIcons.ChevronDown size={11} />
             </button>
-            <button
-              type="button"
-              className={`topbar-tool-btn${collabStatus === 'connected' ? ' is-online' : collabStatus === 'reconnecting' || collabStatus === 'waiting_approval' ? ' is-warn' : ''}`}
-              title={
-                collabTeam
-                  ? `Colaboração Online · ${collabTeam.onlineCount}/${collabTeam.maxMembers} online · Código ${collabTeam.inviteCode}`
-                  : 'Colaboração Online'
-              }
-              onClick={() => onOpenExtensions?.('collab')}
-            >
-              <span className={`collab-dot is-${collabStatus}`} aria-hidden="true" />
-              <PrismIcons.Persons size={12} />
-              <span className="tb-hide-md">Colaboração</span>
-              {pendingReqCount > 0 && (
-                <span className="collab-req-badge" title={`${pendingReqCount} solicitação(ões) pendente(s)`}>
-                  {pendingReqCount}
-                </span>
-              )}
-            </button>
-            {collabTeam && collabTeam.members.length > 0 && (
-              <button
-                type="button"
-                className="collab-avatar-stack"
-                title={collabTeam.members.map((m) => `${m.nick}${m.online ? '' : ' (offline)'}`).join(', ')}
-                onClick={() => onOpenExtensions?.('collab')}
+            {menuDropdownOpen && (
+              <div
+                className="menu-pop menu-pop-portal rbs-main-menu"
+                role="menu"
+                style={{ position: 'fixed', top: 34, left: 8, width: 196 }}
+                onPointerDown={(e) => e.stopPropagation()}
               >
-                {collabTeam.members.slice(0, 10).map((m) => (
-                  <CollabAvatar
-                    key={m.id}
-                    name={m.nick}
-                    color={m.color}
-                    offline={!m.online}
-                    title={`${m.nick}${m.role === 'owner' ? ' (Owner)' : ''}${m.online ? ' · Online' : ' · Offline'}`}
-                  />
+                <div className="menu-title">PRISM ENGINE</div>
+                {visibleMenuCategories.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    role="menuitem"
+                    className={`menu-row${openMenu === c.id ? ' active' : ''}`}
+                    onClick={(e) => openCategoryMenu(c.id, e)}
+                    onMouseEnter={(e) => openCategoryMenu(c.id, e)}
+                  >
+                    <span>{t(c.labelKey)}</span>
+                    <span className="spacer" />
+                    <PrismIcons.ChevronRight size={11} />
+                  </button>
                 ))}
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            className={`topbar-lib-btn${workspace === 'store' ? ' active' : ''}`}
-            title="PRISM Asset Store (Epic Games Fab)"
-            onClick={() => (workspace === 'store' ? closeAssetStore() : openAssetStore())}
-          >
-            <PrismIcons.Boxes3 size={12} />
-            <span className="tb-hide-md">{t('topModels')}</span>
-          </button>
-          <button
-            type="button"
-            className="iconbtn tb-btn"
-            title={t('settings')}
-            onClick={() => setSettingsOpen(true)}
-          >
-            <PrismIcons.Settings size={13} />
-          </button>
-        </div>
-      </div>
-
-      {/* Row 2: Quick Tools & Workspaces | Play Cluster | Projects & Save Actions */}
-      <div className="topbar-main">
-        <div className="topbar-left">
-          <div className="tb-group" role="group" aria-label="Histórico">
-            <button type="button" className="iconbtn tb-btn" title={showKbd ? 'Desfazer (Ctrl+Z)' : 'Desfazer'} disabled={!past} onClick={undo}>
-              <PrismIcons.Undo size={13} />
-            </button>
-            <button type="button" className="iconbtn tb-btn" title={showKbd ? 'Refazer (Ctrl+Shift+Z)' : 'Refazer'} disabled={!future} onClick={redo}>
-              <PrismIcons.Redo size={13} />
-            </button>
-          </div>
-
-          <span className="tb-sep" aria-hidden="true" />
-
-          {(() => {
-            const hasGeoSel = mode === 'edit' && (selection.faces.length > 0 || selection.edges.length > 0 || selection.vertices.length > 0);
-            const canDelete = Boolean(selectedCollider) || selection.objectIds.length > 0;
-            const deleteTitle = selectedCollider
-              ? 'Excluir colisor selecionado'
-              : hasGeoSel
-                ? (showKbd ? 'Excluir geometria selecionada (Del)' : 'Excluir geometria selecionada')
-                : selection.objectIds.length > 1
-                  ? (showKbd ? `Excluir ${selection.objectIds.length} objetos selecionados (Del)` : `Excluir ${selection.objectIds.length} objetos selecionados`)
-                  : selection.objectIds.length === 1
-                    ? (showKbd ? 'Excluir objeto selecionado (Del)' : 'Excluir objeto selecionado')
-                    : 'Excluir selecionado';
-            const handleTopDelete = () => {
-              if (selectedCollider) {
-                removeObjectCollider(selectedCollider.objectId, selectedCollider.colliderId);
-                setSelectedCollider(null);
-                return;
-              }
-              if (hasGeoSel) {
-                deleteGeometrySelection();
-                return;
-              }
-              if (selection.objectIds.length > 0) {
-                deleteSelected();
-              }
-            };
-            return (
-              <div className="tb-group" role="group" aria-label="Ações de seleção">
+                <div className="menu-sep" />
                 <button
                   type="button"
-                  className="iconbtn tb-btn tb-danger-btn"
-                  title={deleteTitle}
-                  aria-label={deleteTitle}
-                  disabled={!canDelete}
-                  onClick={handleTopDelete}
+                  role="menuitem"
+                  className="menu-row"
+                  onClick={() => { setMenuDropdownOpen(false); setOpenMenu(null); onBack(); }}
                 >
-                  <PrismIcons.Trash size={13} />
+                  <PrismIcons.FolderOpen size={13} />
+                  <span>{t('supportBack')}</span>
                 </button>
               </div>
-            );
-          })()}
-
-          <span className="tb-sep" aria-hidden="true" />
-
-          <div className="tb-group tb-dim-switch" role="group" aria-label="Modo 2D ou 3D">
-            <button
-              type="button"
-              className={engineMode === '2d' ? 'active dim-2d' : ''}
-              title="Alternar para cena 2D (Ortográfico XY)"
-              onClick={() => setEngineMode('2d')}
-            >
-              <PrismIcons.Square size={10} />
-              <span>2D</span>
-            </button>
-            <button
-              type="button"
-              className={engineMode === '3d' ? 'active dim-3d' : ''}
-              title="Alternar para cena 3D (Perspectiva XYZ)"
-              onClick={() => setEngineMode('3d')}
-            >
-              <PrismIcons.Cube size={10} />
-              <span>3D</span>
-            </button>
+            )}
           </div>
-        </div>
 
-        <div className="topbar-right">
-          <div className="topbar-play-cluster" role="group" aria-label="Execução do jogo">
+          <div className="rbs-transport" role="group" aria-label="Execução do jogo">
             <button
               type="button"
-              className={`topbar-play-btn${isPlaying ? ' is-active' : ''}`}
+              className={`rbs-play-ico${isPlaying ? ' active' : ''}`}
               title={showKbd ? `${t('topPlay')} (Espaço)` : t('topPlay')}
               aria-pressed={isPlaying}
               onClick={startPlay}
             >
-              <PrismIcons.Play size={11} />
-              <span>{t('topPlay')}</span>
+              <PrismIcons.Play size={13} />
             </button>
             <button
               type="button"
-              className={`topbar-pause-btn${isPaused ? ' is-active' : ''}`}
+              className={`rbs-pause-ico${isPaused ? ' active' : ''}`}
               title={showKbd ? `${t('topPause')} (Espaço)` : t('topPause')}
               aria-pressed={isPaused}
               disabled={!isPlaying}
               onClick={pausePlay}
             >
-              <PrismIcons.Pause size={11} />
-              <span>{t('topPause')}</span>
+              <PrismIcons.Pause size={13} />
             </button>
             <button
               type="button"
-              className={`topbar-stop-btn${playStatus !== 'stopped' ? ' is-ready' : ''}`}
+              className={`rbs-stop-ico${playStatus !== 'stopped' ? ' ready' : ''}`}
               title={showKbd ? `${t('topStop')} (Esc)` : t('topStop')}
               disabled={playStatus === 'stopped'}
               onClick={stopPlay}
             >
-              <PrismIcons.Stop size={10} />
-              <span>{t('topStop')}</span>
+              <PrismIcons.Stop size={11} />
             </button>
             <button
               type="button"
-              className="topbar-restart-btn"
-              title="Restart"
+              className="rbs-restart-ico"
+              title="Reiniciar execução"
               onClick={restartPlay}
             >
-              <PrismIcons.Refresh size={11} />
+              <PrismIcons.Refresh size={12} />
             </button>
           </div>
+        </div>
 
-          <button type="button" className="btn primary tb-save-btn" onClick={onSave} title={showKbd ? `${t('topSave')} (Ctrl+S)` : t('topSave')}>
-            <PrismIcons.FileArrowDown size={12} />
-            <span>{t('topSave')}</span>
+        <nav className="rbs-tabs" role="tablist" aria-label="Abas do editor">
+          {RIBBON_TABS.map((rt) => (
+            <button
+              key={rt.id}
+              type="button"
+              role="tab"
+              aria-selected={ribbonTab === rt.id}
+              className={`rbs-tab${ribbonTab === rt.id ? ' active' : ''}`}
+              onClick={() => setRibbonTab(rt.id)}
+            >
+              {rt.label}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="rbs-tab rbs-tab-add"
+            title="Adicionar objeto ou nó à cena"
+            aria-label="Adicionar objeto ou nó à cena"
+            onClick={openAddNode}
+          >
+            <PrismIcons.Plus size={12} />
+          </button>
+        </nav>
+
+        <div className="rbs-strip-right">
+          <button
+            type="button"
+            className={`rbs-collab-pill${collabStatus === 'connected' ? ' is-online' : ''}`}
+            title={
+              collabTeam
+                ? `Colaboração Online · ${collabTeam.onlineCount}/${collabTeam.maxMembers} online · Código ${collabTeam.inviteCode}`
+                : 'Colaboração Online'
+            }
+            onClick={() => onOpenExtensions?.('collab')}
+          >
+            <PrismIcons.Persons size={12} />
+            <span className="tb-hide-md">Colaborar</span>
+            {pendingReqCount > 0 && (
+              <span className="collab-req-badge">{pendingReqCount}</span>
+            )}
+          </button>
+          {collabTeam && collabTeam.members.length > 0 && (
+            <button
+              type="button"
+              className="collab-avatar-stack"
+              title={collabTeam.members.map((m) => `${m.nick}${m.online ? '' : ' (offline)'}`).join(', ')}
+              onClick={() => onOpenExtensions?.('collab')}
+            >
+              {collabTeam.members.slice(0, 6).map((m) => (
+                <CollabAvatar
+                  key={m.id}
+                  name={m.nick}
+                  color={m.color}
+                  offline={!m.online}
+                  title={`${m.nick}${m.role === 'owner' ? ' (Owner)' : ''}${m.online ? ' · Online' : ' · Offline'}`}
+                />
+              ))}
+            </button>
+          )}
+          <button
+            type="button"
+            className={`rbs-ico-btn${workspace === 'store' ? ' active' : ''}`}
+            title="PRISM Asset Store (Epic Games Fab)"
+            aria-label="PRISM Asset Store"
+            onClick={() => (workspace === 'store' ? closeAssetStore() : openAssetStore())}
+          >
+            <PrismIcons.Boxes3 size={14} />
+          </button>
+          <button
+            type="button"
+            className="rbs-ico-btn"
+            title={showKbd ? `${t('topSave')} (Ctrl+S)` : t('topSave')}
+            aria-label={t('topSave')}
+            onClick={onSave}
+          >
+            <PrismIcons.Save size={14} />
+          </button>
+          <button
+            type="button"
+            className="rbs-ico-btn"
+            title={t('settings')}
+            aria-label={t('settings')}
+            onClick={() => setSettingsOpen(true)}
+          >
+            <PrismIcons.Settings size={14} />
           </button>
         </div>
       </div>
 
-      {/* Individual Dropdown Menu Portal */}
+      {/* Row 2: Roblox Studio Big Icon-Above-Label Ribbon */}
+      <div className="topbar-main rbs-ribbon" role="toolbar" aria-label="Ferramentas da aba ativa">
+        <div className="rbs-ribbon-scroll">
+          {/* Core Transform group matching Roblox Studio left section */}
+          <div className="rbs-group">
+            <RibbonBtn
+              label="Selecionar"
+              icon={PrismIcons.Compass}
+              active={tool === 'select'}
+              onClick={() => setTool('select')}
+            />
+            <RibbonBtn
+              label="Mover"
+              icon={PrismIcons.Move}
+              active={tool === 'move'}
+              title={showKbd ? 'Mover (G)' : 'Mover'}
+              onClick={() => setTool('move')}
+            />
+            <RibbonBtn
+              label="Escalar"
+              icon={PrismIcons.Expand}
+              active={tool === 'scale'}
+              title={showKbd ? 'Escalar (S)' : 'Escalar'}
+              onClick={() => setTool('scale')}
+            />
+            <RibbonBtn
+              label="Girar"
+              icon={PrismIcons.Redo}
+              active={tool === 'rotate'}
+              title={showKbd ? 'Girar (R)' : 'Girar'}
+              onClick={() => setTool('rotate')}
+            />
+            <RibbonBtn
+              label={transformSpace === 'world' ? 'Global' : 'Local'}
+              icon={PrismIcons.Globe}
+              active={transformSpace === 'local'}
+              title={`Espaço de transformação: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
+              onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
+            />
+          </div>
+
+          <span className="rbs-sep" aria-hidden="true" />
+
+          {/* Stacked Snap & Grid Controls (exact Roblox Studio double-row pills) */}
+          <div className="rbs-snap-stack">
+            <label className="rbs-snap-row" title="Ativar/desativar encaixe (Snap)">
+              <input
+                type="checkbox"
+                checked={snap}
+                onChange={(e) => setSnap(e.target.checked)}
+              />
+              <span className={`rbs-snap-pill${snap ? ' active' : ''}`}>
+                <PrismIcons.Move size={10} />
+                <span>{snap ? 'Snap ON' : 'Snap OFF'}</span>
+              </span>
+            </label>
+            <label className="rbs-snap-row" title="Exibir/ocultar grade do piso">
+              <input
+                type="checkbox"
+                checked={showGrid}
+                onChange={(e) => setShowGrid(e.target.checked)}
+              />
+              <span className={`rbs-snap-pill${showGrid ? ' active' : ''}`}>
+                <PrismIcons.LayoutCells size={10} />
+                <span>{showGrid ? 'Grade ON' : 'Grade OFF'}</span>
+              </span>
+            </label>
+          </div>
+
+          <span className="rbs-sep" aria-hidden="true" />
+
+          {/* Contextual tools per active Ribbon tab */}
+          {ribbonTab === 'home' && (
+            <div className="rbs-group">
+              <RibbonBtn label="Desfazer" icon={PrismIcons.Undo} disabled={!past} onClick={undo} title={showKbd ? 'Desfazer (Ctrl+Z)' : 'Desfazer'} />
+              <RibbonBtn label="Refazer" icon={PrismIcons.Redo} disabled={!future} onClick={redo} title={showKbd ? 'Refazer (Ctrl+Shift+Z)' : 'Refazer'} />
+              <span className="rbs-sep" aria-hidden="true" />
+              <RibbonBtn
+                label={is2d ? 'Cena 2D' : 'Cena 3D'}
+                icon={is2d ? PrismIcons.Square : PrismIcons.Cube}
+                active
+                accent="blue"
+                title={`Alternar entre 2D e 3D (atual: ${is2d ? '2D' : '3D'})`}
+                onClick={() => setEngineMode(is2d ? '3d' : '2d')}
+              />
+              <RibbonBtn label="Importar" icon={PrismIcons.Upload} onClick={is2d ? () => onAddImage2D?.() : onImportModel} />
+              <RibbonBtn label="Duplicar" icon={PrismIcons.Copy} disabled={!selection.objectIds.length} onClick={duplicateSelected} />
+              <RibbonBtn label="Excluir" icon={PrismIcons.Trash} disabled={!canDelete} onClick={handleTopDelete} accent={canDelete ? 'red' : undefined} />
+              <span className="rbs-sep" aria-hidden="true" />
+              <RibbonBtn label="Focar" icon={PrismIcons.Target} onClick={() => getViewportRenderer()?.focusSelection()} title={showKbd ? 'Focar seleção (F)' : 'Focar seleção'} />
+              <RibbonBtn label="Colisores" icon={PrismIcons.ShieldCheck} active={showColliders} onClick={() => setShowColliders(!showColliders)} />
+              <RibbonBtn label="Tela Cheia" icon={PrismIcons.Expand} active={effectiveFullscreen} onClick={toggleFullscreen} />
+              <RibbonBtn label="Projetos" icon={PrismIcons.FolderOpen} onClick={onBack} />
+            </div>
+          )}
+
+          {ribbonTab === 'model' && (
+            <div className="rbs-group">
+              <RibbonBtn label="Cubo" icon={PrismIcons.Cube} onClick={() => addPrimitive('cube')} />
+              <RibbonBtn label="Esfera" icon={PrismIcons.Circle} onClick={() => addPrimitive('sphere')} />
+              <RibbonBtn label="Plano" icon={PrismIcons.LayoutCells} onClick={() => addPrimitive('plane')} />
+              <RibbonBtn label="Cilindro" icon={PrismIcons.Circle} onClick={() => addPrimitive('cylinder')} />
+              <RibbonBtn label="Luz" icon={PrismIcons.Sun} onClick={() => addLight('directional')} />
+              <RibbonBtn label="Câmera" icon={PrismIcons.Camera} onClick={() => addCamera(is2d ? undefined : 'camera3d')} />
+              <span className="rbs-sep" aria-hidden="true" />
+              {!is2d && (
+                <>
+                  <RibbonBtn label="Edição" icon={PrismIcons.Frame} active={mode === 'edit'} onClick={() => setMode(mode === 'edit' ? 'object' : 'edit')} />
+                  <RibbonBtn label="Escultura" icon={PrismIcons.Brush} active={workspace === 'sculpt'} onClick={() => setWorkspace('sculpt')} />
+                  <RibbonBtn label="Terreno" icon={PrismIcons.Terrain} active={mode === 'terrain'} onClick={enterTerrainMode} />
+                </>
+              )}
+              <RibbonBtn label="Material" icon={PrismIcons.Palette} active={shading === 'material'} onClick={() => setShading('material')} />
+              <RibbonBtn label="Sólido" icon={PrismIcons.Cube} active={shading === 'solid'} onClick={() => setShading('solid')} />
+              <RibbonBtn label="Arame" icon={PrismIcons.LayoutCells} active={shading === 'wireframe'} onClick={() => setShading('wireframe')} />
+              <RibbonBtn label="Render" icon={PrismIcons.Sun} active={shading === 'rendered'} onClick={() => setShading('rendered')} />
+            </div>
+          )}
+
+          {ribbonTab === 'avatar' && (
+            <div className="rbs-group">
+              <RibbonBtn label="Personagem" icon={PrismIcons.Person} accent="amber" onClick={addCharacter} />
+              <RibbonBtn label="Esqueleto" icon={PrismIcons.PersonRig} accent="amber" onClick={addArmature} />
+              <RibbonBtn label="Rig / Pose" icon={PrismIcons.Compass} active={workspace === 'rig'} onClick={() => setWorkspace('rig')} />
+              <RibbonBtn label="Animação" icon={PrismIcons.Filmstrip} onClick={() => openDockTab('anim')} />
+              <span className="rbs-sep" aria-hidden="true" />
+              <RibbonBtn label="VFX" icon={PrismIcons.Flame} onClick={() => addVfx({ openEditor: true })} />
+              <RibbonBtn label="Partículas" icon={PrismIcons.Cloud} onClick={addParticles} />
+              <RibbonBtn label="Tecido" icon={PrismIcons.Layers} onClick={addCloth} />
+              <RibbonBtn label="Cabelo" icon={PrismIcons.Brush} onClick={addHair} />
+            </div>
+          )}
+
+          {ribbonTab === 'ui' && (
+            <div className="rbs-group">
+              <RibbonBtn label="Texto" icon={PrismIcons.FileText} onClick={() => addUi2D('label', selection.objectIds[0] ?? null)} />
+              <RibbonBtn label="Botão" icon={PrismIcons.Square} onClick={() => addUi2D('button', selection.objectIds[0] ?? null)} />
+              <RibbonBtn label="Painel" icon={PrismIcons.LayoutCells} onClick={() => addUi2D('panel', selection.objectIds[0] ?? null)} />
+              <RibbonBtn label="Barra" icon={PrismIcons.Sliders} onClick={() => addUi2D('progress_bar', selection.objectIds[0] ?? null)} />
+              <RibbonBtn label="Imagem" icon={PrismIcons.Picture} onClick={() => addUi2D('texture_rect', selection.objectIds[0] ?? null)} />
+              <RibbonBtn label="VBox" icon={PrismIcons.Layers} onClick={() => addUi2D('vbox', selection.objectIds[0] ?? null)} />
+              <RibbonBtn label="HBox" icon={PrismIcons.Layers} onClick={() => addUi2D('hbox', selection.objectIds[0] ?? null)} />
+              <span className="rbs-sep" aria-hidden="true" />
+              <RibbonBtn label="Sprite 2D" icon={PrismIcons.Picture} onClick={() => onAddImage2D?.()} />
+              <RibbonBtn label="Overlay" icon={PrismIcons.Eye} active={showOverlays} onClick={() => setShowOverlays(!showOverlays)} />
+            </div>
+          )}
+
+          {ribbonTab === 'script' && (
+            <div className="rbs-group">
+              <RibbonBtn label="PRISM Script" icon={PrismIcons.Code} onClick={() => openPsEditor()} />
+              <RibbonBtn label="Visual" icon={PrismIcons.NodesRight} onClick={openBlueprintWorkspace} />
+              <RibbonBtn label="Editor Nós" icon={PrismIcons.NodesRight} active={workspace === 'nodes'} onClick={() => setWorkspace(workspace === 'nodes' ? 'layout' : 'nodes')} />
+              <span className="rbs-sep" aria-hidden="true" />
+              <RibbonBtn label="Saída" icon={PrismIcons.Terminal} active={bottomTab === 'console'} onClick={() => openDockTab('console')} />
+              <RibbonBtn label="Depurador" icon={PrismIcons.Bug} active={bottomTab === 'profiler'} onClick={() => openDockTab('profiler')} />
+              <RibbonBtn label="Áudio" icon={PrismIcons.Volume} active={bottomTab === 'audio'} onClick={() => openDockTab('audio')} />
+              <RibbonBtn label="Shader" icon={PrismIcons.Droplet} active={bottomTab === 'shader'} onClick={() => openDockTab('shader')} />
+            </div>
+          )}
+
+          {ribbonTab === 'plugins' && (
+            <div className="rbs-group">
+              <RibbonBtn label="Plugins" icon={PrismIcons.Puzzle} onClick={() => onOpenExtensions?.('extensions')} />
+              <RibbonBtn label="Exportar" icon={PrismIcons.Box} onClick={() => onOpenExportDialog?.()} />
+              <RibbonBtn label="Snapshot" icon={PrismIcons.Picture} onClick={onRenderImage} />
+              <RibbonBtn label="Skybox" icon={PrismIcons.Sun} onClick={onImportSkybox} />
+              <RibbonBtn label="Projetos" icon={PrismIcons.FolderOpen} onClick={onBack} />
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Category Submenu Portal (opened from Menu dropdown) */}
       {openMenu && menuPos && createPortal(
         <div
           className="menu-pop menu-pop-portal"
           role="menu"
           aria-label={openMenu}
           style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: 264, maxHeight: 'min(76vh, 560px)' }}
+          onPointerDown={(e) => e.stopPropagation()}
         >
           {renderMenuContent(openMenu)}
         </div>,
         document.body,
+      )}
+
+      {menuDropdownOpen && (
+        <div
+          className="rbs-menu-backdrop"
+          onPointerDown={() => { setMenuDropdownOpen(false); setOpenMenu(null); }}
+        />
       )}
 
       {helpModal === 'shortcuts' && showKbd && (
@@ -860,7 +1061,6 @@ export function TopBar({
           </div>
         </Modal>
       )}
-
     </header>
   );
 }

@@ -5,7 +5,7 @@ import { clock } from '../../store/clock';
 import { usePlayMode } from '../../store/playMode';
 import { TopBar } from './TopBar';
 import { Outliner } from './Outliner';
-import { FilesSidePanel } from './FilesSidePanel';
+import { ProjectFilesPanel } from './ProjectFilesPanel';
 import { ViewportHeaderBar } from './ViewportHeaderBar';
 import { Viewport } from './Viewport';
 import { Inspector } from './Inspector';
@@ -39,6 +39,36 @@ import { getImportOptionsFromSettings, useSettings } from '../../settings/settin
 import { Modal, Toast, useToast } from '../ui/controls';
 import { useFullscreenEditor } from '../../hooks/useFullscreenEditor';
 
+const STUDIO_LAYOUT_KEY = 'prism:editor:layout:v1';
+
+function defaultStudioLayout() {
+  return {
+    rightWidth: Math.round(Math.max(256, Math.min(312, window.innerWidth * 0.22))),
+    rightSplitPct: 52,
+    rightCollapsed: false,
+  };
+}
+
+function readStudioLayout() {
+  const defaults = defaultStudioLayout();
+  try {
+    const raw = window.localStorage.getItem(STUDIO_LAYOUT_KEY);
+    if (!raw) return defaults;
+    const p = JSON.parse(raw) as Partial<typeof defaults>;
+    return {
+      rightWidth: typeof p.rightWidth === 'number' && Number.isFinite(p.rightWidth)
+        ? Math.max(220, Math.min(480, Math.round(p.rightWidth)))
+        : defaults.rightWidth,
+      rightSplitPct: typeof p.rightSplitPct === 'number' && Number.isFinite(p.rightSplitPct)
+        ? Math.max(24, Math.min(76, Math.round(p.rightSplitPct)))
+        : defaults.rightSplitPct,
+      rightCollapsed: Boolean(p.rightCollapsed),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: () => void }) {
   const project = useStudio((s) => s.project);
   const workspace = useStudio((s) => s.workspace);
@@ -54,7 +84,7 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
   const [extModalTab, setExtModalTab] = useState<'extensions' | 'collab' | null>(null);
   const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
   const [showExit, setShowExit] = useState(false);
-  const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('minimized');
+  const [dockMode, setDockMode] = useState<'minimized' | 'open' | 'closed'>('closed');
   const [runnerWindowMode, setRunnerWindowMode] = useState<PlayRunnerWindowMode>('windowed');
   const [runnerAspect, setRunnerAspect] = useState<PlayRunnerAspect>('free');
   const { isFullscreen: editorFullscreen, toggleFullscreen } = useFullscreenEditor(false);
@@ -74,12 +104,37 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
       setRunnerWindowMode('windowed');
     }
   }, [playStatus]);
-  const [leftWidth, setLeftWidth] = useState(() => Math.round(Math.max(210, Math.min(284, window.innerWidth * 0.205))));
-  const [rightWidth, setRightWidth] = useState(() => Math.round(Math.max(236, Math.min(316, window.innerWidth * 0.22))));
-  const [leftSplitPct, setLeftSplitPct] = useState(50);
-  const leftColRef = useRef<HTMLDivElement>(null);
+  const initialLayoutRef = useRef<ReturnType<typeof readStudioLayout> | null>(null);
+  if (!initialLayoutRef.current) initialLayoutRef.current = readStudioLayout();
+  const [rightWidth, setRightWidth] = useState(initialLayoutRef.current.rightWidth);
+  const [rightSplitPct, setRightSplitPct] = useState(initialLayoutRef.current.rightSplitPct);
+  const [rightCollapsed, setRightCollapsed] = useState(initialLayoutRef.current.rightCollapsed);
+  const [explorerCollapsed, setExplorerCollapsed] = useState(false);
+  const [propertiesCollapsed, setPropertiesCollapsed] = useState(false);
+  const [activeSplit, setActiveSplit] = useState<'right' | 'rightY' | null>(null);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STUDIO_LAYOUT_KEY, JSON.stringify({
+        rightWidth,
+        rightSplitPct,
+        rightCollapsed,
+      }));
+    } catch {
+      // ignore storage errors
+    }
+  }, [rightWidth, rightSplitPct, rightCollapsed]);
+  useEffect(() => {
+    const clampToViewport = () => {
+      const vw = window.innerWidth;
+      const maxR = Math.max(220, Math.min(480, Math.round(vw * 0.42)));
+      setRightWidth((rw) => Math.max(220, Math.min(maxR, rw)));
+    };
+    window.addEventListener('resize', clampToViewport);
+    return () => window.removeEventListener('resize', clampToViewport);
+  }, []);
+  const rightColRef = useRef<HTMLDivElement>(null);
   const dragSplitRef = useRef<{
-    type: 'left' | 'right' | 'leftY';
+    type: 'right' | 'rightY';
     startPos: number;
     startVal: number;
     containerHeight?: number;
@@ -234,7 +289,9 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
   };
 
   return (
-    <div className={`studio${isPlayingUi ? ' is-playing' : ''}${editorFullscreen ? ' is-editor-fullscreen' : ''}${screenMode ? ' is-screen-mode' : ''}`}>
+    <div
+      className={`studio rbs-studio${isPlayingUi ? ' is-playing' : ''}${editorFullscreen ? ' is-editor-fullscreen' : ''}${screenMode ? ' is-screen-mode' : ''}${activeSplit === 'rightY' ? ' is-resizing is-resizing-y' : activeSplit ? ' is-resizing is-resizing-x' : ''}`}
+    >
       <TopBar
         onSave={() => void save(false, false)}
         onSaveAll={() => void save(false, true)}
@@ -251,62 +308,24 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
 
       {isPlayingUi && <div className="play-studio-scrim" aria-hidden="true" />}
 
-      <div className="studio-body">
-        <div className="studio-col-left" ref={leftColRef} style={{ width: leftWidth }} aria-hidden={isPlayingUi || undefined}>
-          <div className="studio-left-top" style={{ height: `${leftSplitPct}%` }}>
-            <Outliner onImportModel={() => fileRef.current?.click()} />
-          </div>
-          <div
-            className="studio-splitter-y"
-            role="separator"
-            aria-orientation="horizontal"
-            onPointerDown={(e) => {
-              (e.target as HTMLElement).setPointerCapture(e.pointerId);
-              dragSplitRef.current = {
-                type: 'leftY',
-                startPos: e.clientY,
-                startVal: leftSplitPct,
-                containerHeight: leftColRef.current?.clientHeight || 600,
-              };
-            }}
-            onPointerMove={(e) => {
-              const d = dragSplitRef.current;
-              if (!d || d.type !== 'leftY') return;
-              const deltaPct = ((e.clientY - d.startPos) / Math.max(200, d.containerHeight ?? 600)) * 100;
-              setLeftSplitPct(Math.max(24, Math.min(76, d.startVal + deltaPct)));
-            }}
-            onPointerUp={() => { dragSplitRef.current = null; }}
-          />
-          <div className="studio-left-bottom">
-            <FilesSidePanel
-              onImportModel={() => fileRef.current?.click()}
-              onAddImage2D={() => image2dRef.current?.click()}
-            />
-          </div>
-        </div>
-
-        <div
-          className="studio-splitter-x"
-          role="separator"
-          aria-orientation="vertical"
-          onPointerDown={(e) => {
-            (e.target as HTMLElement).setPointerCapture(e.pointerId);
-            dragSplitRef.current = { type: 'left', startPos: e.clientX, startVal: leftWidth };
-          }}
-          onPointerMove={(e) => {
-            const d = dragSplitRef.current;
-            if (!d || d.type !== 'left') return;
-            setLeftWidth(Math.max(175, Math.min(420, d.startVal + (e.clientX - d.startPos))));
-          }}
-          onPointerUp={() => { dragSplitRef.current = null; }}
-        />
-
-        <div className="studio-col-center">
+      <div className="studio-body rbs-body">
+        <div className="studio-col-center rbs-center">
           <ViewportHeaderBar
             onCloseScene={back}
             onAddClick={openAddModal}
             screenMode={screenMode}
             onToggleScreenMode={toggleScreenMode}
+            hideInlineToolbar
+            rightCollapsed={rightCollapsed}
+            onToggleRight={() => {
+              if (rightCollapsed || explorerCollapsed || propertiesCollapsed) {
+                setRightCollapsed(false);
+                setExplorerCollapsed(false);
+                setPropertiesCollapsed(false);
+              } else {
+                setRightCollapsed(true);
+              }
+            }}
           />
           <div
             className={`studio-center-stage${
@@ -326,12 +345,6 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
             <div className="play-runner-surface">
               {!isPlayingUi && !screenMode && workspace === 'nodes' ? (
                 <NodeEditor />
-              ) : !isPlayingUi && !screenMode && workspace === 'store' ? (
-                <PrismAssetStore
-                  initialCategory={assetStoreCategory}
-                  initialTargetMode={assetStoreTargetMode}
-                  onCloseStore={closeAssetStore}
-                />
               ) : (
                 <Viewport />
               )}
@@ -347,25 +360,106 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
           )}
         </div>
 
-        <div
-          className="studio-splitter-x"
-          role="separator"
-          aria-orientation="vertical"
-          onPointerDown={(e) => {
-            (e.target as HTMLElement).setPointerCapture(e.pointerId);
-            dragSplitRef.current = { type: 'right', startPos: e.clientX, startVal: rightWidth };
-          }}
-          onPointerMove={(e) => {
-            const d = dragSplitRef.current;
-            if (!d || d.type !== 'right') return;
-            setRightWidth(Math.max(210, Math.min(460, d.startVal - (e.clientX - d.startPos))));
-          }}
-          onPointerUp={() => { dragSplitRef.current = null; }}
-        />
+        {!rightCollapsed && (!explorerCollapsed || !propertiesCollapsed) && (
+          <>
+            <div
+              className={`studio-splitter-x${activeSplit === 'right' ? ' is-dragging' : ''}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Redimensionar painel lateral direito"
+              aria-valuenow={Math.round(rightWidth)}
+              tabIndex={0}
+              title="Arraste para redimensionar · Duplo clique para restaurar"
+              onDoubleClick={() => setRightWidth(defaultStudioLayout().rightWidth)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowLeft') { e.preventDefault(); setRightWidth((w) => Math.min(480, w + 16)); }
+                if (e.key === 'ArrowRight') { e.preventDefault(); setRightWidth((w) => Math.max(220, w - 16)); }
+              }}
+              onPointerDown={(e) => {
+                (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                setActiveSplit('right');
+                dragSplitRef.current = { type: 'right', startPos: e.clientX, startVal: rightWidth };
+              }}
+              onPointerMove={(e) => {
+                const d = dragSplitRef.current;
+                if (!d || d.type !== 'right') return;
+                const maxR = Math.max(240, Math.min(480, window.innerWidth - 360));
+                setRightWidth(Math.round(Math.max(220, Math.min(maxR, d.startVal - (e.clientX - d.startPos)))));
+              }}
+              onPointerUp={() => { dragSplitRef.current = null; setActiveSplit(null); }}
+              onPointerCancel={() => { dragSplitRef.current = null; setActiveSplit(null); }}
+            />
 
-        <div className="studio-col-right" style={{ width: rightWidth }} aria-hidden={isPlayingUi || undefined}>
-          <Inspector onRenderImage={renderImageNow} onRenderVideo={() => setShowRender(true)} />
-        </div>
+            <div className="studio-col-right rbs-right-dock" ref={rightColRef} style={{ width: rightWidth }} aria-hidden={isPlayingUi || undefined}>
+              {!explorerCollapsed && (
+                <div
+                  className="rbs-right-top"
+                  style={{ height: propertiesCollapsed ? '100%' : `${rightSplitPct}%` }}
+                >
+                  <Outliner
+                    onImportModel={() => fileRef.current?.click()}
+                    onClose={() => {
+                      if (propertiesCollapsed) setRightCollapsed(true);
+                      else setExplorerCollapsed(true);
+                    }}
+                    filesSlot={
+                      <ProjectFilesPanel
+                        onImportModel={() => fileRef.current?.click()}
+                        onAddImage2D={() => image2dRef.current?.click()}
+                      />
+                    }
+                  />
+                </div>
+              )}
+              {!explorerCollapsed && !propertiesCollapsed && (
+                <div
+                  className={`studio-splitter-y${activeSplit === 'rightY' ? ' is-dragging' : ''}`}
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Redimensionar divisão entre Explorer e Properties"
+                  aria-valuenow={Math.round(rightSplitPct)}
+                  tabIndex={0}
+                  title="Arraste para redimensionar · Duplo clique para restaurar"
+                  onDoubleClick={() => setRightSplitPct(defaultStudioLayout().rightSplitPct)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowUp') { e.preventDefault(); setRightSplitPct((p) => Math.max(24, p - 4)); }
+                    if (e.key === 'ArrowDown') { e.preventDefault(); setRightSplitPct((p) => Math.min(76, p + 4)); }
+                  }}
+                  onPointerDown={(e) => {
+                    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+                    setActiveSplit('rightY');
+                    dragSplitRef.current = {
+                      type: 'rightY',
+                      startPos: e.clientY,
+                      startVal: rightSplitPct,
+                      containerHeight: rightColRef.current?.clientHeight || 600,
+                    };
+                  }}
+                  onPointerMove={(e) => {
+                    const d = dragSplitRef.current;
+                    if (!d || d.type !== 'rightY') return;
+                    const deltaPct = ((e.clientY - d.startPos) / Math.max(200, d.containerHeight ?? 600)) * 100;
+                    setRightSplitPct(Math.round(Math.max(24, Math.min(76, d.startVal + deltaPct))));
+                  }}
+                  onPointerUp={() => { dragSplitRef.current = null; setActiveSplit(null); }}
+                  onPointerCancel={() => { dragSplitRef.current = null; setActiveSplit(null); }}
+                />
+              )}
+              {!propertiesCollapsed && (
+                <div className="rbs-right-bottom">
+                  <Inspector
+                    onRenderImage={renderImageNow}
+                    onRenderVideo={() => setShowRender(true)}
+                    onClose={() => {
+                      if (explorerCollapsed) setRightCollapsed(true);
+                      else setPropertiesCollapsed(true);
+                    }}
+                  />
+                </div>
+              )}
+            </div>
+          </>
+        )}
       </div>
 
       <input ref={fileRef} type="file" multiple accept={SUPPORTED_MODEL_ACCEPT} hidden
@@ -390,6 +484,13 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
       <VisualScriptingEditor />
       <PrismScriptEditor />
       <VfxEditorWorkspace />
+      {!isPlayingUi && !screenMode && workspace === 'store' && (
+        <PrismAssetStore
+          initialCategory={assetStoreCategory}
+          initialTargetMode={assetStoreTargetMode}
+          onCloseStore={closeAssetStore}
+        />
+      )}
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <SettingsMenu hideTrigger onCloseApp={back} onLogout={onLogout} />
 

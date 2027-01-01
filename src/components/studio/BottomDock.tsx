@@ -23,6 +23,27 @@ const TABS: ReadonlyArray<{ id: 'console' | 'profiler' | 'systems' | 'audio' | '
   { id: 'shader', labelKey: 'dockShader', icon: PrismIcons.Droplet },
 ];
 
+const DOCK_STORAGE_KEY = 'prism:dock:height:v1';
+
+function defaultDockHeight(compact?: boolean) {
+  return compact
+    ? Math.max(122, Math.min(156, Math.round(window.innerHeight * 0.27)))
+    : Math.max(180, Math.min(228, Math.round(window.innerHeight * 0.24)));
+}
+
+function readStoredDockHeight(compact?: boolean) {
+  try {
+    const raw = window.localStorage.getItem(`${DOCK_STORAGE_KEY}:${compact ? 'compact' : 'desktop'}`);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= 104 && parsed <= window.innerHeight - 160) {
+      return Math.round(parsed);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return defaultDockHeight(compact);
+}
+
 export function BottomDock({
   compact,
   minimized = false,
@@ -39,18 +60,26 @@ export function BottomDock({
   const tab = useStudio((s) => s.bottomTab);
   const setTab = useStudio((s) => s.setBottomTab);
   const logCount = useStudio((s) => s.console.length);
-  const [height, setHeight] = useState(() =>
-    compact
-      ? Math.max(118, Math.min(148, Math.round(window.innerHeight * 0.28)))
-      : Math.max(168, Math.min(212, Math.round(window.innerHeight * 0.24))),
-  );
+  const [height, setHeight] = useState(() => readStoredDockHeight(compact));
+  const [isDragging, setIsDragging] = useState(false);
   useEffect(() => {
-    setHeight(
-      compact
-        ? Math.max(118, Math.min(148, Math.round(window.innerHeight * 0.28)))
-        : Math.max(168, Math.min(212, Math.round(window.innerHeight * 0.24))),
-    );
+    setHeight(readStoredDockHeight(compact));
   }, [compact]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(`${DOCK_STORAGE_KEY}:${compact ? 'compact' : 'desktop'}`, String(Math.round(height)));
+    } catch {
+      // ignore storage errors
+    }
+  }, [height, compact]);
+  useEffect(() => {
+    const onResize = () => {
+      const maxH = Math.max(120, window.innerHeight - 170);
+      setHeight((prev) => Math.max(104, Math.min(maxH, prev)));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const dragRef = useRef<{ y: number; h: number } | null>(null);
   const t = useT();
 
@@ -69,21 +98,35 @@ export function BottomDock({
 
   return (
     <div
-      className={`dock${compact ? ' dock-compact' : ''}${minimized ? ' dock-minimized' : ''}`}
+      className={`dock${compact ? ' dock-compact' : ''}${minimized ? ' dock-minimized' : ''}${isDragging ? ' is-resizing' : ''}`}
       style={minimized ? undefined : { height }}
     >
       {!minimized && (
         <div
-          className="dock-resizer"
+          className={`dock-resizer${isDragging ? ' is-dragging' : ''}`}
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Redimensionar painel inferior"
+          aria-valuenow={Math.round(height)}
+          tabIndex={0}
+          title="Arraste para redimensionar · Duplo clique para restaurar"
+          onDoubleClick={() => setHeight(defaultDockHeight(compact))}
+          onKeyDown={(e) => {
+            const maxH = Math.max(120, window.innerHeight - 170);
+            if (e.key === 'ArrowUp') { e.preventDefault(); setHeight((h) => Math.min(maxH, h + 16)); }
+            if (e.key === 'ArrowDown') { e.preventDefault(); setHeight((h) => Math.max(104, h - 16)); }
+          }}
           onPointerDown={(e) => {
             (e.target as HTMLElement).setPointerCapture(e.pointerId);
             dragRef.current = { y: e.clientY, h: height };
+            setIsDragging(true);
           }}
           onPointerMove={(e) => {
             if (!dragRef.current) return;
-            setHeight(Math.max(104, Math.min(window.innerHeight - 170, dragRef.current.h - (e.clientY - dragRef.current.y))));
+            setHeight(Math.round(Math.max(104, Math.min(window.innerHeight - 170, dragRef.current.h - (e.clientY - dragRef.current.y)))));
           }}
-          onPointerUp={() => { dragRef.current = null; }}
+          onPointerUp={() => { dragRef.current = null; setIsDragging(false); }}
+          onPointerCancel={() => { dragRef.current = null; setIsDragging(false); }}
         />
       )}
       <div className="dock-head">
@@ -131,7 +174,7 @@ export function BottomDock({
                 aria-label="Minimizar painel inferior"
                 onClick={onMinimize}
               >
-                <PrismIcons.Minus size={12} />
+                <PrismIcons.ChevronDown size={12} />
               </button>
             )
           )}

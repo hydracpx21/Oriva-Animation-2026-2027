@@ -3,26 +3,40 @@ import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
 import { useSettings } from '../../settings/settingsStore';
 import { SelectField, Toast, useToast } from '../ui/controls';
-import { AssetStorePreview3D, type PreviewTarget } from './AssetStorePreview3D';
+import { AssetStorePreview3D } from './AssetStorePreview3D';
 import {
   STORE_CATEGORIES,
-  buildEquirectangularEnvDataUrl,
-  buildPbrMapsFromPack,
-  buildSprite2DDataUrl,
-  buildTextureAndMaterialFromPbr,
-  buildWavBlobFromAudioSpec,
+  checkFabFileAccess,
+  downloadAuthorizedFabFile,
+  fetchFabFeatured,
   fetchFabListingDetail,
   fetchFabStatus,
+  formatCategoryLabel,
+  formatDiscountEndDate,
   formatFileSize,
-  getPrismNativeStoreCatalog,
+  formatPolyRange,
+  loadFabFavorites,
   prismCategoryToAssetCategory,
   searchFabCatalog,
+  toggleFabFavoriteItem,
+  type FabAccessResponse,
+  type FabFormatFileInfo,
+  type FabFormatInfo,
+  type FabLicenseFilter,
   type FabListingSummary,
+  type FabPriceFilter,
+  type FabSortOption,
   type FabStatusResponse,
-  type PrismNativeStoreItem,
   type StoreCategoryId,
-  type UnifiedStoreEntry,
 } from '../../engine/store/fabStoreClient';
+import {
+  formatInstalledDate,
+  formatSpeed,
+  isJobActive,
+  useFabDownloads,
+  type FabDownloadJob,
+  type FabInstalledAssetRecord,
+} from '../../engine/store/fabDownloadManager';
 import {
   buildLibraryItemFromSelection,
   instantiateAssetItem,
@@ -38,8 +52,6 @@ import {
   SUPPORTED_SKYBOX_ACCEPT,
   importModelFiles,
   importSkyboxFiles,
-  inspectModelFiles,
-  type ModelInspectInfo,
 } from '../../engine/io/modelIO';
 import {
   expandPackageFiles,
@@ -47,21 +59,29 @@ import {
   splitModelImportGroups,
 } from '../../engine/io/packageImport';
 import { audioEngine } from '../../engine/audio/audioEngine';
-import { boneLabel, createHumanoidArmature } from '../../engine/rig/humanoid';
-import { retargetActionToArmature } from '../../engine/anim/retargeting';
-import { cloneObjectDeep, uid } from '../../lib/utils';
-import type { AssetCategory, AssetLibraryItem, ID, SceneObject } from '../../types';
+import { boneLabel } from '../../engine/rig/humanoid';
+import { createEmptyProject } from '../../lib/utils';
+import type { AssetLibraryItem, SceneObject } from '../../types';
 
-type StoreSourceTab = 'all' | 'fab' | 'prism' | 'imported';
+type ImportedPayload = Awaited<ReturnType<typeof importModelFiles>>;
+type TopSection = 'explore' | 'free' | 'downloads' | 'favorites' | 'imported';
+type DetailMediaTab = 'gallery' | 'video' | '3d';
 
 interface Props {
   onCloseStore?: () => void;
   initialCategory?: StoreCategoryId;
   initialTargetMode?: 'root' | 'bone' | 'replace';
+  standalone?: boolean;
 }
 
-export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMode }: Props) {
+const IMPORTABLE_3D_EXT_RE = /\.(glb|gltf|fbx|obj|stl|dae|ply|3mf)$/i;
+const AUDIO_EXT_RE = /\.(wav|mp3|ogg|flac|m4a)$/i;
+const SKY_EXT_RE = /\.(hdr|exr)$/i;
+const IMG_EXT_RE = /\.(png|jpe?g|webp)$/i;
+
+export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMode, standalone = false }: Props) {
   const project = useStudio((s) => s.project);
+  const isStandalone = standalone || !project;
   const selection = useStudio((s) => s.selection);
   const activeCollectionId = useStudio((s) => s.activeCollectionId);
   const importIntoTarget = useStudio((s) => s.importIntoTarget);
@@ -69,56 +89,135 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
   const addAudioClip = useStudio((s) => s.addAudioClip);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const mutate = useStudio((s) => s.mutate);
-  const setSelection = useStudio((s) => s.setSelection);
-  const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
 
   const { message, show } = useToast();
 
-  const [sourceTab, setSourceTab] = useState<StoreSourceTab>('all');
-  const [category, setCategory] = useState<StoreCategoryId>(initialCategory ?? 'all');
+  // Top navigation + category + search + filters
+  const [topSection, setTopSection] = useState<TopSection>(
+    initialCategory === 'imported' ? 'imported' : initialCategory === 'favorites' ? 'favorites' : 'explore',
+  );
+  const [category, setCategory] = useState<StoreCategoryId>(
+    initialCategory && initialCategory !== 'imported' && initialCategory !== 'favorites' ? initialCategory : 'all',
+  );
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [formatFilter, setFormatFilter] = useState<'all' | 'glb' | 'fbx' | 'obj'>('all');
-  const [licenseFilter, setLicenseFilter] = useState<'all' | 'cc0' | 'cc-by' | 'standard'>('all');
-  const [freeOnly, setFreeOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<'relevance' | 'newest' | 'popular' | 'price_asc'>('relevance');
+  const [priceFilter, setPriceFilter] = useState<FabPriceFilter>('all');
+  const [formatFilter, setFormatFilter] = useState<string>('all');
+  const [licenseFilter, setLicenseFilter] = useState<FabLicenseFilter>('all');
+  const [sortBy, setSortBy] = useState<FabSortOption>('relevance');
+  const [only3D, setOnly3D] = useState(false);
 
-  const [fabStatus, setFabStatus] = useState<FabStatusResponse>({
-    ok: false,
-    fabReachable: true,
-  });
-
+  // Live Fab state
+  const [fabStatus, setFabStatus] = useState<FabStatusResponse>({ ok: false, fabReachable: true });
+  const [featured, setFeatured] = useState<FabListingSummary[]>([]);
+  const [featuredIdx, setFeaturedIdx] = useState(0);
   const [fabItems, setFabItems] = useState<FabListingSummary[]>([]);
   const [fabNextCursor, setFabNextCursor] = useState<string | null>(null);
   const [fabLoading, setFabLoading] = useState(false);
   const [fabError, setFabError] = useState<string | null>(null);
 
+  // Favorites + Local Imported Assets
+  const [favorites, setFavorites] = useState<FabListingSummary[]>(() => loadFabFavorites());
   const [importedAssets, setImportedAssets] = useState<AssetLibraryItem[]>([]);
-  const [prismThumbs, setPrismThumbs] = useState<Record<string, string>>({});
   const [brokenImages, setBrokenImages] = useState<Set<string>>(() => new Set());
 
-  const [selectedEntry, setSelectedEntry] = useState<UnifiedStoreEntry | null>(null);
-  const [detailListing, setDetailListing] = useState<FabListingSummary | null>(null);
+  // Detail View State (Fab item or Imported item)
+  const [selectedFab, setSelectedFab] = useState<FabListingSummary | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [selectedFormatCode, setSelectedFormatCode] = useState<string>('');
-  const [selectedFileUid, setSelectedFileUid] = useState<string>('');
-  const [busyAction, setBusyAction] = useState(false);
+  const [selectedImported, setSelectedImported] = useState<AssetLibraryItem | null>(null);
+  const [detailTab, setDetailTab] = useState<DetailMediaTab>('gallery');
+  const [galleryIdx, setGalleryIdx] = useState(0);
+  const [selectedFormatCode, setSelectedFormatCode] = useState('');
+  const [selectedFileUid, setSelectedFileUid] = useState('');
+  const [accessState, setAccessState] = useState<FabAccessResponse | null>(null);
+  const [checkingAccess, setCheckingAccess] = useState(false);
 
-  // Local / Drag-and-drop staged files
-  const [stagedFiles, setStagedFiles] = useState<File[]>([]);
-  const [inspectInfo, setInspectInfo] = useState<ModelInspectInfo | null>(null);
-  const [targetMode, setTargetMode] = useState<'root' | 'child' | 'bone' | 'replace'>(
-    initialTargetMode ?? 'root',
-  );
-  const [targetBoneId, setTargetBoneId] = useState<string>('');
-  const [saveName, setSaveName] = useState('');
+  // Persistent Fab download queue & installed registry
+  const downloadJobs = useFabDownloads((s) => s.jobs);
+  const installedRecords = useFabDownloads((s) => s.installed);
+  const createDownloadJob = useFabDownloads((s) => s.createJob);
+  const updateDownloadJob = useFabDownloads((s) => s.updateJob);
+  const cancelDownloadJob = useFabDownloads((s) => s.cancelJob);
+  const removeDownloadJob = useFabDownloads((s) => s.removeJob);
+  const clearFinishedJobs = useFabDownloads((s) => s.clearFinishedJobs);
+  const recordInstalled = useFabDownloads((s) => s.recordInstalled);
+  const removeInstalledRecord = useFabDownloads((s) => s.removeInstalled);
+
+  // Downloaded & parsed 3D preview cache for the currently open Fab listing
+  const [previewPayload, setPreviewPayload] = useState<ImportedPayload | null>(null);
+  const [previewSourceUid, setPreviewSourceUid] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState(false);
+  const [accessCheckNonce, setAccessCheckNonce] = useState(0);
+
+  // Target mode for attaching/replacing in active scene
+  const [targetMode, setTargetMode] = useState<'root' | 'bone' | 'replace'>(initialTargetMode ?? 'root');
+  const [targetBoneId, setTargetBoneId] = useState('');
+
+  // UI drawer state
+  const [showFilters, setShowFilters] = useState(false);
+
+  // Drag & drop
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const nativeCatalog = useMemo(() => getPrismNativeStoreCatalog(), []);
+  const favoriteSet = useMemo(() => new Set(favorites.map((f) => f.uid)), [favorites]);
+  const installedUidSet = useMemo(() => new Set(installedRecords.map((r) => r.listingUid)), [installedRecords]);
+  const activeJobs = useMemo(() => downloadJobs.filter((j) => isJobActive(j.status)), [downloadJobs]);
+  const activeDownloadCount = activeJobs.length;
+  const hasFinishedJobs = useMemo(() => downloadJobs.some((j) => !isJobActive(j.status)), [downloadJobs]);
+  const linkedLibraryIds = useMemo(
+    () => new Set(installedRecords.map((r) => r.libraryItemId).filter((x): x is string => Boolean(x))),
+    [installedRecords],
+  );
+  const totalInstalledCount = useMemo(
+    () => installedRecords.length + importedAssets.filter((a) => !linkedLibraryIds.has(a.id)).length,
+    [installedRecords.length, importedAssets, linkedLibraryIds],
+  );
+
+  const activeFilterCount = useMemo(() => {
+    let n = 0;
+    if (priceFilter !== 'all') n++;
+    if (formatFilter !== 'all') n++;
+    if (licenseFilter !== 'all') n++;
+    if (sortBy !== 'relevance') n++;
+    if (only3D) n++;
+    return n;
+  }, [priceFilter, formatFilter, licenseFilter, sortBy, only3D]);
 
   useEffect(() => {
-    if (initialCategory) setCategory(initialCategory);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (selectedFab) {
+        setSelectedFab(null);
+      } else if (selectedImported) {
+        setSelectedImported(null);
+      } else if (showFilters) {
+        setShowFilters(false);
+      } else if (onCloseStore) {
+        onCloseStore();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedFab, selectedImported, showFilters, onCloseStore]);
+
+  const markBrokenImage = useCallback((url: string) => {
+    setBrokenImages((prev) => {
+      if (prev.has(url)) return prev;
+      const next = new Set(prev);
+      next.add(url);
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!initialCategory) return;
+    if (initialCategory === 'imported') setTopSection('imported');
+    else if (initialCategory === 'favorites') setTopSection('favorites');
+    else {
+      setTopSection('explore');
+      setCategory(initialCategory);
+    }
   }, [initialCategory]);
 
   useEffect(() => {
@@ -132,95 +231,57 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
 
   useEffect(() => {
     void fetchFabStatus().then(setFabStatus);
+    void fetchFabFeatured().then((res) => {
+      if (res.ok && res.results.length) setFeatured(res.results);
+    });
     void listCustomAssets().then(setImportedAssets);
   }, []);
 
-  // Generate clean 3D/PBR/Env thumbnails for native PRISM items lazily
+  // Auto-advance hero banner gently
   useEffect(() => {
-    const missing = nativeCatalog.filter((it) => !it.thumbnailDataUrl && !prismThumbs[it.id]);
-    if (!missing.length) return;
-    let idx = 0;
-    let raf = 0;
-    const step = () => {
-      if (idx >= missing.length) return;
-      const item = missing[idx++];
-      let thumb: string | undefined;
-      if (item.assetItem) {
-        thumb = item.assetItem.thumbnail ?? renderAssetThumbnail(item.assetItem.objects, item.assetItem.materials);
-      } else if (item.pbrPack) {
-        thumb = buildPbrMapsFromPack(item.pbrPack, 160).albedoUrl;
-      } else if (item.envSpec) {
-        thumb = buildEquirectangularEnvDataUrl(item.envSpec, 240, 120);
-      } else if (item.spriteSpec) {
-        thumb = buildSprite2DDataUrl(item.spriteSpec);
-      }
-      if (thumb) {
-        setPrismThumbs((prev) => ({ ...prev, [item.id]: thumb! }));
-      }
-      raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [nativeCatalog, prismThumbs]);
+    if (featured.length <= 1 || selectedFab || selectedImported || topSection !== 'explore' || debouncedSearch) return;
+    const id = window.setInterval(() => {
+      setFeaturedIdx((i) => (i + 1) % featured.length);
+    }, 8000);
+    return () => window.clearInterval(id);
+  }, [featured.length, selectedFab, selectedImported, topSection, debouncedSearch]);
 
-  // Load live Epic Games Fab catalog whenever query/filters change
+  // Load real live Fab catalog results
   const loadFabResults = useCallback(async (cursor = '', append = false) => {
-    if (category === 'imported' || sourceTab === 'prism' || sourceTab === 'imported') return;
-
+    if (topSection === 'imported' || topSection === 'favorites' || topSection === 'downloads') return;
     setFabLoading(true);
     setFabError(null);
+    const effectivePrice: FabPriceFilter = topSection === 'free' ? 'free' : priceFilter;
     const res = await searchFabCatalog({
       q: debouncedSearch,
       category,
       format: formatFilter,
       license: licenseFilter,
-      isFree: freeOnly,
+      priceFilter: effectivePrice,
+      has3dPreview: only3D,
       sort: sortBy,
       cursor,
       count: 24,
     });
     setFabLoading(false);
     if (!res.ok) {
-      setFabError(res.error ?? 'Falha ao consultar Fab.');
+      setFabError(res.error ?? 'Falha ao consultar o catálogo oficial da Epic Games Fab.');
+      if (!append) setFabItems([]);
       return;
     }
-    setFabItems((prev) => (append ? [...prev, ...res.results] : res.results));
+    setFabItems((prev) => {
+      if (!append) return res.results;
+      const seen = new Set(prev.map((x) => x.uid));
+      return [...prev, ...res.results.filter((x) => !seen.has(x.uid))];
+    });
     setFabNextCursor(res.nextCursor);
-  }, [category, sourceTab, debouncedSearch, formatFilter, licenseFilter, freeOnly, sortBy]);
+  }, [topSection, category, debouncedSearch, formatFilter, licenseFilter, priceFilter, only3D, sortBy]);
 
   useEffect(() => {
     void loadFabResults('', false);
   }, [loadFabResults]);
 
-  // Load detailed metadata + downloadable files whenever a Fab item is selected
-  useEffect(() => {
-    if (!selectedEntry || selectedEntry.source !== 'fab') {
-      setDetailListing(null);
-      setSelectedFormatCode('');
-      setSelectedFileUid('');
-      return;
-    }
-    const base = selectedEntry.item;
-    setDetailListing(base);
-    let cancelled = false;
-    setDetailLoading(true);
-    void fetchFabListingDetail(base.uid).then((res) => {
-      if (cancelled) return;
-      setDetailLoading(false);
-      const full = res.ok && res.listing ? res.listing : base;
-      setDetailListing(full);
-      const preferredFmt =
-        full.formats.find((f) => f.prismCompatible && f.files.length > 0)
-        ?? full.formats.find((f) => f.files.length > 0)
-        ?? full.formats[0];
-      setSelectedFormatCode(preferredFmt?.code ?? '');
-      setSelectedFileUid(preferredFmt?.files[0]?.uid ?? '');
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedEntry]);
-
+  // Scene armatures / selected mesh helpers
   const armatures = useMemo(
     () => (project?.objects ?? []).filter((o) => o.kind === 'armature' && o.armature),
     [project?.objects],
@@ -250,331 +311,550 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
     }
   }, [selectedArmature, targetBoneId]);
 
-  const filteredNative = useMemo(() => {
-    if (category === 'imported' || sourceTab === 'fab' || sourceTab === 'imported') {
-      return [];
-    }
-    const q = search.trim().toLowerCase();
-    return nativeCatalog.filter((it) => {
-      if (category !== 'all' && it.category !== category) return false;
-      if (licenseFilter === 'cc-by') return false;
-      if (!q) return true;
-      return (
-        it.title.toLowerCase().includes(q)
-        || it.description.toLowerCase().includes(q)
-        || it.tags.some((t) => t.toLowerCase().includes(q))
-      );
+  const openFabDetail = useCallback((item: FabListingSummary, initialTab: DetailMediaTab = 'gallery') => {
+    setSelectedImported(null);
+    setSelectedFab(item);
+    setDetailTab(initialTab);
+    setGalleryIdx(0);
+    setAccessState(null);
+    setPreviewPayload((cur) => (previewSourceUid === item.uid ? cur : null));
+    setDetailLoading(true);
+    setSelectedFormatCode('');
+    setSelectedFileUid('');
+
+    void fetchFabListingDetail(item.uid).then((res) => {
+      const full = res.ok && res.listing ? res.listing : item;
+      setSelectedFab((cur) => (cur?.uid === item.uid ? full : cur));
+      setDetailLoading(false);
+      const preferredFmt =
+        full.formats.find((f) => f.code === 'glb' && f.files.length > 0)
+        ?? full.formats.find((f) => f.prismCompatible && f.files.length > 0)
+        ?? full.formats.find((f) => f.files.length > 0)
+        ?? full.formats[0];
+      setSelectedFormatCode(preferredFmt?.code ?? '');
+      setSelectedFileUid(preferredFmt?.files[0]?.uid ?? '');
     });
-  }, [nativeCatalog, category, sourceTab, search, licenseFilter]);
+  }, [previewSourceUid]);
 
-  const filteredImported = useMemo(() => {
-    if (sourceTab !== 'imported' && category !== 'imported' && sourceTab !== 'all') return [];
-    const q = search.trim().toLowerCase();
-    return importedAssets.filter((it) => {
-      if (!q) return true;
-      return (
-        it.name.toLowerCase().includes(q)
-        || (it.description?.toLowerCase().includes(q) ?? false)
-        || it.tags.some((t) => t.toLowerCase().includes(t))
-      );
-    });
-  }, [importedAssets, sourceTab, category, search]);
-
-  const visibleEntries = useMemo<UnifiedStoreEntry[]>(() => {
-    const entries: UnifiedStoreEntry[] = [];
-    if (category === 'imported' || sourceTab === 'imported') {
-      for (const imp of filteredImported) {
-        entries.push({ source: 'imported', id: `imp:${imp.id}`, item: imp });
-      }
-      return entries;
-    }
-    if (sourceTab === 'all' || sourceTab === 'prism') {
-      for (const pr of filteredNative) {
-        entries.push({ source: 'prism', id: pr.id, item: pr });
-      }
-    }
-    if (sourceTab === 'all' || sourceTab === 'fab') {
-      for (const fb of fabItems) {
-        entries.push({ source: 'fab', id: `fab:${fb.uid}`, item: fb });
-      }
-    }
-    if (sourceTab === 'all' && category === 'all') {
-      for (const imp of filteredImported) {
-        entries.push({ source: 'imported', id: `imp:${imp.id}`, item: imp });
-      }
-    }
-    return entries;
-  }, [category, sourceTab, filteredImported, filteredNative, fabItems]);
-
+  // Verify real download availability on Fab whenever selected listing/format/file changes
   useEffect(() => {
-    if (!selectedEntry && visibleEntries.length > 0) {
-      setSelectedEntry(visibleEntries[0]);
+    if (!selectedFab || !selectedFormatCode || !selectedFileUid) {
+      setAccessState(null);
+      return;
     }
-  }, [visibleEntries, selectedEntry]);
+    let cancelled = false;
+    setCheckingAccess(true);
+    void checkFabFileAccess(selectedFab.uid, selectedFormatCode, selectedFileUid).then((res) => {
+      if (cancelled) return;
+      setCheckingAccess(false);
+      setAccessState(res);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFab?.uid, selectedFormatCode, selectedFileUid, accessCheckNonce]);
 
-  const previewTarget = useMemo<PreviewTarget | null>(() => {
-    if (stagedFiles.length > 0) {
-      return { kind: 'staged', files: stagedFiles, name: stagedFiles[0].name };
-    }
-    if (!selectedEntry) return null;
-    if (selectedEntry.source === 'prism') return { kind: 'prism', item: selectedEntry.item };
-    if (selectedEntry.source === 'imported') {
-      return {
-        kind: 'imported',
-        objects: selectedEntry.item.objects,
-        materials: selectedEntry.item.materials,
-        name: selectedEntry.item.name,
-      };
-    }
-    return { kind: 'fab', item: detailListing ?? selectedEntry.item };
-  }, [stagedFiles, selectedEntry, detailListing]);
+  const handleToggleFavorite = useCallback((item: FabListingSummary, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setFavorites((prev) => {
+      const { next, added } = toggleFabFavoriteItem(prev, item);
+      show(added ? `“${item.title}” adicionado aos favoritos.` : `“${item.title}” removido dos favoritos.`, {
+        variant: 'info',
+      });
+      return next;
+    });
+  }, [show]);
 
-  const refreshImported = async () => {
+  const refreshImported = useCallback(async () => {
     const updated = await listCustomAssets();
     setImportedAssets(updated);
-  };
+  }, []);
 
-  /* ---------------------------------------------------------------- */
-  /* Import Handlers (3D, Characters, Animations, PBR, Env, Audio, 2D)*/
-  /* ---------------------------------------------------------------- */
+  const commitPayloadToScene = useCallback(async (
+    payload: ImportedPayload,
+    label: string,
+    cat: StoreCategoryId,
+  ): Promise<AssetLibraryItem | null> => {
+    if (project) {
+      const colId = activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
+      const effectiveTargetId =
+        targetMode === 'bone'
+          ? (selectedArmature?.id ?? null)
+          : targetMode === 'replace'
+            ? (selectedObj?.id ?? null)
+            : null;
 
-  const handleImportFilesUniversal = async (rawFiles: File[], sourceLabel?: string) => {
-    if (!project || !rawFiles.length) return;
+      importIntoTarget(payload, {
+        mode: targetMode,
+        targetObjectId: effectiveTargetId,
+        boneId: targetMode === 'bone' ? targetBoneId : null,
+        collectionId: colId,
+      });
+    }
+
+    const hostProject = project ?? createEmptyProject('Biblioteca');
+    const thumb = renderAssetThumbnail(payload.objects, payload.materials);
+    const saved = buildLibraryItemFromSelection(
+      {
+        ...hostProject,
+        objects: payload.objects,
+        materials: payload.materials,
+        textures: payload.textures,
+        actions: payload.actions,
+      },
+      payload.objects.map((o) => o.id),
+      label.replace(/\.[^.]+$/, ''),
+      prismCategoryToAssetCategory(cat),
+      thumb,
+    );
+    await saveCustomAsset(saved);
+    await refreshImported();
+    return saved;
+  }, [project, activeCollectionId, targetMode, selectedArmature, selectedObj, targetBoneId, importIntoTarget, refreshImported]);
+
+  const handleImportFilesUniversal = useCallback(async (rawFiles: File[], sourceLabel?: string, cat: StoreCategoryId = 'imported') => {
+    if (!rawFiles.length) return;
     setBusyAction(true);
     try {
-      const colId = activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
+      const colId = activeCollectionId ?? project?.collections[0]?.id ?? 'col_default';
       const expanded = await expandPackageFiles(rawFiles);
       const files = expanded.files.length ? expanded.files : rawFiles;
-      const modelFiles = files.filter((f) => /\.(glb|gltf|fbx|obj|stl|dae|ply|3mf)$/i.test(f.name));
-      const audioFiles = files.filter((f) => /\.(wav|mp3|ogg|flac|m4a)$/i.test(f.name));
-      const skyboxFiles = files.filter((f) => /\.(hdr|exr)$/i.test(f.name));
-      const imgFiles = files.filter((f) => /\.(png|jpe?g|webp)$/i.test(f.name));
+      const modelFiles = files.filter((f) => IMPORTABLE_3D_EXT_RE.test(f.name));
+      const audioFiles = files.filter((f) => AUDIO_EXT_RE.test(f.name));
+      const skyboxFiles = files.filter((f) => SKY_EXT_RE.test(f.name));
+      const imgFiles = files.filter((f) => IMG_EXT_RE.test(f.name));
 
       let importedCount = 0;
 
       if (modelFiles.length > 0) {
         const groups = splitModelImportGroups(files);
-        for (const grp of groups.slice(0, 8)) {
+        for (const grp of groups.slice(0, 6)) {
           const payload = await importModelFiles(grp, colId, useSettings.getState().importDefaults);
-          const effectiveTargetId =
-            targetMode === 'bone'
-              ? (selectedArmature?.id ?? null)
-              : targetMode === 'child' || targetMode === 'replace'
-                ? (selectedObj?.id ?? null)
-                : null;
-          importIntoTarget(payload, {
-            mode: targetMode,
-            targetObjectId: effectiveTargetId,
-            boneId: targetMode === 'bone' ? targetBoneId : null,
-            collectionId: colId,
-          });
-
-          const thumb = renderAssetThumbnail(payload.objects, payload.materials);
-          const savedItem = buildLibraryItemFromSelection(
-            { ...project, objects: payload.objects, materials: payload.materials, textures: payload.textures, actions: payload.actions },
-            payload.objects.map((o) => o.id),
-            (sourceLabel ?? grp[0].name).replace(/\.[^.]+$/, ''),
-            'imported',
-            thumb,
-          );
-          await saveCustomAsset(savedItem);
+          await commitPayloadToScene(payload, sourceLabel ?? grp[0].name, cat);
+          if (groups.length === 1) {
+            setPreviewPayload(payload);
+            setPreviewSourceUid(selectedFab?.uid ?? 'local');
+          }
           importedCount += payload.objects.length;
         }
-        await organizeImportedFilesInProjectFs(project.id, expanded).catch(() => {});
+        if (project) {
+          await organizeImportedFilesInProjectFs(project.id, expanded).catch(() => {});
+        }
       }
 
-      if (skyboxFiles.length > 0) {
+      if (project && skyboxFiles.length > 0) {
         const sky = await importSkyboxFiles(skyboxFiles);
-        mutate('Importar Ambiente HDRI/Skybox', (p) => {
+        mutate('Importar Ambiente HDRI', (p) => {
           p.environment.background = 'skybox';
           p.environment.skybox = sky;
         });
         importedCount += 1;
       }
 
-      for (const af of audioFiles) {
-        const clip = await audioEngine.createClipFromFile(af, af.name.replace(/\.[^.]+$/, ''), 0, 'sfx', 0);
-        addAudioClip(clip);
-        importedCount += 1;
+      if (project) {
+        for (const af of audioFiles) {
+          const clip = await audioEngine.createClipFromFile(af, af.name.replace(/\.[^.]+$/, ''), 0, 'sfx', 0);
+          addAudioClip(clip);
+          importedCount += 1;
+        }
       }
 
-      if (modelFiles.length === 0 && imgFiles.length > 0) {
-        for (const imf of imgFiles) {
+      if (project && modelFiles.length === 0 && imgFiles.length > 0) {
+        for (const imf of imgFiles.slice(0, 8)) {
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const rd = new FileReader();
             rd.onload = () => resolve(String(rd.result));
             rd.onerror = () => reject(new Error('Falha ao ler imagem'));
             rd.readAsDataURL(imf);
           });
-          if (project.engineMode === '2d') {
-            addImageSprite(imf.name, dataUrl, 512, 512);
-          } else {
-            addTexture(imf.name, dataUrl, 512, 512);
-          }
+          if (project.engineMode === '2d') addImageSprite(imf.name, dataUrl, 512, 512);
+          else addTexture(imf.name, dataUrl, 512, 512);
           importedCount += 1;
         }
       }
 
-      await refreshImported();
-      setStagedFiles([]);
-      setInspectInfo(null);
+      if (!project && importedCount === 0 && (skyboxFiles.length > 0 || audioFiles.length > 0 || imgFiles.length > 0)) {
+        show('Abra um projeto para importar texturas, áudios ou skyboxes diretamente na cena.', {
+          title: 'PRISM Asset Store',
+          variant: 'info',
+        });
+        return;
+      }
+
       show(
         importedCount > 0
-          ? `${importedCount} recurso(s) importado(s) para o projeto e salvo(s) em Importados.`
+          ? project
+            ? `${importedCount} recurso(s) importado(s) diretamente para o projeto.`
+            : `${importedCount} modelo(s) salvo(s) em Meus Assets.`
           : 'Nenhum arquivo compatível encontrado no pacote.',
         { title: 'PRISM Asset Store', variant: importedCount > 0 ? 'success' : 'warning' },
       );
     } catch (e: any) {
-      show(e?.message ?? 'Falha ao importar arquivos para o projeto.', { title: 'Erro de importação', variant: 'error' });
+      show(e?.message ?? 'Falha ao importar arquivo.', {
+        title: 'Erro de importação',
+        variant: 'error',
+      });
     } finally {
       setBusyAction(false);
     }
-  };
+  }, [project, activeCollectionId, commitPayloadToScene, mutate, addAudioClip, addImageSprite, addTexture, selectedFab?.uid, show]);
 
-  const handleStageLocalFiles = async (list: FileList | File[]) => {
-    const raw = Array.from(list);
-    if (!raw.length) return;
-    const has3d = raw.some((f) => /\.(glb|gltf|fbx|obj|stl|dae|ply|3mf|zip)$/i.test(f.name));
-    if (!has3d) {
-      await handleImportFilesUniversal(raw);
+  const startFabDownloadAndInstall = useCallback(async (
+    listing: FabListingSummary,
+    fmt: FabFormatInfo,
+    fileMeta: FabFormatFileInfo,
+    mode: 'preview' | 'import' = 'import',
+  ) => {
+    const targetProjectId = project?.id ?? 'library';
+    const targetProjectName = project?.name ?? 'Biblioteca';
+    const licenseLabel = (() => {
+      const lic = listing.licenses[0];
+      if (!lic) return listing.isFree ? 'Gratuito Fab' : 'Padrão Fab';
+      if (lic.isCc0) return 'CC0';
+      if (lic.isCc) return 'CC BY 4.0';
+      return `Fab ${lic.name || 'Standard'}`;
+    })();
+
+    const { jobId, signal } = createDownloadJob({
+      listing,
+      formatCode: fmt.code,
+      formatName: fmt.name,
+      fileUid: fileMeta.uid,
+      fileName: fileMeta.name,
+      totalBytes: fileMeta.fileSize ?? 0,
+      projectId: targetProjectId,
+      projectName: targetProjectName,
+    });
+
+    let lastTick = performance.now();
+    let lastBytes = 0;
+    let smoothedSpeed = 0;
+
+    try {
+      updateDownloadJob(jobId, {
+        status: 'downloading',
+        phaseLabel: mode === 'preview' ? 'Baixando prévia 3D da Fab…' : 'Baixando da Epic Games Fab…',
+      });
+
+      const file = await downloadAuthorizedFabFile(
+        listing.uid,
+        fmt.code,
+        fileMeta.uid,
+        fileMeta.name,
+        (loaded, total) => {
+          const now = performance.now();
+          const dt = (now - lastTick) / 1000;
+          if (dt >= 0.2) {
+            const inst = (loaded - lastBytes) / dt;
+            smoothedSpeed = smoothedSpeed > 0 ? smoothedSpeed * 0.6 + inst * 0.4 : inst;
+            lastTick = now;
+            lastBytes = loaded;
+          }
+          updateDownloadJob(jobId, {
+            loadedBytes: loaded,
+            totalBytes: total || fileMeta.fileSize || 0,
+            speedBps: smoothedSpeed,
+          });
+        },
+        signal,
+      );
+
+      if (signal.aborted) {
+        updateDownloadJob(jobId, {
+          status: 'cancelled',
+          phaseLabel: 'Download cancelado',
+          speedBps: 0,
+          finishedAt: Date.now(),
+        });
+        return;
+      }
+
+      updateDownloadJob(jobId, {
+        status: 'extracting',
+        phaseLabel: 'Extraindo pacote e verificando malhas…',
+        speedBps: 0,
+        loadedBytes: file.size,
+        totalBytes: Math.max(file.size, fileMeta.fileSize ?? 0),
+      });
+
+      const expanded = await expandPackageFiles([file]);
+      const files = expanded.files.length ? expanded.files : [file];
+      const modelFiles = files.filter((f) => IMPORTABLE_3D_EXT_RE.test(f.name));
+
+      if (modelFiles.length > 0) {
+        const colId = activeCollectionId ?? project?.collections[0]?.id ?? 'col_default';
+        const groups = splitModelImportGroups(files);
+        const payload = await importModelFiles(groups[0], colId, useSettings.getState().importDefaults);
+
+        setSelectedFab((cur) => {
+          if (cur?.uid === listing.uid) {
+            setPreviewPayload(payload);
+            setPreviewSourceUid(listing.uid);
+            setDetailTab('3d');
+          }
+          return cur;
+        });
+
+        if (mode === 'import') {
+          updateDownloadJob(jobId, {
+            status: 'installing',
+            phaseLabel: project ? `Instalando em “${project.name}”…` : 'Salvando em Meus Assets…',
+          });
+          const savedItem = await commitPayloadToScene(payload, listing.title, listing.prismCategory);
+          if (project) {
+            await organizeImportedFilesInProjectFs(project.id, expanded).catch(() => {});
+          }
+          const installedRec = recordInstalled({
+            listingUid: listing.uid,
+            libraryItemId: savedItem?.id ?? null,
+            title: listing.title,
+            creator: listing.creator,
+            thumbnailUrl: listing.thumbnailSmallUrl ?? listing.thumbnailUrl,
+            category: listing.prismCategory,
+            formatCode: fmt.code,
+            formatName: fmt.name,
+            fileUid: fileMeta.uid,
+            fileName: fileMeta.name,
+            fileSize: file.size || fileMeta.fileSize || 0,
+            licenseLabel,
+            isFree: listing.isFree,
+            projectId: targetProjectId,
+            projectName: targetProjectName,
+            objectCount: payload.objects.length,
+            fabUrl: listing.fabUrl,
+          });
+          updateDownloadJob(jobId, {
+            status: 'installed',
+            phaseLabel: project ? `Instalado em “${project.name}”` : 'Salvo em Meus Assets',
+            finishedAt: Date.now(),
+            installedRecordId: installedRec.id,
+            libraryItemId: savedItem?.id ?? null,
+            importedObjectCount: payload.objects.length,
+          });
+          show(
+            project
+              ? `“${listing.title}” baixado e instalado no projeto.`
+              : `“${listing.title}” salvo na sua biblioteca (Meus Assets).`,
+            {
+              title: project ? 'Asset instalado' : 'Salvo na biblioteca',
+              variant: 'success',
+            },
+          );
+        } else {
+          updateDownloadJob(jobId, {
+            status: 'installed',
+            phaseLabel: 'Prévia 3D carregada',
+            finishedAt: Date.now(),
+          });
+          show(`Prévia 3D de “${listing.title}” pronta!`, { variant: 'success' });
+        }
+      } else if (mode === 'import') {
+        updateDownloadJob(jobId, {
+          status: 'installing',
+          phaseLabel: project ? 'Importando texturas/áudio para o projeto…' : 'Registrando asset na biblioteca…',
+        });
+        await handleImportFilesUniversal(files, listing.title, listing.prismCategory);
+        const installedRec = recordInstalled({
+          listingUid: listing.uid,
+          libraryItemId: null,
+          title: listing.title,
+          creator: listing.creator,
+          thumbnailUrl: listing.thumbnailSmallUrl ?? listing.thumbnailUrl,
+          category: listing.prismCategory,
+          formatCode: fmt.code,
+          formatName: fmt.name,
+          fileUid: fileMeta.uid,
+          fileName: fileMeta.name,
+          fileSize: file.size || fileMeta.fileSize || 0,
+          licenseLabel,
+          isFree: listing.isFree,
+          projectId: targetProjectId,
+          projectName: targetProjectName,
+          objectCount: 1,
+          fabUrl: listing.fabUrl,
+        });
+        updateDownloadJob(jobId, {
+          status: 'installed',
+          phaseLabel: project ? `Instalado em “${project.name}”` : 'Salvo em Meus Assets',
+          finishedAt: Date.now(),
+          installedRecordId: installedRec.id,
+        });
+      } else {
+        updateDownloadJob(jobId, {
+          status: 'installed',
+          phaseLabel: 'Pacote sem malha 3D direta',
+          finishedAt: Date.now(),
+        });
+        show('Este pacote contém texturas/arquivos sem malha 3D direta para visualização.', {
+          variant: 'info',
+        });
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || signal.aborted) {
+        updateDownloadJob(jobId, {
+          status: 'cancelled',
+          phaseLabel: 'Download cancelado',
+          speedBps: 0,
+          finishedAt: Date.now(),
+        });
+        return;
+      }
+      const msg = err?.message ?? 'Não foi possível transferir este asset da Fab.';
+      updateDownloadJob(jobId, {
+        status: 'error',
+        phaseLabel: 'Falha no download',
+        error: msg,
+        speedBps: 0,
+        finishedAt: Date.now(),
+      });
+      show(msg, { title: 'Download Fab', variant: 'error' });
+    }
+  }, [
+    project,
+    activeCollectionId,
+    createDownloadJob,
+    updateDownloadJob,
+    commitPayloadToScene,
+    recordInstalled,
+    handleImportFilesUniversal,
+    show,
+  ]);
+
+  /** Downloads an authorized Fab asset via server proxy, parses it, and either previews in 3D or imports directly */
+  const handleAuthorizedFabTransfer = useCallback(async (mode: 'preview' | 'import', forceRedownload = false) => {
+    if (!selectedFab || !selectedFormatCode || !selectedFileUid) return;
+    const fmt = selectedFab.formats.find((f) => f.code === selectedFormatCode);
+    const fileMeta = fmt?.files.find((fl) => fl.uid === selectedFileUid) ?? fmt?.files[0];
+    if (!fmt || !fileMeta) return;
+
+    // Reuse already-downloaded parsed payload if available for instant install!
+    if (mode === 'import' && !forceRedownload && previewPayload && previewSourceUid === selectedFab.uid) {
+      setBusyAction(true);
+      try {
+        const savedItem = await commitPayloadToScene(previewPayload, selectedFab.title, selectedFab.prismCategory);
+        const lic = selectedFab.licenses[0];
+        recordInstalled({
+          listingUid: selectedFab.uid,
+          libraryItemId: savedItem?.id ?? null,
+          title: selectedFab.title,
+          creator: selectedFab.creator,
+          thumbnailUrl: selectedFab.thumbnailSmallUrl ?? selectedFab.thumbnailUrl,
+          category: selectedFab.prismCategory,
+          formatCode: fmt.code,
+          formatName: fmt.name,
+          fileUid: fileMeta.uid,
+          fileName: fileMeta.name,
+          fileSize: fileMeta.fileSize ?? 0,
+          licenseLabel: !lic ? (selectedFab.isFree ? 'Gratuito Fab' : 'Padrão Fab') : lic.isCc0 ? 'CC0' : lic.isCc ? 'CC BY 4.0' : `Fab ${lic.name || 'Standard'}`,
+          isFree: selectedFab.isFree,
+          projectId: project?.id ?? 'library',
+          projectName: project?.name ?? 'Biblioteca',
+          objectCount: previewPayload.objects.length,
+          fabUrl: selectedFab.fabUrl,
+        });
+        show(
+          project
+            ? `“${selectedFab.title}” instalado diretamente no projeto.`
+            : `“${selectedFab.title}” salvo em Meus Assets.`,
+          {
+            title: project ? 'Asset instalado' : 'Salvo na biblioteca',
+            variant: 'success',
+          },
+        );
+      } finally {
+        setBusyAction(false);
+      }
       return;
     }
-    setStagedFiles(raw);
-    try {
-      const expanded = await expandPackageFiles(raw);
-      const info = await inspectModelFiles(expanded.files.length ? expanded.files : raw);
-      setInspectInfo(info);
-    } catch {
-      setInspectInfo(null);
+
+    await startFabDownloadAndInstall(selectedFab, fmt, fileMeta, mode);
+  }, [
+    project,
+    selectedFab,
+    selectedFormatCode,
+    selectedFileUid,
+    previewPayload,
+    previewSourceUid,
+    commitPayloadToScene,
+    recordInstalled,
+    startFabDownloadAndInstall,
+    show,
+  ]);
+
+  /** Card quick action: checks Fab authorization directly and installs without opening external site */
+  const quickDownloadFromCard = useCallback(async (item: FabListingSummary, e: React.MouseEvent) => {
+    e.stopPropagation();
+    show(`Verificando disponibilidade de “${item.title}”…`, { variant: 'info' });
+    const detailRes = await fetchFabListingDetail(item.uid);
+    const full = detailRes.ok && detailRes.listing ? detailRes.listing : item;
+    const preferredFmt =
+      full.formats.find((f) => f.code === 'glb' && f.files.length > 0)
+      ?? full.formats.find((f) => f.prismCompatible && f.files.length > 0);
+    const fileMeta = preferredFmt?.files[0];
+
+    if (!preferredFmt || !fileMeta) {
+      openFabDetail(full, 'gallery');
+      return;
     }
-  };
 
-  const importPrismItem = async (item: PrismNativeStoreItem, mode: 'root' | 'bone' | 'replace' = 'root') => {
-    if (!project) return;
-    const colId = activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
-    setBusyAction(true);
-    try {
-      if ((item.kind === 'model' || item.kind === 'character') && item.assetItem) {
-        if (mode === 'bone') {
-          if (!selectedArmature?.armature) {
-            show('Adicione ou selecione um personagem com esqueleto para acoplar ao osso.', { variant: 'info' });
-            return;
-          }
-          const prefBone =
-            (item.assetItem.suggestedBone && selectedArmature.armature.bones.find((b) => b.id === item.assetItem!.suggestedBone)?.id)
-            ?? (targetBoneId && selectedArmature.armature.bones.find((b) => b.id === targetBoneId)?.id)
-            ?? selectedArmature.armature.bones[0]?.id;
-          if (!prefBone) return;
-          const payload = instantiateAssetItem(item.assetItem, selectedArmature.collectionId);
-          importIntoTarget(payload, {
-            mode: 'bone',
-            targetObjectId: selectedArmature.id,
-            boneId: prefBone,
-            collectionId: selectedArmature.collectionId,
-          });
-          show(`“${item.title}” acoplado ao osso de ${selectedArmature.name}.`, { title: 'Acessório acoplado', variant: 'success' });
-          return;
-        }
-        if (mode === 'replace') {
-          if (!selectedObj || selectedObj.kind !== 'mesh') {
-            show('Selecione uma malha na cena para substituir.', { variant: 'info' });
-            return;
-          }
-          const payload = instantiateAssetItem(item.assetItem, selectedObj.collectionId);
-          importIntoTarget(payload, { mode: 'replace', targetObjectId: selectedObj.id });
-          show(`Malha de “${selectedObj.name}” substituída por “${item.title}”.`, { title: 'Geometria substituída', variant: 'success' });
-          return;
-        }
-        const payload = instantiateAssetItem(item.assetItem, colId);
-        importIntoTarget(payload, { mode: 'root', collectionId: colId });
-        show(`“${item.title}” adicionado à cena.`, { title: 'Importado', variant: 'success' });
-        return;
-      }
-
-      if (item.kind === 'animation' && item.actionClip) {
-        const cloned = cloneObjectDeep(item.actionClip);
-        cloned.id = uid('act_');
-        const arm = selectedArmature;
-        const sourceHumanoid = createHumanoidArmature();
-        const finalAction = arm?.armature
-          ? retargetActionToArmature(
-              cloned,
-              'anim_preview_arm',
-              sourceHumanoid,
-              arm.id,
-              arm.armature,
-              item.title,
-              project?.render.fps ?? 30,
-            )
-          : cloned;
-        mutate(`Importar animação ${item.title}`, (p) => {
-          p.actions.push(finalAction);
-          p.activeActionId = finalAction.id;
-          p.render.frameEnd = Math.max(p.render.frameEnd, finalAction.frameEnd);
-        });
-        show(`Animação “${item.title}” adicionada ao projeto${arm ? ` e vinculada a ${arm.name}` : ''}.`, {
-          title: 'Animação importada',
-          variant: 'success',
-        });
-        return;
-      }
-
-      if ((item.kind === 'pbr_texture' || item.kind === 'material') && item.pbrPack) {
-        const { material, textures } = buildTextureAndMaterialFromPbr(item.pbrPack);
-        mutate(`Importar PBR ${item.title}`, (p) => {
-          p.textures.push(...textures);
-          p.materials.push(material);
-          if (selectedObj?.kind === 'mesh' && selectedObj.mesh) {
-            selectedObj.mesh.materialId = material.id;
-          }
-        });
-        setActiveMaterial(material.id);
-        show(
-          selectedObj?.kind === 'mesh'
-            ? `Material PBR “${item.title}” aplicado em “${selectedObj.name}”.`
-            : `Material PBR “${item.title}” (${textures.length} mapas) adicionado ao projeto.`,
-          { title: 'Material & Texturas PBR', variant: 'success' },
-        );
-        return;
-      }
-
-      if (item.kind === 'environment' && item.envSpec) {
-        const dataUrl = buildEquirectangularEnvDataUrl(item.envSpec, 1024, 512);
-        const blob = await (await fetch(dataUrl)).blob();
-        const file = new File([blob], `${item.envSpec.name.replace(/\s+/g, '_')}.png`, { type: 'image/png' });
-        const sky = await importSkyboxFiles([file]);
-        mutate(`Aplicar ambiente ${item.title}`, (p) => {
-          p.environment.background = 'skybox';
-          p.environment.skybox = sky;
-        });
-        show(`Ambiente 360° “${item.title}” aplicado à cena.`, { title: 'Ambiente aplicado', variant: 'success' });
-        return;
-      }
-
-      if (item.kind === 'audio' && item.audioSpec) {
-        const wav = buildWavBlobFromAudioSpec(item.audioSpec);
-        const clip = await audioEngine.createClipFromFile(wav, item.title, 0, item.audioSpec.audioCategory, 0);
-        addAudioClip(clip);
-        show(`Áudio “${item.title}” importado para a faixa do estúdio.`, { title: 'Áudio importado', variant: 'success' });
-        return;
-      }
-
-      if (item.kind === 'sprite2d' && item.spriteSpec) {
-        const url = item.thumbnailDataUrl ?? buildSprite2DDataUrl(item.spriteSpec);
-        addImageSprite(item.title, url, item.spriteSpec.width, item.spriteSpec.height);
-        show(`Recurso 2D “${item.title}” adicionado ao projeto.`, { title: 'Recurso 2D importado', variant: 'success' });
-      }
-    } finally {
-      setBusyAction(false);
+    const access = await checkFabFileAccess(full.uid, preferredFmt.code, fileMeta.uid);
+    if (access.authorized) {
+      void startFabDownloadAndInstall(full, preferredFmt, fileMeta, 'import');
+    } else {
+      openFabDetail(full, 'gallery');
+      show(
+        access.reason || 'Este asset não permite download direto. Importe um arquivo local se já o possuir.',
+        { variant: 'info' },
+      );
     }
-  };
+  }, [openFabDetail, startFabDownloadAndInstall, show]);
 
-  const importSavedItem = (item: AssetLibraryItem, mode: 'root' | 'bone' | 'replace' = 'root') => {
-    if (!project) return;
+  const retryDownloadJob = useCallback(async (job: FabDownloadJob) => {
+    const res = await fetchFabListingDetail(job.listingUid);
+    if (!res.ok || !res.listing) {
+      show(res.error || 'Não foi possível consultar o asset na Fab.', { variant: 'error' });
+      return;
+    }
+    const fmt = res.listing.formats.find((f) => f.code === job.formatCode)
+      ?? res.listing.formats.find((f) => f.prismCompatible && f.files.length > 0);
+    const fileMeta = fmt?.files.find((fl) => fl.uid === job.fileUid) ?? fmt?.files[0];
+    if (!fmt || !fileMeta) {
+      show('Formato não está mais disponível na Fab.', { variant: 'error' });
+      return;
+    }
+    removeDownloadJob(job.id);
+    await startFabDownloadAndInstall(res.listing, fmt, fileMeta, 'import');
+  }, [removeDownloadJob, startFabDownloadAndInstall, show]);
+
+  const reinstallInstalledAsset = useCallback(async (rec: FabInstalledAssetRecord) => {
+    show(`Iniciando reinstalação de “${rec.title}”…`, { variant: 'info' });
+    const res = await fetchFabListingDetail(rec.listingUid);
+    if (!res.ok || !res.listing) {
+      show(res.error || 'Não foi possível localizar o asset na Fab.', { variant: 'error' });
+      return;
+    }
+    const fmt = res.listing.formats.find((f) => f.code === rec.formatCode)
+      ?? res.listing.formats.find((f) => f.prismCompatible && f.files.length > 0);
+    const fileMeta = fmt?.files.find((fl) => fl.uid === rec.fileUid) ?? fmt?.files[0];
+    if (!fmt || !fileMeta) {
+      show('Formato original indisponível na Fab.', { variant: 'error' });
+      return;
+    }
+    await startFabDownloadAndInstall(res.listing, fmt, fileMeta, 'import');
+  }, [startFabDownloadAndInstall, show]);
+
+  const importSavedItem = useCallback((item: AssetLibraryItem, mode: 'root' | 'bone' | 'replace' = 'root') => {
+    if (!project) {
+      show('Abra um projeto para inserir este asset na cena.', {
+        title: 'Meus Assets',
+        variant: 'info',
+      });
+      return;
+    }
     const colId = activeCollectionId ?? project.collections[0]?.id ?? 'col_default';
     if (mode === 'bone') {
       if (!selectedArmature?.armature) {
-        show('Selecione um personagem/armadura na cena para acoplar.', { variant: 'info' });
+        show('Selecione um personagem com esqueleto na cena para acoplar.', { variant: 'info' });
         return;
       }
       const bone = targetBoneId || selectedArmature.armature.bones[0]?.id;
@@ -586,7 +866,7 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
     }
     if (mode === 'replace') {
       if (!selectedObj || selectedObj.kind !== 'mesh') {
-        show('Selecione uma malha para substituir.', { variant: 'info' });
+        show('Selecione uma malha na cena para substituir.', { variant: 'info' });
         return;
       }
       const payload = instantiateAssetItem(item, selectedObj.collectionId);
@@ -597,439 +877,1047 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
     const payload = instantiateAssetItem(item, colId);
     importIntoTarget(payload, { mode: 'root', collectionId: colId });
     show(`“${item.name}” inserido na cena.`, { variant: 'success' });
-  };
+  }, [project, activeCollectionId, selectedArmature, selectedObj, targetBoneId, importIntoTarget, show]);
 
-  const handleSaveSelectionToImported = async () => {
-    if (!project || !selection.objectIds.length) {
-      show('Selecione um objeto da cena para salvar em Importados.', { variant: 'info' });
-      return;
+  const filteredFavorites = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return favorites.filter((it) => {
+      if (!q) return true;
+      return (
+        it.title.toLowerCase().includes(q)
+        || it.creator.toLowerCase().includes(q)
+        || it.categoryName.toLowerCase().includes(q)
+      );
+    });
+  }, [favorites, search]);
+
+  const filteredInstalledFab = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return installedRecords.filter((it) => {
+      if (!q) return true;
+      return (
+        it.title.toLowerCase().includes(q)
+        || it.creator.toLowerCase().includes(q)
+        || it.formatName.toLowerCase().includes(q)
+        || (it.projectName?.toLowerCase().includes(q) ?? false)
+      );
+    });
+  }, [installedRecords, search]);
+
+  const filteredImportedLocal = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return importedAssets.filter((it) => {
+      if (linkedLibraryIds.has(it.id)) return false;
+      if (!q) return true;
+      return (
+        it.name.toLowerCase().includes(q)
+        || (it.description?.toLowerCase().includes(q) ?? false)
+        || it.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+  }, [importedAssets, linkedLibraryIds, search]);
+
+  const hasActiveFilters =
+    debouncedSearch.trim().length > 0
+    || category !== 'all'
+    || priceFilter !== 'all'
+    || formatFilter !== 'all'
+    || licenseFilter !== 'all'
+    || sortBy !== 'relevance'
+    || only3D;
+
+  const showHero =
+    !selectedFab
+    && !selectedImported
+    && topSection === 'explore'
+    && !hasActiveFilters
+    && featured.length > 0;
+
+  const activeFeatured = featured[featuredIdx % Math.max(1, featured.length)] ?? null;
+  const activeFormatObj = selectedFab?.formats.find((f) => f.code === selectedFormatCode) ?? selectedFab?.formats[0];
+  const activeJobForSelected = selectedFab
+    ? downloadJobs.find((j) => j.listingUid === selectedFab.uid && isJobActive(j.status)) ?? null
+    : null;
+  const installedForSelected = selectedFab
+    ? installedRecords.find((r) => r.listingUid === selectedFab.uid) ?? null
+    : null;
+  const activeGallery = selectedFab
+    ? (selectedFab.previewImages.length
+        ? selectedFab.previewImages
+        : selectedFab.thumbnailUrl
+          ? [selectedFab.thumbnailUrl]
+          : []
+      ).filter((u) => !brokenImages.has(u))
+    : [];
+
+  const renderPrice = (item: FabListingSummary, large = false) => {
+    const cls = large ? 'fab-detail-price tabular-nums' : 'fab-card-price tabular-nums';
+    if (item.isDiscounted && item.originalPriceFormatted) {
+      return (
+        <span className={cls}>
+          <s className="fab-price-strike">{item.originalPriceFormatted}</s>
+          <span className={item.isFree ? 'fab-price-free' : 'fab-price-current'}>
+            {item.priceFormatted}
+          </span>
+        </span>
+      );
     }
-    const first = project.objects.find((o) => o.id === selection.objectIds[0]);
-    const name = saveName.trim() || first?.name || 'Asset Salvo';
-    const cat: AssetCategory = prismCategoryToAssetCategory(category);
-    const subset = buildLibraryItemFromSelection(project, selection.objectIds, name, cat);
-    subset.thumbnail = renderAssetThumbnail(subset.objects, subset.materials);
-    await saveCustomAsset(subset);
-    await refreshImported();
-    setSaveName('');
-    setCategory('imported');
-    setSelectedEntry({ source: 'imported', id: `imp:${subset.id}`, item: subset });
-    show(`“${subset.name}” salvo em Importados.`, { title: 'Salvo', variant: 'success' });
+    return (
+      <span className={`${cls} ${item.isFree ? 'fab-price-free' : 'fab-price-current'}`}>
+        {item.priceFormatted}
+      </span>
+    );
   };
 
-  if (!project) return null;
+  const renderFabCard = (item: FabListingSummary) => {
+    const thumb = (item.thumbnailSmallUrl ?? item.thumbnailUrl);
+    const validThumb = thumb && !brokenImages.has(thumb) ? thumb : null;
+    const isFav = favoriteSet.has(item.uid);
+    const isInstalled = installedUidSet.has(item.uid);
+    const activeJob = downloadJobs.find((j) => j.listingUid === item.uid && isJobActive(j.status));
+    const cornerLabel = isInstalled
+      ? 'Instalado'
+      : item.isDiscounted && item.discountPercent > 0
+        ? `-${item.discountPercent}%`
+        : item.has3DPreview
+          ? '3D'
+          : item.videoPreviewUrl
+            ? 'Vídeo'
+            : null;
 
-  const activeFab = selectedEntry?.source === 'fab' ? (detailListing ?? selectedEntry.item) : null;
-  const activeFormatObj = activeFab?.formats.find((f) => f.code === selectedFormatCode) ?? activeFab?.formats[0];
+    return (
+      <article
+        key={item.uid}
+        className="fab-card"
+        onClick={() => openFabDetail(item, 'gallery')}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openFabDetail(item, 'gallery');
+          }
+        }}
+      >
+        <div className="fab-card-media">
+          {validThumb ? (
+            <img
+              src={validThumb}
+              alt={item.title}
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              onError={() => markBrokenImage(validThumb)}
+            />
+          ) : (
+            <div className="fab-card-fallback">
+              <PrismIcons.Cube size={24} />
+              <span>{formatCategoryLabel(item.prismCategory)}</span>
+            </div>
+          )}
+          <div className="fab-card-scrim" aria-hidden="true" />
+          {cornerLabel && (
+            <span
+              className={`fab-card-corner${isInstalled ? ' is-installed' : item.isDiscounted ? ' is-sale' : ''}`}
+            >
+              {cornerLabel}
+            </span>
+          )}
+          <button
+            type="button"
+            className={`fab-card-fav${isFav ? ' active' : ''}`}
+            aria-label={isFav ? 'Remover dos favoritos' : 'Salvar nos favoritos'}
+            title={isFav ? 'Remover dos favoritos' : 'Favoritar'}
+            onClick={(e) => handleToggleFavorite(item, e)}
+          >
+            <PrismIcons.Heart size={13} />
+          </button>
+        </div>
+
+        <div className="fab-card-body">
+          <h3 className="fab-card-title" title={item.title}>{item.title}</h3>
+          <div className="fab-card-sub">
+            {item.rating !== null ? (
+              <span className="fab-card-rating tabular-nums">
+                <PrismIcons.Star size={11} />
+                <span>{item.rating.toFixed(1)}</span>
+                {item.reviewCount > 0 && (
+                  <span className="fab-card-reviews">({item.reviewCount})</span>
+                )}
+              </span>
+            ) : (
+              <span className="fab-card-format">
+                {item.prismImportableFormats.length > 0
+                  ? item.prismImportableFormats.slice(0, 2).join(' · ').toUpperCase()
+                  : formatCategoryLabel(item.prismCategory)}
+              </span>
+            )}
+            <span className="fab-card-creator" title={item.creator}>{item.creator}</span>
+          </div>
+          <div className="fab-card-footer">
+            {renderPrice(item)}
+            <button
+              type="button"
+              className={`fab-card-action${isInstalled ? ' is-installed' : activeJob ? ' is-busy' : ''}`}
+              aria-label={
+                activeJob
+                  ? `Baixando ${item.title}`
+                  : isInstalled
+                    ? `Reinstalar ${item.title}`
+                    : `Baixar e instalar ${item.title}`
+              }
+              title={
+                activeJob
+                  ? `${activeJob.phaseLabel}`
+                  : isInstalled
+                    ? 'Já instalado — clique para reinstalar'
+                    : item.isFree
+                      ? (isStandalone ? 'Baixar e salvar na biblioteca' : 'Baixar e instalar no projeto')
+                      : 'Verificar licença e instalar'
+              }
+              onClick={(e) => {
+                if (activeJob) {
+                  e.stopPropagation();
+                  setSelectedFab(null);
+                  setSelectedImported(null);
+                  setTopSection('downloads');
+                  return;
+                }
+                void quickDownloadFromCard(item, e);
+              }}
+            >
+              {activeJob ? (
+                <PrismIcons.Clock size={13} />
+              ) : isInstalled ? (
+                <PrismIcons.Check size={13} />
+              ) : (
+                <PrismIcons.Download size={13} />
+              )}
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  };
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setDebouncedSearch('');
+    setCategory('all');
+    setPriceFilter('all');
+    setFormatFilter('all');
+    setLicenseFilter('all');
+    setSortBy('relevance');
+    setOnly3D(false);
+  };
+
+  const categoryTiles: Array<{ id: StoreCategoryId; label: string; icon: React.ReactNode }> = [
+    { id: 'models', label: 'Modelos 3D', icon: <PrismIcons.Cube size={20} /> },
+    { id: 'characters', label: 'Personagens', icon: <PrismIcons.Person size={20} /> },
+    { id: 'environments', label: 'Cenários', icon: <PrismIcons.Terrain size={20} /> },
+    { id: 'vehicles', label: 'Veículos', icon: <PrismIcons.Rocket size={20} /> },
+    { id: 'materials', label: 'Materiais', icon: <PrismIcons.Palette size={20} /> },
+    { id: 'animations', label: 'Animações', icon: <PrismIcons.Play size={20} /> },
+    { id: 'vfx', label: 'Efeitos (VFX)', icon: <PrismIcons.Sparkles size={20} /> },
+    { id: 'audio', label: 'Áudios', icon: <PrismIcons.Music size={20} /> },
+  ];
 
   return (
-    <div className="pas-root" aria-label="PRISM ASSET STORE">
-      {/* Store Top Header */}
-      <div className="pas-header">
-        <div className="pas-brand-group">
-          <PrismIcons.Boxes3 size={16} />
-          <div className="pas-brand-titles">
-            <strong>PRISM ASSET STORE</strong>
-            <span>Integrado à loja oficial Epic Games Fab · {fabStatus.fabReachable ? 'Catálogo Online' : 'Modo Local'}</span>
-          </div>
-        </div>
-
-        <div className="pas-source-tabs" role="tablist" aria-label="Fonte de Assets">
-          {(
-            [
-              { id: 'all', label: 'Tudo (Fab + PRISM)' },
-              { id: 'fab', label: 'Epic Games Fab' },
-              { id: 'prism', label: 'PRISM Essentials' },
-              { id: 'imported', label: `Importados (${importedAssets.length})` },
-            ] as Array<{ id: StoreSourceTab; label: string }>
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={sourceTab === tab.id}
-              className={`pas-tab-btn${sourceTab === tab.id ? ' active' : ''}`}
-              onClick={() => {
-                setSourceTab(tab.id);
-                if (tab.id === 'imported') setCategory('imported');
-                else if (category === 'imported') setCategory('all');
-              }}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="pas-header-actions">
+    <div
+      className={`fab-store${dragOver ? ' drag-over' : ''}`}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Asset Store"
+      onDragOver={(e) => {
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (e.dataTransfer.files?.length) {
+          void handleImportFilesUniversal(Array.from(e.dataTransfer.files));
+        }
+      }}
+    >
+      {/* Left Navigation Sidebar — no app logo, original PRISM dark colors */}
+      <aside className="fab-sidebar" aria-label="Navegação da loja">
+        <div className="fab-side-group">
           <button
             type="button"
-            className="btn small primary"
+            className={`fab-side-item${topSection === 'explore' && !selectedFab && !selectedImported ? ' active' : ''}`}
+            onClick={() => {
+              setSelectedFab(null);
+              setSelectedImported(null);
+              setTopSection('explore');
+              setCategory('all');
+            }}
+          >
+            <PrismIcons.Boxes3 size={16} />
+            <span>Assets Store</span>
+          </button>
+          <button
+            type="button"
+            className={`fab-side-item${topSection === 'free' && !selectedFab && !selectedImported ? ' active' : ''}`}
+            onClick={() => {
+              setSelectedFab(null);
+              setSelectedImported(null);
+              setTopSection('free');
+            }}
+          >
+            <PrismIcons.Tag size={16} />
+            <span>Gratuitos</span>
+          </button>
+          <button
+            type="button"
+            className={`fab-side-item${topSection === 'favorites' && !selectedFab && !selectedImported ? ' active' : ''}`}
+            onClick={() => {
+              setSelectedFab(null);
+              setSelectedImported(null);
+              setTopSection('favorites');
+            }}
+          >
+            <PrismIcons.Heart size={16} />
+            <span>Favoritos</span>
+            {favorites.length > 0 && <em className="fab-side-count tabular-nums">{favorites.length}</em>}
+          </button>
+          <button
+            type="button"
+            className={`fab-side-item${topSection === 'downloads' && !selectedFab && !selectedImported ? ' active' : ''}`}
+            onClick={() => {
+              setSelectedFab(null);
+              setSelectedImported(null);
+              setTopSection('downloads');
+            }}
+          >
+            <PrismIcons.Download size={16} />
+            <span>Downloads</span>
+            {activeDownloadCount > 0 ? (
+              <em className="fab-side-count is-live tabular-nums">{activeDownloadCount}</em>
+            ) : downloadJobs.length > 0 ? (
+              <em className="fab-side-count tabular-nums">{downloadJobs.length}</em>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className={`fab-side-item${topSection === 'imported' && !selectedFab && !selectedImported ? ' active' : ''}`}
+            onClick={() => {
+              setSelectedFab(null);
+              setSelectedImported(null);
+              setTopSection('imported');
+            }}
+          >
+            <PrismIcons.FolderOpen size={16} />
+            <span>Meus Assets</span>
+            {totalInstalledCount > 0 && <em className="fab-side-count tabular-nums">{totalInstalledCount}</em>}
+          </button>
+        </div>
+
+        <div className="fab-side-divider" />
+
+        <div className="fab-side-group">
+          <button
+            type="button"
+            className="fab-side-item"
             onClick={() => fileInputRef.current?.click()}
           >
-            <PrismIcons.Upload size={12} />
-            <span>Importar Arquivo</span>
+            <PrismIcons.Upload size={16} />
+            <span>Importar</span>
           </button>
-          {onCloseStore && (
-            <button type="button" className="btn small" onClick={onCloseStore}>
-              <PrismIcons.Cube size={12} />
-              <span>Voltar à Cena</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Search & Filter Toolbar */}
-      <div className="pas-toolbar">
-        <div className="pas-search-box">
-          <PrismIcons.Search size={13} className="pas-search-icon" />
-          <input
-            className="input pas-search-input"
-            placeholder="Pesquisar modelos 3D, personagens, animações, PBR, ambientes, sons, 2D…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {search && (
+          {(topSection === 'explore' || topSection === 'free') && !selectedFab && !selectedImported && (
             <button
               type="button"
-              className="pas-search-clear"
-              aria-label="Limpar busca"
-              onClick={() => setSearch('')}
+              className={`fab-side-item${showFilters || activeFilterCount > 0 ? ' is-accent' : ''}`}
+              onClick={() => setShowFilters((v) => !v)}
             >
-              <PrismIcons.Xmark size={12} />
+              <PrismIcons.Sliders size={16} />
+              <span>Filtros</span>
+              {activeFilterCount > 0 && <em className="fab-side-count tabular-nums">{activeFilterCount}</em>}
             </button>
           )}
         </div>
 
-        <div className="pas-filters">
-          <SelectField
-            size="sm"
-            value={formatFilter}
-            onChange={(v) => setFormatFilter(v as any)}
-            options={[
-              { value: 'all', label: 'Formato: Todos' },
-              { value: 'glb', label: 'GLB (Direto)' },
-              { value: 'fbx', label: 'FBX' },
-              { value: 'obj', label: 'OBJ' },
-            ]}
-          />
-          <SelectField
-            size="sm"
-            value={licenseFilter}
-            onChange={(v) => setLicenseFilter(v as any)}
-            options={[
-              { value: 'all', label: 'Licença: Todas' },
-              { value: 'cc0', label: 'CC0 Domínio Público' },
-              { value: 'cc-by', label: 'CC BY 4.0' },
-              { value: 'standard', label: 'Padrão Fab' },
-            ]}
-          />
-          <SelectField
-            size="sm"
-            value={sortBy}
-            onChange={(v) => setSortBy(v as any)}
-            options={[
-              { value: 'relevance', label: 'Relevância' },
-              { value: 'popular', label: 'Mais Populares' },
-              { value: 'newest', label: 'Mais Recentes' },
-              { value: 'price_asc', label: 'Menor Preço' },
-            ]}
-          />
-          <button
-            type="button"
-            className={`btn small${freeOnly ? ' primary' : ''}`}
-            onClick={() => setFreeOnly((v) => !v)}
-          >
-            Gratuitos
-          </button>
-        </div>
-      </div>
+        {onCloseStore && (
+          <div className="fab-side-footer">
+            <button type="button" className="fab-side-back" onClick={onCloseStore}>
+              <PrismIcons.ArrowLeft size={15} />
+              <span>{isStandalone ? 'Voltar aos projetos' : 'Voltar à cena'}</span>
+            </button>
+          </div>
+        )}
+      </aside>
 
-      {/* Main 3-Column Studio Store Shell */}
-      <div className="pas-body">
-        {/* Category Rail */}
-        <aside className="pas-cats" aria-label="Categorias">
-          <div className="pas-side-heading">Categorias</div>
-          {STORE_CATEGORIES.map((cat) => (
+      {/* Right Main Column: Clean Top Bar + Scrollable Stage */}
+      <div className="fab-main">
+        <header className="fab-header">
+          <nav className="fab-nav" aria-label="Atalhos da loja">
             <button
-              key={cat.id}
               type="button"
-              className={`pas-cat-item${category === cat.id ? ' active' : ''}`}
+              className={`fab-nav-link${topSection === 'explore' && category === 'all' && priceFilter === 'all' && !only3D && !selectedFab && !selectedImported ? ' active' : ''}`}
               onClick={() => {
-                setCategory(cat.id);
-                if (cat.id === 'imported') setSourceTab('imported');
-                else if (sourceTab === 'imported') setSourceTab('all');
+                setSelectedFab(null);
+                setSelectedImported(null);
+                setTopSection('explore');
+                resetAllFilters();
               }}
             >
-              <span>{cat.label}</span>
-              {cat.id === 'imported' && <span className="pas-cat-num">{importedAssets.length}</span>}
+              <span>Início</span>
             </button>
-          ))}
-
-          <div className="pas-save-selection">
-            <div className="pas-side-heading">Salvar Seleção da Cena</div>
-            <input
-              className="input"
-              placeholder={selectedObj ? selectedObj.name : 'Selecione um objeto…'}
-              value={saveName}
-              onChange={(e) => setSaveName(e.target.value)}
-            />
             <button
               type="button"
-              className="btn small primary"
-              disabled={!selection.objectIds.length}
-              onClick={() => void handleSaveSelectionToImported()}
+              className={`fab-nav-link${topSection === 'explore' && category === 'models' && !selectedFab && !selectedImported ? ' active' : ''}`}
+              onClick={() => {
+                setSelectedFab(null);
+                setSelectedImported(null);
+                setTopSection('explore');
+                setCategory('models');
+              }}
             >
-              <PrismIcons.Bookmark size={12} />
-              <span>Salvar em Importados</span>
+              <span>Modelos 3D</span>
             </button>
-          </div>
-        </aside>
+            <button
+              type="button"
+              className={`fab-nav-link${topSection === 'free' && !selectedFab && !selectedImported ? ' active' : ''}`}
+              onClick={() => {
+                setSelectedFab(null);
+                setSelectedImported(null);
+                setTopSection('free');
+              }}
+            >
+              <span>Gratuitos</span>
+            </button>
+            <button
+              type="button"
+              className={`fab-nav-link${topSection === 'explore' && priceFilter === 'discounted' && !selectedFab && !selectedImported ? ' active' : ''}`}
+              onClick={() => {
+                setSelectedFab(null);
+                setSelectedImported(null);
+                setTopSection('explore');
+                setCategory('all');
+                setPriceFilter('discounted');
+              }}
+            >
+              <span>Promoções</span>
+            </button>
+            <button
+              type="button"
+              className={`fab-nav-link${topSection === 'explore' && only3D && !selectedFab && !selectedImported ? ' active' : ''}`}
+              onClick={() => {
+                setSelectedFab(null);
+                setSelectedImported(null);
+                setTopSection('explore');
+                setOnly3D((v) => !v);
+              }}
+            >
+              <span>Prévia 3D</span>
+            </button>
+          </nav>
 
-        {/* Catalog Grid + Dropzone */}
-        <section
-          className={`pas-catalog-pane${dragOver ? ' drag-over' : ''}`}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragOver(true);
-          }}
-          onDragLeave={() => setDragOver(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragOver(false);
-            if (e.dataTransfer.files?.length) void handleStageLocalFiles(e.dataTransfer.files);
-          }}
-        >
-          {stagedFiles.length > 0 && (
-            <div className="pas-staged-banner">
-              <div>
-                <strong>{stagedFiles[0].name}</strong>
-                <span className="muted">
-                  {' '}
-                  {inspectInfo
-                    ? `· ${inspectInfo.format} · ${inspectInfo.verts.toLocaleString('pt-BR')} verts · ${inspectInfo.bones} ossos`
-                    : `· ${stagedFiles.length} arquivo(s) prontos`}
+          <div className="fab-header-right">
+            <div className="fab-search-wrap">
+              <input
+                type="search"
+                className="fab-search-input"
+                placeholder={
+                  topSection === 'favorites'
+                    ? 'Filtrar favoritos…'
+                    : topSection === 'imported'
+                      ? 'Filtrar meus assets…'
+                      : 'Pesquisar na loja…'
+                }
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  if (selectedFab) setSelectedFab(null);
+                  if (selectedImported) setSelectedImported(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') setDebouncedSearch(search);
+                }}
+              />
+              {search ? (
+                <button
+                  type="button"
+                  className="fab-search-btn"
+                  aria-label="Limpar busca"
+                  onClick={() => {
+                    setSearch('');
+                    setDebouncedSearch('');
+                  }}
+                >
+                  <PrismIcons.Xmark size={14} />
+                </button>
+              ) : (
+                <span className="fab-search-icon" aria-hidden="true">
+                  <PrismIcons.Search size={14} />
                 </span>
-              </div>
-              <div className="row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="btn small primary"
-                  disabled={busyAction}
-                  onClick={() => void handleImportFilesUniversal(stagedFiles)}
-                >
-                  {busyAction ? 'Importando…' : 'Importar para Projeto'}
-                </button>
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => {
-                    setStagedFiles([]);
-                    setInspectInfo(null);
-                  }}
-                >
-                  Cancelar
-                </button>
-              </div>
+              )}
             </div>
-          )}
 
-          {fabError && sourceTab !== 'prism' && category !== 'imported' && (
-            <div className="pas-notice">
-              <PrismIcons.Warning size={14} />
-              <span>{fabError} — exibindo recursos nativos e importados disponíveis.</span>
-            </div>
-          )}
+            {activeDownloadCount > 0 && topSection !== 'downloads' && (
+              <button
+                type="button"
+                className="fab-header-icon-btn active"
+                title="Abrir gerenciador de downloads"
+                aria-label="Abrir downloads ativos"
+                onClick={() => {
+                  setSelectedFab(null);
+                  setSelectedImported(null);
+                  setTopSection('downloads');
+                }}
+              >
+                <PrismIcons.Download size={15} />
+                <span className="fab-dot-count tabular-nums">{activeDownloadCount}</span>
+              </button>
+            )}
 
-          <div className="pas-grid">
-            {visibleEntries.map((entry) => {
-              const isSelected = selectedEntry?.id === entry.id;
-              if (entry.source === 'fab') {
-                const it = entry.item;
-                const thumb = it.thumbnailUrl && !brokenImages.has(it.thumbnailUrl) ? it.thumbnailUrl : null;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className={`pas-card${isSelected ? ' active' : ''}`}
-                    onClick={() => {
-                      setStagedFiles([]);
-                      setSelectedEntry(entry);
-                    }}
-                  >
-                    <div className="pas-card-media">
-                      {thumb ? (
-                        <img
-                          src={thumb}
-                          alt={it.title}
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
-                          onError={() => {
-                            setBrokenImages((prev) => new Set(prev).add(thumb));
-                          }}
-                        />
-                      ) : (
-                        <div className="pas-card-fallback">
-                          <PrismIcons.Cube size={24} />
-                        </div>
-                      )}
-                      <span className="pas-card-source">FAB</span>
-                    </div>
-                    <div className="pas-card-body">
-                      <div className="pas-card-title" title={it.title}>{it.title}</div>
-                      <div className="pas-card-meta">
-                        <span>{it.creator}</span>
-                        <span className={it.isFree ? 'pas-price-free' : ''}>{it.priceFormatted}</span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              }
+            {(topSection === 'explore' || topSection === 'free') && !selectedFab && !selectedImported && (
+              <button
+                type="button"
+                className={`fab-header-icon-btn${showFilters || activeFilterCount > 0 ? ' active' : ''}`}
+                title="Filtros"
+                aria-label="Mostrar ou ocultar filtros"
+                onClick={() => setShowFilters((v) => !v)}
+              >
+                <PrismIcons.Sliders size={15} />
+                {activeFilterCount > 0 && <span className="fab-dot-count tabular-nums">{activeFilterCount}</span>}
+              </button>
+            )}
 
-              if (entry.source === 'prism') {
-                const it = entry.item;
-                const thumb = it.thumbnailDataUrl ?? prismThumbs[it.id] ?? null;
-                return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className={`pas-card${isSelected ? ' active' : ''}`}
-                    onClick={() => {
-                      setStagedFiles([]);
-                      setSelectedEntry(entry);
-                    }}
-                    onDoubleClick={() => void importPrismItem(it, 'root')}
-                  >
-                    <div className="pas-card-media">
-                      {thumb ? (
-                        <img src={thumb} alt={it.title} />
-                      ) : (
-                        <div className="pas-card-fallback">
-                          {it.kind === 'audio' ? <PrismIcons.Volume size={24} /> : <PrismIcons.Cube size={24} />}
-                        </div>
-                      )}
-                      <span className="pas-card-source">PRISM</span>
-                    </div>
-                    <div className="pas-card-body">
-                      <div className="pas-card-title" title={it.title}>{it.title}</div>
-                      <div className="pas-card-meta">
-                        <span>{it.formatLabel}</span>
-                        <span className="pas-price-free">{it.priceFormatted}</span>
-                      </div>
-                    </div>
-                  </button>
-                );
-              }
+            {onCloseStore && (
+              <button
+                type="button"
+                className="fab-header-icon-btn"
+                title={isStandalone ? 'Voltar aos projetos (Esc)' : 'Voltar à cena (Esc)'}
+                aria-label={isStandalone ? 'Voltar aos projetos' : 'Voltar à cena'}
+                onClick={onCloseStore}
+              >
+                <PrismIcons.Xmark size={16} />
+              </button>
+            )}
+          </div>
+        </header>
 
-              const imp = entry.item;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className={`pas-card${isSelected ? ' active' : ''}`}
-                  onClick={() => {
-                    setStagedFiles([]);
-                    setSelectedEntry(entry);
-                  }}
-                  onDoubleClick={() => importSavedItem(imp, 'root')}
-                >
-                  <div className="pas-card-media">
-                    {imp.thumbnail ? (
-                      <img src={imp.thumbnail} alt={imp.name} />
-                    ) : (
-                      <div className="pas-card-fallback">
-                        <PrismIcons.Box size={24} />
-                      </div>
-                    )}
-                    <span className="pas-card-source">IMPORTADO</span>
-                  </div>
-                  <div className="pas-card-body">
-                    <div className="pas-card-title" title={imp.name}>{imp.name}</div>
-                    <div className="pas-card-meta">
-                      <span>{imp.stats.verts.toLocaleString('pt-BR')} verts</span>
-                      <span>{imp.stats.bones > 0 ? `${imp.stats.bones} ossos` : `${imp.stats.faces} faces`}</span>
-                    </div>
-                  </div>
+        {/* Collapsible Clean Filter Bar */}
+        {showFilters && (topSection === 'explore' || topSection === 'free') && !selectedFab && !selectedImported && (
+          <div className="fab-filter-drawer" role="region" aria-label="Filtros do catálogo">
+            <div className="fab-filter-group">
+              {topSection === 'explore' && (
+                <SelectField
+                  size="sm"
+                  value={priceFilter}
+                  onChange={(v) => setPriceFilter(v as FabPriceFilter)}
+                  options={[
+                    { value: 'all', label: 'Preço: Todos' },
+                    { value: 'free', label: 'Gratuitos' },
+                    { value: 'discounted', label: 'Em promoção' },
+                    { value: 'paid', label: 'Pagos' },
+                  ]}
+                />
+              )}
+              <SelectField
+                size="sm"
+                value={formatFilter}
+                onChange={setFormatFilter}
+                options={[
+                  { value: 'all', label: 'Formato: Todos' },
+                  { value: 'glb', label: 'GLB (Direto)' },
+                  { value: 'fbx', label: 'FBX' },
+                  { value: 'obj', label: 'OBJ' },
+                  { value: 'blender', label: 'Blender' },
+                  { value: 'unreal-engine', label: 'Unreal Engine' },
+                  { value: 'unity', label: 'Unity' },
+                ]}
+              />
+              <SelectField
+                size="sm"
+                value={licenseFilter}
+                onChange={(v) => setLicenseFilter(v as FabLicenseFilter)}
+                options={[
+                  { value: 'all', label: 'Licença: Todas' },
+                  { value: 'cc-by', label: 'CC BY 4.0 (Livre)' },
+                  { value: 'standard', label: 'Padrão Fab' },
+                ]}
+              />
+              <SelectField
+                size="sm"
+                value={sortBy}
+                onChange={(v) => setSortBy(v as FabSortOption)}
+                options={[
+                  { value: 'relevance', label: 'Ordenar: Relevância' },
+                  { value: 'popular', label: 'Mais populares' },
+                  { value: 'newest', label: 'Mais recentes' },
+                  { value: 'rating', label: 'Melhor avaliados' },
+                  { value: 'price_asc', label: 'Menor preço' },
+                  { value: 'price_desc', label: 'Maior preço' },
+                ]}
+              />
+              <button
+                type="button"
+                className={`fab-toggle-btn${only3D ? ' active' : ''}`}
+                onClick={() => setOnly3D((v) => !v)}
+              >
+                <PrismIcons.Cube size={13} />
+                <span>3D</span>
+              </button>
+              {hasActiveFilters && (
+                <button type="button" className="fab-link-reset" onClick={resetAllFilters}>
+                  Limpar
                 </button>
-              );
-            })}
+              )}
+            </div>
+          </div>
+        )}
+
+      {/* Main Scrollable Content */}
+      {selectedFab ? (
+        /* ---------------- FAB ASSET DETAIL & INTERACTIVE 3D PREVIEW ---------------- */
+        <div className="fab-detail-view">
+          <div className="fab-detail-crumb">
+            <button
+              type="button"
+              className="fab-back-btn"
+              onClick={() => setSelectedFab(null)}
+            >
+              <PrismIcons.ArrowLeft size={14} />
+              <span>Voltar ao catálogo</span>
+            </button>
+            <span className="fab-crumb-sep" aria-hidden="true">/</span>
+            <span className="fab-crumb-text">{formatCategoryLabel(selectedFab.prismCategory)}</span>
+            <span className="fab-crumb-sep" aria-hidden="true">/</span>
+            <span className="fab-crumb-current">{selectedFab.title}</span>
           </div>
 
-          {!fabLoading && visibleEntries.length === 0 && (
-            <div className="pas-empty">
-              <PrismIcons.Search size={24} style={{ opacity: 0.4 }} />
-              <strong>Nenhum asset encontrado</strong>
-              <span>Ajuste os filtros ou arraste arquivos .glb, .fbx, .obj, .hdr, .wav ou .png aqui.</span>
-            </div>
-          )}
-
-          {fabLoading && (
-            <div className="pas-loading-row">Consultando catálogo oficial Epic Games Fab…</div>
-          )}
-
-          {fabNextCursor && !fabLoading && (sourceTab === 'all' || sourceTab === 'fab') && category !== 'imported' && (
-            <div className="pas-load-more">
-              <button type="button" className="btn small" onClick={() => void loadFabResults(fabNextCursor, true)}>
-                Carregar mais resultados da Fab
-              </button>
-            </div>
-          )}
-        </section>
-
-        {/* Right Detail & 3D Preview Inspector */}
-        <aside className="pas-detail-pane" aria-label="Pré-visualização 3D e Detalhes">
-          <AssetStorePreview3D target={previewTarget} />
-
-          {selectedEntry?.source === 'fab' && activeFab && (
-            <div className="pas-detail-body">
-              <div className="pas-detail-head">
-                <h4>{activeFab.title}</h4>
-                <div className="pas-detail-sub">
-                  <span>{activeFab.creator}</span>
-                  <span>·</span>
-                  <span>{activeFab.categoryName}</span>
-                  <span>·</span>
-                  <span className={activeFab.isFree ? 'pas-price-free' : ''}>{activeFab.priceFormatted}</span>
-                </div>
+          <div className="fab-detail-layout">
+            {/* Left Showcase: Gallery / Video / Live Interactive 3D */}
+            <div className="fab-showcase-col">
+              <div className="fab-media-tabs" role="tablist" aria-label="Visualização do asset">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === 'gallery'}
+                  className={`fab-media-tab${detailTab === 'gallery' ? ' active' : ''}`}
+                  onClick={() => setDetailTab('gallery')}
+                >
+                  <PrismIcons.Picture size={13} />
+                  <span>Galeria{activeGallery.length ? ` (${activeGallery.length})` : ''}</span>
+                </button>
+                {selectedFab.videoPreviewUrl && (
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={detailTab === 'video'}
+                    className={`fab-media-tab${detailTab === 'video' ? ' active' : ''}`}
+                    onClick={() => setDetailTab('video')}
+                  >
+                    <PrismIcons.Play size={13} />
+                    <span>Vídeo</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={detailTab === '3d'}
+                  className={`fab-media-tab${detailTab === '3d' ? ' active' : ''}`}
+                  onClick={() => setDetailTab('3d')}
+                >
+                  <PrismIcons.Cube size={13} />
+                  <span>Prévia 3D</span>
+                </button>
               </div>
 
-              {activeFab.description && (
-                <p className="pas-detail-desc">{activeFab.description.slice(0, 260)}{activeFab.description.length > 260 ? '…' : ''}</p>
-              )}
+              <div className="fab-showcase-frame">
+                {detailTab === 'gallery' && (
+                  activeGallery.length > 0 ? (
+                    <div className="fab-gallery-main">
+                      <img
+                        src={activeGallery[galleryIdx] ?? activeGallery[0]}
+                        alt={selectedFab.title}
+                        referrerPolicy="no-referrer"
+                        onError={() => {
+                          const cur = activeGallery[galleryIdx] ?? activeGallery[0];
+                          if (cur) markBrokenImage(cur);
+                        }}
+                      />
+                      {activeGallery.length > 1 && (
+                        <>
+                          <button
+                            type="button"
+                            className="fab-gallery-arrow left"
+                            aria-label="Imagem anterior"
+                            onClick={() => setGalleryIdx((i) => (i - 1 + activeGallery.length) % activeGallery.length)}
+                          >
+                            <PrismIcons.ArrowLeft size={16} />
+                          </button>
+                          <button
+                            type="button"
+                            className="fab-gallery-arrow right"
+                            aria-label="Próxima imagem"
+                            onClick={() => setGalleryIdx((i) => (i + 1) % activeGallery.length)}
+                          >
+                            <PrismIcons.ArrowRight size={16} />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="fab-card-fallback">
+                      <PrismIcons.Cube size={40} />
+                      <span>Sem imagens disponíveis</span>
+                    </div>
+                  )
+                )}
 
-              <div className="pas-specs-block">
-                <div className="pas-block-label">Licenças e Permissões (Fab)</div>
-                {activeFab.licenses.map((lic) => (
-                  <div key={lic.uid || lic.slug} className="pas-spec-row">
-                    <span>{lic.isCc0 ? 'CC0 (Domínio Público)' : lic.isCc ? 'CC BY 4.0 (Atribuição)' : `Fab ${lic.name}`}</span>
-                    <b>{lic.priceFormatted}</b>
-                  </div>
-                ))}
-                {activeFab.polyCount && (
-                  <div className="pas-spec-row">
-                    <span>Polígonos</span>
-                    <b>{(activeFab.polyCount.min ?? activeFab.polyCount.max ?? 0).toLocaleString('pt-BR')}</b>
-                  </div>
+                {detailTab === 'video' && selectedFab.videoPreviewUrl && (
+                  <video
+                    className="fab-video-player"
+                    src={selectedFab.videoPreviewUrl}
+                    controls
+                    autoPlay
+                    playsInline
+                    muted
+                  />
+                )}
+
+                {detailTab === '3d' && (
+                  previewPayload && previewSourceUid === selectedFab.uid ? (
+                    <AssetStorePreview3D
+                      target={{
+                        kind: 'mesh',
+                        objects: previewPayload.objects,
+                        materials: previewPayload.materials,
+                        textures: previewPayload.textures,
+                        name: selectedFab.title,
+                      }}
+                    />
+                  ) : (
+                    <div className="fab-3d-gate">
+                      <PrismIcons.Cube size={42} />
+                      {activeJobForSelected ? (() => {
+                        const pct = activeJobForSelected.totalBytes > 0
+                          ? Math.min(100, Math.round((activeJobForSelected.loadedBytes / activeJobForSelected.totalBytes) * 100))
+                          : 0;
+                        return (
+                          <div className="fab-progress-box">
+                            <strong>{activeJobForSelected.phaseLabel}</strong>
+                            <div className="fab-progress-bar">
+                              <div
+                                className="fab-progress-fill"
+                                style={{ width: pct > 0 ? `${pct}%` : '35%' }}
+                              />
+                            </div>
+                            <div className="fab-dl-meta-row tabular-nums">
+                              <span>
+                                {activeJobForSelected.totalBytes > 0
+                                  ? `${formatFileSize(activeJobForSelected.loadedBytes)} / ${formatFileSize(activeJobForSelected.totalBytes)} (${pct}%)`
+                                  : formatFileSize(activeJobForSelected.loadedBytes)}
+                                {activeJobForSelected.speedBps > 0 ? ` · ${formatSpeed(activeJobForSelected.speedBps)}` : ''}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              className="fab-btn-ghost"
+                              onClick={() => cancelDownloadJob(activeJobForSelected.id)}
+                            >
+                              <PrismIcons.Xmark size={13} />
+                              <span>Cancelar download</span>
+                            </button>
+                          </div>
+                        );
+                      })() : accessState?.authorized && activeFormatObj?.prismCompatible ? (
+                        <>
+                          <h3>Pré-visualização 3D interativa disponível</h3>
+                          <p>
+                            Este arquivo ({activeFormatObj.name}) está autorizado pela Fab. Baixe diretamente aqui para inspecionar e instalar no projeto.
+                          </p>
+                          <div className="fab-3d-gate-actions">
+                            <button
+                              type="button"
+                              className="fab-btn-solid"
+                              disabled={busyAction}
+                              onClick={() => void handleAuthorizedFabTransfer('preview')}
+                            >
+                              <PrismIcons.Cube size={14} />
+                              <span>Carregar prévia 3D</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="fab-btn-ghost"
+                              disabled={busyAction}
+                              onClick={() => void handleAuthorizedFabTransfer('import')}
+                            >
+                              <PrismIcons.Download size={14} />
+                              <span>Baixar e instalar</span>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <h3>Prévia 3D indisponível para download direto</h3>
+                          <p>
+                            {accessState?.reason
+                              ?? 'Este asset é pago ou restrito na Fab. Se já possuir o arquivo (.glb, .fbx, .obj ou .zip), importe-o localmente.'}
+                          </p>
+                          <div className="fab-3d-gate-actions">
+                            <button
+                              type="button"
+                              className="fab-btn-solid"
+                              onClick={() => fileInputRef.current?.click()}
+                            >
+                              <PrismIcons.Upload size={14} />
+                              <span>Importar arquivo local</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="fab-btn-ghost"
+                              onClick={() => setAccessCheckNonce((n) => n + 1)}
+                            >
+                              <PrismIcons.Refresh size={14} />
+                              <span>Verificar novamente</span>
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )
                 )}
               </div>
 
-              {detailLoading ? (
-                <div className="muted" style={{ fontSize: 11 }}>Verificando formatos e permissões na Fab…</div>
-              ) : (
-                <div className="pas-specs-block">
-                  <div className="pas-block-label">Formatos disponíveis</div>
-                  {activeFab.formats.length > 0 ? (
-                    <>
+              {detailTab === 'gallery' && activeGallery.length > 1 && (
+                <div className="fab-thumb-strip">
+                  {activeGallery.map((imgUrl, idx) => (
+                    <button
+                      key={imgUrl}
+                      type="button"
+                      className={`fab-thumb-btn${idx === galleryIdx ? ' active' : ''}`}
+                      onClick={() => setGalleryIdx(idx)}
+                      aria-label={`Ver imagem ${idx + 1}`}
+                    >
+                      <img src={imgUrl} alt="" referrerPolicy="no-referrer" />
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {selectedFab.description && (
+                <div className="fab-detail-description">
+                  <h2>Sobre este asset</h2>
+                  <p>{selectedFab.description}</p>
+                </div>
+              )}
+
+              {selectedFab.tags.length > 0 && (
+                <div className="fab-detail-tags">
+                  {selectedFab.tags.slice(0, 12).map((tag, i) => (
+                    <span key={`${tag}-${i}`} className="fab-tag-text">
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Right Contiguous Purchase / License / Import Module */}
+            <aside className="fab-purchase-col">
+              <div className="fab-purchase-card">
+                <div className="fab-detail-title-group">
+                  <span className="fab-detail-kicker">
+                    {formatCategoryLabel(selectedFab.prismCategory)}
+                    <span aria-hidden="true"> · </span>
+                    {selectedFab.categoryName}
+                  </span>
+                  <h1>{selectedFab.title}</h1>
+                </div>
+
+                <div className="fab-seller-row">
+                  {selectedFab.creatorAvatarUrl && !brokenImages.has(selectedFab.creatorAvatarUrl) ? (
+                    <img
+                      className="fab-seller-avatar"
+                      src={selectedFab.creatorAvatarUrl}
+                      alt={selectedFab.creator}
+                      referrerPolicy="no-referrer"
+                      onError={() => markBrokenImage(selectedFab.creatorAvatarUrl!)}
+                    />
+                  ) : (
+                    <div className="fab-seller-avatar fallback">
+                      <PrismIcons.Person size={14} />
+                    </div>
+                  )}
+                  <div className="fab-seller-meta">
+                    <strong>{selectedFab.creator}</strong>
+                    {selectedFab.rating !== null && (
+                      <span className="fab-rating-line tabular-nums">
+                        <PrismIcons.Star size={12} />
+                        {selectedFab.rating.toFixed(1)} ({selectedFab.reviewCount} avaliações)
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="fab-price-block">
+                  {renderPrice(selectedFab, true)}
+                  {selectedFab.isDiscounted && selectedFab.discountPercent > 0 && (
+                    <div className="fab-discount-note tabular-nums">
+                      -{selectedFab.discountPercent}% de desconto
+                      {selectedFab.discountEndDate
+                        ? ` · até ${formatDiscountEndDate(selectedFab.discountEndDate)}`
+                        : ''}
+                    </div>
+                  )}
+                </div>
+
+                {/* Primary Actions */}
+                <div className="fab-cta-stack">
+                  {activeJobForSelected && (() => {
+                    const pct = activeJobForSelected.totalBytes > 0
+                      ? Math.min(100, Math.round((activeJobForSelected.loadedBytes / activeJobForSelected.totalBytes) * 100))
+                      : 0;
+                    return (
+                      <div className="fab-progress-inline">
+                        <div className="fab-dl-inline-head">
+                          <span>{activeJobForSelected.phaseLabel}</span>
+                          <span className="tabular-nums">
+                            {pct > 0 ? `${pct}%` : ''}
+                            {activeJobForSelected.speedBps > 0 ? ` · ${formatSpeed(activeJobForSelected.speedBps)}` : ''}
+                          </span>
+                        </div>
+                        <div className="fab-progress-bar">
+                          <div
+                            className="fab-progress-fill"
+                            style={{ width: pct > 0 ? `${pct}%` : '40%' }}
+                          />
+                        </div>
+                        <div className="fab-dl-inline-foot tabular-nums">
+                          <span>
+                            {formatFileSize(activeJobForSelected.loadedBytes)}
+                            {activeJobForSelected.totalBytes > 0
+                              ? ` / ${formatFileSize(activeJobForSelected.totalBytes)}`
+                              : ''}
+                          </span>
+                          <button
+                            type="button"
+                            className="fab-dl-cancel-link"
+                            onClick={() => cancelDownloadJob(activeJobForSelected.id)}
+                          >
+                            Cancelar
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {activeJobForSelected ? (
+                    <button
+                      type="button"
+                      className="fab-btn-danger"
+                      onClick={() => cancelDownloadJob(activeJobForSelected.id)}
+                    >
+                      <PrismIcons.Xmark size={14} />
+                      <span>Cancelar download</span>
+                    </button>
+                  ) : accessState?.authorized && activeFormatObj?.prismCompatible ? (
+                    <button
+                      type="button"
+                      className="fab-cta-primary"
+                      disabled={busyAction}
+                      onClick={() => void handleAuthorizedFabTransfer('import', Boolean(installedForSelected))}
+                    >
+                      {installedForSelected ? <PrismIcons.Refresh size={15} /> : <PrismIcons.Download size={15} />}
+                      <span>
+                        {busyAction
+                          ? (isStandalone ? 'Salvando…' : 'Instalando…')
+                          : installedForSelected
+                            ? (isStandalone ? 'Baixar novamente' : 'Reinstalar no projeto')
+                            : (isStandalone ? 'Baixar e salvar na biblioteca' : 'Baixar e instalar no projeto')}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="fab-cta-primary"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      <PrismIcons.Upload size={15} />
+                      <span>Importar arquivo local</span>
+                    </button>
+                  )}
+
+                  {installedForSelected && (
+                    <div className="fab-installed-inline-note">
+                      <PrismIcons.Check size={13} />
+                      <span>
+                        Instalado em {formatInstalledDate(installedForSelected.installedAt)}
+                        {installedForSelected.projectName ? ` · ${installedForSelected.projectName}` : ''}
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="fab-cta-row">
+                    <button
+                      type="button"
+                      className={`fab-btn-ghost flex-1${favoriteSet.has(selectedFab.uid) ? ' is-fav' : ''}`}
+                      onClick={() => handleToggleFavorite(selectedFab)}
+                    >
+                      <PrismIcons.Heart size={14} />
+                      <span>{favoriteSet.has(selectedFab.uid) ? 'Favoritado' : 'Favoritar'}</span>
+                    </button>
+                    {!accessState?.authorized ? (
+                      <button
+                        type="button"
+                        className="fab-btn-ghost flex-1"
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <PrismIcons.Upload size={14} />
+                        <span>Arquivo local</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="fab-btn-ghost flex-1"
+                        onClick={() => {
+                          setSelectedFab(null);
+                          setTopSection('downloads');
+                        }}
+                      >
+                        <PrismIcons.Download size={14} />
+                        <span>Downloads</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {!accessState?.authorized && (
+                    <a
+                      href={selectedFab.fabUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="fab-external-subtle"
+                    >
+                      <PrismIcons.ExternalLink size={12} />
+                      <span>Adquirir ou ver licença na Fab</span>
+                    </a>
+                  )}
+                </div>
+
+                {/* Formats & Direct Import Verification */}
+                <div className="fab-spec-section">
+                  <div className="fab-spec-heading">Formatos e importação</div>
+                  {detailLoading ? (
+                    <div className="fab-muted-line">Consultando formatos na Fab…</div>
+                  ) : selectedFab.formats.length > 0 ? (
+                    <div className="fab-format-controls">
                       <SelectField
                         size="sm"
                         value={selectedFormatCode}
                         onChange={(code) => {
                           setSelectedFormatCode(code);
-                          const f = activeFab.formats.find((x) => x.code === code);
+                          const f = selectedFab.formats.find((x) => x.code === code);
                           setSelectedFileUid(f?.files[0]?.uid ?? '');
                         }}
-                        options={activeFab.formats.map((f) => ({
+                        options={selectedFab.formats.map((f) => ({
                           value: f.code,
-                          label: `${f.name}${f.prismCompatible ? ' (PRISM)' : ''}`,
+                          label: `${f.name}${f.prismCompatible ? ' · Compatível PRISM' : ''}`,
                         }))}
                       />
                       {activeFormatObj && activeFormatObj.files.length > 0 && (
@@ -1043,187 +1931,769 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
                           }))}
                         />
                       )}
-                    </>
+                      <div className="fab-access-line">
+                        {checkingAccess
+                          ? 'Verificando autorização na Fab…'
+                          : accessState?.authorized
+                            ? 'Download direto autorizado pela Fab'
+                            : (accessState?.reason ?? 'Este asset é pago ou restrito na Fab.')}
+                      </div>
+                    </div>
                   ) : (
-                    <div className="muted" style={{ fontSize: 11 }}>
-                      Formatos listados diretamente na página do item na Fab.
+                    <div className="fab-muted-line">Formatos exibidos na página oficial da Fab.</div>
+                  )}
+                </div>
+
+                {/* Licenses */}
+                {selectedFab.licenses.length > 0 && (
+                  <div className="fab-spec-section">
+                    <div className="fab-spec-heading">Licenças</div>
+                    {selectedFab.licenses.map((lic) => (
+                      <div key={lic.uid || lic.slug} className="fab-spec-row tabular-nums">
+                        <span>{lic.isCc0 ? 'CC0 Domínio Público' : lic.isCc ? 'CC BY 4.0' : `Fab ${lic.name}`}</span>
+                        <strong>
+                          {lic.originalPriceFormatted ? (
+                            <>
+                              <s className="fab-price-strike">{lic.originalPriceFormatted}</s>{' '}
+                              {lic.priceFormatted}
+                            </>
+                          ) : (
+                            lic.priceFormatted
+                          )}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Technical Specs */}
+                <div className="fab-spec-section">
+                  <div className="fab-spec-heading">Especificações</div>
+                  {formatPolyRange(selectedFab.polyCount) && (
+                    <div className="fab-spec-row tabular-nums">
+                      <span>Polígonos</span>
+                      <strong>{formatPolyRange(selectedFab.polyCount)}</strong>
+                    </div>
+                  )}
+                  <div className="fab-spec-row">
+                    <span>Tipo</span>
+                    <strong>{selectedFab.listingType}</strong>
+                  </div>
+                  {selectedFab.publishedAt && (
+                    <div className="fab-spec-row tabular-nums">
+                      <span>Publicado</span>
+                      <strong>{formatDiscountEndDate(selectedFab.publishedAt) ?? '—'}</strong>
+                    </div>
+                  )}
+                  {selectedFab.isAiGenerated && (
+                    <div className="fab-spec-row">
+                      <span>Conteúdo IA</span>
+                      <strong>Declarado pelo criador</strong>
                     </div>
                   )}
                 </div>
-              )}
+              </div>
+            </aside>
+          </div>
+        </div>
+      ) : selectedImported ? (
+        /* ---------------- LOCAL IMPORTED ASSET DETAIL ---------------- */
+        <div className="fab-detail-view">
+          <div className="fab-detail-crumb">
+            <button
+              type="button"
+              className="fab-back-btn"
+              onClick={() => setSelectedImported(null)}
+            >
+              <PrismIcons.ArrowLeft size={14} />
+              <span>Voltar aos importados</span>
+            </button>
+            <span className="fab-crumb-sep" aria-hidden="true">/</span>
+            <span className="fab-crumb-current">{selectedImported.name}</span>
+          </div>
 
-              <div className="pas-permission-note">
-                <span>
-                  Baixe o arquivo na página oficial da Fab e arraste-o aqui ou use <b>Importar Arquivo</b> para inserir no projeto.
-                </span>
+          <div className="fab-detail-layout">
+            <div className="fab-showcase-col">
+              <div className="fab-showcase-frame">
+                <AssetStorePreview3D
+                  target={{
+                    kind: 'mesh',
+                    objects: selectedImported.objects,
+                    materials: selectedImported.materials,
+                    textures: selectedImported.textures,
+                    name: selectedImported.name,
+                  }}
+                />
+              </div>
+            </div>
+            <aside className="fab-purchase-col">
+              <div className="fab-purchase-card">
+                <div className="fab-detail-title-group">
+                  <span className="fab-detail-kicker">Biblioteca local · Importado</span>
+                  <h1>{selectedImported.name}</h1>
+                </div>
+                <p className="fab-muted-line">
+                  {selectedImported.description || 'Asset salvo localmente no seu estúdio PRISM.'}
+                </p>
+
+                <div className="fab-spec-section">
+                  <div className="fab-spec-heading">Geometria</div>
+                  <div className="fab-spec-row tabular-nums">
+                    <span>Vértices</span>
+                    <strong>{selectedImported.stats.verts.toLocaleString('pt-BR')}</strong>
+                  </div>
+                  <div className="fab-spec-row tabular-nums">
+                    <span>Faces</span>
+                    <strong>{selectedImported.stats.faces.toLocaleString('pt-BR')}</strong>
+                  </div>
+                  {selectedImported.stats.bones > 0 && (
+                    <div className="fab-spec-row tabular-nums">
+                      <span>Ossos</span>
+                      <strong>{selectedImported.stats.bones}</strong>
+                    </div>
+                  )}
+                </div>
+
+                {selectedArmature && (
+                  <div className="fab-spec-section">
+                    <div className="fab-spec-heading">Osso alvo ({selectedArmature.name})</div>
+                    <SelectField
+                      size="sm"
+                      value={targetBoneId}
+                      onChange={setTargetBoneId}
+                      options={(selectedArmature.armature?.bones ?? []).map((b) => ({
+                        value: b.id,
+                        label: boneLabel(b.name),
+                      }))}
+                    />
+                  </div>
+                )}
+
+                <div className="fab-cta-stack">
+                  <button
+                    type="button"
+                    className="fab-cta-primary"
+                    onClick={() => importSavedItem(selectedImported, 'root')}
+                  >
+                    <PrismIcons.Plus size={15} />
+                    <span>{isStandalone ? 'Usar em um projeto' : 'Inserir na cena'}</span>
+                  </button>
+                  {selectedArmature && (
+                    <button
+                      type="button"
+                      className="fab-btn-ghost"
+                      onClick={() => importSavedItem(selectedImported, 'bone')}
+                    >
+                      <PrismIcons.PersonRig size={14} />
+                      <span>Acoplar em {selectedArmature.name}</span>
+                    </button>
+                  )}
+                  {selectedObj?.kind === 'mesh' && (
+                    <button
+                      type="button"
+                      className="fab-btn-ghost"
+                      onClick={() => importSavedItem(selectedImported, 'replace')}
+                    >
+                      <PrismIcons.Refresh size={14} />
+                      <span>Substituir “{selectedObj.name}”</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="fab-btn-danger"
+                    onClick={async () => {
+                      await deleteCustomAsset(selectedImported.id);
+                      await refreshImported();
+                      setSelectedImported(null);
+                      show('Asset removido dos importados.', { variant: 'info' });
+                    }}
+                  >
+                    <PrismIcons.Trash size={14} />
+                    <span>Remover dos importados</span>
+                  </button>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+      ) : (
+        /* ---------------- CATALOG BROWSE VIEW ---------------- */
+        <div className="fab-browse-scroll">
+          {/* Hero Featured Real Fab Showcase (with side arrows & clean white dots) */}
+          {showHero && activeFeatured && (
+            <section className="fab-hero" aria-label="Destaque Epic Games Fab">
+              {activeFeatured.thumbnailUrl && !brokenImages.has(activeFeatured.thumbnailUrl) && (
+                <img
+                  className="fab-hero-bg"
+                  src={activeFeatured.thumbnailUrl}
+                  alt={activeFeatured.title}
+                  referrerPolicy="no-referrer"
+                  onError={() => markBrokenImage(activeFeatured.thumbnailUrl!)}
+                />
+              )}
+              <div className="fab-hero-scrim" aria-hidden="true" />
+              {featured.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="fab-hero-arrow is-prev"
+                    aria-label="Destaque anterior"
+                    onClick={() => setFeaturedIdx((i) => (i - 1 + featured.length) % featured.length)}
+                  >
+                    <PrismIcons.ArrowLeft size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="fab-hero-arrow is-next"
+                    aria-label="Próximo destaque"
+                    onClick={() => setFeaturedIdx((i) => (i + 1) % featured.length)}
+                  >
+                    <PrismIcons.ArrowRight size={16} />
+                  </button>
+                </>
+              )}
+              <div className="fab-hero-content">
+                <div className="fab-hero-kicker">
+                  Destaque · {formatCategoryLabel(activeFeatured.prismCategory)}
+                </div>
+                <h1 className="fab-hero-title">{activeFeatured.title}</h1>
+                <div className="fab-hero-meta">
+                  <span>{activeFeatured.creator}</span>
+                  <span aria-hidden="true">·</span>
+                  {renderPrice(activeFeatured)}
+                </div>
+                <div className="fab-hero-actions">
+                  <button
+                    type="button"
+                    className="fab-cta-primary"
+                    onClick={() => openFabDetail(activeFeatured, 'gallery')}
+                  >
+                    <span>Explorar Asset</span>
+                    <PrismIcons.ChevronRight size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`fab-btn-ghost fab-hero-fav${favoriteSet.has(activeFeatured.uid) ? ' is-fav' : ''}`}
+                    aria-label={favoriteSet.has(activeFeatured.uid) ? 'Remover dos favoritos' : 'Favoritar'}
+                    onClick={(e) => handleToggleFavorite(activeFeatured, e)}
+                  >
+                    <PrismIcons.Heart size={14} />
+                  </button>
+                </div>
               </div>
 
-              <div className="pas-detail-actions">
-                <a
-                  href={activeFab.fabUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn primary"
+              {featured.length > 1 && (
+                <div className="fab-hero-dots" aria-label="Alternar destaque">
+                  {featured.map((f, i) => (
+                    <button
+                      key={f.uid}
+                      type="button"
+                      className={`fab-hero-dot${i === featuredIdx ? ' active' : ''}`}
+                      aria-label={`Destaque ${i + 1}: ${f.title}`}
+                      onClick={() => setFeaturedIdx(i)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Square Icon Category Tiles Row (inspired by reference design) */}
+          {(topSection === 'explore' || topSection === 'free') && (
+            <div className="fab-cat-tiles" role="tablist" aria-label="Categorias">
+              {categoryTiles.map((tile) => (
+                <button
+                  key={tile.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={category === tile.id}
+                  className={`fab-cat-tile${category === tile.id ? ' active' : ''}`}
+                  onClick={() => setCategory((cur) => (cur === tile.id ? 'all' : tile.id))}
                 >
-                  <PrismIcons.ExternalLink size={13} />
-                  <span>Abrir na Epic Games Fab</span>
-                </a>
+                  <span className="fab-cat-tile-icon">{tile.icon}</span>
+                  <span className="fab-cat-tile-label">{tile.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Live Catalog Grid */}
+          {(topSection === 'explore' || topSection === 'free') && (
+            <section className="fab-catalog-section">
+              <div className="fab-section-head">
+                <h2>
+                  {topSection === 'free'
+                    ? 'Gratuitos na Fab'
+                    : debouncedSearch
+                      ? `Resultados para “${debouncedSearch}”`
+                      : category === 'all'
+                        ? 'Destaques da Loja'
+                        : STORE_CATEGORIES.find((c) => c.id === category)?.label}
+                </h2>
+                {hasActiveFilters ? (
+                  <button type="button" className="fab-link-reset" onClick={resetAllFilters}>
+                    Limpar filtros
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="fab-section-more"
+                    onClick={() => setShowFilters((v) => !v)}
+                  >
+                    <span>Filtrar</span>
+                    <PrismIcons.ArrowRight size={13} />
+                  </button>
+                )}
+              </div>
+
+              {fabError && (
+                <div className="fab-error-box">
+                  <PrismIcons.Warning size={16} />
+                  <span>{fabError}</span>
+                  <button
+                    type="button"
+                    className="fab-btn-ghost"
+                    onClick={() => void loadFabResults('', false)}
+                  >
+                    Tentar novamente
+                  </button>
+                </div>
+              )}
+
+              {!fabStatus.fabReachable && !fabLoading && fabItems.length === 0 && !fabError && (
+                <div className="fab-error-box">
+                  <PrismIcons.Warning size={16} />
+                  <span>API da Epic Games Fab indisponível no momento.</span>
+                </div>
+              )}
+
+              <div className="fab-grid">
+                {fabItems.map(renderFabCard)}
+                {fabLoading && fabItems.length === 0 && Array.from({ length: 8 }).map((_, i) => (
+                  <div key={`skel-${i}`} className="fab-card-skel" aria-hidden="true">
+                    <div className="fab-skel-media" />
+                    <div className="fab-skel-line w-80" />
+                    <div className="fab-skel-line w-50" />
+                  </div>
+                ))}
+              </div>
+
+              {!fabLoading && !fabError && fabItems.length === 0 && (
+                <div className="fab-empty">
+                  <PrismIcons.Search size={28} />
+                  <strong>Nenhum asset encontrado com esses filtros</strong>
+                  <span>Tente outra palavra-chave, limpe os filtros ou arraste um arquivo 3D local.</span>
+                </div>
+              )}
+
+              {fabLoading && fabItems.length > 0 && (
+                <div className="fab-loading-more">Carregando mais assets da Fab…</div>
+              )}
+
+              {fabNextCursor && !fabLoading && (
+                <div className="fab-load-more-wrap">
+                  <button
+                    type="button"
+                    className="fab-btn-ghost"
+                    onClick={() => void loadFabResults(fabNextCursor, true)}
+                  >
+                    Carregar mais
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Downloads Queue & History View */}
+          {topSection === 'downloads' && (
+            <section className="fab-catalog-section">
+              <div className="fab-section-head">
+                <h2>Downloads</h2>
+                <div className="fab-dl-head-actions">
+                  {hasFinishedJobs && (
+                    <button
+                      type="button"
+                      className="fab-btn-ghost"
+                      onClick={clearFinishedJobs}
+                    >
+                      <PrismIcons.Trash size={13} />
+                      <span>Limpar concluídos</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="fab-btn-ghost"
+                    onClick={() => setTopSection('imported')}
+                  >
+                    <PrismIcons.FolderOpen size={13} />
+                    <span>Ver instalados</span>
+                  </button>
+                </div>
+              </div>
+
+              {downloadJobs.length === 0 ? (
+                <div className="fab-empty">
+                  <PrismIcons.Download size={28} />
+                  <strong>Nenhum download em andamento</strong>
+                  <span>Selecione um asset autorizado na loja para baixar e instalar automaticamente no projeto.</span>
+                </div>
+              ) : (
+                <div className="fab-dl-list">
+                  {downloadJobs.map((job) => {
+                    const active = isJobActive(job.status);
+                    const pct = job.totalBytes > 0
+                      ? Math.min(100, Math.round((job.loadedBytes / job.totalBytes) * 100))
+                      : job.status === 'installed' ? 100 : 0;
+                    const validThumb = job.thumbnailUrl && !brokenImages.has(job.thumbnailUrl) ? job.thumbnailUrl : null;
+                    return (
+                      <article key={job.id} className={`fab-dl-row is-${job.status}`}>
+                        <div className="fab-dl-thumb">
+                          {validThumb ? (
+                            <img
+                              src={validThumb}
+                              alt={job.title}
+                              referrerPolicy="no-referrer"
+                              onError={() => markBrokenImage(validThumb)}
+                            />
+                          ) : (
+                            <PrismIcons.Cube size={20} />
+                          )}
+                        </div>
+                        <div className="fab-dl-body">
+                          <div className="fab-dl-title-line">
+                            <strong>{job.title}</strong>
+                            <span className="fab-dl-tag">{job.formatName}</span>
+                            <span className="fab-dl-tag muted">{job.licenseLabel}</span>
+                          </div>
+                          <div className="fab-dl-status-line">
+                            <span className={`fab-dl-phase is-${job.status}`}>
+                              {job.error || job.phaseLabel}
+                            </span>
+                            <span className="fab-dl-stats tabular-nums">
+                              {active && job.speedBps > 0 ? `${formatSpeed(job.speedBps)} · ` : ''}
+                              {job.totalBytes > 0
+                                ? `${formatFileSize(job.loadedBytes)} / ${formatFileSize(job.totalBytes)}`
+                                : job.loadedBytes > 0
+                                  ? formatFileSize(job.loadedBytes)
+                                  : ''}
+                              {pct > 0 ? ` · ${pct}%` : ''}
+                            </span>
+                          </div>
+                          {(active || job.status === 'installed') && (
+                            <div className="fab-progress-bar">
+                              <div
+                                className={`fab-progress-fill${job.status === 'installed' ? ' is-done' : ''}`}
+                                style={{ width: `${active && pct === 0 ? 30 : pct}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                        <div className="fab-dl-actions">
+                          {active && (
+                            <button
+                              type="button"
+                              className="fab-btn-danger"
+                              onClick={() => cancelDownloadJob(job.id)}
+                            >
+                              <PrismIcons.Xmark size={13} />
+                              <span>Cancelar</span>
+                            </button>
+                          )}
+                          {(job.status === 'error' || job.status === 'cancelled') && (
+                            <button
+                              type="button"
+                              className="fab-btn-ghost"
+                              onClick={() => void retryDownloadJob(job)}
+                            >
+                              <PrismIcons.Refresh size={13} />
+                              <span>Tentar novamente</span>
+                            </button>
+                          )}
+                          {job.status === 'installed' && (
+                            <button
+                              type="button"
+                              className="fab-btn-ghost"
+                              onClick={() => setTopSection('imported')}
+                            >
+                              <PrismIcons.FolderOpen size={13} />
+                              <span>Instalados</span>
+                            </button>
+                          )}
+                          {!active && (
+                            <button
+                              type="button"
+                              className="fab-header-icon-btn"
+                              title="Remover do histórico"
+                              aria-label="Remover do histórico"
+                              onClick={() => removeDownloadJob(job.id)}
+                            >
+                              <PrismIcons.Trash size={14} />
+                            </button>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Favorites Grid */}
+          {topSection === 'favorites' && (
+            <section className="fab-catalog-section">
+              <div className="fab-section-head">
+                <h2>Seus favoritos</h2>
+              </div>
+              {filteredFavorites.length > 0 ? (
+                <div className="fab-grid">{filteredFavorites.map(renderFabCard)}</div>
+              ) : (
+                <div className="fab-empty">
+                  <PrismIcons.Heart size={28} />
+                  <strong>Nenhum favorito salvo ainda</strong>
+                  <span>Toque no ícone de coração nos assets da Fab para salvá-los aqui.</span>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Unified Installed & Local Assets Manager */}
+          {topSection === 'imported' && (
+            <section className="fab-catalog-section">
+              <div className="fab-section-head">
+                <h2>Meus assets instalados</h2>
                 <button
                   type="button"
-                  className="btn"
+                  className="fab-btn-ghost"
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <PrismIcons.Upload size={13} />
-                  <span>Importar Arquivo</span>
+                  <span>Importar arquivo local</span>
                 </button>
               </div>
-            </div>
-          )}
 
-          {selectedEntry?.source === 'prism' && (
-            <div className="pas-detail-body">
-              <div className="pas-detail-head">
-                <h4>{selectedEntry.item.title}</h4>
-                <div className="pas-detail-sub">
-                  <span>{selectedEntry.item.creator}</span>
-                  <span>·</span>
-                  <span>{selectedEntry.item.licenseLabel}</span>
+              {filteredInstalledFab.length === 0 && filteredImportedLocal.length === 0 ? (
+                <div className="fab-empty">
+                  <PrismIcons.FolderOpen size={28} />
+                  <strong>Nenhum asset instalado ainda</strong>
+                  <span>Baixe e instale assets autorizados da Fab ou solte arquivos .glb, .fbx, .obj, .zip, .hdr ou .wav aqui.</span>
                 </div>
-              </div>
-              <p className="pas-detail-desc">{selectedEntry.item.description}</p>
+              ) : (
+                <div className="fab-inst-list">
+                  {filteredInstalledFab.map((rec) => {
+                    const linkedLib = rec.libraryItemId
+                      ? importedAssets.find((a) => a.id === rec.libraryItemId) ?? null
+                      : null;
+                    const validThumb = rec.thumbnailUrl && !brokenImages.has(rec.thumbnailUrl)
+                      ? rec.thumbnailUrl
+                      : linkedLib?.thumbnail ?? null;
+                    return (
+                      <article key={rec.id} className="fab-inst-row">
+                        <div className="fab-inst-thumb">
+                          {validThumb ? (
+                            <img
+                              src={validThumb}
+                              alt={rec.title}
+                              referrerPolicy="no-referrer"
+                              onError={() => {
+                                if (rec.thumbnailUrl) markBrokenImage(rec.thumbnailUrl);
+                              }}
+                            />
+                          ) : (
+                            <PrismIcons.Cube size={20} />
+                          )}
+                        </div>
+                        <div className="fab-inst-body">
+                          <div className="fab-inst-title-line">
+                            <strong>{rec.title}</strong>
+                            <span className="fab-inst-source">Fab</span>
+                            <span className="fab-dl-tag">{rec.formatName}</span>
+                            <span className="fab-dl-tag muted">{rec.licenseLabel}</span>
+                          </div>
+                          <div className="fab-inst-meta tabular-nums">
+                            <span>{rec.creator}</span>
+                            <span>·</span>
+                            <span>{formatFileSize(rec.fileSize)}</span>
+                            <span>·</span>
+                            <span>{formatInstalledDate(rec.installedAt)}</span>
+                            {rec.projectName && (
+                              <>
+                                <span>·</span>
+                                <span>Projeto: {rec.projectName}</span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="fab-inst-actions">
+                          {linkedLib && (
+                            <>
+                              <button
+                                type="button"
+                                className="fab-btn-solid"
+                                onClick={() => importSavedItem(linkedLib, 'root')}
+                              >
+                                <PrismIcons.Plus size={13} />
+                                <span>Inserir</span>
+                              </button>
+                              <button
+                                type="button"
+                                className="fab-btn-ghost"
+                                onClick={() => setSelectedImported(linkedLib)}
+                              >
+                                <PrismIcons.Cube size={13} />
+                                <span>Prévia 3D</span>
+                              </button>
+                            </>
+                          )}
+                          <button
+                            type="button"
+                            className="fab-btn-ghost"
+                            title="Baixar e reinstalar da Fab"
+                            onClick={() => void reinstallInstalledAsset(rec)}
+                          >
+                            <PrismIcons.Refresh size={13} />
+                            <span>Reinstalar</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="fab-header-icon-btn"
+                            title="Remover asset instalado"
+                            aria-label={`Remover ${rec.title}`}
+                            onClick={async () => {
+                              const removed = removeInstalledRecord(rec.id);
+                              if (removed?.libraryItemId) {
+                                await deleteCustomAsset(removed.libraryItemId).catch(() => {});
+                                await refreshImported();
+                              }
+                              show(`“${rec.title}” removido dos instalados.`, { variant: 'info' });
+                            }}
+                          >
+                            <PrismIcons.Trash size={14} />
+                          </button>
+                        </div>
+                      </article>
+                    );
+                  })}
 
-              <div className="pas-specs-block">
-                <div className="pas-block-label">Especificações</div>
-                <div className="pas-spec-row">
-                  <span>Formato</span>
-                  <b>{selectedEntry.item.formatLabel}</b>
-                </div>
-                <div className="pas-spec-row">
-                  <span>Licença</span>
-                  <b>{selectedEntry.item.licenseLabel}</b>
-                </div>
-              </div>
-
-              {(selectedEntry.item.kind === 'model' || selectedEntry.item.kind === 'character') && selectedArmature && (
-                <div className="pas-specs-block">
-                  <div className="pas-block-label">Destino / Osso ({selectedArmature.name})</div>
-                  <SelectField
-                    size="sm"
-                    value={targetBoneId}
-                    onChange={setTargetBoneId}
-                    options={(selectedArmature.armature?.bones ?? []).map((b) => ({
-                      value: b.id,
-                      label: boneLabel(b.name),
-                    }))}
-                  />
+                  {filteredImportedLocal.map((imp) => (
+                    <article key={imp.id} className="fab-inst-row">
+                      <div className="fab-inst-thumb">
+                        {imp.thumbnail ? (
+                          <img src={imp.thumbnail} alt={imp.name} />
+                        ) : (
+                          <PrismIcons.Box size={20} />
+                        )}
+                      </div>
+                      <div className="fab-inst-body">
+                        <div className="fab-inst-title-line">
+                          <strong>{imp.name}</strong>
+                          <span className="fab-inst-source is-local">Local</span>
+                        </div>
+                        <div className="fab-inst-meta tabular-nums">
+                          <span>{imp.stats.verts.toLocaleString('pt-BR')} vértices</span>
+                          <span>·</span>
+                          <span>{imp.stats.faces.toLocaleString('pt-BR')} faces</span>
+                          {imp.stats.bones > 0 && (
+                            <>
+                              <span>·</span>
+                              <span>{imp.stats.bones} ossos</span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div className="fab-inst-actions">
+                        <button
+                          type="button"
+                          className="fab-btn-solid"
+                          onClick={() => importSavedItem(imp, 'root')}
+                        >
+                          <PrismIcons.Plus size={13} />
+                          <span>Inserir</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fab-btn-ghost"
+                          onClick={() => setSelectedImported(imp)}
+                        >
+                          <PrismIcons.Cube size={13} />
+                          <span>Prévia 3D</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="fab-header-icon-btn"
+                          title="Remover asset local"
+                          aria-label={`Remover ${imp.name}`}
+                          onClick={async () => {
+                            await deleteCustomAsset(imp.id);
+                            await refreshImported();
+                            show(`“${imp.name}” removido.`, { variant: 'info' });
+                          }}
+                        >
+                          <PrismIcons.Trash size={14} />
+                        </button>
+                      </div>
+                    </article>
+                  ))}
                 </div>
               )}
-
-              <div className="pas-detail-actions">
-                <button
-                  type="button"
-                  className="btn primary"
-                  disabled={busyAction}
-                  onClick={() => void importPrismItem(selectedEntry.item, 'root')}
-                >
-                  <PrismIcons.Plus size={13} />
-                  <span>
-                    {selectedEntry.item.kind === 'environment'
-                      ? 'Aplicar Ambiente na Cena'
-                      : selectedEntry.item.kind === 'pbr_texture' || selectedEntry.item.kind === 'material'
-                        ? (selectedObj?.kind === 'mesh' ? `Aplicar em ${selectedObj.name}` : 'Criar Material PBR')
-                        : selectedEntry.item.kind === 'audio'
-                          ? 'Importar Áudio para Cena'
-                          : selectedEntry.item.kind === 'animation'
-                            ? 'Importar Animação'
-                            : 'Importar para Cena'}
-                  </span>
-                </button>
-                {(selectedEntry.item.kind === 'model' || selectedEntry.item.kind === 'character') && selectedArmature && selectedEntry.item.category !== 'characters' && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void importPrismItem(selectedEntry.item, 'bone')}
-                  >
-                    <PrismIcons.PersonRig size={13} />
-                    <span>Acoplar em {selectedArmature.name}</span>
-                  </button>
-                )}
-                {(selectedEntry.item.kind === 'model' || selectedEntry.item.kind === 'character') && selectedObj?.kind === 'mesh' && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => void importPrismItem(selectedEntry.item, 'replace')}
-                  >
-                    <PrismIcons.Refresh size={13} />
-                    <span>Substituir “{selectedObj.name}”</span>
-                  </button>
-                )}
-              </div>
-            </div>
+            </section>
           )}
+        </div>
+      )}
 
-          {selectedEntry?.source === 'imported' && (
-            <div className="pas-detail-body">
-              <div className="pas-detail-head">
-                <h4>{selectedEntry.item.name}</h4>
-                <div className="pas-detail-sub">
-                  <span>Importado Local</span>
-                  <span>·</span>
-                  <span>{selectedEntry.item.stats.verts.toLocaleString('pt-BR')} vértices</span>
-                  <span>·</span>
-                  <span>{selectedEntry.item.stats.faces.toLocaleString('pt-BR')} faces</span>
-                </div>
-              </div>
-              <p className="pas-detail-desc">{selectedEntry.item.description || 'Asset salvo na sua biblioteca de importados.'}</p>
-
-              <div className="pas-detail-actions">
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => importSavedItem(selectedEntry.item, 'root')}
-                >
-                  <PrismIcons.Plus size={13} />
-                  <span>Inserir na Cena</span>
-                </button>
-                {selectedArmature && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => importSavedItem(selectedEntry.item, 'bone')}
-                  >
-                    <PrismIcons.PersonRig size={13} />
-                    <span>Acoplar a {selectedArmature.name}</span>
-                  </button>
-                )}
-                {selectedObj?.kind === 'mesh' && (
-                  <button
-                    type="button"
-                    className="btn"
-                    onClick={() => importSavedItem(selectedEntry.item, 'replace')}
-                  >
-                    <PrismIcons.Refresh size={13} />
-                    <span>Substituir “{selectedObj.name}”</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn danger"
-                  onClick={async () => {
-                    await deleteCustomAsset(selectedEntry.item.id);
-                    await refreshImported();
-                    setSelectedEntry(null);
-                    show('Asset removido dos Importados.', { variant: 'info' });
-                  }}
-                >
-                  <PrismIcons.Trash size={13} />
-                  <span>Remover dos Importados</span>
-                </button>
-              </div>
+      {/* Compact Background Active-Download Bar */}
+      {activeJobs.length > 0 && topSection !== 'downloads' && (() => {
+        const primary = activeJobs[0];
+        const pct = primary.totalBytes > 0
+          ? Math.min(100, Math.round((primary.loadedBytes / primary.totalBytes) * 100))
+          : 0;
+        return (
+          <div className="fab-dl-bar" role="status" aria-live="polite">
+            <div className="fab-dl-bar-progress">
+              <div className="fab-dl-bar-fill" style={{ width: pct > 0 ? `${pct}%` : '28%' }} />
             </div>
-          )}
-        </aside>
+            <div className="fab-dl-bar-info">
+              <PrismIcons.Download size={14} />
+              <strong>{primary.title}</strong>
+              <span className="fab-dl-bar-meta tabular-nums">
+                {activeJobs.length > 1 ? `(+${activeJobs.length - 1}) · ` : ''}
+                {primary.phaseLabel}
+                {pct > 0 ? ` · ${pct}%` : ''}
+                {primary.speedBps > 0 ? ` · ${formatSpeed(primary.speedBps)}` : ''}
+              </span>
+            </div>
+            <div className="fab-dl-bar-actions">
+              <button
+                type="button"
+                className="fab-dl-bar-btn"
+                onClick={() => cancelDownloadJob(primary.id)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="fab-dl-bar-btn is-primary"
+                onClick={() => {
+                  setSelectedFab(null);
+                  setSelectedImported(null);
+                  setTopSection('downloads');
+                }}
+              >
+                Downloads
+              </button>
+            </div>
+          </div>
+        );
+      })()}
       </div>
+
+      {dragOver && (
+        <div className="fab-drop-overlay" aria-hidden="true">
+          <PrismIcons.Upload size={36} />
+          <strong>Solte para importar no projeto</strong>
+          <span>GLB, GLTF, FBX, OBJ, ZIP, HDRI, Áudio ou Texturas</span>
+        </div>
+      )}
 
       <input
         ref={fileInputRef}
@@ -1232,7 +2702,7 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
         accept={`${SUPPORTED_MODEL_ACCEPT},${SUPPORTED_SKYBOX_ACCEPT},.wav,.mp3,.ogg,.flac,.m4a`}
         hidden
         onChange={(e) => {
-          if (e.target.files?.length) void handleStageLocalFiles(e.target.files);
+          if (e.target.files?.length) void handleImportFilesUniversal(Array.from(e.target.files));
           e.target.value = '';
         }}
       />
@@ -1240,4 +2710,3 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
     </div>
   );
 }
-
