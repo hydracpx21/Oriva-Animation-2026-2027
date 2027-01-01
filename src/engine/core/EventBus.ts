@@ -7,7 +7,7 @@ export type EngineEventMap = {
   'ai:state': { objectId: string; from: string; to: string };
   'blueprint:log': { blueprintId: string; source: string; message: string; level: 'info' | 'warn' | 'error' };
   'blueprint:error': { blueprintId: string; source: string; error: string };
-  'luau:log': {
+  'ps:log': {
     scriptId: string;
     scriptName: string;
     runContext: 'client' | 'server' | 'shared';
@@ -15,7 +15,7 @@ export type EngineEventMap = {
     level: 'info' | 'warn';
     line?: number;
   };
-  'luau:error': {
+  'ps:error': {
     scriptId: string;
     scriptName: string;
     runContext: 'client' | 'server' | 'shared';
@@ -24,6 +24,8 @@ export type EngineEventMap = {
   };
   'asset:loaded': { id: string; kind: 'geometry' | 'texture' | 'material' | 'audio' };
   'asset:disposed': { id: string; kind: 'geometry' | 'texture' | 'material' | 'audio' };
+  'net:connected': { roomCode: string | null; playerId: string | null };
+  'net:event': { type: string; fromPlayerId: string; payload: unknown };
   custom: { name: string; payload?: unknown };
 };
 

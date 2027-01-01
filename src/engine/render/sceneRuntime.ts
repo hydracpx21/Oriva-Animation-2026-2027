@@ -475,6 +475,25 @@ export class SceneRuntime {
   physics = new PhysicsSim();
   private physicsIds = new Set<string>();
   private animatedTransformIds = new Set<string>();
+  private scriptOwnedIds = new Set<string>();
+  private scriptOwnedVisible = new Set<string>();
+  private scriptOwnedMaterials = new Set<string>();
+  private scriptOwnedLights = new Set<string>();
+  private scriptOwnedCameras = new Set<string>();
+  private scriptOwnedBones = false;
+  private scriptOwnedExpr = new Set<string>();
+  private _camLookMat = new THREE.Matrix4();
+  private _camLookEye = new THREE.Vector3();
+  private _camLookTarget = new THREE.Vector3();
+  private _camLookUp = new THREE.Vector3(0, 1, 0);
+
+  markScriptControlled(id: string) {
+    if (id) this.scriptOwnedIds.add(id);
+  }
+
+  markScriptMaterial(id: string) {
+    if (id) this.scriptOwnedMaterials.add(id);
+  }
   private crowdRuntimes = new Map<string, CrowdGroupRuntime>();
   private collectionVisible = new Map<string, boolean>();
   shading: 'solid' | 'material' | 'wireframe' | 'rendered' = 'material';
@@ -3630,17 +3649,23 @@ export class SceneRuntime {
       if (rt.id === skipId) continue;
       const obj = this.project.objects.find((o) => o.id === rt.id);
       if (!obj) continue;
-      rt.group.visible = obj.visible && (this.collectionVisible.get(obj.collectionId) ?? true);
-      this.applyTransform(rt.group, obj.transform);
-      if (rt.material && rt.material !== this.defaultMaterial && rt.baseColor) rt.material.color.copy(rt.baseColor);
-      if (rt.material && rt.material !== this.defaultMaterial && obj.mesh?.materialId) {
-        const matData = this.project.materials.find((m) => m.id === obj.mesh!.materialId);
-        if (matData) {
-          rt.material.roughness = matData.roughness;
-          rt.material.metalness = matData.metallic;
+      if (!this.scriptOwnedVisible.has(rt.id)) {
+        rt.group.visible = obj.visible && (this.collectionVisible.get(obj.collectionId) ?? true);
+      }
+      if (!this.scriptOwnedIds.has(rt.id)) {
+        this.applyTransform(rt.group, obj.transform);
+      }
+      if (!this.scriptOwnedMaterials.has(rt.id)) {
+        if (rt.material && rt.material !== this.defaultMaterial && rt.baseColor) rt.material.color.copy(rt.baseColor);
+        if (rt.material && rt.material !== this.defaultMaterial && obj.mesh?.materialId) {
+          const matData = this.project.materials.find((m) => m.id === obj.mesh!.materialId);
+          if (matData) {
+            rt.material.roughness = matData.roughness;
+            rt.material.metalness = matData.metallic;
+          }
         }
       }
-      if (rt.light && rt.baseLightColor) {
+      if (!this.scriptOwnedLights.has(rt.id) && rt.light && rt.baseLightColor) {
         rt.light.color.copy(rt.baseLightColor);
         rt.light.intensity = rt.baseLightIntensity ?? rt.light.intensity;
         if (rt.lightIcon) (rt.lightIcon.material as THREE.MeshBasicMaterial).color.copy(rt.baseLightColor);
@@ -3654,7 +3679,7 @@ export class SceneRuntime {
           }
         }
       }
-      if (rt.camera && obj.camera) {
+      if (!this.scriptOwnedCameras.has(rt.id) && rt.camera && obj.camera) {
         const camData = resolveCamera(obj.camera);
         delete rt.camera.userData.animatedFov;
         rt.camera.userData.focusDistance = camData.focusDistance;
@@ -3671,11 +3696,15 @@ export class SceneRuntime {
         }
       }
     }
-    if (!skipId) {
+    if (!skipId && !this.scriptOwnedBones) {
       this.boneOverrides.clear();
       this.bonePosOverrides.clear();
       this.boneScaleOverrides.clear();
-      for (const rt of this.runtimes.values()) rt.exprOverride = undefined;
+    }
+    if (!skipId) {
+      for (const rt of this.runtimes.values()) {
+        if (!this.scriptOwnedExpr.has(rt.id)) rt.exprOverride = undefined;
+      }
     }
   }
 
@@ -3688,9 +3717,11 @@ export class SceneRuntime {
     this.animatedTransformIds.clear();
     if (!action) { this.updateSkeleton(); return; }
     const globalStep = Math.max(1, Math.round(this.project?.style?.frameStep ?? 1));
-    this.boneOverrides.clear();
-    this.bonePosOverrides.clear();
-    this.boneScaleOverrides.clear();
+    if (!this.scriptOwnedBones) {
+      this.boneOverrides.clear();
+      this.bonePosOverrides.clear();
+      this.boneScaleOverrides.clear();
+    }
     let lightAnimated = false;
     for (const track of action.tracks) {
       const targetId = track.targetId;
@@ -3704,6 +3735,9 @@ export class SceneRuntime {
       const value = evaluateTrack(track, evalFrame);
       if (!value) continue;
       const path = track.path;
+      if (this.scriptOwnedIds.has(targetId) && (path === 'position' || path === 'rotation' || path === 'scale')) {
+        continue;
+      }
       if (path === 'position') {
         rt.group.position.set(value[0], value[1], value[2]);
         this.animatedTransformIds.add(targetId);
@@ -3804,14 +3838,19 @@ export class SceneRuntime {
   setLiveTransform(id: string, patch: Partial<Transform>): boolean {
     const rt = this.runtimes.get(id);
     if (!rt) return false;
+    this.scriptOwnedIds.add(id);
     if (patch.position) {
       rt.group.position.set(patch.position[0], patch.position[1], patch.position[2]);
     }
     if (patch.rotation) {
-      rt.group.rotation.set(patch.rotation[0], patch.rotation[1], patch.rotation[2], 'XYZ');
+      const order = rt.camera ? 'YXZ' : 'XYZ';
+      rt.group.rotation.set(patch.rotation[0], patch.rotation[1], patch.rotation[2], order);
     }
     if (patch.scale) {
       rt.group.scale.set(patch.scale[0], patch.scale[1], patch.scale[2]);
+    }
+    if (rt.camera) {
+      rt.group.updateMatrixWorld(true);
     }
     if (rt.group.parent && rt.group.parent !== this.scene) {
       rt.group.updateWorldMatrix(true, false);
@@ -3861,6 +3900,7 @@ export class SceneRuntime {
   setLiveVisible(id: string, visible: boolean): boolean {
     const rt = this.runtimes.get(id);
     if (!rt) return false;
+    this.scriptOwnedVisible.add(id);
     rt.group.visible = visible;
     this.reflectionDirty = true;
     return true;
@@ -3869,6 +3909,7 @@ export class SceneRuntime {
   setLiveLight(id: string, patch: { color?: string; intensity?: number; distance?: number; angle?: number; penumbra?: number; temperature?: number }): boolean {
     const rt = this.runtimes.get(id);
     if (!rt?.light) return false;
+    this.scriptOwnedLights.add(id);
     if (patch.intensity !== undefined) rt.light.intensity = Math.max(0, patch.intensity);
     if (patch.color !== undefined) rt.light.color.set(patch.color);
     if (patch.temperature !== undefined) rt.light.color.set(kelvinToHex(patch.temperature));
@@ -3904,6 +3945,7 @@ export class SceneRuntime {
   ): boolean {
     const rt = this.runtimes.get(objId);
     if (!rt?.material || rt.material === this.defaultMaterial) return false;
+    this.scriptOwnedMaterials.add(objId);
     if (patch.color !== undefined) rt.material.color.set(patch.color);
     if (patch.roughness !== undefined) rt.material.roughness = Math.max(0, Math.min(1, patch.roughness));
     if (patch.metallic !== undefined) rt.material.metalness = Math.max(0, Math.min(1, patch.metallic));
@@ -3968,6 +4010,7 @@ export class SceneRuntime {
   setLiveExpression(objId: string, key: keyof ExpressionWeights, value: number): boolean {
     const rt = this.runtimes.get(objId);
     if (!rt) return false;
+    this.scriptOwnedExpr.add(objId);
     rt.exprOverride = { ...(rt.exprOverride ?? {}), [key]: value };
     this.updateSkeleton();
     return true;
@@ -4012,6 +4055,7 @@ export class SceneRuntime {
   setLiveCameraFov(id: string, fov: number): boolean {
     const rt = this.runtimes.get(id);
     if (!rt?.camera || !(rt.camera instanceof THREE.PerspectiveCamera)) return false;
+    this.scriptOwnedCameras.add(id);
     const clamped = Math.max(10, Math.min(140, fov));
     rt.camera.fov = clamped;
     rt.camera.userData.animatedFov = clamped;
@@ -4022,7 +4066,20 @@ export class SceneRuntime {
   lookAtTarget(id: string, targetPos: Vec3): boolean {
     const rt = this.runtimes.get(id);
     if (!rt) return false;
-    rt.group.lookAt(targetPos[0], targetPos[1], targetPos[2]);
+    this.scriptOwnedIds.add(id);
+    if (rt.camera) {
+      rt.group.getWorldPosition(this._camLookEye);
+      this._camLookTarget.set(targetPos[0], targetPos[1], targetPos[2]);
+      if (this._camLookEye.distanceToSquared(this._camLookTarget) > 1e-6) {
+        this._camLookMat.lookAt(this._camLookEye, this._camLookTarget, this._camLookUp);
+        rt.group.quaternion.setFromRotationMatrix(this._camLookMat);
+        rt.group.rotation.order = 'YXZ';
+        rt.group.rotation.setFromQuaternion(rt.group.quaternion, 'YXZ');
+        rt.group.updateMatrixWorld(true);
+      }
+    } else {
+      rt.group.lookAt(targetPos[0], targetPos[1], targetPos[2]);
+    }
     this.physics.setBodyRotation(id, rt.group.rotation.x, rt.group.rotation.y, rt.group.rotation.z);
     this.reflectionDirty = true;
     return true;
@@ -4115,6 +4172,7 @@ export class SceneRuntime {
   moveWithCollision(id: string, dx: number, dy: number, dz: number, slide = true): MoveCollideResult {
     const rt = this.runtimes.get(id);
     const body = this.physics.getBody(id);
+    if (rt) this.scriptOwnedIds.add(id);
     if (body) {
       const res = this.physics.moveAndCollide(id, dx, dy, dz, slide);
       if (rt) rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
@@ -4142,7 +4200,7 @@ export class SceneRuntime {
     for (const body of this.physics.bodies) {
       if (body.isStatic || this.animatedTransformIds.has(body.id)) continue;
       const rt = this.runtimes.get(body.id);
-      if (!rt) continue;
+      if (!rt || rt.camera) continue;
       rt.group.position.set(body.pos[0], body.pos[1], body.pos[2]);
       if (!body.lockRotation) {
         rt.group.rotation.set(body.rot[0], body.rot[1], body.rot[2], 'XYZ');
@@ -4547,6 +4605,7 @@ export class SceneRuntime {
         Math.max(0.01, patch.scale[2]),
       ]);
     }
+    this.scriptOwnedBones = true;
     this.updateSkeleton();
     return true;
   }
@@ -5211,6 +5270,13 @@ export class SceneRuntime {
     this.activeAnimatorStates.clear();
     this.animatorSystem.resetAll();
     this.animatedTransformIds.clear();
+    this.scriptOwnedIds.clear();
+    this.scriptOwnedVisible.clear();
+    this.scriptOwnedMaterials.clear();
+    this.scriptOwnedLights.clear();
+    this.scriptOwnedCameras.clear();
+    this.scriptOwnedBones = false;
+    this.scriptOwnedExpr.clear();
     if (this.project) this.rebuildPhysics(this.project);
     this.resetSims();
     this.applyBaseState();

@@ -89,7 +89,7 @@ const SETTINGS_TABS: TabMeta[] = [
   { id: 'interface', label: 'Interface', group: 'GERAL', icon: PrismIcons.LayoutColumns, keywords: 'idioma language densidade fonte tooltips dock abas touch celular movimento reduzir' },
   { id: 'theme', label: 'Tema', group: 'GERAL', icon: PrismIcons.Palette, keywords: 'tema theme cor accent viewport fundo grade contraste' },
   { id: 'display', label: 'Tela / Janela', group: 'GERAL', icon: PrismIcons.Frame, keywords: 'tela janela display resolucao stretch aspect orientacao fullscreen hidpi' },
-  { id: 'scriptEditor', label: 'Scripts (Luau)', group: 'GERAL', icon: PrismIcons.FileCode, keywords: 'script luau codigo editor fonte tab linhas wrap autocomplete diagnostico reload' },
+  { id: 'scriptEditor', label: 'PRISM Script (PS)', group: 'GERAL', icon: PrismIcons.FileCode, keywords: 'script prism ps codigo editor fonte tab linhas wrap autocomplete diagnostico reload' },
   { id: 'shortcuts', label: 'Atalhos', group: 'CONTROLES', icon: PrismIcons.Keyboard, keywords: 'atalhos shortcuts teclas teclado bind' },
   { id: 'inputMap', label: 'Input Map', group: 'CONTROLES', icon: PrismIcons.Compass, keywords: 'input map controle gamepad joystick teclado mouse acoes personagem movimento' },
   { id: 'rendering', label: 'Rendering', group: 'MOTOR', icon: PrismIcons.Layers3D, keywords: 'render rendering gpu webgl forward mobile compatibility msaa sombras shadow dpr resolucao tone mapping exposicao bloom fxaa fps culling neblina iluminacao desempenho' },
@@ -99,7 +99,7 @@ const SETTINGS_TABS: TabMeta[] = [
   { id: 'resources', label: 'Recursos', group: 'PROJETO', icon: PrismIcons.Database, keywords: 'recursos resources limpar prune textura filtro anisotropia' },
   { id: 'import', label: 'Importação', group: 'PROJETO', icon: PrismIcons.Import, keywords: 'importacao import modelo glb fbx esqueleto animacao escala origem chao colisor textura' },
   { id: 'network', label: 'Rede', group: 'PROJETO', icon: PrismIcons.Globe, keywords: 'rede network timeout collab colaboracao offline servidor url' },
-  { id: 'exportPrefs', label: 'Exportação', group: 'PROJETO', icon: PrismIcons.Export, keywords: 'export exportacao build minificar debug luau offline comprimir plataforma' },
+  { id: 'exportPrefs', label: 'Exportação', group: 'PROJETO', icon: PrismIcons.Export, keywords: 'export exportacao build minificar debug prismscript offline comprimir plataforma' },
   { id: 'debug', label: 'Depuração', group: 'PROJETO', icon: PrismIcons.Bug, keywords: 'debug depuracao fps stats grafico wireframe colisores esqueleto ossos eixos safe area logs' },
   { id: 'system', label: 'Sistema', group: 'SISTEMA', icon: PrismIcons.Display, keywords: 'sistema conta versao lts exportar importar json reset legal sobre sair' },
 ];
@@ -868,13 +868,13 @@ export function SettingsMenu({
                 <div className="settings-stack">
                   <section className="settings-section">
                     <div className="settings-section-head">
-                      <h3>Editor de Scripts (Luau)</h3>
-                      <p>Preferências de digitação, formatação e diagnóstico em tempo real do editor de código.</p>
+                      <h3>Editor de Código (PRISM Script)</h3>
+                      <p>Preferências de digitação, formatação e diagnóstico em tempo real do editor nativo .ps.</p>
                     </div>
                     <div className="settings-rows">
                       <RangeRow
                         title="Tamanho da fonte do código"
-                        desc="Aplicado imediatamente ao editor de scripts Luau."
+                        desc="Aplicado imediatamente ao editor PRISM Script (PS)."
                         value={scriptEditor.fontSize}
                         min={10}
                         max={22}
@@ -1988,10 +1988,10 @@ export function SettingsMenu({
                         onChange={(v) => choose(() => updateExportPrefs({ includeDebugSymbols: v }))}
                       />
                       <ToggleRow
-                        title="Empacotar runtime Luau offline"
-                        desc="Inclui vendor/luau no ZIP para executar scripts sem internet ou CDN."
-                        checked={exportPrefs.bundleOfflineLuau}
-                        onChange={(v) => choose(() => updateExportPrefs({ bundleOfflineLuau: v }))}
+                        title="Incluir VM PRISM Script offline"
+                        desc="Empacota a VM bytecode nativa no jogo exportado sem dependências externas."
+                        checked={exportPrefs.bundleOfflinePrismScript}
+                        onChange={(v) => choose(() => updateExportPrefs({ bundleOfflinePrismScript: v }))}
                       />
                       <ToggleRow
                         title="Comprimir ativos na exportação"
@@ -2055,7 +2055,7 @@ export function SettingsMenu({
                         onChange={(v) => applyDebugToProject({ showSafeAreaGuides: v })}
                       />
                       <ToggleRow
-                        title="Pausar VM Luau ao ocorrer erro em script"
+                        title="Pausar VM PRISM Script ao ocorrer erro em script"
                         desc="Interrompe automaticamente o Play Mode para inspecionar variáveis."
                         checked={debug.breakOnScriptError}
                         onChange={(v) => applyDebugToProject({ breakOnScriptError: v })}

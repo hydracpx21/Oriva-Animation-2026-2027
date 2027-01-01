@@ -57,13 +57,13 @@ const AUDIO_EXTS = new Set([
   'mp3', 'wav', 'ogg', 'm4a', 'flac', 'aac', 'paudio', 'oaudio',
 ]);
 const BLUEPRINT_EXTS = new Set(['pbp', 'obp']);
-const SCRIPT_EXTS = new Set(['luau', 'lua', 'js', 'ts', 'glsl', 'wgsl']);
+const SCRIPT_EXTS = new Set(['ps', 'js', 'ts', 'glsl', 'wgsl']);
 const SCENE_EXTS = new Set(['pscene', 'oscene', 'tscn', 'escn']);
 const ANIM_EXTS = new Set(['anim', 'bvh']);
 const TEXT_EXTS = new Set([
   'mtl', 'pmat', 'omat', 'pbp', 'obp', 'pscene', 'oscene', 'ptex', 'otex',
   'paudio', 'oaudio', 'pvfx', 'ovfx', 'pmodel', 'omodel', 'psprite', 'osprite',
-  'luau', 'lua', 'json', 'cfg', 'txt', 'md', 'glsl', 'wgsl', 'srt', 'csv',
+  'ps', 'json', 'cfg', 'txt', 'md', 'glsl', 'wgsl', 'srt', 'csv',
   'xml', 'yaml', 'yml', 'ini', 'toml', 'js', 'ts', 'css', 'html', 'tscn',
   'tres', 'escn', 'material',
 ]);
@@ -97,8 +97,7 @@ const MIME_BY_EXT: Record<string, string> = {
   md: 'text/markdown',
   xml: 'application/xml',
   csv: 'text/csv',
-  lua: 'text/plain',
-  luau: 'text/plain',
+  ps: 'text/plain',
 };
 
 function getExt(name: string): string {

@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { AIState, BlueprintGraph, CameraData, ExpressionWeights, LuauScriptAsset, MeshData, PivotMode, PostProcessingSettings, Project, SelectionState, Transform, Vec3 } from '../../types';
+import type { AIState, BlueprintGraph, CameraData, ExpressionWeights, MeshData, PivotMode, PostProcessingSettings, PrismScriptAsset, Project, SelectionState, Transform, Vec3 } from '../../types';
 import { aspectValue, exposureFactor, fitAspect, focalToFov, resolveValidPlayCamera, verticalFov } from '../camera/cinematic';
 import { SceneRuntime } from './sceneRuntime';
 import { cloneMeshData, edgesOf, visibleVertices } from '../geometry/meshData';
@@ -12,7 +12,7 @@ import { usePlayMode, type PlayModeStatus } from '../../store/playMode';
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { getLiveKeys } from '../input/keyboardState';
 import { BlueprintRunner, type BlueprintDebugSnapshot, type BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
-import { LuauRuntime, type LuauDebugSnapshot } from '../luau/LuauRuntime';
+import { PrismScriptRuntime, type PsDebugSnapshot } from '../prismscript/PrismScriptRuntime';
 import { audioEngine } from '../audio/audioEngine';
 import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
 import { computeAdaptiveUiFrame, resolveUi2DRect, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
@@ -38,6 +38,15 @@ import {
   type PerformancePrefs,
 } from '../core/performanceOptimizer';
 import { assetManager } from '../core/AssetManager';
+import { engineSystems, type QualityTier } from '../systems/SystemRegistry';
+import { waterSystem } from './WaterSystem';
+import { vegetationSystem } from './VegetationSystem';
+import { globalIlluminationSystem } from './GlobalIlluminationSystem';
+import { worldStreamingSystem, sampleStreamingHeight } from '../world/WorldStreamingSystem';
+import { proceduralAnimationSystem } from '../anim/ProceduralAnimationSystem';
+import { destructionSystem } from '../physics/DestructionSystem';
+import { spatialAudioSystem, type ReverbPreset } from '../audio/SpatialAudioSystem';
+import { multiplayerSystem } from '../network/MultiplayerSystem';
 
 RectAreaLightUniformsLib.init();
 
@@ -179,8 +188,16 @@ export class EditorRenderer {
   private fpsLastAt = 0;
   private playRayDir = new THREE.Vector3();
   private blueprintRunner = new BlueprintRunner();
-  private luauRuntime = new LuauRuntime();
+  private psRuntime = new PrismScriptRuntime();
   private bpCameraOverrideId: string | null = null;
+  private scriptControlledCamera = false;
+  private readonly _camLookMat = new THREE.Matrix4();
+  private readonly _camLookEye = new THREE.Vector3();
+  private readonly _camLookTarget = new THREE.Vector3();
+  private readonly _camLookUp = new THREE.Vector3(0, 1, 0);
+  private readonly _camTmpVec = new THREE.Vector3();
+  private readonly _camTmpQuat = new THREE.Quaternion();
+  private readonly _camTmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private bpPlayerOverrideId: string | null = null;
   private bpActionOverride: { actionId: string; speed: number; loop: boolean; startSec: number } | null = null;
   private bpBloomOverride: { enabled: boolean; strength?: number; threshold?: number } | null = null;
@@ -222,6 +239,46 @@ export class EditorRenderer {
   private readonly onOrbitStart = () => {
     this.axisAnim.active = false;
   };
+  private readonly onSystemAction = (e: Event) => {
+    const detail = (e as CustomEvent<{ type?: string; payload?: Record<string, unknown> }>).detail;
+    if (!detail?.type) return;
+    const p = detail.payload ?? {};
+    switch (detail.type) {
+      case 'fractureObject':
+        if (typeof p.id === 'string') this.fractureObject(p.id);
+        break;
+      case 'triggerExplosion': {
+        const o = Array.isArray(p.origin) ? (p.origin as Vec3) : ([0, 1, 0] as Vec3);
+        this.triggerExplosion(
+          o,
+          typeof p.radius === 'number' ? p.radius : 8,
+          typeof p.force === 'number' ? p.force : 9,
+          typeof p.damage === 'number' ? p.damage : 150,
+        );
+        break;
+      }
+      case 'repairDestructibles':
+        this.repairDestructibles();
+        break;
+      case 'rebakeGI':
+        this.rebakeGI();
+        break;
+      case 'emitAiNoise': {
+        const pos = Array.isArray(p.pos) ? (p.pos as Vec3) : ([0, 0, 0] as Vec3);
+        this.emitAiNoise(pos, typeof p.radius === 'number' ? p.radius : 16, typeof p.loudness === 'number' ? p.loudness : 1);
+        break;
+      }
+      case 'setQualityTier':
+        if (typeof p.tier === 'string') this.setQualityTier(p.tier as QualityTier);
+        break;
+      case 'setReverbPreset':
+        if (typeof p.preset === 'string') this.setReverbPreset(p.preset as ReverbPreset);
+        break;
+      case 'previewSpatialAudio':
+        this.previewSpatialAudio(Boolean(p.active));
+        break;
+    }
+  };
 
   constructor(canvas: HTMLCanvasElement, callbacks: RendererCallbacks) {
     this.canvas = canvas;
@@ -260,6 +317,16 @@ export class EditorRenderer {
     this.scene.environmentIntensity = 0.8;
     roomEnv.dispose();
     pmrem.dispose();
+
+    // Attach modular 3D engine systems (roots named __prism_*_root)
+    waterSystem.attachScene(this.scene);
+    vegetationSystem.attachScene(this.scene);
+    globalIlluminationSystem.attachScene(this.scene);
+    worldStreamingSystem.attachScene(this.scene);
+    destructionSystem.attachToScene(this.scene);
+    const groundFn = (x: number, z: number) => this.sampleWorldGroundHeight(x, z);
+    proceduralAnimationSystem.setGroundSampler(groundFn);
+    destructionSystem.setGroundSampler(groundFn);
 
     this.perspCamera = new THREE.PerspectiveCamera(45, 1, 0.05, 5000);
     this.perspCamera.position.set(4.5, 3.2, 5.6);
@@ -490,6 +557,7 @@ export class EditorRenderer {
     this.scene.add(this.cursor3dMarker);
 
     canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('prism:system-action', this.onSystemAction);
     canvas.addEventListener('pointerup', this.onPointerUp);
     canvas.addEventListener('pointercancel', this.onPointerCancel);
     canvas.addEventListener('dblclick', this.onDoubleClick);
@@ -720,6 +788,10 @@ export class EditorRenderer {
       }
     }
     this.runtime.sync(project);
+    this.syncModularSystems(project);
+    if (this.playStatus === 'playing') {
+      this.psRuntime.syncProjectScripts(project);
+    }
     this.configureOrbit();
     if (modeChanged) {
       if (nextMode === '2d') {
@@ -734,6 +806,100 @@ export class EditorRenderer {
     }
     this.setCameraView(this.cameraView, this.activeCameraId);
     this.refreshSelectionVisuals();
+  }
+
+  private sampleWorldGroundHeight(x: number, z: number): number {
+    const proj = this.project;
+    if (proj) {
+      let highest: number | null = null;
+      for (const o of proj.objects) {
+        if (!o.visible || o.kind !== 'terrain' || !o.terrain) continue;
+        const h = sampleTerrainHeight(o.terrain, o.transform, x, z);
+        if (h !== null && (highest === null || h > highest)) highest = h;
+      }
+      if (highest !== null) return highest;
+    }
+    if (proj?.worldStreaming?.enabled && proj.worldStreaming.autoGenerateTerrain) {
+      return sampleStreamingHeight(x, z, proj.worldStreaming.seed);
+    }
+    return 0;
+  }
+
+  private syncModularSystems(project: Project) {
+    waterSystem.syncVolumes(project.waterVolumes);
+    vegetationSystem.syncLayers(project.vegetationLayers, project.objects);
+    destructionSystem.syncConfigs(project.destructibles ?? []);
+    proceduralAnimationSystem.setRigs(project.proceduralRigs ?? []);
+    spatialAudioSystem.setEmitters(project.spatialEmitters ?? []);
+    worldStreamingSystem.setConfig(project.worldStreaming);
+    globalIlluminationSystem.setConfig(project.globalIllumination);
+    globalIlluminationSystem.bake(project.objects, project.materials);
+  }
+
+  fractureObject(objectOrConfigId: string): boolean {
+    return destructionSystem.fracture(
+      objectOrConfigId,
+      undefined,
+      undefined,
+      (id) => this.runtime.runtimes.get(id)?.group,
+    );
+  }
+
+  triggerExplosion(origin: Vec3, radius = 8, force = 9, damage = 120): number {
+    return destructionSystem.applyExplosion(
+      new THREE.Vector3(origin[0], origin[1], origin[2]),
+      radius,
+      force,
+      damage,
+      (id) => this.runtime.runtimes.get(id)?.group,
+    );
+  }
+
+  repairDestructibles(): void {
+    destructionSystem.repairAll();
+  }
+
+  rebakeGI(): void {
+    if (this.project) {
+      globalIlluminationSystem.setConfig(this.project.globalIllumination);
+      globalIlluminationSystem.bake(this.project.objects, this.project.materials);
+    }
+  }
+
+  emitAiNoise(pos: Vec3, radius = 14, loudness = 1, tag = 'editor_ping'): void {
+    this.aiSystem.emitNoise(pos, radius, loudness, tag);
+  }
+
+  setQualityTier(tier: QualityTier): void {
+    engineSystems.setQualityTier(tier);
+    if (this.project) this.syncModularSystems(this.project);
+  }
+
+  setReverbPreset(preset: ReverbPreset): void {
+    spatialAudioSystem.setReverbPreset(preset);
+  }
+
+  previewSpatialAudio(active: boolean): void {
+    if (active) spatialAudioSystem.start();
+    else spatialAudioSystem.stop();
+  }
+
+  getSystemsSnapshot() {
+    return {
+      qualityTier: engineSystems.getQualityTier(),
+      effectiveTier: engineSystems.getEffectiveQualityTier(),
+      systems: engineSystems.snapshotMetrics(),
+      ai: this.aiSystem.getMetrics(),
+      multiplayer: multiplayerSystem.getMetrics(),
+      water: waterSystem.getMetrics(),
+      proceduralAnim: proceduralAnimationSystem.getMetrics(),
+      destruction: destructionSystem.getMetrics(),
+      vegetation: vegetationSystem.getMetrics(),
+      spatialAudio: spatialAudioSystem.getMetrics(),
+      worldStreaming: worldStreamingSystem.getMetrics(),
+      globalIllumination: globalIlluminationSystem.getMetrics(),
+      profiler: engineProfiler.getSnapshot(),
+    };
   }
 
   applyEditorSettings(s: StoredSettings) {
@@ -1025,6 +1191,7 @@ export class EditorRenderer {
       this.fpsFrames = 0;
       this.fpsLastAt = 0;
       this.bpCameraOverrideId = null;
+      this.scriptControlledCamera = false;
       this.bpPlayerOverrideId = null;
       this.bpActionOverride = null;
       this.bpBloomOverride = null;
@@ -1035,11 +1202,15 @@ export class EditorRenderer {
       this.shakeIntensity = 0;
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
-      this.luauRuntime.reset();
+      this.psRuntime.reset();
+      spatialAudioSystem.stop();
+      destructionSystem.repairAll();
+      proceduralAnimationSystem.reset();
       this.engineCore.stopSession(this.project?.id ?? 'editor');
     } else if (prevStatus === 'stopped') {
       clearAllMobileControls();
       this.bpCameraOverrideId = null;
+      this.scriptControlledCamera = false;
       this.bpPlayerOverrideId = null;
       this.bpActionOverride = null;
       this.bpBloomOverride = null;
@@ -1050,9 +1221,13 @@ export class EditorRenderer {
       this.shakeIntensity = 0;
       this.shakeDuration = 0;
       this.blueprintRunner.reset();
-      this.luauRuntime.reset();
+      this.psRuntime.reset();
       if (this.project) {
         this.aiSystem.reset(this.project);
+        this.syncModularSystems(this.project);
+        if ((this.project.spatialEmitters?.length ?? 0) > 0) {
+          spatialAudioSystem.start();
+        }
         this.engineCore.startSession(this.project.id);
       }
     }
@@ -1089,29 +1264,34 @@ export class EditorRenderer {
     return this.blueprintRunner.getDebugSnapshot(blueprintId, blueprint);
   }
 
-  getLuauDebugSnapshot(): LuauDebugSnapshot {
-    return this.luauRuntime.getDebugSnapshot();
+  getPsDebugSnapshot(): PsDebugSnapshot {
+    return this.psRuntime.getDebugSnapshot();
   }
 
-  setLuauPaused(paused: boolean) {
-    this.luauRuntime.setPaused(paused);
+  setPsPaused(paused: boolean) {
+    this.psRuntime.setPaused(paused);
   }
 
-  stepLuauFrame(dt = 1 / 60): boolean {
-    return this.luauRuntime.stepSingleFrame(dt);
+  stepPsFrame(dt = 1 / 60): boolean {
+    return this.psRuntime.stepSingleFrame(dt);
   }
 
-  reloadLuauScript(script: LuauScriptAsset): Promise<boolean> {
-    return this.luauRuntime.reloadScript(script);
+  reloadPsScript(script: PrismScriptAsset): boolean {
+    return this.psRuntime.reloadScript(script);
   }
 
-  clearLuauLogs() {
-    this.luauRuntime.clearLogs();
+  togglePsBreakpoint(moduleName: string, line: number): number[] {
+    return this.psRuntime.toggleBreakpoint(moduleName, line);
+  }
+
+  clearPsLogs() {
+    this.psRuntime.clearLogs();
   }
 
   resetPlayRuntime(restoreFrame?: number) {
     const targetFrame = restoreFrame ?? clock.frame;
     this.bpCameraOverrideId = null;
+    this.scriptControlledCamera = false;
     this.bpPlayerOverrideId = null;
     this.bpActionOverride = null;
     this.bpBloomOverride = null;
@@ -1122,9 +1302,14 @@ export class EditorRenderer {
     this.shakeIntensity = 0;
     this.shakeDuration = 0;
     this.blueprintRunner.reset();
-    this.luauRuntime.reset();
+    this.psRuntime.reset();
     usePlayMode.getState().clearUi2DOverrides();
-    if (this.project) this.aiSystem.reset(this.project);
+    destructionSystem.repairAll();
+    proceduralAnimationSystem.reset();
+    if (this.project) {
+      this.aiSystem.reset(this.project);
+      this.syncModularSystems(this.project);
+    }
     this.runtime.resetPlayState();
     if (this.project) {
       this.runtime.applyAnimation(this.activeAction(), targetFrame);
@@ -1929,6 +2114,19 @@ export class EditorRenderer {
     return { obj, rt, camera: rt.camera };
   }
 
+  private resolveScriptCameraTarget(proj: Project, cameraId?: string) {
+    if (cameraId) {
+      const found = proj.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
+      if (found) return { obj: found, rt: this.runtime.runtimes.get(found.id) ?? null };
+    }
+    const activeId = this.bpCameraOverrideId ?? (this.playUseActiveCam ? (this.activeCameraId ?? proj.activeCameraId ?? null) : null);
+    if (activeId) {
+      const found = proj.objects.find((o) => o.id === activeId && o.kind === 'camera');
+      if (found) return { obj: found, rt: this.runtime.runtimes.get(found.id) ?? null };
+    }
+    return { obj: null, rt: null };
+  }
+
   private cameraDataFor(rt: { camera?: THREE.Camera }, obj: { camera?: CameraData }): CameraData {
     const base = obj.camera!;
     const ud = rt.camera?.userData ?? {};
@@ -2088,7 +2286,7 @@ export class EditorRenderer {
     this.runtime.stepAnimators(simDt, activePlayerId, liveKeys);
 
     // Mouse look (pointer lock / RMB-MMB drag) & Gamepad right-stick camera look in Play Mode
-    if (this.playStatus === 'playing' && !this.playUseActiveCam) {
+    if (this.playStatus === 'playing' && !this.playUseActiveCam && !this.scriptControlledCamera) {
       const charObj = activePlayerId ? proj.objects.find((o) => o.id === activePlayerId) : null;
       const charCfg = resolveCharacterConfig(charObj?.character);
       const mDelta = consumeMouseLookDelta();
@@ -2159,6 +2357,10 @@ export class EditorRenderer {
       getForwardVector: (id) => this.runtime.getForwardVector(id),
       setPosition: (id, x, y, z) => {
         this.runtime.setLiveTransform(id, { position: [x, y, z] });
+        if (proj.objects.some((o) => o.id === id && o.kind === 'camera')) {
+          this.bpCameraOverrideId = id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        }
       },
       move: (id, dx, dy, dz) => {
         const rt = this.runtime.runtimes.get(id);
@@ -2166,6 +2368,10 @@ export class EditorRenderer {
         this.runtime.setLiveTransform(id, {
           position: [rt.group.position.x + dx, rt.group.position.y + dy, rt.group.position.z + dz],
         });
+        if (proj.objects.some((o) => o.id === id && o.kind === 'camera')) {
+          this.bpCameraOverrideId = id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        }
       },
       rotate: (id, rx, ry, rz) => {
         const rt = this.runtime.runtimes.get(id);
@@ -2173,15 +2379,30 @@ export class EditorRenderer {
         this.runtime.setLiveTransform(id, {
           rotation: [rt.group.rotation.x + rx, rt.group.rotation.y + ry, rt.group.rotation.z + rz],
         });
+        if (proj.objects.some((o) => o.id === id && o.kind === 'camera')) {
+          this.bpCameraOverrideId = id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        }
       },
       setRotation: (id, rx, ry, rz) => {
         this.runtime.setLiveTransform(id, { rotation: [rx, ry, rz] });
+        if (proj.objects.some((o) => o.id === id && o.kind === 'camera')) {
+          this.bpCameraOverrideId = id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        }
       },
       setScale: (id, sx, sy, sz) => {
         this.runtime.setLiveTransform(id, { scale: [sx, sy, sz] });
       },
       lookAt: (id, targetPos) => {
         this.runtime.lookAtTarget(id, targetPos);
+        if (proj.objects.some((o) => o.id === id && o.kind === 'camera')) {
+          this.bpCameraOverrideId = id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        }
+      },
+      markScriptTransform: (id) => {
+        this.runtime.markScriptControlled(id);
       },
       applyImpulse: (id, vx, vy, vz) => {
         this.runtime.physics.applyImpulse(id, vx, vy, vz);
@@ -2343,11 +2564,181 @@ export class EditorRenderer {
       getActiveCameraId: () => this.bpCameraOverrideId ?? this.activeCameraId ?? '',
       setActiveCamera: (cameraId) => {
         const camObj = proj.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
-        if (camObj) this.bpCameraOverrideId = camObj.id;
+        if (camObj) {
+          this.bpCameraOverrideId = camObj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        }
       },
       setCameraFov: (cameraId, fov) => {
-        const camObj = proj.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
-        if (camObj) this.runtime.setLiveCameraFov(camObj.id, fov);
+        const clamped = Math.max(10, Math.min(140, fov));
+        const camObj = cameraId
+          ? proj.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera')
+          : null;
+        if (camObj) {
+          this.runtime.setLiveCameraFov(camObj.id, clamped);
+          this.bpCameraOverrideId = camObj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        } else {
+          const activeId = this.bpCameraOverrideId ?? (this.playUseActiveCam ? this.activeCameraId : null);
+          if (activeId && this.runtime.setLiveCameraFov(activeId, clamped)) return;
+          this.perspCamera.fov = clamped;
+          this.perspCamera.updateProjectionMatrix();
+          this.scriptControlledCamera = true;
+        }
+      },
+      getCameraPosition: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.rt) {
+          target.rt.group.updateMatrixWorld(true);
+          target.rt.group.getWorldPosition(this._camTmpVec);
+          return [this._camTmpVec.x, this._camTmpVec.y, this._camTmpVec.z];
+        }
+        return [this.perspCamera.position.x, this.perspCamera.position.y, this.perspCamera.position.z];
+      },
+      setCameraPosition: (cameraId, x, y, z) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.obj && target.rt) {
+          this.runtime.setLiveTransform(target.obj.id, { position: [x, y, z] });
+          this.bpCameraOverrideId = target.obj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        } else {
+          this.perspCamera.position.set(x, y, z);
+          this.perspCamera.updateMatrixWorld(true);
+          this.scriptControlledCamera = true;
+        }
+      },
+      moveCamera: (cameraId, dx, dy, dz) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.obj && target.rt) {
+          const p = target.rt.group.position;
+          this.runtime.setLiveTransform(target.obj.id, { position: [p.x + dx, p.y + dy, p.z + dz] });
+          this.bpCameraOverrideId = target.obj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        } else {
+          this.perspCamera.position.x += dx;
+          this.perspCamera.position.y += dy;
+          this.perspCamera.position.z += dz;
+          this.perspCamera.updateMatrixWorld(true);
+          this.scriptControlledCamera = true;
+        }
+      },
+      getCameraRotation: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.rt) {
+          target.rt.group.rotation.order = 'YXZ';
+          return [target.rt.group.rotation.x, target.rt.group.rotation.y, target.rt.group.rotation.z];
+        }
+        this._camTmpEuler.setFromQuaternion(this.perspCamera.quaternion, 'YXZ');
+        return [this._camTmpEuler.x, this._camTmpEuler.y, this._camTmpEuler.z];
+      },
+      setCameraRotation: (cameraId, rx, ry, rz) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.obj && target.rt) {
+          this.runtime.setLiveTransform(target.obj.id, { rotation: [rx, ry, rz] });
+          this.bpCameraOverrideId = target.obj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        } else {
+          this.perspCamera.rotation.order = 'YXZ';
+          this.perspCamera.rotation.set(rx, ry, rz);
+          this.perspCamera.updateMatrixWorld(true);
+          this.scriptControlledCamera = true;
+        }
+      },
+      rotateCamera: (cameraId, drx, dry, drz) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.obj && target.rt) {
+          const r = target.rt.group.rotation;
+          this.runtime.setLiveTransform(target.obj.id, { rotation: [r.x + drx, r.y + dry, r.z + drz] });
+          this.bpCameraOverrideId = target.obj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        } else {
+          this.perspCamera.rotation.order = 'YXZ';
+          this.perspCamera.rotation.set(
+            this.perspCamera.rotation.x + drx,
+            this.perspCamera.rotation.y + dry,
+            this.perspCamera.rotation.z + drz,
+          );
+          this.perspCamera.updateMatrixWorld(true);
+          this.scriptControlledCamera = true;
+        }
+      },
+      lookAtCamera: (cameraId, targetPos) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.obj && target.rt) {
+          this.runtime.lookAtTarget(target.obj.id, targetPos);
+          this.bpCameraOverrideId = target.obj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        } else {
+          this._camLookEye.copy(this.perspCamera.position);
+          this._camLookTarget.set(targetPos[0], targetPos[1], targetPos[2]);
+          if (this._camLookEye.distanceToSquared(this._camLookTarget) > 1e-8) {
+            this._camLookMat.lookAt(this._camLookEye, this._camLookTarget, this._camLookUp);
+            this._camTmpEuler.setFromRotationMatrix(this._camLookMat, 'YXZ');
+            this.perspCamera.rotation.order = 'YXZ';
+            this.perspCamera.rotation.copy(this._camTmpEuler);
+            this.perspCamera.updateMatrixWorld(true);
+            this.orbit.target.copy(this._camLookTarget);
+            this.scriptControlledCamera = true;
+          }
+        }
+      },
+      getCameraForward: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        const camObj = target.rt?.camera ?? target.rt?.group ?? this.perspCamera;
+        camObj.updateMatrixWorld(true);
+        camObj.getWorldQuaternion(this._camTmpQuat);
+        this._camTmpVec.set(0, 0, -1).applyQuaternion(this._camTmpQuat).normalize();
+        return [this._camTmpVec.x, this._camTmpVec.y, this._camTmpVec.z];
+      },
+      getCameraRight: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        const camObj = target.rt?.camera ?? target.rt?.group ?? this.perspCamera;
+        camObj.updateMatrixWorld(true);
+        camObj.getWorldQuaternion(this._camTmpQuat);
+        this._camTmpVec.set(1, 0, 0).applyQuaternion(this._camTmpQuat).normalize();
+        return [this._camTmpVec.x, this._camTmpVec.y, this._camTmpVec.z];
+      },
+      followCameraTarget: (cameraId, targetId, offset, smoothing = 8, lookAtOffset) => {
+        const tgtRt = this.runtime.runtimes.get(targetId);
+        if (!tgtRt) return;
+        tgtRt.group.updateMatrixWorld(true);
+        tgtRt.group.getWorldPosition(this._camTmpVec);
+        const desiredX = this._camTmpVec.x + offset[0];
+        const desiredY = this._camTmpVec.y + offset[1];
+        const desiredZ = this._camTmpVec.z + offset[2];
+        const alpha = smoothing <= 0 ? 1 : 1 - Math.exp(-smoothing * Math.max(0.001, simDt));
+        const lookX = this._camTmpVec.x + (lookAtOffset ? lookAtOffset[0] : 0);
+        const lookY = this._camTmpVec.y + (lookAtOffset ? lookAtOffset[1] : 1.0);
+        const lookZ = this._camTmpVec.z + (lookAtOffset ? lookAtOffset[2] : 0);
+        const target = this.resolveScriptCameraTarget(proj, cameraId);
+        if (target.obj && target.rt) {
+          const cur = target.rt.group.position;
+          this.runtime.setLiveTransform(target.obj.id, {
+            position: [
+              cur.x + (desiredX - cur.x) * alpha,
+              cur.y + (desiredY - cur.y) * alpha,
+              cur.z + (desiredZ - cur.z) * alpha,
+            ],
+          });
+          this.runtime.lookAtTarget(target.obj.id, [lookX, lookY, lookZ]);
+          this.bpCameraOverrideId = target.obj.id;
+          if (this.playStatus !== 'stopped') this.playUseActiveCam = true;
+        } else {
+          this.perspCamera.position.x += (desiredX - this.perspCamera.position.x) * alpha;
+          this.perspCamera.position.y += (desiredY - this.perspCamera.position.y) * alpha;
+          this.perspCamera.position.z += (desiredZ - this.perspCamera.position.z) * alpha;
+          this._camLookEye.copy(this.perspCamera.position);
+          this._camLookTarget.set(lookX, lookY, lookZ);
+          if (this._camLookEye.distanceToSquared(this._camLookTarget) > 1e-8) {
+            this._camLookMat.lookAt(this._camLookEye, this._camLookTarget, this._camLookUp);
+            this._camTmpEuler.setFromRotationMatrix(this._camLookMat, 'YXZ');
+            this.perspCamera.rotation.order = 'YXZ';
+            this.perspCamera.rotation.copy(this._camTmpEuler);
+            this.perspCamera.updateMatrixWorld(true);
+            this.orbit.target.copy(this._camLookTarget);
+          }
+          this.scriptControlledCamera = true;
+        }
       },
       cameraShake: (intensity, duration) => {
         const dur = Math.max(0.05, Math.min(10, duration));
@@ -2398,8 +2789,46 @@ export class EditorRenderer {
     };
 
     this.blueprintRunner.stepProject(proj, simDt, host);
-    this.luauRuntime.stepProject(proj, simDt, host);
+    this.psRuntime.stepProject(proj, simDt, host);
     engineProfiler.addTiming('visualScriptMs', performance.now() - bpT);
+
+    // Modular Engine Systems (Water, Vegetation, GI, Streaming, Procedural Anim, Destruction, Spatial Audio, Multiplayer)
+    const resolveGroup = (id: string) => this.runtime.runtimes.get(id)?.group;
+    const focusCamPos: Vec3 = camera
+      ? [camera.position.x, camera.position.y, camera.position.z]
+      : [0, 0, 0];
+
+    const wT = performance.now();
+    waterSystem.step(simDt);
+    engineProfiler.addTiming('waterMs', performance.now() - wT);
+
+    const vegT = performance.now();
+    vegetationSystem.step(simDt, focusCamPos);
+    engineProfiler.addTiming('vegetationMs', performance.now() - vegT);
+
+    const giT = performance.now();
+    globalIlluminationSystem.step(simDt, proj.objects, proj.materials);
+    engineProfiler.addTiming('giMs', performance.now() - giT);
+
+    const strT = performance.now();
+    worldStreamingSystem.update(focusCamPos, simDt);
+    engineProfiler.addTiming('streamingMs', performance.now() - strT);
+
+    const paT = performance.now();
+    proceduralAnimationSystem.update(simDt, resolveGroup, camera?.position);
+    engineProfiler.addTiming('proceduralAnimMs', performance.now() - paT);
+
+    const destT = performance.now();
+    destructionSystem.update(simDt);
+    engineProfiler.addTiming('destructionMs', performance.now() - destT);
+
+    const saT = performance.now();
+    if (camera) spatialAudioSystem.update(camera, simDt, resolveGroup);
+    engineProfiler.addTiming('spatialAudioMs', performance.now() - saT);
+
+    const mpT = performance.now();
+    multiplayerSystem.step(simDt);
+    engineProfiler.addTiming('multiplayerMs', performance.now() - mpT);
   }
 
   private getEffectivePostSettings(): PostProcessingSettings | undefined {
@@ -2566,6 +2995,14 @@ export class EditorRenderer {
             rt.vfx.step(dt, view.camera);
           }
         }
+        // Live edit-mode preview for Water, Vegetation, GI, Streaming, and active Debris/Audio
+        const camPos: Vec3 = [view.camera.position.x, view.camera.position.y, view.camera.position.z];
+        waterSystem.step(dt);
+        vegetationSystem.step(dt, camPos);
+        globalIlluminationSystem.step(dt, this.project.objects, this.project.materials);
+        worldStreamingSystem.update(camPos, dt);
+        destructionSystem.update(dt);
+        spatialAudioSystem.update(view.camera, dt, (id) => this.runtime.runtimes.get(id)?.group);
       }
     }
 
@@ -3143,6 +3580,7 @@ export class EditorRenderer {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('prism:system-action', this.onSystemAction);
     this.canvas.removeEventListener('pointerup', this.onPointerUp);
     this.canvas.removeEventListener('pointercancel', this.onPointerCancel);
     this.canvas.removeEventListener('dblclick', this.onDoubleClick);
@@ -3158,7 +3596,9 @@ export class EditorRenderer {
     this.postPipeline.dispose();
     clearAllMobileControls();
     this.blueprintRunner.dispose();
-    this.luauRuntime.dispose();
+    this.psRuntime.dispose();
+    spatialAudioSystem.stop();
+    destructionSystem.clearDebris();
     this.engineCore.stopSession(this.project?.id ?? 'editor');
     this.unregisterPerfHost?.();
     this.unregisterPerfHost = null;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { create } from 'zustand';
 import type {
-  ActionData, AIAgentData, AnimationRiggingData, AnimatorControllerData, AudioClip, BlueprintGraph, CharacterMovementConfig, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, HumanoidAvatarData, ID, InputActionMapEntry, LightData, LuauScriptAsset, LuauScriptRunContext, MaterialData,
+  ActionData, AIAgentData, AnimationRiggingData, AnimatorControllerData, AudioClip, BlueprintGraph, CharacterMovementConfig, CollectionData, ColliderComponentKind, ColliderData, ColliderShape, DialogueLine, EditMode, ExpressionWeights, HumanoidAvatarData, ID, InputActionMapEntry, LightData, MaterialData, PrismScriptAsset, PrismScriptRunContext,
   MaterialStyleData, MeshData, ModifierData, ObjectMotionStyle, PivotMode, PostProcessingSettings, Project, ProjectAudioConfig, ProjectDebugConfig, ProjectStyleSettings,
   SceneEntry, SceneObject, SculptSettings, SelectMode, SelectionState, TerrainBrushSettings, TerrainData, TextureAsset, ToolId, Transform,
   Ui2DData, Ui2DKind, Vec3, VfxEffectData, Workspace,
@@ -107,13 +107,13 @@ interface StudioState {
   sculpt: SculptSettings;
   terrainBrush: TerrainBrushSettings;
   console: string[];
-  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'shader';
+  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'systems' | 'shader';
   activeMaterialId: string | null;
   historyLabel: string;
   blueprintTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null;
   blueprintWorkspaceOpen: boolean;
-  luauEditorOpen: boolean;
-  luauEditorTarget: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null;
+  psEditorOpen: boolean;
+  psEditorTarget: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null;
   vfxWorkspaceOpen: boolean;
   vfxTarget: { kind: 'object'; objectId: ID } | { kind: 'file'; path: string; data: VfxEffectData } | null;
 
@@ -165,7 +165,7 @@ interface StudioState {
   setSculpt: (s: Partial<SculptSettings>) => void;
   setTerrainBrush: (patch: Partial<TerrainBrushSettings>) => void;
   enterTerrainMode: () => void;
-  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'shader') => void;
+  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'systems' | 'shader') => void;
   setActiveMaterial: (id: string | null) => void;
   log: (msg: string) => void;
 
@@ -339,12 +339,12 @@ interface StudioState {
   attachBlueprintToObject: (objectId: ID) => void;
   updateObjectBlueprint: (objectId: ID, updater: (bp: BlueprintGraph) => void, coalesce?: boolean) => void;
   removeObjectBlueprint: (objectId: ID) => void;
-  openLuauEditor: (target?: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null) => void;
-  closeLuauEditor: () => void;
-  addLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, opts?: { name?: string; source?: string; runContext?: LuauScriptRunContext }) => ID | null;
-  updateLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, patch: Partial<LuauScriptAsset>, coalesce?: boolean) => void;
-  deleteLuauScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID) => void;
-  reassignLuauScript: (from: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, to: { kind: 'object'; objectId: ID } | { kind: 'project' }) => void;
+  openPsEditor: (target?: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null) => void;
+  closePsEditor: () => void;
+  addPsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, opts?: { name?: string; source?: string; runContext?: PrismScriptRunContext }) => ID | null;
+  updatePsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, patch: Partial<PrismScriptAsset>, coalesce?: boolean) => void;
+  deletePsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID) => void;
+  reassignPsScript: (from: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, to: { kind: 'object'; objectId: ID } | { kind: 'project' }) => void;
   addProjectFolder: (path: string) => void;
   removeProjectFolder: (path: string) => void;
 
@@ -458,8 +458,8 @@ export const useStudio = create<StudioState>((set, get) => ({
   historyLabel: '',
   blueprintTarget: null,
   blueprintWorkspaceOpen: false,
-  luauEditorOpen: false,
-  luauEditorTarget: null,
+  psEditorOpen: false,
+  psEditorTarget: null,
   vfxWorkspaceOpen: false,
   vfxTarget: null,
 
@@ -811,8 +811,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       modelBrowserOpen: false,
       blueprintTarget: null,
       blueprintWorkspaceOpen: false,
-      luauEditorOpen: false,
-      luauEditorTarget: null,
+      psEditorOpen: false,
+      psEditorTarget: null,
       screenMode: false,
     });
   },
@@ -3735,28 +3735,28 @@ export const useStudio = create<StudioState>((set, get) => ({
     }
   },
 
-  openLuauEditor: (target) => set((state) => {
-    const resolved = target !== undefined ? target : state.luauEditorTarget;
+  openPsEditor: (target) => set((state) => {
+    const resolved = target !== undefined ? target : state.psEditorTarget;
     return {
-      luauEditorOpen: true,
-      luauEditorTarget: resolved ?? { kind: 'project' },
+      psEditorOpen: true,
+      psEditorTarget: resolved ?? { kind: 'project' },
     };
   }),
 
-  closeLuauEditor: () => set({ luauEditorOpen: false }),
+  closePsEditor: () => set({ psEditorOpen: false }),
 
-  addLuauScript: (target, opts) => {
+  addPsScript: (target, opts) => {
     const project = get().project;
     if (!project) return null;
     const existingCount = target.kind === 'project'
-      ? (project.luauScripts?.length ?? 0)
-      : (findObjectContainer(project, target.objectId)?.obj.luauScripts?.length ?? 0);
-    const defaultName = `Script_${existingCount + 1}.luau`;
+      ? (project.prismScripts?.length ?? 0)
+      : (findObjectContainer(project, target.objectId)?.obj.prismScripts?.length ?? 0);
+    const defaultName = `Script_${existingCount + 1}.ps`;
     const scriptName = (opts?.name ?? defaultName).trim() || defaultName;
-    const initialSource = opts?.source ?? '-- Script Luau (PRISM ENGINE)\n\nfunction Start()\n\t\nend\n\nfunction Update(dt: number)\n\t\nend\n';
-    const asset: LuauScriptAsset = {
-      id: uid('luau_'),
-      name: scriptName.endsWith('.luau') ? scriptName : `${scriptName}.luau`,
+    const initialSource = opts?.source ?? '// PRISM Script (PS)\n\nfn Start() {\n  \n}\n\nfn Update(dt: number) {\n  \n}\n';
+    const asset: PrismScriptAsset = {
+      id: uid('ps_'),
+      name: scriptName.endsWith('.ps') ? scriptName : `${scriptName}.ps`,
       source: initialSource,
       enabled: true,
       runContext: opts?.runContext ?? 'shared',
@@ -3764,89 +3764,89 @@ export const useStudio = create<StudioState>((set, get) => ({
       compileValid: undefined,
       compileError: null,
     };
-    get().mutate('Adicionar script Luau', (p) => {
+    get().mutate('Adicionar script PRISM Script', (p) => {
       if (target.kind === 'project') {
-        if (!p.luauScripts) p.luauScripts = [];
-        p.luauScripts.push(asset);
+        if (!p.prismScripts) p.prismScripts = [];
+        p.prismScripts.push(asset);
       } else {
         const obj = findObjectContainer(p, target.objectId)?.obj;
         if (!obj) return;
-        if (!obj.luauScripts) obj.luauScripts = [];
-        obj.luauScripts.push(asset);
+        if (!obj.prismScripts) obj.prismScripts = [];
+        obj.prismScripts.push(asset);
       }
     });
     set({
-      luauEditorOpen: true,
-      luauEditorTarget: target.kind === 'object'
+      psEditorOpen: true,
+      psEditorTarget: target.kind === 'object'
         ? { kind: 'object', objectId: target.objectId, scriptId: asset.id }
         : { kind: 'project', scriptId: asset.id },
     });
-    get().log(`Script Luau criado: ${asset.name} (${asset.runContext.toUpperCase()})`);
+    get().log(`Script PRISM Script criado: ${asset.name} (${asset.runContext.toUpperCase()})`);
     return asset.id;
   },
 
-  updateLuauScript: (target, scriptId, patch, coalesce = true) => {
-    get().mutate('Editar script Luau', (p) => {
+  updatePsScript: (target, scriptId, patch, coalesce = true) => {
+    get().mutate('Editar script PRISM Script', (p) => {
       const list = target.kind === 'project'
-        ? p.luauScripts
-        : findObjectContainer(p, target.objectId)?.obj.luauScripts;
+        ? p.prismScripts
+        : findObjectContainer(p, target.objectId)?.obj.prismScripts;
       const sc = list?.find((s) => s.id === scriptId);
       if (sc) Object.assign(sc, patch);
     }, coalesce);
   },
 
-  deleteLuauScript: (target, scriptId) => {
-    get().mutate('Remover script Luau', (p) => {
+  deletePsScript: (target, scriptId) => {
+    get().mutate('Remover script PRISM Script', (p) => {
       if (target.kind === 'project') {
-        p.luauScripts = (p.luauScripts ?? []).filter((s) => s.id !== scriptId);
+        p.prismScripts = (p.prismScripts ?? []).filter((s) => s.id !== scriptId);
       } else {
         const obj = findObjectContainer(p, target.objectId)?.obj;
-        if (obj?.luauScripts) {
-          obj.luauScripts = obj.luauScripts.filter((s) => s.id !== scriptId);
+        if (obj?.prismScripts) {
+          obj.prismScripts = obj.prismScripts.filter((s) => s.id !== scriptId);
         }
       }
     });
-    const cur = get().luauEditorTarget;
+    const cur = get().psEditorTarget;
     if (cur?.scriptId === scriptId) {
       set({
-        luauEditorTarget: target.kind === 'object'
+        psEditorTarget: target.kind === 'object'
           ? { kind: 'object', objectId: target.objectId }
           : { kind: 'project' },
       });
     }
   },
 
-  reassignLuauScript: (from, scriptId, to) => {
+  reassignPsScript: (from, scriptId, to) => {
     if (from.kind === to.kind && (from.kind === 'project' || from.objectId === (to as { kind: 'object'; objectId: ID }).objectId)) {
       return;
     }
-    let moved: LuauScriptAsset | null = null;
-    get().mutate('Mover script Luau', (p) => {
+    let moved: PrismScriptAsset | null = null;
+    get().mutate('Mover script PRISM Script', (p) => {
       if (from.kind === 'project') {
-        const idx = (p.luauScripts ?? []).findIndex((s) => s.id === scriptId);
+        const idx = (p.prismScripts ?? []).findIndex((s) => s.id === scriptId);
         if (idx === -1) return;
-        moved = p.luauScripts!.splice(idx, 1)[0];
+        moved = p.prismScripts!.splice(idx, 1)[0];
       } else {
         const obj = findObjectContainer(p, from.objectId)?.obj;
-        const idx = (obj?.luauScripts ?? []).findIndex((s) => s.id === scriptId);
+        const idx = (obj?.prismScripts ?? []).findIndex((s) => s.id === scriptId);
         if (!obj || idx === -1) return;
-        moved = obj.luauScripts!.splice(idx, 1)[0];
+        moved = obj.prismScripts!.splice(idx, 1)[0];
       }
       if (!moved) return;
       moved.targetObjectId = to.kind === 'object' ? to.objectId : null;
       if (to.kind === 'project') {
-        if (!p.luauScripts) p.luauScripts = [];
-        p.luauScripts.push(moved);
+        if (!p.prismScripts) p.prismScripts = [];
+        p.prismScripts.push(moved);
       } else {
         const dest = findObjectContainer(p, to.objectId)?.obj;
         if (!dest) return;
-        if (!dest.luauScripts) dest.luauScripts = [];
-        dest.luauScripts.push(moved);
+        if (!dest.prismScripts) dest.prismScripts = [];
+        dest.prismScripts.push(moved);
       }
     });
     if (moved) {
       set({
-        luauEditorTarget: to.kind === 'object'
+        psEditorTarget: to.kind === 'object'
           ? { kind: 'object', objectId: to.objectId, scriptId }
           : { kind: 'project', scriptId },
       });

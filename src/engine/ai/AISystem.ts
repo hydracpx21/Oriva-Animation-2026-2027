@@ -1,6 +1,19 @@
 import type { AIAgentData, AIState, Project, SceneObject, TerrainData, Transform, Vec3 } from '../../types';
 import { sampleTerrainHeight, sampleTerrainNormal } from '../terrain/TerrainSystem';
 import { engineEvents } from '../core/EventBus';
+import { engineSystems, QUALITY_PROFILES, type EngineSystemModule, type QualityTier } from '../systems/SystemRegistry';
+import {
+  btRegistry,
+  computeFlockingSteering,
+  DEFAULT_PERCEPTION,
+  defaultCombatBehaviorTree,
+  isTargetInVisionCone,
+  SquadCoordinator,
+  type AIBlackboard,
+  type BTNodeDef,
+  type NoiseEvent,
+  type PerceptionConfig,
+} from './AIBehaviors';
 
 export interface NavCell {
   gx: number;
@@ -296,17 +309,96 @@ interface AgentMemory {
   pathIndex: number;
   repathTimer: number;
   attackCooldown: number;
+  alertLevel: number;
+  lastSeenPos: Vec3 | null;
+  lastSeenAgeSec: number;
+  lastNoise: { pos: Vec3; loudness: number; tag: string; ageSec: number } | null;
+  blackboard: AIBlackboard;
+  lastVelocity: Vec3;
 }
 
 export class AISystem {
+  meta = {
+    id: 'ai' as const,
+    label: 'IA de NPCs',
+    category: 'gameplay' as const,
+    version: '2.0.0',
+    description: 'NavGrid A*, Árvores de Comportamento (BT) extensíveis, percepção (visão/audição/memória), flocking e coordenação de esquadrão.',
+    extensible: true,
+  };
+  enabled = true;
   navGrid: NavGrid;
+  readonly squads = new SquadCoordinator();
   private memory = new Map<string, AgentMemory>();
   private runtimeStates = new Map<string, AIState>();
   private runtimeTargets = new Map<string, string | null>();
   private runtimeSpeeds = new Map<string, number>();
+  private customTrees = new Map<string, BTNodeDef>();
+  private perceptionOverrides = new Map<string, Partial<PerceptionConfig>>();
+  private noiseEvents: NoiseEvent[] = [];
+  private useBehaviorTrees = true;
+  private maxAgentsPerFrame = 64;
+  private btTicksLastFrame = 0;
+  private pathsComputed = 0;
+  private activeAgentCount = 0;
 
   constructor(navGrid?: NavGrid) {
     this.navGrid = navGrid ?? new NavGrid();
+    const self = this;
+    const mod: EngineSystemModule = {
+      meta: this.meta,
+      get enabled() { return self.enabled; },
+      set enabled(v: boolean) { self.enabled = v; },
+      getMetrics: () => self.getMetrics(),
+      applyQualityTier: (tier) => self.applyQualityTier(tier),
+      reset: () => self.reset(),
+    };
+    engineSystems.register(mod);
+  }
+
+  applyQualityTier(tier: Exclude<QualityTier, 'auto'>): void {
+    this.maxAgentsPerFrame = QUALITY_PROFILES[tier].aiMaxUpdatesPerFrame;
+  }
+
+  setBehaviorTreeEnabled(on: boolean): void {
+    this.useBehaviorTrees = on;
+  }
+
+  setAgentBehaviorTree(agentId: string, tree: BTNodeDef): void {
+    this.customTrees.set(agentId, tree);
+  }
+
+  setAgentPerception(agentId: string, cfg: Partial<PerceptionConfig>): void {
+    this.perceptionOverrides.set(agentId, cfg);
+  }
+
+  emitNoise(pos: Vec3, radius = 12, loudness = 1, tag = 'sound', sourceId?: string): void {
+    this.noiseEvents.push({ position: pos, radius: Math.max(0.5, radius), loudness, tag, sourceId, timestamp: Date.now() });
+    if (this.noiseEvents.length > 64) this.noiseEvents.shift();
+  }
+
+  getAgentDebugInfo(agentId: string) {
+    const m = this.memory.get(agentId);
+    if (!m) return null;
+    return {
+      state: m.state,
+      alertLevel: Math.round(m.alertLevel * 100) / 100,
+      hasLastSeen: Boolean(m.lastSeenPos),
+      pathLength: m.path.length,
+      hasNoise: Boolean(m.lastNoise),
+    };
+  }
+
+  getMetrics() {
+    return {
+      activeAgents: this.activeAgentCount,
+      btTicks: this.btTicksLastFrame,
+      pathsComputed: this.pathsComputed,
+      noiseQueue: this.noiseEvents.length,
+      navCols: this.navGrid.cols,
+      navRows: this.navGrid.rows,
+      btEnabled: this.useBehaviorTrees,
+    };
   }
 
   reset(project?: Project | null) {
@@ -314,6 +406,12 @@ export class AISystem {
     this.runtimeStates.clear();
     this.runtimeTargets.clear();
     this.runtimeSpeeds.clear();
+    this.noiseEvents = [];
+    this.squads.clear();
+    this.btTicksLastFrame = 0;
+    this.pathsComputed = 0;
+    this.activeAgentCount = 0;
+    btRegistry.resetCooldowns();
     if (project) {
       this.bakeFromProject(project);
     }
@@ -396,7 +494,20 @@ export class AISystem {
       return true;
     });
 
+    this.btTicksLastFrame = 0;
+    const nowMs = Date.now();
+    this.noiseEvents = this.noiseEvents.filter((n) => nowMs - n.timestamp < 5000);
+    const agentNeighbors: Array<{ id: string; pos: Vec3; vel: Vec3 }> = [];
     for (const obj of agents) {
+      const ad = adapters.get(obj.id);
+      if (!ad) continue;
+      agentNeighbors.push({ id: obj.id, pos: ad.getPosition(), vel: this.memory.get(obj.id)?.lastVelocity ?? [0, 0, 0] });
+    }
+    this.activeAgentCount = agents.length;
+    const budget = Math.max(1, this.maxAgentsPerFrame);
+    const agentsToRun = agents.length > budget ? agents.slice(0, budget) : agents;
+
+    for (const obj of agentsToRun) {
       const cfg: AIAgentData = obj.aiAgent!;
       const adapter = adapters.get(obj.id);
       if (!adapter) continue;
@@ -410,6 +521,12 @@ export class AISystem {
           pathIndex: 0,
           repathTimer: 0,
           attackCooldown: 0,
+          alertLevel: 0,
+          lastSeenPos: null,
+          lastSeenAgeSec: 0,
+          lastNoise: null,
+          blackboard: {},
+          lastVelocity: [0, 0, 0],
         };
         this.memory.set(obj.id, mem);
       }
@@ -423,6 +540,62 @@ export class AISystem {
           ? Math.hypot(targetPos[0] - pos[0], targetPos[1] - pos[1])
           : Math.hypot(targetPos[0] - pos[0], targetPos[2] - pos[2]))
         : Infinity;
+
+      // Sensory Perception: FOV Vision Cone + Hearing + Memory decay
+      const percep: PerceptionConfig = {
+        ...DEFAULT_PERCEPTION,
+        visionRange: Math.max(DEFAULT_PERCEPTION.visionRange, cfg.detectionRadius * 1.4),
+        ...(this.perceptionOverrides.get(obj.id) ?? {}),
+      };
+      let perceivedTargetId: string | null = null;
+      if (targetPos) {
+        const cone = is2d
+          ? { visible: distToTarget <= percep.visionRange, distance: distToTarget }
+          : isTargetInVisionCone(pos, adapter.getRotationY(), targetPos, percep);
+        if (cone.visible || distToTarget <= cfg.detectionRadius * 0.65) {
+          perceivedTargetId = effTargetId ?? null;
+          mem.lastSeenPos = [...targetPos] as Vec3;
+          mem.lastSeenAgeSec = 0;
+          mem.alertLevel = Math.min(1, mem.alertLevel + percep.alertRiseRate * dt);
+        }
+      }
+      if (!perceivedTargetId) {
+        mem.alertLevel = Math.max(0, mem.alertLevel - percep.alertDecayRate * dt);
+        if (mem.lastSeenPos) {
+          mem.lastSeenAgeSec += dt;
+          if (mem.lastSeenAgeSec > percep.memoryDurationSec) mem.lastSeenPos = null;
+        }
+      }
+      mem.lastNoise = null;
+      for (let ni = this.noiseEvents.length - 1; ni >= 0; ni--) {
+        const ev = this.noiseEvents[ni];
+        if (ev.sourceId === obj.id) continue;
+        const dNoise = Math.hypot(ev.position[0] - pos[0], ev.position[2] - pos[2]);
+        if (dNoise <= Math.max(ev.radius, percep.hearingRange)) {
+          mem.lastNoise = { pos: ev.position, loudness: ev.loudness, tag: ev.tag, ageSec: (nowMs - ev.timestamp) / 1000 };
+          mem.alertLevel = Math.min(1, mem.alertLevel + 0.35 * dt);
+          break;
+        }
+      }
+
+      if (this.useBehaviorTrees) {
+        this.btTicksLastFrame++;
+        const tree = this.customTrees.get(obj.id) ?? defaultCombatBehaviorTree;
+        mem.blackboard.requestedState = undefined;
+        mem.blackboard.goalPos = undefined;
+        btRegistry.evaluate(tree, {
+          agentId: obj.id,
+          dt,
+          position: pos,
+          rotationY: adapter.getRotationY(),
+          blackboard: mem.blackboard,
+          perceivedTargetId,
+          perceivedTargetDist: distToTarget,
+          perceivedLastPos: mem.lastSeenPos,
+          alertLevel: mem.alertLevel,
+          hearingStimulus: mem.lastNoise,
+        });
+      }
 
       // FSM transitions
       const prevState = mem.state;
@@ -504,6 +677,7 @@ export class AISystem {
       if (!is2d) {
         if (mem.repathTimer <= 0 || mem.path.length === 0) {
           mem.path = findPath(this.navGrid, pos[0], pos[2], goal[0], goal[2]);
+          this.pathsComputed++;
           mem.pathIndex = 0;
           mem.repathTimer = 0.25;
         }
@@ -545,10 +719,25 @@ export class AISystem {
         dirZ /= nLen;
       }
 
+      // Flocking / separation steering across nearby AI agents
+      if (!is2d && agentNeighbors.length > 1) {
+        const flock = computeFlockingSteering(
+          pos,
+          mem.lastVelocity,
+          agentNeighbors.filter((n) => n.id !== obj.id),
+        );
+        dirX += flock[0] * 0.45;
+        dirZ += flock[2] * 0.45;
+        const flLen = Math.hypot(dirX, dirZ) || 1;
+        dirX /= flLen;
+        dirZ /= flLen;
+      }
+
       const effSpeed = this.runtimeSpeeds.get(obj.id) ?? cfg.speed;
       const stepDist = Math.min(dist, Math.max(0.1, effSpeed) * dt);
       const stepX = dirX * stepDist;
       const stepZ = is2d ? 0 : dirZ * stepDist;
+      mem.lastVelocity = [dirX * effSpeed, 0, is2d ? 0 : dirZ * effSpeed];
 
       if (adapter.moveWithCollision) {
         const hasGravity = Boolean(obj.physics?.gravity && (obj.physics?.enabled || obj.physics?.bodyType !== 'static'));

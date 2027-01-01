@@ -72,7 +72,7 @@ const DEFAULT_DOCS: PrismInstitutionalDocs = {
     appName: 'PRISM ENGINE',
     engineVersion: '2026.1.0-lts',
     packageVersion: '1.1.3',
-    primaryTech: 'React + Three.js + Luau',
+    primaryTech: 'React + Three.js + PRISM Script',
     developer: 'PRISM',
     owner: 'PRISM ENGINE',
     supportName: 'PRISM Support',
@@ -85,11 +85,11 @@ const DEFAULT_DOCS: PrismInstitutionalDocs = {
   about: {
     tagline: 'Criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.',
     description:
-      'A PRISM ENGINE é um ambiente integrado para modelagem, animação, materiais em nós, scripting visual e Luau, áudio, física e exportação de projetos 2D e 3D diretamente no navegador.',
+      'A PRISM ENGINE é um ambiente integrado para modelagem, animação, materiais em nós, scripting visual e PRISM Script (PS), áudio, física e exportação de projetos 2D e 3D diretamente no navegador.',
     highlights: [
       'Editor 2D e 3D em tempo real com renderização WebGL via Three.js.',
       'Sistema de animação com timeline, editor de curvas, rigging e lip sync.',
-      'Scripting visual (Blueprints) e suporte a scripts Luau via luau-web.',
+      'Scripting visual (Blueprints) e linguagem oficial PRISM Script (PS) com compilador bytecode e VM próprios.',
       'Gerenciamento de projetos .prism com estrutura organizada de cenas e ativos.',
     ],
     copyrightNotice: '© 2026 PRISM ENGINE. Todos os direitos reservados.',
@@ -147,16 +147,6 @@ const DEFAULT_DOCS: PrismInstitutionalDocs = {
         copyright: 'Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022.',
         notice: 'Biblioteca de ícones vetoriais da interface.',
         url: 'https://github.com/lucide-icons/lucide/blob/main/LICENSE',
-      },
-      {
-        id: 'luau-web',
-        name: 'luau-web',
-        version: '1.5.1',
-        role: 'Scripting',
-        license: 'MIT',
-        copyright: 'Copyright (c) Luau / luau-web contributors.',
-        notice: 'Execução de scripts Luau no ambiente web via WebAssembly.',
-        url: 'https://github.com/luau-lang/luau/blob/master/LICENSE.txt',
       },
       {
         id: 'jszip',

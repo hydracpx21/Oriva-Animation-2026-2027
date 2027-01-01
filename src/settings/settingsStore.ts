@@ -236,7 +236,7 @@ export interface ExportPrefs {
   defaultPlatform: 'web' | 'android' | 'windows' | 'linux' | 'macos' | 'ios';
   minifyExports: boolean;
   includeDebugSymbols: boolean;
-  bundleOfflineLuau: boolean;
+  bundleOfflinePrismScript: boolean;
   compressAssets: boolean;
 }
 
@@ -494,7 +494,7 @@ const DEFAULT_EXPORT_PREFS: ExportPrefs = {
   defaultPlatform: 'web',
   minifyExports: true,
   includeDebugSymbols: false,
-  bundleOfflineLuau: true,
+  bundleOfflinePrismScript: true,
   compressAssets: true,
 };
 
@@ -827,7 +827,7 @@ function sanitizeLoadedSettings(raw: Partial<StoredSettings>, base: StoredSettin
         : base.exportPrefs.defaultPlatform,
       minifyExports: typeof exp.minifyExports === 'boolean' ? exp.minifyExports : base.exportPrefs.minifyExports,
       includeDebugSymbols: typeof exp.includeDebugSymbols === 'boolean' ? exp.includeDebugSymbols : base.exportPrefs.includeDebugSymbols,
-      bundleOfflineLuau: typeof exp.bundleOfflineLuau === 'boolean' ? exp.bundleOfflineLuau : base.exportPrefs.bundleOfflineLuau,
+      bundleOfflinePrismScript: typeof exp.bundleOfflinePrismScript === 'boolean' ? exp.bundleOfflinePrismScript : base.exportPrefs.bundleOfflinePrismScript,
       compressAssets: typeof exp.compressAssets === 'boolean' ? exp.compressAssets : base.exportPrefs.compressAssets,
     },
     debug: {
@@ -923,7 +923,7 @@ export function applySettings(settings: StoredSettings): void {
   const scale = clampNum(settings.editor?.uiScale, 0.85, 1.25, 1);
   root.style.setProperty('--ui-scale', String(scale));
   root.style.setProperty('--mono-font-size', `${clampNum(settings.interfacePrefs?.monoFontSize, 9.5, 16, 11.5)}px`);
-  root.style.setProperty('--luau-font-size', `${clampNum(settings.scriptEditor?.fontSize, 10, 22, 12.5)}px`);
+  root.style.setProperty('--ps-font-size', `${clampNum(settings.scriptEditor?.fontSize, 10, 22, 12.5)}px`);
   root.style.fontSize = `${Math.round(scale * 16 * 100) / 100}px`;
 
   const rgb = parseHexRgb(primaryHex);

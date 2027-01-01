@@ -7,7 +7,7 @@ import { EngineCore } from '../core/EngineCore';
 import { engineProfiler } from '../core/Profiler';
 import { AISystem, type AgentAdapter } from '../ai/AISystem';
 import { BlueprintRunner, type BlueprintExecutionHost } from '../blueprint/BlueprintRunner';
-import { LuauRuntime } from '../luau/LuauRuntime';
+import { PrismScriptRuntime } from '../prismscript/PrismScriptRuntime';
 import { audioEngine } from '../audio/audioEngine';
 import { sampleTerrainHeight } from '../terrain/TerrainSystem';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../camera/cinematic';
@@ -47,7 +47,7 @@ export class StandaloneRuntime {
   readonly engineCore: EngineCore;
   readonly aiSystem: AISystem;
   readonly blueprintRunner: BlueprintRunner;
-  readonly luauRuntime: LuauRuntime;
+  readonly psRuntime: PrismScriptRuntime;
   readonly camera: THREE.PerspectiveCamera;
   readonly orthoCamera: THREE.OrthographicCamera;
 
@@ -72,6 +72,13 @@ export class StandaloneRuntime {
   private readonly _sizeVec = new THREE.Vector2();
   private readonly _savedCamPos = new THREE.Vector3();
   private readonly _camWorldPos = new THREE.Vector3();
+  private readonly _camLookMat = new THREE.Matrix4();
+  private readonly _camLookEye = new THREE.Vector3();
+  private readonly _camLookTarget = new THREE.Vector3();
+  private readonly _camLookUp = new THREE.Vector3(0, 1, 0);
+  private readonly _camTmpVec = new THREE.Vector3();
+  private readonly _camTmpQuat = new THREE.Quaternion();
+  private readonly _camTmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
   private perfPrefs: PerformancePrefs = resolveEffectivePerformancePrefs(DEFAULT_PERFORMANCE_PREFS);
   private dynRes = new DynamicResolutionController();
   private maxDpr = 2;
@@ -129,7 +136,7 @@ export class StandaloneRuntime {
     this.engineCore = new EngineCore();
     this.aiSystem = new AISystem();
     this.blueprintRunner = new BlueprintRunner();
-    this.luauRuntime = new LuauRuntime();
+    this.psRuntime = new PrismScriptRuntime();
 
     this.aiSystem.reset(this.project);
     this.uiOverlay = new StandaloneUi2DOverlay(opts.canvas, this.project);
@@ -262,6 +269,18 @@ export class StandaloneRuntime {
       if (rt?.camera && this.runtime.isVisibleInHierarchy(rt.group)) return rt.camera;
     }
     return resolveEngineMode(this.project) === '2d' ? this.orthoCamera : this.camera;
+  }
+
+  private resolveScriptCameraTarget(cameraId?: string) {
+    if (cameraId) {
+      const found = this.project.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
+      if (found) return { obj: found, rt: this.runtime.runtimes.get(found.id) ?? null };
+    }
+    const camObj = resolveValidPlayCamera(this.project, this.project.activeCameraId, this.bpCameraOverrideId);
+    if (camObj) {
+      return { obj: camObj, rt: this.runtime.runtimes.get(camObj.id) ?? null };
+    }
+    return { obj: null, rt: null };
   }
 
   start() {
@@ -412,6 +431,12 @@ export class StandaloneRuntime {
       setScale: (id, sx, sy, sz) => this.runtime.setLiveTransform(id, { scale: [sx, sy, sz] }),
       lookAt: (id, targetPos) => {
         this.runtime.lookAtTarget(id, targetPos);
+        if (this.project.objects.some((o) => o.id === id && o.kind === 'camera')) {
+          this.bpCameraOverrideId = id;
+        }
+      },
+      markScriptTransform: (id) => {
+        this.runtime.markScriptControlled(id);
       },
       applyImpulse: (id, vx, vy, vz) => this.runtime.physics.applyImpulse(id, vx, vy, vz),
       setVelocity: (id, vx, vy, vz) => {
@@ -556,8 +581,155 @@ export class StandaloneRuntime {
         if (camObj) this.bpCameraOverrideId = camObj.id;
       },
       setCameraFov: (cameraId, fov) => {
-        const camObj = this.project.objects.find((o) => (o.id === cameraId || o.name === cameraId) && o.kind === 'camera');
-        if (camObj) this.runtime.setLiveCameraFov(camObj.id, fov);
+        const clamped = Math.max(10, Math.min(140, fov));
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.obj && target.rt) {
+          this.runtime.setLiveCameraFov(target.obj.id, clamped);
+          this.bpCameraOverrideId = target.obj.id;
+        } else {
+          this.camera.fov = clamped;
+          this.camera.updateProjectionMatrix();
+        }
+      },
+      getCameraPosition: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.rt) {
+          target.rt.group.updateMatrixWorld(true);
+          target.rt.group.getWorldPosition(this._camTmpVec);
+          return [this._camTmpVec.x, this._camTmpVec.y, this._camTmpVec.z];
+        }
+        return [this.camera.position.x, this.camera.position.y, this.camera.position.z];
+      },
+      setCameraPosition: (cameraId, x, y, z) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.obj && target.rt) {
+          this.runtime.setLiveTransform(target.obj.id, { position: [x, y, z] });
+          this.bpCameraOverrideId = target.obj.id;
+        } else {
+          this.camera.position.set(x, y, z);
+          this.camera.updateMatrixWorld(true);
+        }
+      },
+      moveCamera: (cameraId, dx, dy, dz) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.obj && target.rt) {
+          const p = target.rt.group.position;
+          this.runtime.setLiveTransform(target.obj.id, { position: [p.x + dx, p.y + dy, p.z + dz] });
+          this.bpCameraOverrideId = target.obj.id;
+        } else {
+          this.camera.position.x += dx;
+          this.camera.position.y += dy;
+          this.camera.position.z += dz;
+          this.camera.updateMatrixWorld(true);
+        }
+      },
+      getCameraRotation: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.rt) {
+          target.rt.group.rotation.order = 'YXZ';
+          return [target.rt.group.rotation.x, target.rt.group.rotation.y, target.rt.group.rotation.z];
+        }
+        this._camTmpEuler.setFromQuaternion(this.camera.quaternion, 'YXZ');
+        return [this._camTmpEuler.x, this._camTmpEuler.y, this._camTmpEuler.z];
+      },
+      setCameraRotation: (cameraId, rx, ry, rz) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.obj && target.rt) {
+          this.runtime.setLiveTransform(target.obj.id, { rotation: [rx, ry, rz] });
+          this.bpCameraOverrideId = target.obj.id;
+        } else {
+          this.camera.rotation.order = 'YXZ';
+          this.camera.rotation.set(rx, ry, rz);
+          this.camera.updateMatrixWorld(true);
+        }
+      },
+      rotateCamera: (cameraId, drx, dry, drz) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.obj && target.rt) {
+          const r = target.rt.group.rotation;
+          this.runtime.setLiveTransform(target.obj.id, { rotation: [r.x + drx, r.y + dry, r.z + drz] });
+          this.bpCameraOverrideId = target.obj.id;
+        } else {
+          this.camera.rotation.order = 'YXZ';
+          this.camera.rotation.set(
+            this.camera.rotation.x + drx,
+            this.camera.rotation.y + dry,
+            this.camera.rotation.z + drz,
+          );
+          this.camera.updateMatrixWorld(true);
+        }
+      },
+      lookAtCamera: (cameraId, targetPos) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.obj && target.rt) {
+          this.runtime.lookAtTarget(target.obj.id, targetPos);
+          this.bpCameraOverrideId = target.obj.id;
+        } else {
+          this._camLookEye.copy(this.camera.position);
+          this._camLookTarget.set(targetPos[0], targetPos[1], targetPos[2]);
+          if (this._camLookEye.distanceToSquared(this._camLookTarget) > 1e-8) {
+            this._camLookMat.lookAt(this._camLookEye, this._camLookTarget, this._camLookUp);
+            this._camTmpEuler.setFromRotationMatrix(this._camLookMat, 'YXZ');
+            this.camera.rotation.order = 'YXZ';
+            this.camera.rotation.copy(this._camTmpEuler);
+            this.camera.updateMatrixWorld(true);
+          }
+        }
+      },
+      getCameraForward: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        const camObj = target.rt?.camera ?? target.rt?.group ?? this.camera;
+        camObj.updateMatrixWorld(true);
+        camObj.getWorldQuaternion(this._camTmpQuat);
+        this._camTmpVec.set(0, 0, -1).applyQuaternion(this._camTmpQuat).normalize();
+        return [this._camTmpVec.x, this._camTmpVec.y, this._camTmpVec.z];
+      },
+      getCameraRight: (cameraId) => {
+        const target = this.resolveScriptCameraTarget(cameraId);
+        const camObj = target.rt?.camera ?? target.rt?.group ?? this.camera;
+        camObj.updateMatrixWorld(true);
+        camObj.getWorldQuaternion(this._camTmpQuat);
+        this._camTmpVec.set(1, 0, 0).applyQuaternion(this._camTmpQuat).normalize();
+        return [this._camTmpVec.x, this._camTmpVec.y, this._camTmpVec.z];
+      },
+      followCameraTarget: (cameraId, targetId, offset, smoothing = 8, lookAtOffset) => {
+        const tgtRt = this.runtime.runtimes.get(targetId);
+        if (!tgtRt) return;
+        tgtRt.group.updateMatrixWorld(true);
+        tgtRt.group.getWorldPosition(this._camTmpVec);
+        const desiredX = this._camTmpVec.x + offset[0];
+        const desiredY = this._camTmpVec.y + offset[1];
+        const desiredZ = this._camTmpVec.z + offset[2];
+        const alpha = smoothing <= 0 ? 1 : 1 - Math.exp(-smoothing * Math.max(0.001, dt));
+        const lookX = this._camTmpVec.x + (lookAtOffset ? lookAtOffset[0] : 0);
+        const lookY = this._camTmpVec.y + (lookAtOffset ? lookAtOffset[1] : 1.0);
+        const lookZ = this._camTmpVec.z + (lookAtOffset ? lookAtOffset[2] : 0);
+        const target = this.resolveScriptCameraTarget(cameraId);
+        if (target.obj && target.rt) {
+          const cur = target.rt.group.position;
+          this.runtime.setLiveTransform(target.obj.id, {
+            position: [
+              cur.x + (desiredX - cur.x) * alpha,
+              cur.y + (desiredY - cur.y) * alpha,
+              cur.z + (desiredZ - cur.z) * alpha,
+            ],
+          });
+          this.runtime.lookAtTarget(target.obj.id, [lookX, lookY, lookZ]);
+          this.bpCameraOverrideId = target.obj.id;
+        } else {
+          this.camera.position.x += (desiredX - this.camera.position.x) * alpha;
+          this.camera.position.y += (desiredY - this.camera.position.y) * alpha;
+          this.camera.position.z += (desiredZ - this.camera.position.z) * alpha;
+          this._camLookEye.copy(this.camera.position);
+          this._camLookTarget.set(lookX, lookY, lookZ);
+          if (this._camLookEye.distanceToSquared(this._camLookTarget) > 1e-8) {
+            this._camLookMat.lookAt(this._camLookEye, this._camLookTarget, this._camLookUp);
+            this._camTmpEuler.setFromRotationMatrix(this._camLookMat, 'YXZ');
+            this.camera.rotation.order = 'YXZ';
+            this.camera.rotation.copy(this._camTmpEuler);
+            this.camera.updateMatrixWorld(true);
+          }
+        }
       },
       cameraShake: (intensity, duration) => {
         const dur = Math.max(0.05, Math.min(10, duration));
@@ -575,7 +747,7 @@ export class StandaloneRuntime {
     };
 
     this.blueprintRunner.stepProject(this.project, dt, bpHost);
-    this.luauRuntime.stepProject(this.project, dt, bpHost);
+    this.psRuntime.stepProject(this.project, dt, bpHost);
 
     const size = this.renderer.getSize(this._sizeVec);
     const finalCam = this.activeRenderCamera();
@@ -644,7 +816,7 @@ export class StandaloneRuntime {
     clearAllMobileControls();
     this.uiOverlay.dispose();
     this.blueprintRunner.dispose();
-    this.luauRuntime.dispose();
+    this.psRuntime.dispose();
     this.unsubSettings?.();
     this.unsubSettings = null;
     this.unregisterPerfHost?.();

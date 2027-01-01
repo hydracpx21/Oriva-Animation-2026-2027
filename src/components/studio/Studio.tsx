@@ -15,7 +15,7 @@ import { PlayRunnerChrome, type PlayRunnerAspect, type PlayRunnerWindowMode } fr
 import { RenderDialog } from './RenderDialog';
 import { ExportProjectDialog } from './ExportProjectDialog';
 import { VisualScriptingEditor } from './VisualScriptingEditor';
-import { LuauScriptEditor } from './LuauScriptEditor';
+import { PrismScriptEditor } from './PrismScriptEditor';
 import { VfxEditorWorkspace } from './VfxEditorWorkspace';
 import { ExtensionsMcpModal } from './ExtensionsMcpModal';
 import { ModelBrowserModal } from './ModelBrowserModal';
@@ -60,7 +60,7 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
   useEffect(() => {
     const onOpenDock = (e: Event) => {
       const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
-      if (tab && ['console', 'profiler', 'audio', 'anim', 'shader'].includes(tab)) {
+      if (tab && ['console', 'profiler', 'systems', 'audio', 'anim', 'shader'].includes(tab)) {
         useStudio.getState().setBottomTab(tab as any);
       }
       setDockMode('open');
@@ -377,7 +377,7 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
       {showRender && <RenderDialog onClose={() => setShowRender(false)} />}
       {showExport && <ExportProjectDialog onClose={() => setShowExport(false)} />}
       <VisualScriptingEditor />
-      <LuauScriptEditor />
+      <PrismScriptEditor />
       <VfxEditorWorkspace />
       {extModalTab && <ExtensionsMcpModal initialTab={extModalTab} onClose={() => setExtModalTab(null)} />}
       <ModelBrowserModal open={modelBrowserOpen} onClose={() => setModelBrowserOpen(false)} />

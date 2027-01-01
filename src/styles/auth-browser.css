@@ -1511,6 +1511,91 @@
   }
 }
 
+/* Upright portrait layout when not in forced-horizontal native app mode */
+@media (orientation: portrait) and (max-width: 760px) {
+  .pm-login:not(.is-portrait-horizontal) .pm-login-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(150px, 28vh) minmax(0, 1fr);
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-login-edge-fade {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: 64px;
+    background: linear-gradient(180deg, transparent 0%, #0f1012 100%);
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-login-workspace {
+    align-items: flex-start;
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    padding:
+      24px
+      max(22px, env(safe-area-inset-right, 0px))
+      max(28px, env(safe-area-inset-bottom, 0px))
+      max(22px, env(safe-area-inset-left, 0px));
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-login-panel {
+    max-width: 400px;
+    margin: 0 auto;
+    gap: 20px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-brand-mark-wrap {
+    width: 40px;
+    height: 40px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-brand-name {
+    font-size: 28px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-brand-sub {
+    font-size: 9.5px;
+    letter-spacing: 0.3em;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-view-body {
+    gap: 16px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-panel-head h1 {
+    font-size: 22px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-panel-head p {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-form {
+    gap: 14px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-field-label {
+    font-size: 12.5px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-input-wrap input {
+    height: 42px;
+    font-size: 14px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-submit {
+    height: 42px;
+    font-size: 14px;
+  }
+
+  .pm-login:not(.is-portrait-horizontal) .pm-text-link,
+  .pm-login:not(.is-portrait-horizontal) .pm-switch-row {
+    font-size: 12.5px;
+  }
+}
+
 .pm-login.is-portrait-horizontal .pm-login-shell {
   grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   width: 100%;

@@ -95,7 +95,7 @@ export function TopBar({
   const setWorkspace = useStudio((s) => s.setWorkspace);
   const setEngineMode = useStudio((s) => s.setEngineMode);
   const openBlueprintWorkspace = useStudio((s) => s.openBlueprintWorkspace);
-  const openLuauEditor = useStudio((s) => s.openLuauEditor);
+  const openPsEditor = useStudio((s) => s.openPsEditor);
   const engineMode = project?.engineMode === '2d' ? '2d' : '3d';
   const is2d = engineMode === '2d';
   const modeObjects = filterObjectsForMode(project?.objects ?? [], engineMode);
@@ -570,7 +570,7 @@ export function TopBar({
               />
             ))}
             <Row label="Visual Scripting (Blueprints)" kbd="Ctrl+B" icon={PrismIcons.NodesRight} onClick={() => run(openBlueprintWorkspace)} />
-            <Row label="Scripts Luau (Código)" icon={PrismIcons.Code} onClick={() => run(() => openLuauEditor())} />
+            <Row label="PRISM Script (PS)" icon={PrismIcons.Code} onClick={() => run(() => openPsEditor())} />
             <div className="menu-sep" />
             <div className="menu-title">Painéis Inferiores</div>
             <Row label="Saída" icon={bottomTab === 'console' ? PrismIcons.Check : PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />

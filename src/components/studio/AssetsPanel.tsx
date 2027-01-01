@@ -351,18 +351,18 @@ export function ConsolePanel() {
     const unsubErr = engineEvents.on('blueprint:error', (ev) => {
       logToConsole(`[Blueprint Erro · ${ev.source}] ${ev.error}`);
     });
-    const unsubLuauLog = engineEvents.on('luau:log', (ev) => {
-      const prefix = ev.level === 'warn' ? 'Luau Aviso' : 'Luau';
+    const unsubPsLog = engineEvents.on('ps:log', (ev) => {
+      const prefix = ev.level === 'warn' ? 'PS Aviso' : 'PS';
       logToConsole(`[${prefix} · ${ev.scriptName}] ${ev.message}`);
     });
-    const unsubLuauErr = engineEvents.on('luau:error', (ev) => {
-      logToConsole(`[Luau Erro · ${ev.scriptName}] ${ev.error}`);
+    const unsubPsErr = engineEvents.on('ps:error', (ev) => {
+      logToConsole(`[PS Erro · ${ev.scriptName}] ${ev.error}`);
     });
     return () => {
       unsubLog();
       unsubErr();
-      unsubLuauLog();
-      unsubLuauErr();
+      unsubPsLog();
+      unsubPsErr();
     };
   }, [logToConsole]);
 

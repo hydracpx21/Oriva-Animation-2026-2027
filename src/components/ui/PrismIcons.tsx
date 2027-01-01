@@ -573,8 +573,7 @@ export function PrismFileIcon({
     case '.jsx':
     case '.gd':
     case '.cs':
-    case '.luau':
-    case '.lua':
+    case '.ps':
     case '.py':
       return <PrismIcons.FileCode size={size} className={className} />;
     case '.gdshader':

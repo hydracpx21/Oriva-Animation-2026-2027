@@ -1,6 +1,17 @@
 import { useEffect, useState } from 'react';
 import { PrismIcons } from '../ui/PrismIcons';
 import { engineProfiler, type ProfilerSnapshot } from '../../engine/core/Profiler';
+import { engineSystems } from '../../engine/systems/SystemRegistry';
+
+function downloadText(filename: string, text: string, mime: string) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
 
 export function ProfilerPanel() {
   const [snap, setSnap] = useState<ProfilerSnapshot>(() => engineProfiler.getSnapshot());
@@ -21,17 +32,66 @@ export function ProfilerPanel() {
 
   const subsystems = [
     { label: 'Física & Colisão', ms: snap.timings.physicsMs, color: '#35d6c8' },
-    { label: 'IA & Pathfinding', ms: snap.timings.aiMs, color: '#f59e0b' },
-    { label: 'Blueprints (VS)', ms: snap.timings.visualScriptMs, color: '#8b7cff' },
-    { label: 'Animação & Rig', ms: snap.timings.animMs, color: '#ec4899' },
-    { label: 'Partículas & Tecido', ms: snap.timings.simsMs, color: '#fb7185' },
-    { label: 'Render GPU / PostFX', ms: snap.timings.renderMs, color: '#4ade80' },
+    { label: 'IA de NPCs', ms: snap.timings.aiMs, color: '#f59e0b' },
+    { label: 'Scripts / VS', ms: snap.timings.visualScriptMs + snap.timings.scriptMs, color: '#8b7cff' },
+    { label: 'Multiplayer', ms: snap.timings.multiplayerMs, color: '#38bdf8' },
+    { label: 'Água 3D', ms: snap.timings.waterMs, color: '#0ea5e9' },
+    { label: 'Anim. Procedural', ms: snap.timings.proceduralAnimMs, color: '#ec4899' },
+    { label: 'Destruição Física', ms: snap.timings.destructionMs, color: '#f97316' },
+    { label: 'Vegetação', ms: snap.timings.vegetationMs, color: '#84cc16' },
+    { label: 'Áudio Espacial', ms: snap.timings.spatialAudioMs, color: '#a855f7' },
+    { label: 'World Streaming', ms: snap.timings.streamingMs, color: '#14b8a6' },
+    { label: 'Iluminação Global', ms: snap.timings.giMs, color: '#eab308' },
+    { label: 'Render WebGL', ms: snap.timings.renderMs, color: '#4ade80' },
   ];
 
   const fpsColor = snap.fps >= 50 ? 'var(--ok)' : snap.fps >= 28 ? 'var(--warn)' : 'var(--danger)';
 
   return (
     <div className="profiler-root">
+      <div className="profiler-toolbar">
+        <button
+          type="button"
+          className="systems-btn"
+          onClick={() => engineProfiler.setPaused(!snap.paused)}
+        >
+          {snap.paused ? <PrismIcons.Play size={11} /> : <PrismIcons.Pause size={11} />}
+          {snap.paused ? 'Retomar' : 'Pausar'}
+        </button>
+        <button type="button" className="systems-btn" onClick={() => engineProfiler.clear()}>
+          Limpar
+        </button>
+        <button
+          type="button"
+          className="systems-btn"
+          onClick={() => downloadText('prism-profiler.json', engineProfiler.exportJson(), 'application/json')}
+        >
+          <PrismIcons.Download size={11} /> JSON
+        </button>
+        <button
+          type="button"
+          className="systems-btn"
+          onClick={() => downloadText('prism-profiler.csv', engineProfiler.exportCsv(), 'text/csv')}
+        >
+          <PrismIcons.Download size={11} /> CSV
+        </button>
+        <span className="profiler-advisor">{snap.stats.advice}</span>
+        <button
+          type="button"
+          className="systems-btn primary"
+          onClick={() => {
+            engineSystems.setQualityTier(snap.stats.recommendedTier);
+            window.dispatchEvent(
+              new CustomEvent('prism:system-action', {
+                detail: { type: 'setQualityTier', payload: { tier: snap.stats.recommendedTier } },
+              }),
+            );
+          }}
+        >
+          Aplicar {snap.stats.recommendedTier}
+        </button>
+      </div>
+
       <div className="profiler-grid">
         <div className="profiler-card">
           <div className="profiler-card-head">
@@ -49,8 +109,8 @@ export function ProfilerPanel() {
           </svg>
 
           <div className="profiler-card-foot">
-            <span>Meta 60 FPS: 16.67 ms</span>
-            <span>Steps/frame: {snap.fixedSteps}</span>
+            <span>Avg {snap.stats.avgMs}ms · P95 {snap.stats.p95Ms}ms</span>
+            <span>P99 {snap.stats.p99Ms}ms · Max {snap.stats.maxMs}ms</span>
           </div>
         </div>
 

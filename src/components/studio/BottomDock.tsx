@@ -8,13 +8,15 @@ import { AudioLipSyncPanel } from './AudioLipSyncPanel';
 import { ConsolePanel } from './AssetsPanel';
 import { ProfilerPanel } from './ProfilerPanel';
 import { ShaderDockPanel } from './ShaderDockPanel';
+import { SystemsPanel } from './SystemsPanel';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 
-export type BottomDockTabId = 'console' | 'profiler' | 'audio' | 'anim' | 'shader' | 'dope' | 'graph';
+export type BottomDockTabId = 'console' | 'profiler' | 'systems' | 'audio' | 'anim' | 'shader' | 'dope' | 'graph';
 
-const TABS: ReadonlyArray<{ id: 'console' | 'profiler' | 'audio' | 'anim' | 'shader'; labelKey: TKey; icon: typeof PrismIcons.Terminal }> = [
+const TABS: ReadonlyArray<{ id: 'console' | 'profiler' | 'systems' | 'audio' | 'anim' | 'shader'; labelKey: TKey; icon: typeof PrismIcons.Terminal }> = [
   { id: 'console', labelKey: 'dockConsole', icon: PrismIcons.Terminal },
+  { id: 'systems', labelKey: 'dockSystems', icon: PrismIcons.Sliders },
   { id: 'profiler', labelKey: 'dockProfiler', icon: PrismIcons.Bug },
   { id: 'audio', labelKey: 'dockAudio', icon: PrismIcons.Volume },
   { id: 'anim', labelKey: 'dockAnim', icon: PrismIcons.Filmstrip },
@@ -52,7 +54,7 @@ export function BottomDock({
   const dragRef = useRef<{ y: number; h: number } | null>(null);
   const t = useT();
 
-  const handleTabClick = (id: 'console' | 'profiler' | 'audio' | 'anim' | 'shader') => {
+  const handleTabClick = (id: 'console' | 'profiler' | 'systems' | 'audio' | 'anim' | 'shader') => {
     if (minimized) {
       setTab(id);
       onExpand?.();
@@ -149,6 +151,7 @@ export function BottomDock({
       {!minimized && (
         <div className="dock-body">
           {tab === 'console' && <ConsolePanel />}
+          {tab === 'systems' && <SystemsPanel />}
           {tab === 'profiler' && <ProfilerPanel />}
           {tab === 'audio' && <AudioLipSyncPanel />}
           {tab === 'anim' && <AnimationEditorPanel />}

@@ -207,10 +207,10 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const removeObjectBlueprint = useStudio((s) => s.removeObjectBlueprint);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
   const updateObjectBlueprint = useStudio((s) => s.updateObjectBlueprint);
-  const openLuauEditor = useStudio((s) => s.openLuauEditor);
-  const addLuauScript = useStudio((s) => s.addLuauScript);
-  const updateLuauScript = useStudio((s) => s.updateLuauScript);
-  const deleteLuauScript = useStudio((s) => s.deleteLuauScript);
+  const openPsEditor = useStudio((s) => s.openPsEditor);
+  const addPsScript = useStudio((s) => s.addPsScript);
+  const updatePsScript = useStudio((s) => s.updatePsScript);
+  const deletePsScript = useStudio((s) => s.deletePsScript);
   const addTexture = useStudio((s) => s.addTexture);
   const setObjectCharacter = useStudio((s) => s.setObjectCharacter);
   const playTargetId = usePlayMode((s) => s.targetId);
@@ -2714,23 +2714,23 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
               )}
             </Section>
 
-            <Section title="Scripts Luau" defaultOpen={Boolean(obj.luauScripts?.length)}>
-              {obj.luauScripts && obj.luauScripts.length > 0 ? (
+            <Section title="PRISM Script (PS)" defaultOpen={Boolean(obj.prismScripts?.length)}>
+              {obj.prismScripts && obj.prismScripts.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {obj.luauScripts.map((sc) => (
-                    <div key={sc.id} className="luau-inspector-card">
+                  {obj.prismScripts.map((sc) => (
+                    <div key={sc.id} className="ps-inspector-card">
                       <div className="row between" style={{ gap: 6 }}>
                         <span className="mono" style={{ fontSize: 11, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                           {sc.name}
                         </span>
                         <Toggle
                           on={sc.enabled}
-                          label="Ativar script Luau"
-                          onChange={(v) => updateLuauScript({ kind: 'object', objectId: obj.id }, sc.id, { enabled: v }, false)}
+                          label="Ativar script PRISM Script"
+                          onChange={(v) => updatePsScript({ kind: 'object', objectId: obj.id }, sc.id, { enabled: v }, false)}
                         />
                       </div>
                       <div className="row between" style={{ gap: 6, marginTop: 4 }}>
-                        <span className={`luau-ctx-badge is-${sc.runContext}`}>
+                        <span className={`ps-ctx-badge is-${sc.runContext}`}>
                           {sc.runContext.toUpperCase()}
                         </span>
                         {sc.compileValid === false && (
@@ -2742,15 +2742,15 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                           <button
                             type="button"
                             className="btn tiny primary"
-                            onClick={() => openLuauEditor({ kind: 'object', objectId: obj.id, scriptId: sc.id })}
+                            onClick={() => openPsEditor({ kind: 'object', objectId: obj.id, scriptId: sc.id })}
                           >
                             <PrismIcons.Code size={11} /> Editar
                           </button>
                           <button
                             type="button"
                             className="btn tiny danger"
-                            title="Remover script Luau"
-                            onClick={() => deleteLuauScript({ kind: 'object', objectId: obj.id }, sc.id)}
+                            title="Remover script PRISM Script"
+                            onClick={() => deletePsScript({ kind: 'object', objectId: obj.id }, sc.id)}
                           >
                             <PrismIcons.Trash size={11} />
                           </button>
@@ -2762,23 +2762,23 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                     type="button"
                     className="btn small"
                     style={{ width: '100%' }}
-                    onClick={() => addLuauScript({ kind: 'object', objectId: obj.id })}
+                    onClick={() => addPsScript({ kind: 'object', objectId: obj.id })}
                   >
-                    <PrismIcons.Plus size={12} /> Adicionar Script Luau
+                    <PrismIcons.Plus size={12} /> Adicionar Script (.ps)
                   </button>
                 </div>
               ) : (
                 <>
                   <div className="inspector-subtle-note">
-                    Anexe scripts oficiais em Luau para controlar propriedades, física, animações, eventos, IA, UI e comunicação cliente-servidor em tempo real.
+                    Anexe scripts oficiais em PRISM Script (.ps) para controlar física, colisões, câmeras, animações, personagens, VFX e comunicação cliente-servidor em tempo real.
                   </div>
                   <button
                     type="button"
                     className="btn small primary"
                     style={{ width: '100%' }}
-                    onClick={() => addLuauScript({ kind: 'object', objectId: obj.id })}
+                    onClick={() => addPsScript({ kind: 'object', objectId: obj.id })}
                   >
-                    <PrismIcons.Code size={12} /> Adicionar Script Luau
+                    <PrismIcons.Code size={12} /> Adicionar Script (.ps)
                   </button>
                 </>
               )}

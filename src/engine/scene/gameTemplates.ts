@@ -1,7 +1,7 @@
 import type {
   GameStyleId,
   ID,
-  LuauScriptAsset,
+  PrismScriptAsset,
   MaterialData,
   Project,
   RenderSettings,
@@ -326,12 +326,12 @@ function addScript(
   proj: Project,
   name: string,
   source: string,
-  runContext: LuauScriptAsset['runContext'] = 'client',
+  runContext: PrismScriptAsset['runContext'] = 'client',
   targetObjectId: ID | null = null,
-): LuauScriptAsset {
-  const script: LuauScriptAsset = {
-    id: uid('luau_'),
-    name,
+): PrismScriptAsset {
+  const script: PrismScriptAsset = {
+    id: uid('ps_'),
+    name: name.endsWith('.ps') ? name : `${name}.ps`,
     source: source.trim() + '\n',
     enabled: true,
     runContext,
@@ -339,7 +339,7 @@ function addScript(
     compileValid: true,
     compileError: null,
   };
-  proj.luauScripts = [...(proj.luauScripts ?? []), script];
+  proj.prismScripts = [...(proj.prismScripts ?? []), script];
   return script;
 }
 
@@ -386,7 +386,7 @@ export function createGameProject(
 ): Project {
   const proj = createEmptyProject(name, render, engineMode, opts);
   proj.gameStyle = styleId;
-  proj.luauScripts = [];
+  proj.prismScripts = [];
   if (styleId === 'empty' || engineMode === '2d') {
     return proj;
   }
@@ -426,54 +426,54 @@ export function createGameProject(
       addHud(proj, colId, 'HUD_Status', 'label', 'top_left', 16, 16, 220, 34, { text: 'FPS · Munição: 30/30 · HP: 100' });
       addHud(proj, colId, 'HUD_HP', 'progress_bar', 'bottom_left', 16, -20, 200, 16, { value: 100, max: 100, fillColor: '#ef4444' });
 
-      addScript(proj, 'FPSController.luau', `
-local ammo = 30
-local maxAmmo = 30
-local moveSpeed = 7.5
-local cam = nil
-local yaw = 0
+      addScript(proj, 'FPSController.ps', `
+let ammo = 30
+let maxAmmo = 30
+let moveSpeed = 7.5
+let cam = null
+let yaw = 0
 
-function Start()
-  cam = game:GetObject("Camera3D_FPS")
-  UI:SetText("HUD_Status", "FPS · Munição: " .. ammo .. "/" .. maxAmmo .. " · HP: 100")
-end
+fn Start() {
+  cam = game.GetObject("Camera3D_FPS")
+  UI.SetText("HUD_Status", \`FPS · Munição: \${ammo}/\${maxAmmo} · HP: 100\`)
+}
 
-function Update(dt)
-  if not cam then return end
-  local moveX = 0
-  local moveZ = 0
-  if Input:IsKeyDown("KeyW") or Input:IsKeyDown("ArrowUp") then moveZ -= 1 end
-  if Input:IsKeyDown("KeyS") or Input:IsKeyDown("ArrowDown") then moveZ += 1 end
-  if Input:IsKeyDown("KeyA") or Input:IsKeyDown("ArrowLeft") then moveX -= 1 end
-  if Input:IsKeyDown("KeyD") or Input:IsKeyDown("ArrowRight") then moveX += 1 end
-  if Input:IsKeyDown("KeyQ") then yaw += 1.8 * dt end
-  if Input:IsKeyDown("KeyE") then yaw -= 1.8 * dt end
-  local p = cam:GetPosition()
-  local fwdX = -math.sin(yaw)
-  local fwdZ = -math.cos(yaw)
-  local rightX = math.cos(yaw)
-  local rightZ = -math.sin(yaw)
-  local vx = (rightX * moveX - fwdX * moveZ) * moveSpeed * dt
-  local vz = (rightZ * moveX - fwdZ * moveZ) * moveSpeed * dt
-  cam:SetPosition(p.x + vx, 1.7, p.z + vz)
-  cam:SetRotation(0, yaw, 0)
-end
+fn Update(dt: number) {
+  if !cam { return }
+  let moveX = 0
+  let moveZ = 0
+  if Input.IsKeyDown("KeyW") or Input.IsKeyDown("ArrowUp") { moveZ -= 1 }
+  if Input.IsKeyDown("KeyS") or Input.IsKeyDown("ArrowDown") { moveZ += 1 }
+  if Input.IsKeyDown("KeyA") or Input.IsKeyDown("ArrowLeft") { moveX -= 1 }
+  if Input.IsKeyDown("KeyD") or Input.IsKeyDown("ArrowRight") { moveX += 1 }
+  if Input.IsKeyDown("KeyQ") { yaw += 1.8 * dt }
+  if Input.IsKeyDown("KeyE") { yaw -= 1.8 * dt }
+  let p = cam.GetPosition()
+  let fwdX = -Math.sin(yaw)
+  let fwdZ = -Math.cos(yaw)
+  let rightX = Math.cos(yaw)
+  let rightZ = -Math.sin(yaw)
+  let vx = (rightX * moveX - fwdX * moveZ) * moveSpeed * dt
+  let vz = (rightZ * moveX - fwdZ * moveZ) * moveSpeed * dt
+  cam.SetPosition(p.x + vx, 1.7, p.z + vz)
+  cam.SetRotation(0, yaw, 0)
+}
 
-function OnKeyDown(key)
-  if key == "Space" and ammo > 0 then
+fn OnKeyDown(key: string) {
+  if key == "Space" and ammo > 0 {
     ammo -= 1
-    Camera:Shake(0.16, 0.12)
-    UI:SetText("HUD_Status", "FPS · Munição: " .. ammo .. "/" .. maxAmmo .. " · HP: 100")
-    local pos = cam and cam:GetPosition() or { x = 0, y = 1.7, z = 10 }
-    local hit = Physics:Raycast(pos.x, pos.y, pos.z, -math.sin(yaw), 0, -math.cos(yaw), 80)
-    if hit then
-      print("Acerto em:", hit.bodyId, "dist:", math.floor(hit.distance * 10) / 10)
-    end
-  elseif key == "KeyR" then
+    Camera.Shake(0.16, 0.12)
+    UI.SetText("HUD_Status", \`FPS · Munição: \${ammo}/\${maxAmmo} · HP: 100\`)
+    let pos = cam ? cam.GetPosition() : { x: 0, y: 1.7, z: 10 }
+    let hit = Physics.Raycast(pos.x, pos.y, pos.z, -Math.sin(yaw), 0, -Math.cos(yaw), 80)
+    if hit {
+      print("Acerto em:", hit.bodyId, "dist:", Math.floor(hit.distance * 10) / 10)
+    }
+  } elif key == "KeyR" {
     ammo = maxAmmo
-    UI:SetText("HUD_Status", "FPS · Munição: " .. ammo .. "/" .. maxAmmo .. " · HP: 100")
-  end
-end
+    UI.SetText("HUD_Status", \`FPS · Munição: \${ammo}/\${maxAmmo} · HP: 100\`)
+  }
+}
 `, 'client', cam.id);
       if (enemy.aiAgent) enemy.aiAgent.targetObjectId = cam.id;
       break;
@@ -510,31 +510,31 @@ end
       addHud(proj, colId, 'HUD_TPS', 'label', 'top_left', 16, 16, 210, 34, { text: 'TPS · WASD mover · HP: 100' });
       addHud(proj, colId, 'HUD_Stamina', 'progress_bar', 'bottom_left', 16, -20, 190, 14, { value: 100, max: 100, fillColor: '#38bdf8' });
 
-      addScript(proj, 'TPSController.luau', `
-local speed = 6.5
-local player = nil
-local cam = nil
+      addScript(proj, 'TPSController.ps', `
+let speed = 6.5
+let player = null
+let cam = null
 
-function Start()
-  player = game:GetObject("Jogador_TPS")
-  cam = game:GetObject("Camera3D_TPS")
-end
+fn Start() {
+  player = game.GetObject("Jogador_TPS")
+  cam = game.GetObject("Camera3D_TPS")
+}
 
-function Update(dt)
-  if not player then return end
-  local dx = 0
-  local dz = 0
-  if Input:IsKeyDown("KeyW") or Input:IsKeyDown("ArrowUp") then dz -= 1 end
-  if Input:IsKeyDown("KeyS") or Input:IsKeyDown("ArrowDown") then dz += 1 end
-  if Input:IsKeyDown("KeyA") or Input:IsKeyDown("ArrowLeft") then dx -= 1 end
-  if Input:IsKeyDown("KeyD") or Input:IsKeyDown("ArrowRight") then dx += 1 end
-  local p = player:GetPosition()
-  player:SetPosition(p.x + dx * speed * dt, p.y, p.z + dz * speed * dt)
-  if cam then
-    cam:SetPosition(p.x + dx * speed * dt, p.y + 3.0, p.z + dz * speed * dt + 7.0)
-    cam:LookAt(p.x, p.y + 0.8, p.z)
-  end
-end
+fn Update(dt: number) {
+  if !player { return }
+  let dx = 0
+  let dz = 0
+  if Input.IsKeyDown("KeyW") or Input.IsKeyDown("ArrowUp") { dz -= 1 }
+  if Input.IsKeyDown("KeyS") or Input.IsKeyDown("ArrowDown") { dz += 1 }
+  if Input.IsKeyDown("KeyA") or Input.IsKeyDown("ArrowLeft") { dx -= 1 }
+  if Input.IsKeyDown("KeyD") or Input.IsKeyDown("ArrowRight") { dx += 1 }
+  let p = player.GetPosition()
+  player.SetPosition(p.x + dx * speed * dt, p.y, p.z + dz * speed * dt)
+  if cam {
+    cam.SetPosition(p.x + dx * speed * dt, p.y + 3.0, p.z + dz * speed * dt + 7.0)
+    cam.LookAt(p.x, p.y + 0.8, p.z)
+  }
+}
 `, 'client', player.id);
       break;
     }
@@ -572,24 +572,26 @@ end
       addHud(proj, colId, 'HUD_HP', 'progress_bar', 'bottom_left', 16, -42, 190, 14, { value: 100, max: 100, fillColor: '#22c55e' });
       addHud(proj, colId, 'HUD_MP', 'progress_bar', 'bottom_left', 16, -20, 190, 12, { value: 80, max: 100, fillColor: '#8b5cf6' });
 
-      addScript(proj, 'RPGWorld.luau', `
-local crystals = { "Cristal_1", "Cristal_2", "Cristal_3" }
+      addScript(proj, 'RPGWorld.ps', `
+let crystals = ["Cristal_1", "Cristal_2", "Cristal_3"]
 
-function Start()
-  UI:SetText("HUD_RPG", "RPG · Nível 1 · Missão: Encontre os cristais")
-end
+fn Start() {
+  UI.SetText("HUD_RPG", "RPG · Nível 1 · Missão: Encontre os cristais")
+}
 
-function Update(dt)
-  local t = Time.elapsed
-  for i, cname in ipairs(crystals) do
-    local c = game:GetObject(cname)
-    if c then
-      local p = c:GetPosition()
-      c:Rotate(0, 1.4 * dt, 0)
-      c:SetPosition(p.x, 1.8 + math.sin(t * 2.2 + i) * 0.25, p.z)
-    end
-  end
-end
+fn Update(dt: number) {
+  let t = Time.elapsed
+  let i = 0
+  for cname in crystals {
+    i += 1
+    let c = game.GetObject(cname)
+    if c {
+      let p = c.GetPosition()
+      c.Rotate(0, 1.4 * dt, 0)
+      c.SetPosition(p.x, 1.8 + Math.sin(t * 2.2 + i) * 0.25, p.z)
+    }
+  }
+}
 `, 'client');
       break;
     }
@@ -627,37 +629,37 @@ end
 
       addHud(proj, colId, 'HUD_Horror', 'label', 'top_left', 16, 16, 250, 32, { text: 'HORROR · F: Lanterna · Cuidado...', textColor: '#fca5a5' });
 
-      addScript(proj, 'HorrorDirector.luau', `
-local flashlightOn = true
-local lightObj = nil
-local cam = nil
+      addScript(proj, 'HorrorDirector.ps', `
+let flashlightOn = true
+let lightObj = null
+let cam = null
 
-function Start()
-  lightObj = game:GetObject("Lanterna_Spot")
-  cam = game:GetObject("Camera3D_Horror")
-end
+fn Start() {
+  lightObj = game.GetObject("Lanterna_Spot")
+  cam = game.GetObject("Camera3D_Horror")
+}
 
-function Update(dt)
-  if lightObj and flashlightOn then
-    local flicker = math.sin(Time.elapsed * 19.0) * math.sin(Time.elapsed * 7.3)
-    local intensity = flicker > 0.78 and 2.5 or 8.5
-    lightObj:SetLight({ intensity = intensity })
-  end
-  if cam then
-    local p = cam:GetPosition()
-    local dz = 0
-    if Input:IsKeyDown("KeyW") or Input:IsKeyDown("ArrowUp") then dz -= 1 end
-    if Input:IsKeyDown("KeyS") or Input:IsKeyDown("ArrowDown") then dz += 1 end
-    cam:SetPosition(p.x, 1.65 + math.sin(Time.elapsed * 3.5) * 0.03 * math.abs(dz), math.max(-15, math.min(15, p.z + dz * 3.4 * dt)))
-  end
-end
+fn Update(dt: number) {
+  if lightObj and flashlightOn {
+    let flicker = Math.sin(Time.elapsed * 19.0) * Math.sin(Time.elapsed * 7.3)
+    let intensity = flicker > 0.78 ? 2.5 : 8.5
+    lightObj.SetLight({ intensity: intensity })
+  }
+  if cam {
+    let p = cam.GetPosition()
+    let dz = 0
+    if Input.IsKeyDown("KeyW") or Input.IsKeyDown("ArrowUp") { dz -= 1 }
+    if Input.IsKeyDown("KeyS") or Input.IsKeyDown("ArrowDown") { dz += 1 }
+    cam.SetPosition(p.x, 1.65 + Math.sin(Time.elapsed * 3.5) * 0.03 * Math.abs(dz), Math.clamp(p.z + dz * 3.4 * dt, -15, 15))
+  }
+}
 
-function OnKeyDown(key)
-  if key == "KeyF" and lightObj then
-    flashlightOn = not flashlightOn
-    lightObj:SetLight({ intensity = flashlightOn and 8.5 or 0 })
-  end
-end
+fn OnKeyDown(key: string) {
+  if key == "KeyF" and lightObj {
+    flashlightOn = !flashlightOn
+    lightObj.SetLight({ intensity: flashlightOn ? 8.5 : 0 })
+  }
+}
 `, 'client', cam.id);
       break;
     }
@@ -691,29 +693,29 @@ end
       addCamera(proj, colId, 'Camera3D_BR', [0, 9.5, 28], [-0.36, 0, 0], { fov: 62, near: 0.1, far: 1200 });
       addHud(proj, colId, 'HUD_BR', 'label', 'top_right', -16, 16, 220, 34, { text: 'Vivos: 16 · Zona: 42m' });
 
-      addScript(proj, 'SafeZone.luau', `
-local zone = nil
-local radius = 42.0
+      addScript(proj, 'SafeZone.ps', `
+let zone = null
+let radius = 42.0
 
-function Start()
-  zone = game:GetObject("Zona_Segura")
-end
+fn Start() {
+  zone = game.GetObject("Zona_Segura")
+}
 
-function Update(dt)
-  if radius > 12.0 then
+fn Update(dt: number) {
+  if radius > 12.0 {
     radius -= dt * 0.45
-    if zone then
-      zone:SetScale(radius, 8, radius)
-    end
-  end
-  UI:SetText("HUD_BR", "Vivos: 16 · Zona: " .. math.floor(radius) .. "m")
-  for i = 1, 3 do
-    local loot = game:GetObject("Loot_" .. i)
-    if loot then
-      loot:Rotate(0, 1.5 * dt, 0)
-    end
-  end
-end
+    if zone {
+      zone.SetScale(radius, 8, radius)
+    }
+  }
+  UI.SetText("HUD_BR", \`Vivos: 16 · Zona: \${Math.floor(radius)}m\`)
+  for i in 1..4 {
+    let loot = game.GetObject(\`Loot_\${i}\`)
+    if loot {
+      loot.Rotate(0, 1.5 * dt, 0)
+    }
+  }
+}
 `, 'client');
       break;
     }
@@ -740,19 +742,20 @@ end
       addCamera(proj, colId, 'Camera3D_Sim', [9, 6.5, 13], [-0.36, 0.58, 0], { fov: 50, near: 0.1, far: 600 });
       addHud(proj, colId, 'HUD_Sim', 'label', 'top_left', 16, 16, 260, 34, { text: 'SIMULADOR · Física 9.81 m/s²' });
 
-      addScript(proj, 'SimTelemetry.luau', `
-local timer = 0
-function Update(dt)
+      addScript(proj, 'SimTelemetry.ps', `
+let timer = 0
+fn Update(dt: number) {
   timer += dt
-  if timer > 0.25 then
+  if timer > 0.25 {
     timer = 0
-    local ball = game:GetObject("Esfera_Din_1")
-    if ball then
-      local p = ball:GetPosition()
-      UI:SetText("HUD_Sim", "SIMULADOR · Y=" .. string.format("%.2f", p.y) .. "m")
-    end
-  end
-end
+    let ball = game.GetObject("Esfera_Din_1")
+    if ball {
+      let p = ball.GetPosition()
+      let y = Math.round(p.y * 100) / 100
+      UI.SetText("HUD_Sim", \`SIMULADOR · Y=\${y}m\`)
+    }
+  }
+}
 `, 'client');
       break;
     }
@@ -804,13 +807,13 @@ end
       addCamera(proj, colId, 'Camera3D_Mundo', [0, 14, 34], [-0.32, 0, 0], { fov: 62, near: 0.15, far: 1500 });
       addHud(proj, colId, 'HUD_Mundo', 'label', 'top_left', 16, 16, 250, 34, { text: 'MUNDO ABERTO · Ciclo Dia/Noite' });
 
-      addScript(proj, 'WorldClock.luau', `
-local elapsed = 0
-function Update(dt)
+      addScript(proj, 'WorldClock.ps', `
+let elapsed = 0
+fn Update(dt: number) {
   elapsed += dt
-  local h = math.floor((11 + elapsed * 0.2) % 24)
-  UI:SetText("HUD_Mundo", "MUNDO ABERTO · Hora: " .. h .. "h")
-end
+  let h = Math.floor((11 + elapsed * 0.2) % 24)
+  UI.SetText("HUD_Mundo", \`MUNDO ABERTO · Hora: \${h}h\`)
+}
 `, 'client');
       break;
     }
@@ -857,21 +860,21 @@ end
       addHud(proj, colId, 'HUD_Vida', 'progress_bar', 'bottom_left', 16, -42, 180, 13, { value: 100, max: 100, fillColor: '#22c55e' });
       addHud(proj, colId, 'HUD_Fome', 'progress_bar', 'bottom_left', 16, -20, 180, 13, { value: 85, max: 100, fillColor: '#f59e0b' });
 
-      addScript(proj, 'SurvivalLoop.luau', `
-local hunger = 85
-local fireLight = nil
+      addScript(proj, 'SurvivalLoop.ps', `
+let hunger = 85
+let fireLight = null
 
-function Start()
-  fireLight = game:GetObject("Luz_Fogueira")
-end
+fn Start() {
+  fireLight = game.GetObject("Luz_Fogueira")
+}
 
-function Update(dt)
-  hunger = math.max(0, hunger - dt * 0.6)
-  UI:SetValue("HUD_Fome", hunger)
-  if fireLight then
-    fireLight:SetLight({ intensity = 4.6 + math.sin(Time.elapsed * 9.0) * 0.8 })
-  end
-end
+fn Update(dt: number) {
+  hunger = Math.max(0, hunger - dt * 0.6)
+  UI.SetValue("HUD_Fome", hunger)
+  if fireLight {
+    fireLight.SetLight({ intensity: 4.6 + Math.sin(Time.elapsed * 9.0) * 0.8 })
+  }
+}
 `, 'client');
       break;
     }
@@ -912,38 +915,39 @@ end
       addCamera(proj, colId, 'Camera3D_Chase', [0, 3.4, 9.5], [-0.18, 0, 0], { fov: 68, near: 0.1, far: 900 });
       addHud(proj, colId, 'HUD_Vel', 'label', 'bottom_right', -16, -20, 200, 38, { text: '0 km/h · Volta 1/3', fontSize: 16 });
 
-      addScript(proj, 'RaceCar.luau', `
-local speed = 0
-local car = nil
-local cam = nil
+      addScript(proj, 'RaceCar.ps', `
+let speed = 0
+let car = null
+let cam = null
 
-function Start()
-  car = game:GetObject("Carro_Player")
-  cam = game:GetObject("Camera3D_Chase")
-end
+fn Start() {
+  car = game.GetObject("Carro_Player")
+  cam = game.GetObject("Camera3D_Chase")
+}
 
-function Update(dt)
-  if not car then return end
-  if Input:IsKeyDown("KeyW") or Input:IsKeyDown("ArrowUp") then
-    speed = math.min(42, speed + 18 * dt)
-  elseif Input:IsKeyDown("KeyS") or Input:IsKeyDown("ArrowDown") then
-    speed = math.max(-10, speed - 22 * dt)
-  else
-    speed *= math.max(0, 1 - 1.4 * dt)
-  end
-  local steer = 0
-  if Input:IsKeyDown("KeyA") or Input:IsKeyDown("ArrowLeft") then steer -= 1 end
-  if Input:IsKeyDown("KeyD") or Input:IsKeyDown("ArrowRight") then steer += 1 end
-  local p = car:GetPosition()
-  local nextX = math.max(-5.6, math.min(5.6, p.x + steer * (math.abs(speed) * 0.25 + 2.5) * dt))
-  local nextZ = p.z - speed * dt
-  car:SetPosition(nextX, p.y, nextZ)
-  if cam then
-    cam:SetPosition(nextX * 0.85, p.y + 3.4, nextZ + 7.5)
-    cam:LookAt(nextX, p.y + 0.9, nextZ - 4)
-  end
-  UI:SetText("HUD_Vel", math.floor(math.abs(speed) * 3.6) .. " km/h · Volta 1/3")
-end
+fn Update(dt: number) {
+  if !car { return }
+  if Input.IsKeyDown("KeyW") or Input.IsKeyDown("ArrowUp") {
+    speed = Math.min(42, speed + 18 * dt)
+  } elif Input.IsKeyDown("KeyS") or Input.IsKeyDown("ArrowDown") {
+    speed = Math.max(-10, speed - 22 * dt)
+  } else {
+    speed *= Math.max(0, 1 - 1.4 * dt)
+  }
+  let steer = 0
+  if Input.IsKeyDown("KeyA") or Input.IsKeyDown("ArrowLeft") { steer -= 1 }
+  if Input.IsKeyDown("KeyD") or Input.IsKeyDown("ArrowRight") { steer += 1 }
+  let p = car.GetPosition()
+  let nextX = Math.clamp(p.x + steer * (Math.abs(speed) * 0.25 + 2.5) * dt, -5.6, 5.6)
+  let nextZ = p.z - speed * dt
+  car.SetPosition(nextX, p.y, nextZ)
+  if cam {
+    cam.SetPosition(nextX * 0.85, p.y + 3.4, nextZ + 7.5)
+    cam.LookAt(nextX, p.y + 0.9, nextZ - 4)
+  }
+  let kmh = Math.floor(Math.abs(speed) * 3.6)
+  UI.SetText("HUD_Vel", \`\${kmh} km/h · Volta 1/3\`)
+}
 `, 'client', car.id);
       break;
     }
@@ -973,52 +977,52 @@ end
         text: 'MULTIPLAYER · Azul 0 x 0 Vermelho', textAlign: 'center',
       });
 
-      addScript(proj, 'ServerMatch.luau', `
-local blueScore = 0
-local redScore = 0
+      addScript(proj, 'ServerMatch.ps', `
+let blueScore = 0
+let redScore = 0
 
-function Start()
-  Prism.Remote:OnServerEvent("score:add", function(data)
-    if data and data.team == "blue" then
+fn Start() {
+  Prism.Remote.OnServerEvent("score:add", fn(data) {
+    if data and data.team == "blue" {
       blueScore += 1
-    elseif data and data.team == "red" then
+    } elif data and data.team == "red" {
       redScore += 1
-    end
-    Prism.Remote:FireClient("score:sync", { blue = blueScore, red = redScore })
-  end)
-end
+    }
+    Prism.Remote.FireClient("score:sync", { blue: blueScore, red: redScore })
+  })
+}
 `, 'server');
 
-      addScript(proj, 'ClientMatch.luau', `
-local player = nil
-local speed = 6.5
+      addScript(proj, 'ClientMatch.ps', `
+let player = null
+let speed = 6.5
 
-function Start()
-  player = game:GetObject("Jogador_Local")
-  Prism.Remote:OnClientEvent("score:sync", function(data)
-    if data then
-      UI:SetText("HUD_MP", "MULTIPLAYER · Azul " .. tostring(data.blue) .. " x " .. tostring(data.red) .. " Vermelho")
-    end
-  end)
-end
+fn Start() {
+  player = game.GetObject("Jogador_Local")
+  Prism.Remote.OnClientEvent("score:sync", fn(data) {
+    if data {
+      UI.SetText("HUD_MP", \`MULTIPLAYER · Azul \${data.blue} x \${data.red} Vermelho\`)
+    }
+  })
+}
 
-function Update(dt)
-  if not player then return end
-  local dx = 0
-  local dz = 0
-  if Input:IsKeyDown("KeyW") or Input:IsKeyDown("ArrowUp") then dz -= 1 end
-  if Input:IsKeyDown("KeyS") or Input:IsKeyDown("ArrowDown") then dz += 1 end
-  if Input:IsKeyDown("KeyA") or Input:IsKeyDown("ArrowLeft") then dx -= 1 end
-  if Input:IsKeyDown("KeyD") or Input:IsKeyDown("ArrowRight") then dx += 1 end
-  local p = player:GetPosition()
-  player:SetPosition(p.x + dx * speed * dt, p.y, p.z + dz * speed * dt)
-end
+fn Update(dt: number) {
+  if !player { return }
+  let dx = 0
+  let dz = 0
+  if Input.IsKeyDown("KeyW") or Input.IsKeyDown("ArrowUp") { dz -= 1 }
+  if Input.IsKeyDown("KeyS") or Input.IsKeyDown("ArrowDown") { dz += 1 }
+  if Input.IsKeyDown("KeyA") or Input.IsKeyDown("ArrowLeft") { dx -= 1 }
+  if Input.IsKeyDown("KeyD") or Input.IsKeyDown("ArrowRight") { dx += 1 }
+  let p = player.GetPosition()
+  player.SetPosition(p.x + dx * speed * dt, p.y, p.z + dz * speed * dt)
+}
 
-function OnKeyDown(key)
-  if key == "Space" then
-    Prism.Remote:FireServer("score:add", { team = "blue" })
-  end
-end
+fn OnKeyDown(key: string) {
+  if key == "Space" {
+    Prism.Remote.FireServer("score:add", { team: "blue" })
+  }
+}
 `, 'client', p1.id);
       break;
     }

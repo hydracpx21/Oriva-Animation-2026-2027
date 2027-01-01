@@ -116,7 +116,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const toggleCollection = useStudio((s) => s.toggleCollection);
   const deleteCollection = useStudio((s) => s.deleteCollection);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
-  const openLuauEditor = useStudio((s) => s.openLuauEditor);
+  const openPsEditor = useStudio((s) => s.openPsEditor);
   const openVfxEditor = useStudio((s) => s.openVfxEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addGodotNode = useStudio((s) => s.addGodotNode);
@@ -282,14 +282,14 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         },
       });
     }
-    for (const sc of project.luauScripts ?? []) {
+    for (const sc of project.prismScripts ?? []) {
       list.push({
-        id: `luau:${sc.id}`,
+        id: `ps:${sc.id}`,
         name: sc.name,
         kind: 'script',
         thumbKey: null,
         thumbLoader: null,
-        onClick: () => openLuauEditor({ kind: 'project', scriptId: sc.id }),
+        onClick: () => openPsEditor({ kind: 'project', scriptId: sc.id }),
       });
     }
     for (const f of diskFiles) {
@@ -298,7 +298,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         : /\.(png|jpe?g|webp|gif|svg)$/.test(ext) ? 'texture'
           : /\.(mp3|wav|ogg|m4a|flac)$/.test(ext) ? 'audio'
             : ext === '.pvfx' || ext === '.ovfx' ? 'vfx'
-              : /\.(luau|lua|ts|js|json|pscript|oscript)$/.test(ext) ? 'script'
+              : /\.(ps|ts|js|json|pscript|oscript)$/.test(ext) ? 'script'
                 : 'file';
       if (is2d && kind === 'model') continue;
       const diskKey = kind === 'texture'
@@ -322,7 +322,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
       });
     }
     return list;
-  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openLuauEditor, openVfxEditor, onImportModel]);
+  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openPsEditor, openVfxEditor, onImportModel]);
 
   const handleSpriteFile = (file: File | null) => {
     if (!file) return;

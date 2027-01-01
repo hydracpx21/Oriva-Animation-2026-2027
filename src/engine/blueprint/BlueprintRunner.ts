@@ -76,6 +76,17 @@ export interface BlueprintExecutionHost {
   getActiveCameraId?: () => string;
   setActiveCamera?: (cameraId: string) => void;
   setCameraFov?: (cameraId: string, fov: number) => void;
+  getCameraPosition?: (cameraId?: string) => Vec3;
+  setCameraPosition?: (cameraId: string | undefined, x: number, y: number, z: number) => void;
+  moveCamera?: (cameraId: string | undefined, dx: number, dy: number, dz: number) => void;
+  getCameraRotation?: (cameraId?: string) => Vec3;
+  setCameraRotation?: (cameraId: string | undefined, rx: number, ry: number, rz: number) => void;
+  rotateCamera?: (cameraId: string | undefined, drx: number, dry: number, drz: number) => void;
+  lookAtCamera?: (cameraId: string | undefined, targetPos: Vec3) => void;
+  getCameraForward?: (cameraId?: string) => Vec3;
+  getCameraRight?: (cameraId?: string) => Vec3;
+  followCameraTarget?: (cameraId: string | undefined, targetId: string, offset: Vec3, smoothing?: number, lookAtOffset?: Vec3) => void;
+  markScriptTransform?: (id: string) => void;
   cameraShake?: (intensity: number, duration: number) => void;
   setUiText?: (id: string, text: string) => void;
   setUiValue?: (id: string, value: number) => void;

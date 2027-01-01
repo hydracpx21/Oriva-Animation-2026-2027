@@ -75,7 +75,7 @@ const MODEL_EXT_RE = /\.(glb|gltf|obj|fbx|stl|dae|ply|3mf)$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg)$/i;
 const AUDIO_EXT_RE = /\.(wav|ogg|mp3)$/i;
 const FONT_EXT_RE = /\.(ttf|otf|woff2?)$/i;
-const TEXT_PRESERVE_RE = /\.(tscn|tres|escn|gd|cs|gdshader|shader|cfg|json|txt|md|xml|yaml|yml|toml|ini|csv|luau|lua|glsl|wgsl|mtl|srt|gltf|obj|dae)$/i;
+const TEXT_PRESERVE_RE = /\.(tscn|tres|escn|gd|cs|gdshader|shader|cfg|json|txt|md|xml|yaml|yml|toml|ini|csv|ps|glsl|wgsl|mtl|srt|gltf|obj|dae)$/i;
 const SKIP_DIR_RE = /(?:^|\/)(?:\.godot|\.import|\.git|__MACOSX|node_modules|DerivedDataCache|Intermediate|\.vs|\.idea|__pycache__)(?:\/|$)/i;
 const ROOT_CACHE_DIR_RE = /^(?:Library|Temp|Logs|Obj|Saved|Binaries|Build)(?:\/|$)/i;
 const SKIP_JUNK_FILE_RE = /\.(meta|uid|DS_Store|tmp|bak|cache)$/i;
@@ -1349,7 +1349,7 @@ export async function importExternalProjectFiles(
       const txt = await readText(relPath);
       if (txt !== null && txt.length <= MAX_TEXT_SAVE_BYTES) {
         preservedFiles.push({ path: relPath, kind: 'text', text: txt });
-        if (/\.(gd|cs|gdshader|shader|luau|lua)$/i.test(lower)) {
+        if (/\.(gd|cs|gdshader|shader|ps)$/i.test(lower)) {
           scriptsPreserved++;
         }
       }

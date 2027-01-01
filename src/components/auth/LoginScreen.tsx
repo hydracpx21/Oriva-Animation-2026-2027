@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { PrismIcons } from '../ui/PrismIcons';
 import { useAuthStore } from '../../store/authStore';
 import { cinematicAudio } from '../../audio/cinematicAudio';
+import { Capacitor } from '@capacitor/core';
 import { tryLockLandscapeOrientation } from '../../hooks/useFullscreenEditor';
 import { isMobileDevice } from '../../lib/uiMode';
 
@@ -35,8 +36,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [capsLockOn, setCapsLockOn] = useState(false);
   const [logoBroken, setLogoBroken] = useState(false);
   const [mechBroken, setMechBroken] = useState(false);
+  const isNativeApp = Capacitor.isNativePlatform();
   const [forceRotatedHorizontal, setForceRotatedHorizontal] = useState(() => (
-    typeof window !== 'undefined' && isMobileDevice() && window.innerHeight > window.innerWidth
+    typeof window !== 'undefined' && isNativeApp && isMobileDevice() && window.innerHeight > window.innerWidth
   ));
 
   const emailRef = useRef<HTMLInputElement>(null);
@@ -44,6 +46,10 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const codeRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    if (!isNativeApp) {
+      setForceRotatedHorizontal(false);
+      return;
+    }
     tryLockLandscapeOrientation();
     const syncOrientation = () => {
       if (typeof window === 'undefined') return;
@@ -67,7 +73,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
       window.removeEventListener('orientationchange', syncOrientation);
       window.removeEventListener('pointerdown', onGesture);
     };
-  }, []);
+  }, [isNativeApp]);
 
   const login = useAuthStore((s) => s.login);
   const register = useAuthStore((s) => s.register);

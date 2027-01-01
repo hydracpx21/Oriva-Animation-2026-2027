@@ -4,6 +4,8 @@ import { downloadBlob, safeFileName, uid } from '../../lib/utils';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { filterObjectsForMode, resolveEngineMode, resolveHudSourceObjects } from '../scene/modeIsolation';
 import { resolveInputMap } from '../input/inputMap';
+import { compilePrismSource } from '../prismscript/compiler';
+import { buildStandalonePrismScriptVmSource } from '../prismscript/standaloneVmBundle';
 
 export const ANDROID_PERMISSIONS = [
   { id: 'android.permission.INTERNET', label: 'Internet (rede e multiplayer)' },
@@ -394,22 +396,34 @@ function buildRuntimeSceneSummary(project: Project) {
       .map((o) => ({ ...o.blueprint!, targetObjectId: o.blueprint!.targetObjectId || o.id })),
   ];
 
-  const luauScripts = [
-    ...(project.luauScripts ?? []).filter((s) => s?.enabled).map((s) => ({
-      id: s.id, name: s.name, source: s.source, runContext: s.runContext, targetObjectId: s.targetObjectId,
-    })),
+  const prismScripts = [
+    ...(project.prismScripts ?? []).filter((s) => s?.enabled).map((s) => {
+      const mod = compilePrismSource(s.source || '', s.name || `${s.id}.ps`);
+      return {
+        id: s.id,
+        name: s.name,
+        runContext: s.runContext,
+        targetObjectId: s.targetObjectId,
+        bytecode: mod.valid ? mod : null,
+        compileError: mod.valid ? null : (mod.diagnostics.find((d) => d.severity === 'error')?.message ?? 'Erro de compilação PS'),
+      };
+    }),
     ...scriptOwners.flatMap((o) =>
       o.visible === false
         ? []
-        : (o.luauScripts ?? [])
+        : (o.prismScripts ?? [])
             .filter((s) => s?.enabled)
-            .map((s) => ({
-              id: s.id,
-              name: s.name,
-              source: s.source,
-              runContext: s.runContext,
-              targetObjectId: s.targetObjectId || o.id,
-            })),
+            .map((s) => {
+              const mod = compilePrismSource(s.source || '', s.name || `${s.id}.ps`);
+              return {
+                id: s.id,
+                name: s.name,
+                runContext: s.runContext,
+                targetObjectId: s.targetObjectId || o.id,
+                bytecode: mod.valid ? mod : null,
+                compileError: mod.valid ? null : (mod.diagnostics.find((d) => d.severity === 'error')?.message ?? 'Erro de compilação PS'),
+              };
+            }),
     ),
   ];
 
@@ -517,7 +531,7 @@ function buildRuntimeSceneSummary(project: Project) {
         : null,
     },
     blueprints,
-    luauScripts,
+    prismScripts,
     inputMap: resolveInputMap(project.inputMap),
     cameras,
     lights,
@@ -2355,141 +2369,26 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     requestAnimationFrame(draw);
   </script>
   <script type="module">
-    (async () => {
+    (() => {
       const SCENE = window.__PRISM_EXPORT_SCENE__;
       const keys = window.__PRISM_EXPORT_KEYS__ || new Set();
-      const scripts = (SCENE && SCENE.luauScripts) || [];
+      const scripts = (SCENE && SCENE.prismScripts) || [];
       if (!scripts.length) return;
 
       const showErrBanner = (msg) => {
-        console.error('[Prism Luau Export]', msg);
-        let el = document.getElementById('prism-luau-err');
+        console.error('[PRISM Script Export]', msg);
+        let el = document.getElementById('prism-ps-err');
         if (!el) {
           el = document.createElement('div');
-          el.id = 'prism-luau-err';
+          el.id = 'prism-ps-err';
           el.style.cssText = 'position:fixed;left:10px;right:10px;bottom:10px;z-index:99999;background:rgba(127,29,29,0.92);color:#fecaca;border:1px solid rgba(248,113,113,0.5);border-radius:8px;padding:8px 12px;font:12px/1.4 monospace;max-height:120px;overflow:auto;pointer-events:auto;';
           document.body.appendChild(el);
         }
-        el.textContent = '[Luau] ' + msg;
+        el.textContent = '[PRISM Script] ' + msg;
       };
 
-      const ISOLATED_RUNNER_LUA = \`
-return function(chunk, sandbox)
-  local base = getfenv(1)
-  local function __unpackList(r)
-    if r == nil then return {} end
-    local n = r.n
-    if type(n) ~= "number" then return {} end
-    local out = {}
-    for i = 1, n do out[i] = r["_" .. i] end
-    return out
-  end
-  local function __wrapObj(h)
-    if h == nil then return nil end
-    local w
-    w = setmetatable({}, {
-      __index = function(_, k)
-        if k == "GetChildren" then
-          return function(self)
-            local list = __unpackList(h.GetChildren())
-            for i = 1, #list do list[i] = __wrapObj(list[i]) end
-            return list
-          end
-        end
-        if k == "GetParent" then return function() return __wrapObj(h.GetParent()) end end
-        local v = h[k]
-        if type(v) == "function" then
-          return function(...)
-            local first = select(1, ...)
-            if first == w then return v(select(2, ...)) end
-            return v(...)
-          end
-        end
-        return v
-      end
-    })
-    return w
-  end
-  local __rawGame = sandbox.game
-  local __wrappedGame
-  __wrappedGame = __rawGame and setmetatable({}, {
-    __index = function(_, k)
-      if k == "GetObjects" then
-        return function()
-          local list = __unpackList(__rawGame.GetObjects())
-          for i = 1, #list do list[i] = __wrapObj(list[i]) end
-          return list
-        end
-      end
-      if k == "GetObjectsByTag" then
-        return function(self, tag)
-          local a = (self == __wrappedGame) and tag or self
-          local list = __unpackList(__rawGame.GetObjectsByTag(a))
-          for i = 1, #list do list[i] = __wrapObj(list[i]) end
-          return list
-        end
-      end
-      if k == "GetObject" or k == "FindObjectByTag" or k == "GetPlayer" or k == "Spawn" then
-        return function(...)
-          local first = select(1, ...)
-          if first == __wrappedGame then return __wrapObj(__rawGame[k](select(2, ...))) end
-          return __wrapObj(__rawGame[k](...))
-        end
-      end
-      local v = __rawGame[k]
-      if type(v) == "function" then
-        return function(...)
-          local first = select(1, ...)
-          if first == __wrappedGame then return v(select(2, ...)) end
-          return v(...)
-        end
-      end
-      return v
-    end
-  }) or nil
-  local __rawScript = sandbox.script
-  local __wrappedScript = __rawScript and setmetatable({}, {
-    __index = function(_, k)
-      if k == "object" then return __wrapObj(__rawScript.object) end
-      return __rawScript[k]
-    end
-  }) or nil
-  local env = setmetatable({}, {
-    __index = function(_, k)
-      if k == "game" and __wrappedGame then return __wrappedGame end
-      if k == "script" and __wrappedScript then return __wrappedScript end
-      local v = sandbox[k]
-      if v ~= nil then return v end
-      return base[k]
-    end
-  })
-  setfenv(chunk, env)
-  chunk()
-  local hooks = {}
-  local names = {"Start","Update","FixedUpdate","OnCollision","OnTrigger","OnKeyDown","OnKeyUp","OnActionPressed","OnDestroy"}
-  for _, n in ipairs(names) do
-    local fn = rawget(env, n)
-    if type(fn) == "function" then hooks[n] = fn end
-  end
-  return hooks, env
-end
-\`;
-
       try {
-        const { LuauState, Mutable, InternalLuauWasmModule } = await import('./vendor/luau/index.js');
-        try { InternalLuauWasmModule.options?.set('LUA_INTEROP_CORE_SILENCE_WARNINGS', true); } catch {}
-        const withColon = (obj, useMutable = false) => {
-          const target = useMutable ? Mutable(obj) : obj;
-          for (const k of Object.keys(obj)) {
-            const v = obj[k];
-            if (typeof v === 'function') {
-              const wrapped = (...args) => (args.length > 0 && args[0] === target ? v(...args.slice(1)) : v(...args));
-              if (useMutable) target.set(k, wrapped);
-              else target[k] = wrapped;
-            }
-          }
-          return target;
-        };
+        ${buildStandalonePrismScriptVmSource()}
 
         const inputMap = Array.isArray(SCENE.inputMap) ? SCENE.inputMap : [];
         const mouseButtons = new Set();
@@ -2500,6 +2399,11 @@ end
         const srvHandlers = new Map(), cliHandlers = new Map();
         const toServer = [], toClient = [];
         const velMap = new Map();
+        const timeTable = { deltaTime: 0.016, elapsed: 0, frame: 0, fps: 60 };
+        const modulesByName = new Map();
+        for (const sc of scripts) {
+          if (sc.bytecode) modulesByName.set(sc.name, sc.bytecode);
+        }
 
         window.addEventListener('keydown', (e) => {
           const code = e.code || e.key;
@@ -2510,10 +2414,7 @@ end
         });
         window.addEventListener('keyup', (e) => {
           const code = e.code || e.key;
-          if (code) {
-            keys.delete(code);
-            pendingUp.push(code);
-          }
+          if (code) { keys.delete(code); pendingUp.push(code); }
           if (e.key) keys.delete(e.key.toLowerCase());
         });
         window.addEventListener('mousedown', (e) => mouseButtons.add(e.button));
@@ -2522,7 +2423,7 @@ end
         window.addEventListener('blur', () => { keys.clear(); mouseButtons.clear(); });
 
         const getActionStrength = (name) => {
-          const entry = inputMap.find((a) => a.name === name);
+          const entry = inputMap.find((a) => a.name === name || a.action === name);
           if (!entry) return 0;
           const dz = Math.max(0.02, Math.min(0.9, entry.deadzone || 0.15));
           const gps = typeof navigator.getGamepads === 'function' ? Array.from(navigator.getGamepads()).filter(Boolean) : [];
@@ -2547,7 +2448,7 @@ end
           }
           return best;
         };
-        const isActionPressed = (name) => getActionStrength(name) > 0.1;
+        const isActionPressed = (n) => getActionStrength(n) > 0.1;
         const getAxis = (neg, pos) => Math.max(-1, Math.min(1, getActionStrength(pos) - getActionStrength(neg)));
         const getVector = (nx, px, ny, py) => {
           let x = getAxis(nx, px), y = getAxis(ny, py);
@@ -2556,94 +2457,61 @@ end
           return { x, y };
         };
 
-        const readC = (o, k) => (o && typeof o.get === 'function' ? Number(o.get(k)) || 0 : Number(o && o[k]) || 0);
+        const readC = (o, k) => Number(o && o[k]) || 0;
         const makeVec2 = (x = 0, y = 0) => {
           const vx = Number(x)||0, vy = Number(y)||0, mag = Math.hypot(vx, vy);
-          return withColon({
+          return {
             x: vx, y: vy, magnitude: mag,
             normalized: () => (mag > 1e-6 ? makeVec2(vx / mag, vy / mag) : makeVec2(0, 0)),
             distance: (o) => Math.hypot(vx - readC(o, 'x'), vy - readC(o, 'y')),
             dot: (o) => vx * readC(o, 'x') + vy * readC(o, 'y'),
             lerp: (o, t) => makeVec2(vx + (readC(o, 'x') - vx) * (Number(t)||0), vy + (readC(o, 'y') - vy) * (Number(t)||0)),
-          });
+          };
         };
         const makeVec3 = (x = 0, y = 0, z = 0) => {
           const vx = Number(x)||0, vy = Number(y)||0, vz = Number(z)||0, mag = Math.hypot(vx, vy, vz);
-          return withColon({
+          return {
             x: vx, y: vy, z: vz, magnitude: mag,
             normalized: () => (mag > 1e-6 ? makeVec3(vx / mag, vy / mag, vz / mag) : makeVec3(0, 0, 0)),
             distance: (o) => Math.hypot(vx - readC(o, 'x'), vy - readC(o, 'y'), vz - readC(o, 'z')),
             dot: (o) => vx * readC(o, 'x') + vy * readC(o, 'y') + vz * readC(o, 'z'),
             cross: (o) => { const ox = readC(o,'x'), oy = readC(o,'y'), oz = readC(o,'z'); return makeVec3(vy*oz-vz*oy, vz*ox-vx*oz, vx*oy-vy*ox); },
             lerp: (o, t) => { const k = Number(t)||0; return makeVec3(vx+(readC(o,'x')-vx)*k, vy+(readC(o,'y')-vy)*k, vz+(readC(o,'z')-vz)*k); },
-          });
+          };
         };
-
         const findObj = (q) => (SCENE.objects || []).find((o) => o.id === q || o.name === q);
         const findUi = (q) => (SCENE.uiNodes || []).find((u) => u.id === q || u.name === q);
-        const safeJson = (v, depth = 0, seen = null) => {
-          if (v === null || v === undefined) return v;
-          const t = typeof v;
-          if (t === 'number' || t === 'string' || t === 'boolean') return v;
-          if (t !== 'object' || depth > 16) return undefined;
-          const tr = seen || new WeakSet();
-          if (tr.has(v)) return undefined;
-          tr.add(v);
-          if (typeof v.keys === 'function' && typeof v.get === 'function') {
-            try {
-              const plain = {};
-              let c = 0;
-              for (const k of v.keys()) {
-                if (c++ >= 256) break;
-                const val = safeJson(v.get(k), depth + 1, tr);
-                if (val !== undefined) plain[String(k)] = val;
-              }
-              return plain;
-            } catch { return {}; }
-          }
-          if (Array.isArray(v)) return v.slice(0, 256).map((x) => safeJson(x, depth + 1, tr));
-          const out = {};
-          let c = 0;
-          for (const k of Object.keys(v)) {
-            if (c++ >= 256) break;
-            const val = safeJson(v[k], depth + 1, tr);
-            if (val !== undefined) out[k] = val;
-          }
-          return out;
-        };
-        const packList = (arr) => { const o = { n: arr.length }; for (let i = 0; i < arr.length; i++) o['_' + (i + 1)] = arr[i]; return o; };
-
         const makeHandle = (id) => {
           const obj = findObj(id);
           if (!obj) return null;
           if (!obj.position) obj.position = [0, 0, 0];
           if (!obj.rotation) obj.rotation = [0, 0, 0];
           if (!obj.scale) obj.scale = [1, 1, 1];
-          return withColon({
+          return {
             id: obj.id, name: obj.name, kind: obj.kind || 'mesh',
             GetName: () => obj.name,
             GetKind: () => obj.kind || 'mesh',
             GetParent: () => (obj.parentId ? makeHandle(obj.parentId) : null),
-            GetChildren: () => packList((SCENE.objects || []).filter((o) => o.parentId === obj.id).map((o) => makeHandle(o.id))),
+            GetChildren: () => (SCENE.objects || []).filter((o) => o.parentId === obj.id).map((o) => makeHandle(o.id)),
             HasTag: (tag) => Array.isArray(obj.tags) && obj.tags.includes(String(tag)),
             Destroy: () => { const i = SCENE.objects.findIndex((o) => o.id === obj.id); if (i !== -1) SCENE.objects.splice(i, 1); },
-            GetPosition: () => ({ x: obj.position[0], y: obj.position[1], z: obj.position[2] }),
+            GetPosition: () => makeVec3(obj.position[0], obj.position[1], obj.position[2]),
             SetPosition: (x, y, z) => { obj.position = [Number(x)||0, Number(y)||0, Number(z)||0]; },
-            GetPosition2D: () => ({ x: obj.position[0], y: obj.position[1] }),
+            GetPosition2D: () => makeVec2(obj.position[0], obj.position[1]),
             SetPosition2D: (x, y) => { obj.position[0] = Number(x)||0; obj.position[1] = Number(y)||0; },
-            Move: (dx, dy, dz) => { obj.position[0] += Number(dx)||0; obj.position[1] += Number(dy)||0; obj.position[2] += Number(dz)||0; },
-            GetRotation: () => ({ x: obj.rotation[0], y: obj.rotation[1], z: obj.rotation[2] }),
+            Move: (dx, dy, dz = 0) => { obj.position[0] += Number(dx)||0; obj.position[1] += Number(dy)||0; obj.position[2] += Number(dz)||0; },
+            GetRotation: () => makeVec3(obj.rotation[0], obj.rotation[1], obj.rotation[2]),
             SetRotation: (rx, ry, rz) => { obj.rotation = [Number(rx)||0, Number(ry)||0, Number(rz)||0]; },
             Rotate: (dx, dy, dz) => { obj.rotation[0] += Number(dx)||0; obj.rotation[1] += Number(dy)||0; obj.rotation[2] += Number(dz)||0; },
-            GetScale: () => ({ x: obj.scale[0], y: obj.scale[1], z: obj.scale[2] }),
+            GetScale: () => makeVec3(obj.scale[0], obj.scale[1], obj.scale[2]),
             SetScale: (sx, sy, sz) => { obj.scale = [Number(sx)||1, Number(sy)||1, Number(sz)||1]; },
-            GetForward: () => { const ry = obj.rotation[1] || 0; return { x: -Math.sin(ry), y: 0, z: -Math.cos(ry) }; },
+            GetForward: () => { const ry = obj.rotation[1] || 0; return makeVec3(-Math.sin(ry), 0, -Math.cos(ry)); },
             LookAt: (tx, ty, tz) => { obj.rotation[1] = Math.atan2(-(Number(tx)-obj.position[0]), -(Number(tz)-obj.position[2])); },
             SetVisible: (v) => { obj.visible = Boolean(v); },
             ApplyImpulse: (vx, vy, vz) => { const cur = velMap.get(obj.id) || [0,0,0]; velMap.set(obj.id, [cur[0]+(Number(vx)||0), cur[1]+(Number(vy)||0), cur[2]+(Number(vz)||0)]); },
             SetVelocity: (vx, vy, vz) => { velMap.set(obj.id, [Number(vx)||0, Number(vy)||0, Number(vz)||0]); },
-            GetVelocity: () => { const c = velMap.get(obj.id) || [0,0,0]; return { x: c[0], y: c[1], z: c[2] }; },
-            MoveAndCollide: (dx, dy, dz) => { obj.position[0] += Number(dx)||0; obj.position[1] += Number(dy)||0; obj.position[2] += Number(dz)||0; return { hit: false, otherId: '', grounded: obj.position[1] <= 0.01 }; },
+            GetVelocity: () => { const c = velMap.get(obj.id) || [0,0,0]; return makeVec3(c[0], c[1], c[2]); },
+            MoveAndCollide: (dx, dy, dz = 0) => { obj.position[0] += Number(dx)||0; obj.position[1] += Number(dy)||0; obj.position[2] += Number(dz)||0; return { hit: false, otherId: '', grounded: obj.position[1] <= 0.01 }; },
             IsGrounded: () => obj.position[1] <= 0.01,
             IsColliding: () => false,
             SetColor: (hex) => { obj.color = String(hex); },
@@ -2655,162 +2523,187 @@ end
             SetUIVisible: (v) => { const n = findUi(obj.id); if (n) n.visible = Boolean(v); },
             SetFOV: (fov) => { const c = (SCENE.cameras || []).find((x) => x.id === obj.id); if (c) c.fov = Number(fov)||50; },
             SetActiveCamera: () => { SCENE.activeCameraId = obj.id; },
-            PlayAnimation: (actionId, speed = 1, loop = true) => { window.__PRISM_MECANIM__?.playClip?.(String(actionId), speed, loop); },
-            SetAnimatorFloat: (param, val) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(param), Number(val)||0); },
-            GetAnimatorFloat: (param) => Number(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(param)) ?? 0),
-            SetAnimatorInt: (param, val) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(param), Math.round(Number(val)||0)); },
-            GetAnimatorInt: (param) => Math.round(Number(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(param)) ?? 0)),
-            SetAnimatorBool: (param, val) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(param), Boolean(val)); },
-            GetAnimatorBool: (param) => Boolean(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(param))),
-            SetAnimatorTrigger: (param) => { window.__PRISM_MECANIM__?.setTrigger?.(obj.id, String(param)); },
-            ResetAnimatorTrigger: (param) => { window.__PRISM_MECANIM__?.resetTrigger?.(obj.id, String(param)); },
-            GetAnimatorState: (layerIdx = 0) => window.__PRISM_MECANIM__?.getState?.(obj.id, Number(layerIdx)||0) || '',
-            SetBoneRotation: (boneIdOrSlot, rx, ry, rz) => { window.__PRISM_MECANIM__?.setBonePose?.(obj.id, String(boneIdOrSlot), { rotation: [Number(rx)||0, Number(ry)||0, Number(rz)||0] }); },
-            GetBoneRotation: (boneIdOrSlot) => { const r = window.__PRISM_MECANIM__?.getBonePose?.(obj.id, String(boneIdOrSlot)) || [0,0,0]; return { x: r[0], y: r[1], z: r[2] }; },
-            SetBonePosition: (boneIdOrSlot, px, py, pz) => { window.__PRISM_MECANIM__?.setBonePose?.(obj.id, String(boneIdOrSlot), { position: [Number(px)||0, Number(py)||0, Number(pz)||0] }); },
-            SetBoneScale: (boneIdOrSlot, sx, sy, sz) => { window.__PRISM_MECANIM__?.setBonePose?.(obj.id, String(boneIdOrSlot), { scale: [Number(sx)||1, Number(sy)||1, Number(sz)||1] }); },
-            SetIKTarget: (cid, x, y, z, w) => { window.__PRISM_MECANIM__?.setIKTarget?.(obj.id, String(cid), [Number(x)||0, Number(y)||0, Number(z)||0], w !== undefined ? Number(w) : 1, true); },
-            SetIKWeight: (cid, w) => { window.__PRISM_MECANIM__?.setIKTarget?.(obj.id, String(cid), undefined, Number(w)||0); },
+            PlayAnimation: (id, speed = 1, loop = true) => { window.__PRISM_MECANIM__?.playClip?.(String(id), speed, loop); },
+            SetAnimatorFloat: (p, v) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(p), Number(v)||0); },
+            GetAnimatorFloat: (p) => Number(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(p)) ?? 0),
+            SetAnimatorBool: (p, v) => { window.__PRISM_MECANIM__?.setParam?.(obj.id, String(p), Boolean(v)); },
+            GetAnimatorBool: (p) => Boolean(window.__PRISM_MECANIM__?.getParam?.(obj.id, String(p))),
+            SetAnimatorTrigger: (p) => { window.__PRISM_MECANIM__?.setTrigger?.(obj.id, String(p)); },
+            SetBoneRotation: (b, rx, ry, rz) => { window.__PRISM_MECANIM__?.setBonePose?.(obj.id, String(b), { rotation: [Number(rx)||0, Number(ry)||0, Number(rz)||0] }); },
+            SetIKTarget: (cid, x, y, z, w = 1) => { window.__PRISM_MECANIM__?.setIKTarget?.(obj.id, String(cid), [Number(x)||0, Number(y)||0, Number(z)||0], Number(w), true); },
             SetLookAt: (x, y, z, w = 1) => { window.__PRISM_MECANIM__?.setLookAt?.(obj.id, { targetPos: [Number(x)||0, Number(y)||0, Number(z)||0], targetObjectId: null, weight: Number(w)||0, enabled: Number(w) > 0 }); },
-            SetFingerPose: (side, pose) => { window.__PRISM_MECANIM__?.setFingerPose?.(obj.id, String(side), safeJson(pose)); },
-            SetFootGrounding: (enabled, w) => { window.__PRISM_MECANIM__?.setFootGrounding?.(obj.id, Boolean(enabled), w !== undefined ? Number(w) : undefined); },
-            SetRootMotion: (enabled) => { window.__PRISM_MECANIM__?.setRootMotion?.(obj.id, Boolean(enabled)); },
-          }, true);
+            SetFootGrounding: (en, w) => { window.__PRISM_MECANIM__?.setFootGrounding?.(obj.id, Boolean(en), w); },
+            SetRootMotion: (en) => { window.__PRISM_MECANIM__?.setRootMotion?.(obj.id, Boolean(en)); },
+          };
         };
 
-        const serverVm = await LuauState.createAsync({});
-        const clientVm = await LuauState.createAsync({});
-        const serverRunner = (await serverVm.loadstring(ISOLATED_RUNNER_LUA, '__prism_srv_runner', true)())[0];
-        const clientRunner = (await clientVm.loadstring(ISOLATED_RUNNER_LUA, '__prism_cli_runner', true)())[0];
+        const makeVm = (runContext) => {
+          const vm = createPrismScriptVm({
+            resolveModule: (_from, spec) => {
+              const clean = String(spec || '').replace(/^\\.\\//, '');
+              const cands = [clean, clean.endsWith('.ps') ? clean : clean + '.ps'];
+              for (const k of cands) {
+                const ex = vm.getModuleExports(k);
+                if (ex) return ex;
+                const mod = modulesByName.get(k);
+                if (mod) return vm.runModule(mod).exports;
+              }
+              return null;
+            },
+            onEvent: (name, fn) => {
+              const l = customHandlers.get(name) || [];
+              l.push({ fn });
+              customHandlers.set(name, l);
+            },
+            emitEvent: (name, args) => { customQueue.push({ n: name, p: args[0] }); },
+          });
+          vm.defineGlobal('Time', timeTable, true);
+          vm.defineGlobal('Vector2', { new: makeVec2, zero: makeVec2(0,0), one: makeVec2(1,1) }, true);
+          vm.defineGlobal('Vector3', { new: makeVec3, zero: makeVec3(0,0,0), one: makeVec3(1,1,1), up: makeVec3(0,1,0), forward: makeVec3(0,0,-1) }, true);
+          vm.defineGlobal('Math', {
+            PI: Math.PI, abs: Math.abs, sin: Math.sin, cos: Math.cos, tan: Math.tan, atan2: Math.atan2,
+            sqrt: Math.sqrt, pow: Math.pow, floor: Math.floor, ceil: Math.ceil, round: Math.round,
+            min: Math.min, max: Math.max, clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)),
+            lerp: (a, b, t) => a + (b - a) * t,
+            random: (a, b) => a === undefined ? Math.random() : (b === undefined ? Math.random() * a : a + Math.random() * (b - a)),
+            deg: (r) => r * 180 / Math.PI, rad: (d) => d * Math.PI / 180,
+          }, true);
+          vm.defineGlobal('Input', {
+            IsKeyDown: (k) => Boolean(keys.has(k) || keys.has(String(k).replace(/^Key/, '').toLowerCase()) || (k === 'Space' && keys.has(' '))),
+            IsActionPressed: isActionPressed,
+            GetActionStrength: getActionStrength,
+            GetAxis: getAxis,
+            GetVector: getVector,
+            GetMouseDelta: () => { const d = makeVec2(mouseDx, mouseDy); mouseDx = 0; mouseDy = 0; return d; },
+            GetGamepadVector: () => makeVec2(0, 0),
+            GetMobileVector: () => makeVec3(0, 0, 0),
+          }, true);
+          vm.defineGlobal('game', {
+            GetObject: makeHandle,
+            GetObjects: () => (SCENE.objects || []).map((o) => makeHandle(o.id)),
+            GetObjectCount: () => (SCENE.objects || []).length,
+            GetEngineMode: () => SCENE.engineMode || '3d',
+            FindObjectByTag: (t) => { const o = (SCENE.objects || []).find((x) => Array.isArray(x.tags) && x.tags.includes(String(t))); return o ? makeHandle(o.id) : null; },
+            GetObjectsByTag: (t) => (SCENE.objects || []).filter((x) => Array.isArray(x.tags) && x.tags.includes(String(t))).map((x) => makeHandle(x.id)),
+            GetPlayer: () => (SCENE.playerTargetId ? makeHandle(SCENE.playerTargetId) : null),
+            Spawn: (tplId, x = 0, y = 0, z = 0) => {
+              const tpl = findObj(tplId); if (!tpl) return null;
+              const clone = JSON.parse(JSON.stringify(tpl));
+              clone.id = tpl.id + '_c_' + Math.random().toString(36).slice(2, 7);
+              clone.position = [Number(x)||0, Number(y)||0, Number(z)||0];
+              SCENE.objects.push(clone);
+              return makeHandle(clone.id);
+            },
+            Destroy: (id) => { const i = (SCENE.objects || []).findIndex((o) => o.id === id || o.name === id); if (i !== -1) SCENE.objects.splice(i, 1); },
+            EmitEvent: (n, p) => customQueue.push({ n: String(n), p }),
+            OnEvent: (n, fn) => { const cb = vm.toJsCallable(fn); if (cb) { const l = customHandlers.get(String(n)) || []; l.push({ fn: cb }); customHandlers.set(String(n), l); } },
+          }, true);
+          vm.defineGlobal('UI', {
+            SetText: (id, t) => { const n = findUi(id); if (n && n.ui2d) n.ui2d.text = String(t); },
+            GetText: (id) => { const n = findUi(id); return (n && n.ui2d && n.ui2d.text) || ''; },
+            SetValue: (id, v) => { const n = findUi(id); if (n && n.ui2d) n.ui2d.value = Number(v)||0; },
+            GetValue: (id) => { const n = findUi(id); return (n && n.ui2d && Number(n.ui2d.value)) || 0; },
+            SetVisible: (id, v) => { const n = findUi(id); if (n) n.visible = Boolean(v); },
+          }, true);
+          vm.defineGlobal('Camera', {
+            GetActive: () => SCENE.activeCameraId || '',
+            SetActive: (id) => { const c = (SCENE.cameras || []).find((x) => x.id === id || x.name === id); if (c) SCENE.activeCameraId = c.id; },
+            SetFOV: (id, fov) => { const c = (SCENE.cameras || []).find((x) => x.id === id || x.name === id); if (c) c.fov = Number(fov)||50; },
+            Shake: () => {},
+          }, true);
+          vm.defineGlobal('Physics', { Raycast: () => null, GetTerrainHeight: () => 0, ApplyImpulse: (id,x,y,z) => { const h = makeHandle(id); if (h) h.ApplyImpulse(x,y,z); }, SetVelocity: (id,x,y,z) => { const h = makeHandle(id); if (h) h.SetVelocity(x,y,z); } }, true);
+          vm.defineGlobal('Animation', {
+            Play: (id, s = 1, l = true) => { window.__PRISM_MECANIM__?.playClip?.(String(id), s, l); },
+            Stop: () => { window.__PRISM_MECANIM__?.stopClip?.(); },
+            SetFloat: (t, p, v) => { window.__PRISM_MECANIM__?.setParam?.(t || SCENE.playerTargetId || '', String(p), Number(v)||0); },
+            SetBool: (t, p, v) => { window.__PRISM_MECANIM__?.setParam?.(t || SCENE.playerTargetId || '', String(p), Boolean(v)); },
+            SetTrigger: (t, p) => { window.__PRISM_MECANIM__?.setTrigger?.(t || SCENE.playerTargetId || '', String(p)); },
+          }, true);
+          vm.defineGlobal('Character', { GetPlayer: () => (SCENE.playerTargetId ? makeHandle(SCENE.playerTargetId) : null), SetExpression: () => {}, SetFootGrounding: () => {}, SetRootMotion: () => {} }, true);
+          vm.defineGlobal('VFX', { Burst: () => {}, SetActive: () => {}, SetRate: () => {}, SetColor: () => {}, SetPostFx: () => {}, SetBloom: () => {}, SetFog: () => {} }, true);
+          vm.defineGlobal('Audio', { Play: () => {}, Stop: () => {}, SetMasterVolume: () => {} }, true);
+          vm.defineGlobal('World', { SetFog: () => {}, SetBloom: () => {}, SetExposure: () => {} }, true);
+          vm.defineGlobal('Prism', {
+            RunContext: runContext,
+            Remote: {
+              FireServer: (n, p) => { if (runContext !== 'server') toServer.push({ n: String(n), p }); },
+              OnServerEvent: (n, fn) => { const cb = vm.toJsCallable(fn); if (runContext !== 'client' && cb) { const l = srvHandlers.get(String(n)) || []; l.push({ fn: cb }); srvHandlers.set(String(n), l); } },
+              FireClient: (n, p) => { if (runContext !== 'client') toClient.push({ n: String(n), p }); },
+              OnClientEvent: (n, fn) => { const cb = vm.toJsCallable(fn); if (runContext !== 'server' && cb) { const l = cliHandlers.get(String(n)) || []; l.push({ fn: cb }); cliHandlers.set(String(n), l); } },
+            },
+          }, true);
+          vm.defineGlobal('print', (...a) => console.log('[PS]', ...a.map((x) => vm.format(x))), true);
+          vm.defineGlobal('warn', (...a) => console.warn('[PS]', ...a.map((x) => vm.format(x))), true);
+          vm.defineGlobal('error', (...a) => console.error('[PS]', ...a.map((x) => vm.format(x))), true);
+          vm.defineGlobal('typeof', vm.typeOf, true);
+          vm.defineGlobal('str', vm.format, true);
+          vm.defineGlobal('num', (v, fb = 0) => { const n = Number(v); return Number.isFinite(n) ? n : fb; }, true);
+          vm.defineGlobal('bool', (v) => Boolean(v), true);
+          vm.defineGlobal('len', (v) => v == null ? 0 : (typeof v === 'string' || Array.isArray(v) ? v.length : (typeof v === 'object' ? Object.keys(v).length : 0)), true);
+          vm.defineGlobal('parseJson', (t) => JSON.parse(String(t)), true);
+          vm.defineGlobal('toJson', (v) => JSON.stringify(v), true);
+          return vm;
+        };
 
+        const serverVm = makeVm('server');
+        const clientVm = makeVm('client');
         const insts = [];
+
         for (const sc of scripts) {
           const isSrv = sc.runContext === 'server';
           const vm = isSrv ? serverVm : clientVm;
-          const runner = isSrv ? serverRunner : clientRunner;
-          const timeTable = Mutable({ deltaTime: 0.016, elapsed: 0, frame: 0 });
-          const inst = { sc, vm, timeTable, timers: [], started: false, error: null, hooks: {} };
-          const remoteApi = withColon({
-            FireServer: (n, p) => { if (!isSrv) toServer.push({ n: String(n), p: safeJson(p) }); },
-            OnServerEvent: (n, fn) => { if (sc.runContext !== 'client' && typeof fn === 'function') { const l = srvHandlers.get(String(n)) || []; l.push({ inst, fn }); srvHandlers.set(String(n), l); } },
-            FireClient: (n, p) => { if (sc.runContext !== 'client') toClient.push({ n: String(n), p: safeJson(p) }); },
-            OnClientEvent: (n, fn) => { if (!isSrv && typeof fn === 'function') { const l = cliHandlers.get(String(n)) || []; l.push({ inst, fn }); cliHandlers.set(String(n), l); } },
+          const inst = { sc, vm, env: new Map(), timers: [], started: false, error: null, hooks: {} };
+          inst.env.set('script', { id: sc.id, name: sc.name, runContext: sc.runContext, objectId: sc.targetObjectId, object: sc.targetObjectId ? makeHandle(sc.targetObjectId) : null });
+          inst.env.set('print', (...a) => console.log('[PS:' + sc.name + ']', ...a.map((x) => vm.format(x))));
+          inst.env.set('warn', (...a) => console.warn('[PS:' + sc.name + ']', ...a.map((x) => vm.format(x))));
+          inst.env.set('task', {
+            delay: (sec, fn) => {
+              const cb = vm.toJsCallable(fn, inst.env);
+              if (!cb) return null;
+              const entry = { remaining: Math.max(0, Number(sec)||0), cancelled: false, fn: cb };
+              inst.timers.push(entry);
+              return { cancel: () => { entry.cancelled = true; } };
+            },
           });
-          const env = {
-            print: (...a) => console.log('[Luau:' + sc.name + ']', ...a),
-            warn: (...a) => console.warn('[Luau:' + sc.name + ']', ...a),
-            Time: timeTable,
-            Vector2: withColon({ new: makeVec2 }),
-            Vector3: withColon({ new: makeVec3 }),
-            Input: withColon({
-              IsKeyDown: (k) => Boolean(keys.has(k) || keys.has(String(k).replace(/^Key/, '').toLowerCase()) || (k === 'Space' && keys.has(' '))),
-              IsActionPressed: isActionPressed,
-              GetActionStrength: getActionStrength,
-              GetAxis: getAxis,
-              GetVector: getVector,
-              GetMouseDelta: () => { const d = { x: mouseDx, y: mouseDy }; mouseDx = 0; mouseDy = 0; return d; },
-              GetGamepadVector: () => ({ x: 0, y: 0 }),
-              GetMobileVector: () => ({ x: 0, y: 0, vertical: 0 }),
-            }),
-            game: withColon({
-              GetObject: makeHandle,
-              GetObjects: () => packList((SCENE.objects || []).map((o) => makeHandle(o.id))),
-              GetObjectCount: () => (SCENE.objects || []).length,
-              GetEngineMode: () => SCENE.engineMode || '3d',
-              FindObjectByTag: (t) => { const o = (SCENE.objects || []).find((x) => Array.isArray(x.tags) && x.tags.includes(String(t))); return o ? makeHandle(o.id) : null; },
-              GetObjectsByTag: (t) => packList((SCENE.objects || []).filter((x) => Array.isArray(x.tags) && x.tags.includes(String(t))).map((x) => makeHandle(x.id))),
-              GetPlayer: () => (SCENE.playerTargetId ? makeHandle(SCENE.playerTargetId) : null),
-              Spawn: (tplId, x = 0, y = 0, z = 0) => {
-                const tpl = findObj(tplId); if (!tpl) return null;
-                const clone = JSON.parse(JSON.stringify(tpl));
-                clone.id = tpl.id + '_c_' + Math.random().toString(36).slice(2, 7);
-                clone.position = [Number(x)||0, Number(y)||0, Number(z)||0];
-                SCENE.objects.push(clone);
-                return makeHandle(clone.id);
-              },
-              Destroy: (id) => { const i = (SCENE.objects || []).findIndex((o) => o.id === id || o.name === id); if (i !== -1) SCENE.objects.splice(i, 1); },
-              EmitEvent: (n, p) => customQueue.push({ n: String(n), p: safeJson(p) }),
-              OnEvent: (n, fn) => { if (typeof fn === 'function') { const l = customHandlers.get(String(n)) || []; l.push({ inst, fn }); customHandlers.set(String(n), l); } },
-            }),
-            UI: withColon({
-              SetText: (id, t) => { const n = findUi(id); if (n && n.ui2d) n.ui2d.text = String(t); },
-              GetText: (id) => { const n = findUi(id); return (n && n.ui2d && n.ui2d.text) || ''; },
-              SetValue: (id, v) => { const n = findUi(id); if (n && n.ui2d) n.ui2d.value = Number(v)||0; },
-              GetValue: (id) => { const n = findUi(id); return (n && n.ui2d && Number(n.ui2d.value)) || 0; },
-              SetVisible: (id, v) => { const n = findUi(id); if (n) n.visible = Boolean(v); },
-            }),
-            Camera: withColon({
-              GetActive: () => SCENE.activeCameraId || '',
-              SetActive: (id) => { const c = (SCENE.cameras || []).find((x) => x.id === id || x.name === id); if (c) SCENE.activeCameraId = c.id; },
-              SetFOV: (id, fov) => { const c = (SCENE.cameras || []).find((x) => x.id === id || x.name === id); if (c) c.fov = Number(fov)||50; },
-              Shake: () => {},
-            }),
-            Physics: withColon({ Raycast: () => null, GetTerrainHeight: () => 0 }),
-            Audio: withColon({ Play: () => {}, Stop: () => {}, SetMasterVolume: () => {} }),
-            Animation: withColon({
-              Play: (id, speed = 1, loop = true) => { window.__PRISM_MECANIM__?.playClip?.(String(id), speed, loop); },
-              Stop: () => { window.__PRISM_MECANIM__?.stopClip?.(); },
-              SetFrame: (id, f) => { window.__PRISM_MECANIM__?.setFrame?.(String(id), Number(f)||0); },
-              GetFrame: () => window.__PRISM_MECANIM__?.getFrame?.() ?? 0,
-              SetFloat: (t, p, v) => { window.__PRISM_MECANIM__?.setParam?.(t || SCENE.playerTargetId || '', String(p), Number(v)||0); },
-              SetBool: (t, p, v) => { window.__PRISM_MECANIM__?.setParam?.(t || SCENE.playerTargetId || '', String(p), Boolean(v)); },
-              SetTrigger: (t, p) => { window.__PRISM_MECANIM__?.setTrigger?.(t || SCENE.playerTargetId || '', String(p)); },
-              ResetTrigger: (t, p) => { window.__PRISM_MECANIM__?.resetTrigger?.(t || SCENE.playerTargetId || '', String(p)); },
-              GetState: (t, l = 0) => window.__PRISM_MECANIM__?.getState?.(t || SCENE.playerTargetId || '', Number(l)||0) || '',
-              SetBoneRotation: (t, b, rx, ry, rz) => { window.__PRISM_MECANIM__?.setBonePose?.(t || SCENE.playerTargetId || '', String(b), { rotation: [Number(rx)||0, Number(ry)||0, Number(rz)||0] }); },
-              SetIKTarget: (t, cid, x, y, z, w = 1) => { window.__PRISM_MECANIM__?.setIKTarget?.(t || SCENE.playerTargetId || '', String(cid), [Number(x)||0, Number(y)||0, Number(z)||0], Number(w)||0, true); },
-              SetLookAt: (t, x, y, z, w = 1) => { window.__PRISM_MECANIM__?.setLookAt?.(t || SCENE.playerTargetId || '', { targetPos: [Number(x)||0, Number(y)||0, Number(z)||0], targetObjectId: null, weight: Number(w)||0, enabled: Number(w) > 0 }); },
-            }),
-            World: withColon({ SetFog: () => {}, SetBloom: () => {}, SetExposure: () => {} }),
-            task: withColon({
-              delay: (sec, fn) => {
-                if (typeof fn !== 'function') return null;
-                const entry = { remaining: Math.max(0, Number(sec)||0), cancelled: false, fn };
-                inst.timers.push(entry);
-                return withColon({ cancel: () => { entry.cancelled = true; } });
-              },
-            }),
-            Prism: { RunContext: sc.runContext, Remote: remoteApi },
-            Orvia: { RunContext: sc.runContext, Remote: remoteApi },
-            script: { id: sc.id, name: sc.name, runContext: sc.runContext, objectId: sc.targetObjectId, object: sc.targetObjectId ? makeHandle(sc.targetObjectId) : null },
-          };
-
-          try {
-            const chunk = vm.loadstring(String(sc.source || '').replace(/\\r\\n?/g, '\\n'), sc.name || 'script.luau', true);
-            const res = await runner(chunk, env);
-            const exp = Array.isArray(res) ? res[0] : res;
-            const get = (k) => exp && (typeof exp.get === 'function' ? exp.get(k) : exp[k]);
-            inst.hooks = {
-              Start: get('Start'), Update: get('Update'), FixedUpdate: get('FixedUpdate'),
-              OnKeyDown: get('OnKeyDown'), OnKeyUp: get('OnKeyUp'), OnActionPressed: get('OnActionPressed'),
-              OnDestroy: get('OnDestroy'),
-            };
-          } catch (err) {
-            inst.error = err && err.message ? err.message : String(err);
+          if (!sc.bytecode) {
+            inst.error = sc.compileError || 'Script inválido.';
             showErrBanner(sc.name + ': ' + inst.error);
+          } else {
+            try {
+              const res = vm.runModule(sc.bytecode, inst.env);
+              const pick = (k) => { const v = inst.env.get(k) ?? res.exports[k]; return vm.isClosure(v) ? v : null; };
+              inst.hooks = {
+                Start: pick('Start'), Update: pick('Update'), FixedUpdate: pick('FixedUpdate'),
+                OnKeyDown: pick('OnKeyDown'), OnKeyUp: pick('OnKeyUp'), OnActionPressed: pick('OnActionPressed'),
+                OnDestroy: pick('OnDestroy'),
+              };
+            } catch (err) {
+              inst.error = err && err.message ? err.message : String(err);
+              showErrBanner(sc.name + ': ' + inst.error);
+            }
           }
           insts.push(inst);
         }
 
-        const safeCall = async (inst, fn, args) => {
+        const safeCall = (inst, fn, args) => {
           if (!fn || inst.error) return;
-          try { await fn(...args); }
+          try { inst.vm.callClosure(fn, args, inst.env); }
           catch (err) {
             inst.error = err && err.message ? err.message : String(err);
             showErrBanner(inst.sc.name + ': ' + inst.error);
           }
         };
 
-        for (const i of insts) { i.started = true; await safeCall(i, i.hooks.Start, []); }
-        window.addEventListener('beforeunload', () => { for (const i of insts) { if (i.hooks.OnDestroy && !i.error) try { i.hooks.OnDestroy(); } catch {} } });
+        for (const i of insts) { i.started = true; safeCall(i, i.hooks.Start, []); }
+        window.addEventListener('beforeunload', () => { for (const i of insts) { if (i.hooks.OnDestroy && !i.error) safeCall(i, i.hooks.OnDestroy, []); } });
 
         let elapsed = 0, frame = 0, fixedAccum = 0, last = performance.now();
-        const loop = async () => {
+        const loop = () => {
           const now = performance.now();
           const dt = Math.min(0.05, Math.max(0.001, (now - last) / 1000));
           last = now; elapsed += dt; frame++; fixedAccum += dt;
+          timeTable.deltaTime = dt; timeTable.elapsed = elapsed; timeTable.frame = frame; timeTable.fps = Math.round(1 / dt);
 
-          // Simple kinematic velocity integration for objects moved via ApplyImpulse/SetVelocity
           for (const [id, v] of velMap.entries()) {
             const o = findObj(id);
             if (o && o.position) {
@@ -2819,42 +2712,39 @@ end
               o.position[2] += v[2] * dt;
             }
           }
-
-          while (toServer.length) { const m = toServer.shift(); for (const h of (srvHandlers.get(m.n) || [])) await safeCall(h.inst, h.fn, [m.p]); }
-          while (toClient.length) { const m = toClient.shift(); for (const h of (cliHandlers.get(m.n) || [])) await safeCall(h.inst, h.fn, [m.p]); }
-          while (customQueue.length) { const ev = customQueue.shift(); for (const h of (customHandlers.get(ev.n) || [])) await safeCall(h.inst, h.fn, [ev.p]); }
-          while (pendingDown.length) { const k = pendingDown.shift(); for (const i of insts) await safeCall(i, i.hooks.OnKeyDown, [k]); }
-          while (pendingUp.length) { const k = pendingUp.shift(); for (const i of insts) await safeCall(i, i.hooks.OnKeyUp, [k]); }
+          while (toServer.length) { const m = toServer.shift(); for (const h of (srvHandlers.get(m.n) || [])) { try { h.fn(m.p); } catch {} } }
+          while (toClient.length) { const m = toClient.shift(); for (const h of (cliHandlers.get(m.n) || [])) { try { h.fn(m.p); } catch {} } }
+          while (customQueue.length) { const ev = customQueue.shift(); for (const h of (customHandlers.get(ev.n) || [])) { try { h.fn(ev.p); } catch {} } }
+          while (pendingDown.length) { const k = pendingDown.shift(); for (const i of insts) safeCall(i, i.hooks.OnKeyDown, [k]); }
+          while (pendingUp.length) { const k = pendingUp.shift(); for (const i of insts) safeCall(i, i.hooks.OnKeyUp, [k]); }
           for (const entry of inputMap) {
-            const p = isActionPressed(entry.name);
-            if (p && !prevActions.has(entry.name)) {
-              prevActions.add(entry.name);
-              for (const i of insts) await safeCall(i, i.hooks.OnActionPressed, [entry.name]);
-            } else if (!p && prevActions.has(entry.name)) {
-              prevActions.delete(entry.name);
+            const name = entry.name || entry.action;
+            if (!name) continue;
+            const p = isActionPressed(name);
+            if (p && !prevActions.has(name)) {
+              prevActions.add(name);
+              for (const i of insts) safeCall(i, i.hooks.OnActionPressed, [name]);
+            } else if (!p && prevActions.has(name)) {
+              prevActions.delete(name);
             }
           }
-
           const runFixed = fixedAccum >= 1 / 60;
           if (runFixed) fixedAccum %= 1 / 60;
           for (const i of insts) {
-            i.timeTable.deltaTime = dt;
-            i.timeTable.elapsed = elapsed;
-            i.timeTable.frame = frame;
             for (let t = i.timers.length - 1; t >= 0; t--) {
               if (i.timers[t].cancelled) { i.timers.splice(t, 1); continue; }
               i.timers[t].remaining -= dt;
               if (i.timers[t].remaining <= 0) {
                 const fn = i.timers.splice(t, 1)[0].fn;
-                await safeCall(i, fn, []);
+                try { fn(); } catch (err) { showErrBanner(i.sc.name + ': ' + (err?.message || err)); }
               }
             }
-            if (runFixed) await safeCall(i, i.hooks.FixedUpdate, [1 / 60]);
-            await safeCall(i, i.hooks.Update, [dt]);
+            if (runFixed) safeCall(i, i.hooks.FixedUpdate, [1 / 60]);
+            safeCall(i, i.hooks.Update, [dt]);
           }
-          requestAnimationFrame(() => { void loop(); });
+          requestAnimationFrame(loop);
         };
-        requestAnimationFrame(() => { void loop(); });
+        requestAnimationFrame(loop);
       } catch (err) {
         showErrBanner(err && err.message ? err.message : String(err));
       }
@@ -2887,41 +2777,13 @@ function buildWebManifest(preset: ExportPreset): string {
   );
 }
 
-function buildServiceWorker(includeLuau = false): string {
+function buildServiceWorker(): string {
   const assets = ['./', './index.html', './project.json'];
-  if (includeLuau) {
-    assets.push(
-      './vendor/luau/index.js',
-      './vendor/luau/lib/Luau.Web.Asyncify.js',
-      './vendor/luau/lib/Luau.Web.JSPI.js',
-    );
-  }
-  return `const CACHE = 'prism-game-v2';
+  return `const CACHE = 'prism-game-v3';
 const ASSETS = ${JSON.stringify(assets)};
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS))));
 self.addEventListener('fetch', (e) => e.respondWith(caches.match(e.request).then((r) => r || fetch(e.request))));
 `;
-}
-
-async function bundleOfflineLuauVendor(zip: JSZip, prefix = ''): Promise<boolean> {
-  const files = [
-    'vendor/luau/index.js',
-    'vendor/luau/lib/Luau.Web.Asyncify.js',
-    'vendor/luau/lib/Luau.Web.JSPI.js',
-  ];
-  let copied = 0;
-  for (const rel of files) {
-    try {
-      const res = await fetch(`./${rel}`);
-      if (!res.ok) continue;
-      const buf = await res.arrayBuffer();
-      zip.file(`${prefix}${rel}`, buf);
-      copied++;
-    } catch {
-      // Ignore missing vendor file in non-browser/test contexts
-    }
-  }
-  return copied === files.length;
 }
 
 function addIcon(zip: JSZip, path: string, dataUrl: string | null) {
@@ -3366,11 +3228,7 @@ export async function runPresetExport(project: Project, preset: ExportPreset): P
   const build = getPresetBuildOptions(preset);
   const slug = safeFileName(preset.appName || project.name);
   const html = buildPlayableHtml(project, preset);
-  const hasEnabledLuau =
-    (project.luauScripts ?? []).some((s) => s?.enabled) ||
-    project.objects.some((o) => o.visible !== false && (o.luauScripts ?? []).some((s) => s?.enabled));
-
-  if (preset.platform === 'web' && !preset.web.pwaManifest && !preset.web.offlineCache && !hasEnabledLuau) {
+  if (preset.platform === 'web' && !preset.web.pwaManifest && !preset.web.offlineCache) {
     const filename = `${slug}-web.html`;
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     downloadBlob(blob, filename);
@@ -3384,13 +3242,11 @@ export async function runPresetExport(project: Project, preset: ExportPreset): P
     zip.file('index.html', html);
     if (build.includeProjectJson) zip.file('project.json', JSON.stringify(project, null, 2));
     if (preset.web.pwaManifest) zip.file('manifest.webmanifest', buildWebManifest(preset));
-    if (preset.web.offlineCache) zip.file('sw.js', buildServiceWorker(hasEnabledLuau));
-    if (hasEnabledLuau) await bundleOfflineLuauVendor(zip, '');
+    if (preset.web.offlineCache) zip.file('sw.js', buildServiceWorker());
     addIcon(zip, 'icon.png', preset.iconDataUrl);
   } else {
     zip.file('game/index.html', html);
     if (build.includeProjectJson) zip.file('game/project.json', JSON.stringify(project, null, 2));
-    if (hasEnabledLuau) await bundleOfflineLuauVendor(zip, 'game/');
     if (preset.platform === 'android') addAndroidFiles(zip, preset);
     else if (preset.platform === 'ios') addIosFiles(zip, preset);
     else addDesktopFiles(zip, preset, preset.platform);

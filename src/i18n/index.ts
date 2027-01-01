@@ -134,6 +134,7 @@ const base = {
   dockGraph: 'Graph Editor',
   dockAudio: 'Audio',
   dockProfiler: 'Debugger',
+  dockSystems: 'Systems',
   dockConsole: 'Output',
   dockShader: 'Shader Editor',
 
@@ -323,6 +324,7 @@ const pt: Partial<Record<TKey, string>> = {
   dockGraph: 'Graph Editor',
   dockAudio: 'Áudio',
   dockProfiler: 'Depurador',
+  dockSystems: 'Sistemas',
   dockConsole: 'Saída',
   dockShader: 'Editor de Shader',
 

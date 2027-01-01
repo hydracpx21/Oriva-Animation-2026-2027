@@ -95,8 +95,8 @@ export function AnimationEditorPanel() {
   const setAutoKey = useStudio((s) => s.setAutoKey);
   const mutate = useStudio((s) => s.mutate);
   const setObjectCharacter = useStudio((s) => s.setObjectCharacter);
-  const addLuauScript = useStudio((s) => s.addLuauScript);
-  const openLuauEditor = useStudio((s) => s.openLuauEditor);
+  const addPsScript = useStudio((s) => s.addPsScript);
+  const openPsEditor = useStudio((s) => s.openPsEditor);
   const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
 
@@ -637,45 +637,45 @@ export function AnimationEditorPanel() {
     else if (slot === 'jump') setObjectCharacter(targetObj.id, { enabled: true, autoAnimate: true, jumpActionId: action.id }, false);
   };
 
-  const programClipInLuau = () => {
+  const programClipInPs = () => {
     if (!targetObj) return;
     const clipName = action.name.replace(/"/g, '\\"');
     const idleName = (project?.actions.find((a) => a.id === charCfg?.idleActionId)?.name ?? action.name).replace(/"/g, '\\"');
     const walkName = (project?.actions.find((a) => a.id === charCfg?.walkActionId)?.name ?? action.name).replace(/"/g, '\\"');
     const jumpName = (project?.actions.find((a) => a.id === charCfg?.jumpActionId)?.name ?? action.name).replace(/"/g, '\\"');
-    const source = `-- Controlador de Animações (${targetObj.name})
-local currentAnim: string = ""
+    const source = `// Controlador de Animações (${targetObj.name})
+let currentAnim: string = ""
 
-local function playState(name: string, speed: number, loop: boolean)
-\tif currentAnim == name then return end
-\tcurrentAnim = name
-\tAnimation:Play(name, speed, loop)
-end
+fn playState(name: string, speed: number, loop: bool) {
+  if currentAnim == name { return }
+  currentAnim = name
+  Animation.Play(name, speed, loop)
+}
 
-function Start()
-\tplayState("${clipName}", ${playbackSpeed}, ${loop ? 'true' : 'false'})
-end
+fn Start() {
+  playState("${clipName}", ${playbackSpeed}, ${loop ? 'true' : 'false'})
+}
 
-function Update(dt: number)
-\tlocal move = Input:GetVector("move_left", "move_right", "move_backward", "move_forward")
-\tlocal moving = math.abs(move.x) > 0.1 or math.abs(move.y) > 0.1
-\tif Input:IsActionPressed("jump") then
-\t\tplayState("${jumpName}", 1.0, false)
-\telseif moving and Input:IsActionPressed("sprint") then
-\t\tplayState("${walkName}", 1.45, true)
-\telseif moving then
-\t\tplayState("${walkName}", 1.0, true)
-\telse
-\t\tplayState("${idleName}", 1.0, true)
-\tend
-end
+fn Update(dt: number) {
+  let move = Input.GetVector("move_left", "move_right", "move_backward", "move_forward")
+  let moving = Math.abs(move.x) > 0.1 or Math.abs(move.y) > 0.1
+  if Input.IsActionPressed("jump") {
+    playState("${jumpName}", 1.0, false)
+  } elif moving and Input.IsActionPressed("sprint") {
+    playState("${walkName}", 1.45, true)
+  } elif moving {
+    playState("${walkName}", 1.0, true)
+  } else {
+    playState("${idleName}", 1.0, true)
+  }
+}
 `;
-    const scriptId = addLuauScript(
+    const scriptId = addPsScript(
       { kind: 'object', objectId: targetObj.id },
-      { name: `AnimController_${action.name.replace(/[^\w]+/g, '') || 'Rig'}.luau`, runContext: 'client', source },
+      { name: `AnimController_${action.name.replace(/[^\w]+/g, '') || 'Rig'}.ps`, runContext: 'client', source },
     );
     if (scriptId) {
-      openLuauEditor({ kind: 'object', objectId: targetObj.id, scriptId });
+      openPsEditor({ kind: 'object', objectId: targetObj.id, scriptId });
     }
   };
 
@@ -976,10 +976,10 @@ end
             <button
               type="button"
               className="btn small"
-              title="Gerar e editar script Luau controlador para esta animação"
-              onClick={programClipInLuau}
+              title="Gerar e editar script PRISM Script (.ps) controlador para esta animação"
+              onClick={programClipInPs}
             >
-              <PrismIcons.Terminal size={11} /> Luau
+              <PrismIcons.Terminal size={11} /> PS
             </button>
             <button
               type="button"

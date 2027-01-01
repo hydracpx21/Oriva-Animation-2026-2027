@@ -670,7 +670,7 @@ export interface SceneObject {
   character?: CharacterMovementConfig;
   motionStyle?: ObjectMotionStyle;
   blueprint?: BlueprintGraph;
-  luauScripts?: LuauScriptAsset[];
+  prismScripts?: PrismScriptAsset[];
   isSprite2d?: boolean;
   ui2d?: Ui2DData;
   godotNode?: GodotNodeMeta;
@@ -888,28 +888,28 @@ export interface BlueprintCompileResult {
 }
 
 /* ------------------------------------------------------------------ */
-/* Luau Scripting                                                      */
+/* PRISM Script (PS)                                                 */
 /* ------------------------------------------------------------------ */
 
-export type LuauScriptRunContext = 'client' | 'server' | 'shared';
+export type PrismScriptRunContext = 'client' | 'server' | 'shared';
 
-export interface LuauScriptAsset {
+export interface PrismScriptAsset {
   id: ID;
   name: string;
   source: string;
   enabled: boolean;
-  runContext: LuauScriptRunContext;
+  runContext: PrismScriptRunContext;
   targetObjectId: ID | null;
   lastCompiledAt?: number;
   compileValid?: boolean;
   compileError?: string | null;
 }
 
-export interface LuauLogEntry {
+export interface PrismScriptLogEntry {
   id: string;
   scriptId: string;
   scriptName: string;
-  runContext: LuauScriptRunContext;
+  runContext: PrismScriptRunContext;
   level: 'info' | 'warn' | 'error';
   message: string;
   line?: number;
@@ -1292,15 +1292,161 @@ export interface Project {
   expressionSlots?: ExpressionSlot[];
   compositor?: CompositorState;
   blueprints?: BlueprintGraph[];
-  luauScripts?: LuauScriptAsset[];
+  prismScripts?: PrismScriptAsset[];
   exportPresets?: ExportPreset[];
   inputMap?: InputActionMapEntry[];
   audioConfig?: ProjectAudioConfig;
   debugConfig?: ProjectDebugConfig;
+  waterVolumes?: WaterVolumeConfig[];
+  vegetationLayers?: VegetationLayerConfig[];
+  destructibles?: DestructibleConfig[];
+  spatialEmitters?: SpatialAudioEmitterConfig[];
+  worldStreaming?: WorldStreamingConfig;
+  globalIllumination?: GlobalIlluminationConfig;
+  proceduralRigs?: ProceduralRigConfig[];
   vcs?: 'git' | 'none';
   projectPath?: string;
   projectFolders?: string[];
   preserveOriginalFolders?: boolean;
+}
+
+export interface WaterWaveLayer {
+  id: string;
+  directionDeg: number;
+  amplitude: number;
+  wavelength: number;
+  speed: number;
+  steepness: number;
+}
+
+export interface WaterVolumeConfig {
+  id: ID;
+  name: string;
+  enabled: boolean;
+  center: Vec3;
+  width: number;
+  depth: number;
+  shallowColor: string;
+  deepColor: string;
+  foamColor: string;
+  clarity: number;
+  opacity: number;
+  reflectivity: number;
+  causticsIntensity: number;
+  buoyancyDensity: number;
+  waveLayers: WaterWaveLayer[];
+}
+
+export type VegetationSpeciesKind = 'grass' | 'shrub' | 'conifer' | 'broadleaf' | 'fern' | 'rock';
+
+export interface VegetationLayerConfig {
+  id: ID;
+  name: string;
+  species: VegetationSpeciesKind;
+  enabled: boolean;
+  seed: number;
+  count: number;
+  areaSize: number;
+  center: [number, number];
+  minScale: number;
+  maxScale: number;
+  maxSlopeDeg: number;
+  minHeight: number;
+  maxHeight: number;
+  baseColor: string;
+  tipColor: string;
+  windStrength: number;
+  windSpeed: number;
+  lodDistance: number;
+  alignToSlope: boolean;
+  castShadow: boolean;
+}
+
+export interface DestructibleConfig {
+  id: ID;
+  objectId: ID;
+  name: string;
+  enabled: boolean;
+  health: number;
+  stressThreshold: number;
+  fragmentCount: number;
+  fragmentScale: number;
+  explosionForce: number;
+  gravityScale: number;
+  debrisLifetimeSec: number;
+  chainRadius: number;
+  fractured?: boolean;
+}
+
+export interface SpatialAudioEmitterConfig {
+  id: ID;
+  name: string;
+  enabled: boolean;
+  objectId: ID | null;
+  position: Vec3;
+  clipId: ID | null;
+  category: AudioCategory;
+  volume: number;
+  pitch: number;
+  loop: boolean;
+  spatialize: boolean;
+  refDistance: number;
+  maxDistance: number;
+  rolloffFactor: number;
+  distanceModel: 'inverse' | 'linear' | 'exponential';
+  coneInnerDeg: number;
+  coneOuterDeg: number;
+  coneOuterGain: number;
+  dopplerFactor: number;
+  occlusion: number;
+  reverbSend: number;
+  synthPreset?: 'none' | 'wind' | 'water' | 'fire' | 'rain' | 'engine' | 'alarm' | 'drone';
+}
+
+export interface WorldStreamingConfig {
+  enabled: boolean;
+  chunkSize: number;
+  activeRadius: number;
+  prefetchRadius: number;
+  lodTier1Distance: number;
+  lodTier2Distance: number;
+  maxLoadsPerFrame: number;
+  memoryBudgetMb: number;
+  seed: number;
+  autoGenerateTerrain: boolean;
+}
+
+export type GIQualityMode = 'off' | 'fast' | 'balanced' | 'ultra';
+
+export interface GlobalIlluminationConfig {
+  enabled: boolean;
+  mode: GIQualityMode;
+  intensity: number;
+  bounceCount: number;
+  skyColor: string;
+  groundColor: string;
+  emissiveBoost: number;
+  probeSpacing: number;
+  probeGridRadius: number;
+  aoStrength: number;
+  aoRadius: number;
+  dynamicUpdateRate: number;
+}
+
+export interface ProceduralRigConfig {
+  id: ID;
+  objectId: ID;
+  name: string;
+  enabled: boolean;
+  mode: 'lookAt' | 'spring' | 'gait' | 'ik-two-bone' | 'fabrik' | 'footPlant';
+  targetObjectId: ID | null;
+  targetPos: Vec3;
+  stiffness: number;
+  damping: number;
+  amplitude: number;
+  frequency: number;
+  maxAngleDeg: number;
+  weight: number;
 }
 
 export type ExportPlatform = 'windows' | 'linux' | 'android' | 'ios' | 'macos' | 'web';
