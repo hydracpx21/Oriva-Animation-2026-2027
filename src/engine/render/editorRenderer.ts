@@ -105,6 +105,8 @@ export class EditorRenderer {
   tool = 'select';
   showOverlays = true;
   showGrid = true;
+  snapEnabled = false;
+  private lastDefaultGridPref: boolean | null = null;
   selection: SelectionState = { objectIds: [], vertices: [], edges: [], faces: [], boneId: null };
   editSelection: SelectionState = { objectIds: [], vertices: [], edges: [], faces: [], boneId: null };
   transformMode: 'translate' | 'rotate' | 'scale' | 'none' = 'translate';
@@ -1053,11 +1055,26 @@ export class EditorRenderer {
     this.targetFpsCap = s.rendering.targetFps;
     this.pauseWhenUnfocused = s.rendering.pauseWhenUnfocused;
 
-    // Live grid & sync
-    this.runtime.setGridVisible(s.editor.defaultGridVisible);
+    // Live grid, snap steps & sync
+    if (this.lastDefaultGridPref === null || this.lastDefaultGridPref !== s.editor.defaultGridVisible) {
+      this.lastDefaultGridPref = s.editor.defaultGridVisible;
+      this.showGrid = s.editor.defaultGridVisible;
+    }
+    this.runtime.setGridVisible(this.showGrid);
+    this.applyGizmoSnapSettings(s);
     if (this.project) {
       this.runtime.sync(this.project);
     }
+  }
+
+  private applyGizmoSnapSettings(s?: StoredSettings) {
+    const ed = (s ?? useSettings.getState()).editor;
+    const posStep = Math.max(0.01, ed.gizmoSnapStep || 0.25);
+    const rotRad = (Math.max(1, ed.snapAngleDeg || 15) * Math.PI) / 180;
+    const scaleStep = Math.max(0.01, ed.scaleSnapStep || 0.1);
+    this.gizmo.setTranslationSnap(this.snapEnabled ? posStep : null);
+    this.gizmo.setRotationSnap(this.snapEnabled ? rotRad : null);
+    this.gizmo.setScaleSnap(this.snapEnabled ? scaleStep : null);
   }
 
   runMemoryCleanup(): MemoryCleanupResult {
@@ -1114,9 +1131,8 @@ export class EditorRenderer {
       this.cursor3dMarker.position.copy(this.cursor3d);
     }
     if (input.snap !== undefined) {
-      this.gizmo.setTranslationSnap(input.snap ? 0.25 : null);
-      this.gizmo.setRotationSnap(input.snap ? Math.PI / 12 : null);
-      this.gizmo.setScaleSnap(input.snap ? 0.1 : null);
+      this.snapEnabled = Boolean(input.snap);
+      this.applyGizmoSnapSettings();
     }
     if (modeChanged) {
       this.runtime.setEditorMode(this.mode);

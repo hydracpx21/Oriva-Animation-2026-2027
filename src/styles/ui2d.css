@@ -98,6 +98,32 @@
   z-index: 25;
 }
 
+.ui2d-rotate-handle {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  width: 12px;
+  height: 12px;
+  transform: translateX(-50%);
+  border-radius: 9999px;
+  background: #35d6c8;
+  border: 1.5px solid #0c1018;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  z-index: 25;
+}
+
+.ui2d-rotate-handle::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  width: 1.5px;
+  height: 10px;
+  transform: translateX(-50%);
+  background: #35d6c8;
+}
+
 .ui2d-container-hint {
   position: absolute;
   inset: 4px;
@@ -234,7 +260,7 @@
   padding: 6px;
 }
 
-/* Native mobile Editor & Play HUD (analog joystick left + circular up/down right) */
+/* Native mobile Editor & Play HUD (obsidian/teal analog joystick left + circular up/down right) */
 .native-mobile-hud {
   position: absolute;
   inset: 0;
@@ -248,81 +274,159 @@
 
 .native-mobile-joy {
   position: absolute;
-  left: max(12px, env(safe-area-inset-left, 0px));
+  left: max(14px, env(safe-area-inset-left, 0px));
   bottom: calc(20px + env(safe-area-inset-bottom, 0px));
-  width: clamp(56px, min(22vmin, 41cqh), 124px);
-  height: clamp(56px, min(22vmin, 41cqh), 124px);
+  width: clamp(64px, min(23vmin, 42cqh), 126px);
+  height: clamp(64px, min(23vmin, 42cqh), 126px);
   border-radius: 9999px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 38% 30%, #2d3036 0%, #1c1e23 68%, #15171b 100%);
-  border: 2px solid rgba(18, 20, 24, 0.96);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42), inset 0 1px 2px rgba(255, 255, 255, 0.14);
+  background: radial-gradient(circle at 36% 28%, rgba(27, 34, 48, 0.92) 0%, rgba(19, 24, 35, 0.94) 64%, rgba(12, 16, 24, 0.96) 100%);
+  border: 1.5px solid rgba(148, 163, 184, 0.28);
+  box-shadow:
+    0 10px 26px rgba(4, 7, 14, 0.55),
+    0 0 0 1px rgba(12, 16, 24, 0.85),
+    inset 0 1px 1px rgba(238, 241, 247, 0.14);
   pointer-events: auto;
   touch-action: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.native-mobile-joy.is-dragging {
+  border-color: rgba(53, 214, 200, 0.65);
+  box-shadow:
+    0 10px 28px rgba(4, 7, 14, 0.62),
+    0 0 18px rgba(53, 214, 200, 0.22),
+    inset 0 1px 1px rgba(238, 241, 247, 0.18);
 }
 
 .native-mobile-joy-ring {
   position: absolute;
-  inset: clamp(2px, 0.8vmin, 5px);
+  inset: clamp(3px, 0.8vmin, 5px);
   border-radius: 9999px;
-  border: 2px solid rgba(255, 255, 255, 0.92);
+  border: 1.5px solid rgba(238, 241, 247, 0.72);
   pointer-events: none;
+  transition: border-color 160ms ease;
 }
 
-.native-mobile-joy-arrow {
+.native-mobile-joy.is-dragging .native-mobile-joy-ring {
+  border-color: rgba(53, 214, 200, 0.55);
+}
+
+.native-mobile-joy-track {
   position: absolute;
-  left: 50%;
-  width: 0;
-  height: 0;
+  inset: 22%;
+  border-radius: 9999px;
+  border: 1px dashed rgba(148, 163, 184, 0.22);
+  background: radial-gradient(circle, rgba(12, 16, 24, 0.32) 0%, rgba(12, 16, 24, 0.05) 100%);
   pointer-events: none;
-  opacity: 0.94;
-  transition: opacity 0.08s ease;
 }
 
-.native-mobile-joy-arrow.is-up {
-  top: 10.5%;
+.native-mobile-joy-arc {
+  position: absolute;
+  inset: 2px;
+  width: calc(100% - 4px);
+  height: calc(100% - 4px);
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.native-mobile-joy-chev {
+  position: absolute;
+  pointer-events: none;
+  color: rgba(238, 241, 247, 0.72);
+  transition: color 100ms ease, transform 100ms ease;
+}
+
+.native-mobile-joy-chev.is-up,
+.native-mobile-joy-chev.is-down {
+  width: clamp(11px, min(3.4vmin, 6.2cqh), 16px);
+  height: clamp(7px, min(2.1vmin, 3.9cqh), 10px);
+  left: 50%;
   transform: translateX(-50%);
-  border-left: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
-  border-right: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
-  border-bottom: clamp(7px, min(2.2vmin, 4.4cqh), 13px) solid #ffffff;
 }
 
-.native-mobile-joy-arrow.is-down {
-  bottom: 10.5%;
-  transform: translateX(-50%);
-  border-left: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
-  border-right: clamp(5px, min(1.65vmin, 3.2cqh), 9px) solid transparent;
-  border-top: clamp(7px, min(2.2vmin, 4.4cqh), 13px) solid #ffffff;
+.native-mobile-joy-chev.is-up {
+  top: 9.5%;
 }
 
-.native-mobile-joy-arrow.is-active {
-  opacity: 1;
+.native-mobile-joy-chev.is-down {
+  bottom: 9.5%;
+}
+
+.native-mobile-joy-chev.is-left,
+.native-mobile-joy-chev.is-right {
+  width: clamp(7px, min(2.1vmin, 3.9cqh), 10px);
+  height: clamp(11px, min(3.4vmin, 6.2cqh), 16px);
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.native-mobile-joy-chev.is-left {
+  left: 9.5%;
+}
+
+.native-mobile-joy-chev.is-right {
+  right: 9.5%;
+}
+
+.native-mobile-joy-chev.is-active {
+  color: #35d6c8;
+  filter: drop-shadow(0 0 4px rgba(53, 214, 200, 0.55));
 }
 
 .native-mobile-joy-knob {
   position: relative;
-  width: 44%;
-  height: 44%;
+  width: 42%;
+  height: 42%;
   border-radius: 9999px;
-  background: radial-gradient(circle at 38% 32%, #595d66 0%, #444850 75%, #373a42 100%);
-  border: 1.5px solid rgba(215, 220, 228, 0.72);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.55), inset 0 1px 2px rgba(255, 255, 255, 0.22);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 34% 28%, #323c4e 0%, #1c2433 68%, #131823 100%);
+  border: 1.5px solid rgba(238, 241, 247, 0.78);
+  box-shadow:
+    0 5px 14px rgba(4, 7, 14, 0.65),
+    inset 0 1px 2px rgba(255, 255, 255, 0.24);
   pointer-events: none;
   will-change: transform;
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.native-mobile-joy-knob.is-dragging {
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+  border-color: #35d6c8;
+  box-shadow:
+    0 6px 18px rgba(4, 7, 14, 0.72),
+    0 0 12px rgba(53, 214, 200, 0.36),
+    inset 0 1px 2px rgba(255, 255, 255, 0.3);
+}
+
+.native-mobile-joy-core {
+  width: 42%;
+  height: 42%;
+  border-radius: 9999px;
+  border: 1.5px solid rgba(148, 163, 184, 0.45);
+  background: rgba(12, 16, 24, 0.45);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.native-mobile-joy-knob.is-dragging .native-mobile-joy-core {
+  border-color: rgba(53, 214, 200, 0.85);
+  background: rgba(53, 214, 200, 0.22);
 }
 
 .native-mobile-vert {
   position: absolute;
-  right: max(12px, env(safe-area-inset-right, 0px));
+  right: max(14px, env(safe-area-inset-right, 0px));
   bottom: calc(20px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(6px, min(2vmin, 3.4cqh), 14px);
+  gap: clamp(8px, min(2.2vmin, 3.8cqh), 14px);
   pointer-events: none;
   touch-action: none;
   user-select: none;
@@ -335,53 +439,55 @@
 
 .native-mobile-vert-btn {
   position: relative;
-  width: clamp(36px, min(12vmin, 22cqh), 64px);
-  height: clamp(36px, min(12vmin, 22cqh), 64px);
+  width: clamp(40px, min(12.5vmin, 22cqh), 64px);
+  height: clamp(40px, min(12.5vmin, 22cqh), 64px);
   border-radius: 9999px;
-  border: 2px solid rgba(18, 20, 24, 0.96);
+  border: 1.5px solid rgba(148, 163, 184, 0.3);
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 38% 30%, #2d3036 0%, #1c1e23 70%, #15171b 100%);
-  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.44), inset 0 1px 2px rgba(255, 255, 255, 0.12);
+  color: #eef1f7;
+  background: radial-gradient(circle at 36% 28%, rgba(27, 34, 48, 0.92) 0%, rgba(19, 24, 35, 0.95) 68%, rgba(12, 16, 24, 0.98) 100%);
+  box-shadow:
+    0 8px 20px rgba(4, 7, 14, 0.52),
+    0 0 0 1px rgba(12, 16, 24, 0.85),
+    inset 0 1px 1px rgba(238, 241, 247, 0.14);
   pointer-events: auto;
   cursor: pointer;
   touch-action: none;
   -webkit-tap-highlight-color: transparent;
-  transition: transform 0.08s ease, filter 0.08s ease;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease, box-shadow 140ms ease, color 140ms ease;
 }
 
 .native-mobile-vert-btn::after {
   content: '';
   position: absolute;
-  inset: clamp(2px, 0.65vmin, 4px);
+  inset: clamp(2.5px, 0.7vmin, 4px);
   border-radius: 9999px;
-  border: 2px solid rgba(255, 255, 255, 0.92);
+  border: 1.5px solid rgba(238, 241, 247, 0.72);
   pointer-events: none;
+  transition: border-color 140ms ease;
 }
 
 .native-mobile-vert-btn.is-active {
   transform: scale(0.92);
-  filter: brightness(1.22);
+  color: #35d6c8;
+  border-color: rgba(53, 214, 200, 0.75);
+  box-shadow:
+    0 4px 14px rgba(4, 7, 14, 0.6),
+    0 0 16px rgba(53, 214, 200, 0.28),
+    inset 0 1px 2px rgba(53, 214, 200, 0.18);
 }
 
-.native-mobile-tri-up {
-  width: 0;
-  height: 0;
-  border-left: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
-  border-right: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
-  border-bottom: clamp(9px, min(3vmin, 5.4cqh), 18px) solid #ffffff;
-  margin-bottom: clamp(1px, 0.4vmin, 3px);
+.native-mobile-vert-btn.is-active::after {
+  border-color: #35d6c8;
 }
 
-.native-mobile-tri-down {
-  width: 0;
-  height: 0;
-  border-left: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
-  border-right: clamp(6px, min(2vmin, 3.6cqh), 12px) solid transparent;
-  border-top: clamp(9px, min(3vmin, 5.4cqh), 18px) solid #ffffff;
-  margin-top: clamp(1px, 0.4vmin, 3px);
+.native-mobile-vert-icon {
+  width: clamp(18px, min(5.4vmin, 9.6cqh), 26px);
+  height: clamp(18px, min(5.4vmin, 9.6cqh), 26px);
+  pointer-events: none;
 }
 
 @container (max-height: 210px) {
@@ -391,8 +497,8 @@
     bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
   .native-mobile-joy {
-    width: clamp(52px, 38cqh, 88px);
-    height: clamp(52px, 38cqh, 88px);
+    width: clamp(56px, 38cqh, 88px);
+    height: clamp(56px, 38cqh, 88px);
     bottom: calc(14px + env(safe-area-inset-bottom, 0px));
   }
   .native-mobile-vert-btn {
@@ -404,15 +510,15 @@
 @container (max-width: 240px) {
   .native-mobile-joy {
     left: 6px;
-    width: 54px;
-    height: 54px;
+    width: 56px;
+    height: 56px;
   }
   .native-mobile-vert {
     right: 6px;
     gap: 6px;
   }
   .native-mobile-vert-btn {
-    width: 36px;
-    height: 36px;
+    width: 38px;
+    height: 38px;
   }
 }

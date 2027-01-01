@@ -18,7 +18,7 @@ export interface PlatformInputState {
   showKeyboardCommands: boolean;
   /** Show mouse-specific hints/commands. */
   showMouseCommands: boolean;
-  /** Mount & activate virtual touch HUD (joystick + touch buttons). Strictly false on PC. */
+  /** Mount & activate virtual touch HUD (joystick + touch buttons). Disabled by default; enabled in Configurações -> Tela. */
   showTouchControls: boolean;
 }
 
@@ -73,6 +73,7 @@ let internalMobile = isMobileDevice();
 let internalExtKeyboard = !internalMobile;
 let internalExtMouse = !internalMobile;
 let internalActiveMode: InputPreferenceMode = internalMobile ? 'touch' : 'hardware';
+let internalMobileControlsEnabled = false;
 let listenersBound = false;
 const subscribers = new Set<() => void>();
 
@@ -88,7 +89,7 @@ function buildState(): PlatformInputState {
       activeInputMode: 'hardware',
       showKeyboardCommands: true,
       showMouseCommands: true,
-      showTouchControls: false,
+      showTouchControls: internalMobileControlsEnabled,
     };
   }
   const hasKbd = internalExtKeyboard;
@@ -104,7 +105,7 @@ function buildState(): PlatformInputState {
     activeInputMode: activeMode,
     showKeyboardCommands: hasKbd && hardwareActive,
     showMouseCommands: hasMouse && hardwareActive,
-    showTouchControls: !hardwareActive,
+    showTouchControls: internalMobileControlsEnabled,
   };
 }
 
@@ -158,6 +159,17 @@ export function setMobileHardwareMode(): void {
     internalActiveMode = 'hardware';
     refreshAndNotify();
   }
+}
+
+export function setMobileControlsEnabled(enabled: boolean): void {
+  const next = Boolean(enabled);
+  if (internalMobileControlsEnabled === next) return;
+  internalMobileControlsEnabled = next;
+  refreshAndNotify();
+}
+
+export function getMobileControlsEnabled(): boolean {
+  return internalMobileControlsEnabled;
 }
 
 function ensurePlatformListeners(): void {

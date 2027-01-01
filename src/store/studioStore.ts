@@ -543,11 +543,12 @@ export const useStudio = create<StudioState>((set, get) => ({
     clock.setFps(project.render.fps);
     clock.setFrame(action.frameStart);
     clock.pause();
+    const defaultGrid = useSettings.getState().editor.defaultGridVisible;
     set({
       project: normalizedProject, revision: get().revision + 1, past: [], future: [], dirty: false,
       selection: emptySelection(), mode: 'object', workspace: 'layout', tool: 'select',
       transformSpace: 'world', pivotMode: 'median', cursor3d: [0, 0, 0],
-      shading: 'material', showOverlays: true, showGrid: true, showColliders: get().showColliders, selectedCollider: null,
+      shading: 'material', showOverlays: true, showGrid: defaultGrid, showColliders: get().showColliders, selectedCollider: null,
       boxSelectMode: false, orbitLocked: false, snap: false,
       orthographic: is2d,
       cameraView: false,
@@ -677,6 +678,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       revision: state.revision + 1,
       dirty: true,
       selection: emptySelection(),
+      tool: 'select',
       activeCollectionId: nextCol.id,
       orthographic: targetIs2d,
       cameraView: false,
@@ -729,6 +731,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       project: nextProject,
       revision: state.revision + 1,
       selection: emptySelection(),
+      tool: 'select',
       activeCollectionId: nextProject.collections[0]?.id ?? null,
       orthographic: targetIs2d,
       cameraView: false,
@@ -800,6 +803,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       revision: state.revision + 1,
       dirty: true,
       selection: emptySelection(),
+      tool: 'select',
       activeCollectionId: nextProject.collections[0]?.id ?? null,
       orthographic: nextIs2d,
       cameraView: false,
@@ -904,7 +908,15 @@ export const useStudio = create<StudioState>((set, get) => ({
       for (const o of sc.objects) ids.add(o.id);
     }
     const sel = get().selection;
-    if (sel.objectIds.some((id) => !ids.has(id))) set({ selection: { ...sel, objectIds: sel.objectIds.filter((id) => ids.has(id)) } });
+    if (sel.objectIds.some((id) => !ids.has(id))) {
+      const nextIds = sel.objectIds.filter((id) => ids.has(id));
+      const curTool = get().tool;
+      const shouldResetTool = nextIds.length === 0 && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale');
+      set({
+        selection: { ...sel, objectIds: nextIds },
+        ...(shouldResetTool ? { tool: 'select' as const } : {}),
+      });
+    }
   },
 
   redo: () => {
@@ -912,6 +924,20 @@ export const useStudio = create<StudioState>((set, get) => ({
     if (!future.length || !project) return;
     const next = future[0];
     set({ project: next, future: future.slice(1), past: [...past, project].slice(-80), revision: get().revision + 1, dirty: true });
+    const ids = new Set(next.objects.map((o) => o.id));
+    for (const sc of next.scenes ?? []) {
+      for (const o of sc.objects) ids.add(o.id);
+    }
+    const sel = get().selection;
+    if (sel.objectIds.some((id) => !ids.has(id))) {
+      const nextIds = sel.objectIds.filter((id) => ids.has(id));
+      const curTool = get().tool;
+      const shouldResetTool = nextIds.length === 0 && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale');
+      set({
+        selection: { ...sel, objectIds: nextIds },
+        ...(shouldResetTool ? { tool: 'select' as const } : {}),
+      });
+    }
   },
 
   setSelection: (ids, additive = false) => {
@@ -936,8 +962,12 @@ export const useStudio = create<StudioState>((set, get) => ({
           : null;
       }
     }
+    const curTool = get().tool;
+    const isTransformTool = curTool === 'move' || curTool === 'rotate' || curTool === 'scale';
+    const nextTool = objectIds.length === 0 && isTransformTool ? 'select' : curTool;
     set({
       selection: { ...emptySelection(), objectIds },
+      tool: nextTool,
       selectedCollider: nextCol,
       activeMaterialId: nextActiveMaterialId,
     });
@@ -946,14 +976,28 @@ export const useStudio = create<StudioState>((set, get) => ({
   setMode: (mode) => {
     const is2d = resolveEngineMode(get().project) === '2d';
     const nextMode: EditMode = is2d ? 'object' : mode;
+    const hasSel = get().selection.objectIds.length > 0;
+    const curTool = get().tool;
+    const nextTool = nextMode === 'sculpt'
+      ? 'sculptDraw'
+      : (!hasSel && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale')) || curTool.startsWith('sculpt')
+        ? 'select'
+        : curTool;
     set({
       mode: nextMode,
       selection: { ...emptySelection(), objectIds: get().selection.objectIds },
-      tool: nextMode === 'sculpt' ? 'sculptDraw' : get().tool,
+      tool: nextTool,
     });
   },
   setSelectMode: (selectMode) => set({ selectMode, selection: { ...get().selection, vertices: [], edges: [], faces: [] } }),
-  setTool: (tool) => set({ tool }),
+  setTool: (tool) => {
+    const isTransformTool = tool === 'move' || tool === 'rotate' || tool === 'scale';
+    if (isTransformTool && get().selection.objectIds.length === 0) {
+      set({ tool: 'select' });
+      return;
+    }
+    set({ tool });
+  },
   setWorkspace: (workspace) => {
     if (workspace === 'store') {
       set({ assetStoreOpen: true });
@@ -964,10 +1008,18 @@ export const useStudio = create<StudioState>((set, get) => ({
       ? 'layout'
       : workspace;
     const mode: EditMode = safeWs === 'sculpt' ? 'sculpt' : safeWs === 'rig' ? 'pose' : safeWs === 'model' ? 'edit' : 'object';
+    const hasSel = get().selection.objectIds.length > 0;
+    const curTool = get().tool;
+    const nextTool = mode === 'sculpt'
+      ? 'sculptDraw'
+      : (!hasSel && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale')) || curTool.startsWith('sculpt')
+        ? 'select'
+        : curTool;
     set({
       workspace: safeWs,
       previousWorkspace: safeWs,
       mode,
+      tool: nextTool,
       selection: { ...emptySelection(), objectIds: get().selection.objectIds },
     });
     if (safeWs === 'animate') clock.pause();
@@ -1801,8 +1853,10 @@ export const useStudio = create<StudioState>((set, get) => ({
         ? proj.activeCameraId
         : (remainingCams[0]?.id ?? null);
       proj.activeCameraId = nextActiveCam;
+      const curTool = get().tool;
       set({
         selection: emptySelection(),
+        ...(curTool === 'move' || curTool === 'rotate' || curTool === 'scale' ? { tool: 'select' as const } : {}),
         ...(remainingCams.length === 0 ? { cameraView: false } : {}),
       });
     });
@@ -1837,8 +1891,10 @@ export const useStudio = create<StudioState>((set, get) => ({
         proj.activeCameraId = remainingCams[0]?.id ?? null;
       }
       const sel = get().selection.objectIds.filter((x) => x !== id);
+      const curTool = get().tool;
       set({
         selection: { ...emptySelection(), objectIds: sel },
+        ...(sel.length === 0 && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale') ? { tool: 'select' as const } : {}),
         ...(remainingCams.length === 0 ? { cameraView: false } : {}),
       });
     });
@@ -3459,6 +3515,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       orthographic: is2d,
       cameraView: false,
       mode: 'object',
+      tool: 'select',
       workspace: nextWs,
       selection: emptySelection(),
     });

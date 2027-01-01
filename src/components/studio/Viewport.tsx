@@ -250,13 +250,13 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
     if (!r) return;
     const transformMode =
       selection.objectIds.length > 0 && (mode === 'object' || mode === 'edit')
-        ? (mode === 'edit' && tool === 'select'
-            ? 'none'
+        ? (tool === 'move'
+            ? 'translate'
             : tool === 'rotate'
               ? 'rotate'
               : tool === 'scale'
                 ? 'scale'
-                : 'translate')
+                : 'none')
         : 'none';
     r.setState({
       mode,
@@ -1025,8 +1025,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
         || (playStatus !== 'stopped' && (is2d || (hudHasNodes && hudEnabled) || Boolean(validPlayCamera)))
       ) && <Ui2DOverlay />}
       {project && showTouchHud && (
-        (playStatus === 'stopped' && !is2d)
-        || (playStatus !== 'stopped' && playerMovementEnabled)
+        playStatus === 'stopped' || playerMovementEnabled
       ) && (
         <NativeMobileHud
           active={showTouchHud}

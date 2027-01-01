@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStudio } from '../../store/studioStore';
+import { useSettings } from '../../settings/settingsStore';
 import { usePlayMode } from '../../store/playMode';
 import { engineEvents } from '../../engine/core/EventBus';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../../engine/camera/cinematic';
 import { resolveEngineMode, resolveHudSourceObjects } from '../../engine/scene/modeIsolation';
 import { computeAdaptiveUiFrame, UI2D_DEFAULT_VIEW } from '../../engine/scene/ui2dSync';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
-import type { SceneObject, Ui2DAnchorPreset, Ui2DData, Ui2DKind } from '../../types';
+import type { SceneObject, Ui2DAnchorPreset, Ui2DData, Ui2DKind, Vec3 } from '../../types';
 
 export const UI2D_CONTAINER_KINDS = new Set<Ui2DKind>([
   'panel', 'vbox', 'hbox', 'grid', 'center', 'margin',
@@ -148,9 +149,12 @@ function containerLayoutStyle(d: Ui2DData): React.CSSProperties {
 export function Ui2DOverlay() {
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
+  const tool = useStudio((s) => s.tool);
+  const snap = useStudio((s) => s.snap);
   const cameraView = useStudio((s) => s.cameraView);
   const setSelection = useStudio((s) => s.setSelection);
   const updateUi2D = useStudio((s) => s.updateUi2D);
+  const setTransform = useStudio((s) => s.setTransform);
   const playStatus = usePlayMode((s) => s.status);
   const ui2dOverrides = usePlayMode((s) => s.ui2dOverrides);
   const setUi2DOverride = usePlayMode((s) => s.setUi2DOverride);
@@ -159,13 +163,19 @@ export function Ui2DOverlay() {
   const [layerSize, setLayerSize] = useState({ w: UI2D_DEFAULT_VIEW.width, h: UI2D_DEFAULT_VIEW.height });
   const dragRef = useRef<{
     id: string;
-    mode: 'move' | 'resize';
+    mode: 'move' | 'resize' | 'rotate';
     startX: number;
     startY: number;
     origX: number;
     origY: number;
     origW: number;
     origH: number;
+    origPos: Vec3;
+    origRot: Vec3;
+    origScale: Vec3;
+    centerX: number;
+    centerY: number;
+    startAngle: number;
     anchor: Ui2DAnchorPreset;
   } | null>(null);
 
@@ -245,12 +255,22 @@ export function Ui2DOverlay() {
   const beginDrag = (
     e: React.PointerEvent,
     obj: SceneObject,
-    mode: 'move' | 'resize',
+    mode: 'move' | 'resize' | 'rotate',
+    nodeEl?: HTMLElement | null,
   ) => {
     if (isPlaying || !obj.ui2d || obj.locked) return;
     e.stopPropagation();
+    const alreadySelected = selection.objectIds.includes(obj.id);
     setSelection([obj.id]);
+    if (mode === 'move' && tool === 'select' && !alreadySelected) {
+      return;
+    }
     const d = obj.ui2d;
+    const rectEl = nodeEl ?? (e.currentTarget as HTMLElement).closest('.ui2d-node') ?? (e.currentTarget as HTMLElement);
+    const rect = rectEl.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
     dragRef.current = {
       id: obj.id,
       mode,
@@ -260,6 +280,12 @@ export function Ui2DOverlay() {
       origY: d.offsetY ?? 0,
       origW: d.width ?? 160,
       origH: d.height ?? 40,
+      origPos: [...obj.transform.position] as Vec3,
+      origRot: [...obj.transform.rotation] as Vec3,
+      origScale: [...obj.transform.scale] as Vec3,
+      centerX: cx,
+      centerY: cy,
+      startAngle,
       anchor: d.anchor,
     };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -272,19 +298,43 @@ export function Ui2DOverlay() {
     const s = Math.max(0.2, frame.scale);
     const dx = (e.clientX - drag.startX) / s;
     const dy = (e.clientY - drag.startY) / s;
-    if (drag.mode === 'resize') {
-      updateUi2D(drag.id, {
-        width: Math.max(24, Math.round(drag.origW + dx)),
-        height: Math.max(20, Math.round(drag.origH + dy)),
-      }, true);
+    const ed = useSettings.getState().editor;
+    if (drag.mode === 'rotate') {
+      const ang = Math.atan2(e.clientY - drag.centerY, e.clientX - drag.centerX);
+      let delta = -(ang - drag.startAngle);
+      while (delta > Math.PI) delta -= Math.PI * 2;
+      while (delta < -Math.PI) delta += Math.PI * 2;
+      let nextRz = drag.origRot[2] + delta;
+      if (snap) {
+        const stepRad = (Math.max(1, ed.snapAngleDeg || 15) * Math.PI) / 180;
+        nextRz = Math.round(nextRz / stepRad) * stepRad;
+      }
+      setTransform(
+        drag.id,
+        {
+          position: drag.origPos,
+          rotation: [drag.origRot[0], drag.origRot[1], nextRz],
+          scale: drag.origScale,
+        },
+        true,
+      );
+    } else if (drag.mode === 'resize') {
+      const step = snap ? Math.max(4, Math.round((ed.gizmoSnapStep || 0.25) * 32)) : 1;
+      const w = Math.max(24, Math.round((drag.origW + dx) / step) * step);
+      const h = Math.max(20, Math.round((drag.origH + dy) / step) * step);
+      updateUi2D(drag.id, { width: w, height: h }, true);
     } else {
-      const nextX = drag.anchor === 'top_right' || drag.anchor === 'bottom_right'
+      const step = snap ? Math.max(4, Math.round((ed.gizmoSnapStep || 0.25) * 32)) : 1;
+      const rawX = drag.anchor === 'top_right' || drag.anchor === 'bottom_right'
         ? drag.origX - dx
         : drag.origX + dx;
-      const nextY = drag.anchor === 'bottom_left' || drag.anchor === 'bottom_right'
+      const rawY = drag.anchor === 'bottom_left' || drag.anchor === 'bottom_right'
         ? drag.origY - dy
         : drag.origY + dy;
-      updateUi2D(drag.id, { offsetX: Math.round(nextX), offsetY: Math.round(nextY) }, true);
+      updateUi2D(drag.id, {
+        offsetX: Math.round(rawX / step) * step,
+        offsetY: Math.round(rawY / step) * step,
+      }, true);
     }
   };
 
@@ -355,6 +405,15 @@ export function Ui2DOverlay() {
       fontSize: d.fontSize ?? 14,
       fontWeight: d.fontWeight ?? 500,
       pointerEvents: isPlaying ? (isInteractivePlayWidget ? 'auto' : 'none') : 'auto',
+      cursor: isPlaying
+        ? undefined
+        : tool === 'scale'
+          ? 'nwse-resize'
+          : tool === 'rotate'
+            ? 'grab'
+            : tool === 'move'
+              ? 'move'
+              : 'pointer',
       ...(isContainer ? containerLayoutStyle(d) : {}),
     };
 
@@ -363,6 +422,8 @@ export function Ui2DOverlay() {
     const max = d.max ?? 100;
     const val = d.value ?? 0;
     const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    const bodyDragMode: 'move' | 'resize' | 'rotate' =
+      tool === 'scale' ? 'resize' : tool === 'rotate' ? 'rotate' : 'move';
 
     return (
       <div
@@ -374,9 +435,10 @@ export function Ui2DOverlay() {
           isSelected ? 'is-selected' : '',
         ].filter(Boolean).join(' ')}
         style={style}
-        onPointerDown={(e) => beginDrag(e, obj, 'move')}
+        onPointerDown={(e) => beginDrag(e, obj, bodyDragMode)}
         onPointerMove={onDragMove}
         onPointerUp={endDrag}
+        onPointerCancel={endDrag}
         onClick={(e) => {
           if (!isPlaying) e.stopPropagation();
         }}
@@ -541,9 +603,21 @@ export function Ui2DOverlay() {
         {isSelected && !isPlaying && d.anchor !== 'full_rect' && (
           <div
             className="ui2d-resize-handle"
-            onPointerDown={(e) => beginDrag(e, obj, 'resize')}
+            title="Redimensionar"
+            onPointerDown={(e) => beginDrag(e, obj, 'resize', e.currentTarget.parentElement)}
             onPointerMove={onDragMove}
             onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          />
+        )}
+        {isSelected && !isPlaying && tool === 'rotate' && (
+          <div
+            className="ui2d-rotate-handle"
+            title="Girar"
+            onPointerDown={(e) => beginDrag(e, obj, 'rotate', e.currentTarget.parentElement)}
+            onPointerMove={onDragMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
           />
         )}
       </div>

@@ -12,16 +12,16 @@ const NATIVE_VERTICAL_ID = '__native_mobile_vertical__';
 interface NativeMobileHudProps {
   /** True when the mobile touch HUD is active. */
   active: boolean;
-  /** 'editor' moves the 3D scene camera; 'play' drives the active player & jump impulse. */
+  /** 'editor' moves the 3D/2D scene camera; 'play' drives the active player & jump impulse. */
   mode?: 'editor' | 'play';
 }
 
 /**
  * Native Engine mobile touch HUD:
- * - Bottom-left: Analog 360° virtual joystick with top/bottom white arrows.
- * - Bottom-right: Circular Up (Subir/Pular, +Y) and Down (Descer, -Y) buttons.
+ * - Bottom-left: Modernized analog 360° virtual joystick with smooth spring return & directional arc.
+ * - Bottom-right: Circular Up (Subir/Pular, +Y) and Down (Descer, -Y) buttons with crisp SVG chevrons.
  *
- * Strictly mounted on mobile/tablet devices only — never on PC, and hides automatically when external mouse/keyboard hardware is active.
+ * Disabled by default; enabled cleanly from Configurações -> Tela.
  */
 export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProps) {
   const joyRef = useRef<HTMLDivElement>(null);
@@ -29,11 +29,21 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
   const upPointerRef = useRef<number | null>(null);
   const downPointerRef = useRef<number | null>(null);
 
-  const [knob, setKnob] = useState<{ xPct: number; yPct: number; vx: number; vy: number }>({
+  const [dragging, setDragging] = useState(false);
+  const [knob, setKnob] = useState<{
+    xPct: number;
+    yPct: number;
+    vx: number;
+    vy: number;
+    deg: number;
+    mag: number;
+  }>({
     xPct: 0,
     yPct: 0,
     vx: 0,
     vy: 0,
+    deg: 0,
+    mag: 0,
   });
   const [vertDir, setVertDir] = useState<-1 | 0 | 1>(0);
 
@@ -42,7 +52,8 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
       joyPointerRef.current = null;
       upPointerRef.current = null;
       downPointerRef.current = null;
-      setKnob({ xPct: 0, yPct: 0, vx: 0, vy: 0 });
+      setDragging(false);
+      setKnob({ xPct: 0, yPct: 0, vx: 0, vy: 0, deg: 0, mag: 0 });
       setVertDir(0);
       clearAllMobileControls();
     };
@@ -74,8 +85,8 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
       axisZ: 0,
       vertical: nextDir,
       verticalMode: mode === 'play' ? 'jump' : 'move',
-      speedScale: mode === 'play' ? 1 : 0.9,
-      smoothing: 0.58,
+      speedScale: mode === 'play' ? 1 : 0.92,
+      smoothing: 0.4,
       targetObjectId: null,
       active: true,
     });
@@ -86,7 +97,7 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
     if (!el || !active) return;
     const rect = el.getBoundingClientRect();
     const size = Math.min(rect.width, rect.height);
-    const maxRadius = Math.max(12, size * 0.27);
+    const maxRadius = Math.max(12, size * 0.28);
     const cx = rect.left + rect.width * 0.5;
     const cy = rect.top + rect.height * 0.5;
     const dx = clientX - cx;
@@ -100,15 +111,18 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
     // Normalize (-1..1), inverting Y so pushing upward produces +1 forward
     const rawX = kx / maxRadius;
     const rawY = -ky / maxRadius;
-    const filtered = applyGodotDeadzone(rawX, rawY, 0.14, 1.85);
+    const filtered = applyGodotDeadzone(rawX, rawY, 0.1, 1.35);
 
-    // Knob width is 44% of container; translate(%) is relative to knob's own box
-    const knobSize = Math.max(1, size * 0.44);
+    // Knob width is 42% of container; translate(%) is relative to knob's own box
+    const knobSize = Math.max(1, size * 0.42);
+    const deg = (angle * 180) / Math.PI + 90;
     setKnob({
       xPct: (kx / knobSize) * 100,
       yPct: (ky / knobSize) * 100,
       vx: filtered.x,
       vy: filtered.y,
+      deg,
+      mag: filtered.magnitude,
     });
 
     setMobileControlSample(NATIVE_JOYSTICK_ID, {
@@ -120,8 +134,8 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
       axisZ: 0,
       vertical: 0,
       rotateToMovement: true,
-      speedScale: 0.95,
-      smoothing: 0.62,
+      speedScale: 0.96,
+      smoothing: 0.42,
       targetObjectId: null,
       active: true,
     });
@@ -129,21 +143,23 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
 
   const resetJoystick = () => {
     joyPointerRef.current = null;
-    setKnob({ xPct: 0, yPct: 0, vx: 0, vy: 0 });
+    setDragging(false);
+    setKnob({ xPct: 0, yPct: 0, vx: 0, vy: 0, deg: 0, mag: 0 });
     clearMobileControlSample(NATIVE_JOYSTICK_ID);
   };
 
   return (
-    <div className="native-mobile-hud" aria-label="Controles touch">
+    <div className="native-mobile-hud" aria-label="Controles mobile na tela">
       <div
         ref={joyRef}
-        className="native-mobile-joy"
+        className={`native-mobile-joy${dragging ? ' is-dragging' : ''}`}
         role="application"
         aria-label="Joystick analógico"
         onPointerDown={(e) => {
           if (!active) return;
           e.stopPropagation();
           joyPointerRef.current = e.pointerId;
+          setDragging(true);
           try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
           updateJoystick(e.clientX, e.clientY);
         }}
@@ -164,20 +180,68 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
         }}
       >
         <div className="native-mobile-joy-ring" aria-hidden="true" />
-        <span className={`native-mobile-joy-arrow is-up${knob.vy > 0.2 ? ' is-active' : ''}`} aria-hidden="true" />
-        <span className={`native-mobile-joy-arrow is-down${knob.vy < -0.2 ? ' is-active' : ''}`} aria-hidden="true" />
+        <div className="native-mobile-joy-track" aria-hidden="true" />
+        <svg
+          className="native-mobile-joy-arc"
+          viewBox="0 0 100 100"
+          style={{
+            opacity: knob.mag > 0.04 ? Math.min(1, 0.35 + knob.mag * 0.65) : 0,
+            transform: `rotate(${knob.deg.toFixed(1)}deg)`,
+          }}
+          aria-hidden="true"
+        >
+          <path
+            d="M 28 14 A 42 42 0 0 1 72 14"
+            fill="none"
+            stroke="#35d6c8"
+            strokeWidth="3.5"
+            strokeLinecap="round"
+          />
+        </svg>
+
+        <svg
+          className={`native-mobile-joy-chev is-up${knob.vy > 0.18 ? ' is-active' : ''}`}
+          viewBox="0 0 16 10"
+          aria-hidden="true"
+        >
+          <path d="M2.5 7.5 L8 2.2 L13.5 7.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <svg
+          className={`native-mobile-joy-chev is-down${knob.vy < -0.18 ? ' is-active' : ''}`}
+          viewBox="0 0 16 10"
+          aria-hidden="true"
+        >
+          <path d="M2.5 2.5 L8 7.8 L13.5 2.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <svg
+          className={`native-mobile-joy-chev is-left${knob.vx < -0.18 ? ' is-active' : ''}`}
+          viewBox="0 0 10 16"
+          aria-hidden="true"
+        >
+          <path d="M7.5 2.5 L2.2 8 L7.5 13.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <svg
+          className={`native-mobile-joy-chev is-right${knob.vx > 0.18 ? ' is-active' : ''}`}
+          viewBox="0 0 10 16"
+          aria-hidden="true"
+        >
+          <path d="M2.5 2.5 L7.8 8 L2.5 13.5" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+
         <div
-          className="native-mobile-joy-knob"
+          className={`native-mobile-joy-knob${dragging ? ' is-dragging' : ''}`}
           style={{ transform: `translate(${knob.xPct.toFixed(2)}%, ${knob.yPct.toFixed(2)}%)` }}
           aria-hidden="true"
-        />
+        >
+          <span className="native-mobile-joy-core" />
+        </div>
       </div>
 
       <div className="native-mobile-vert">
         <button
           type="button"
           className={`native-mobile-vert-btn${vertDir === 1 ? ' is-active' : ''}`}
-          aria-label="Subir"
+          aria-label={mode === 'play' ? 'Pular / Subir' : 'Subir'}
           onPointerDown={(e) => {
             if (!active) return;
             e.stopPropagation();
@@ -198,7 +262,9 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
             emitVertical(downPointerRef.current !== null ? -1 : 0);
           }}
         >
-          <span className="native-mobile-tri-up" aria-hidden="true" />
+          <svg className="native-mobile-vert-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M4.5 12.5 L10 6.8 L15.5 12.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
 
         <button
@@ -225,7 +291,9 @@ export function NativeMobileHud({ active, mode = 'editor' }: NativeMobileHudProp
             emitVertical(upPointerRef.current !== null ? 1 : 0);
           }}
         >
-          <span className="native-mobile-tri-down" aria-hidden="true" />
+          <svg className="native-mobile-vert-icon" viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M4.5 7.5 L10 13.2 L15.5 7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
       </div>
     </div>

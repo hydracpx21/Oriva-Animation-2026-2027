@@ -4,7 +4,7 @@ import { audioEngine } from '../engine/audio/audioEngine';
 import { cinematicAudio } from '../audio/cinematicAudio';
 import { DEFAULT_INPUT_MAP } from '../engine/input/inputMap';
 import type { InputActionMapEntry } from '../types';
-import { isMobileDevice } from '../lib/uiMode';
+import { isMobileDevice, setMobileControlsEnabled } from '../lib/uiMode';
 import {
   DEFAULT_PERFORMANCE_PREFS,
   PERFORMANCE_PRESETS,
@@ -121,6 +121,7 @@ export interface DisplayPrefs {
   defaultOrientation: 'landscape' | 'portrait' | 'sensor';
   allowHighDpi: boolean;
   startFullscreen: boolean;
+  mobileControlsEnabled: boolean;
 }
 
 export interface ScriptEditorPrefs {
@@ -393,6 +394,7 @@ const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   defaultOrientation: 'landscape',
   allowHighDpi: true,
   startFullscreen: false,
+  mobileControlsEnabled: false,
 };
 
 const DEFAULT_SCRIPT_EDITOR_PREFS: ScriptEditorPrefs = {
@@ -696,6 +698,9 @@ function sanitizeLoadedSettings(raw: Partial<StoredSettings>, base: StoredSettin
         : base.display.defaultOrientation,
       allowHighDpi: typeof disp.allowHighDpi === 'boolean' ? disp.allowHighDpi : base.display.allowHighDpi,
       startFullscreen: typeof disp.startFullscreen === 'boolean' ? disp.startFullscreen : base.display.startFullscreen,
+      mobileControlsEnabled: typeof disp.mobileControlsEnabled === 'boolean'
+        ? disp.mobileControlsEnabled
+        : base.display.mobileControlsEnabled,
     },
     scriptEditor: {
       fontSize: clampNum(sed.fontSize, 10, 22, base.scriptEditor.fontSize),
@@ -988,6 +993,7 @@ export function applySettings(settings: StoredSettings): void {
     audioEngine.setBusVolume('dialogue', settings.audio.dialogueVolume);
     cinematicAudio.setMuted(!settings.audio.uiSounds || settings.audio.muted);
   }
+  setMobileControlsEnabled(Boolean(settings.display?.mobileControlsEnabled));
 }
 
 interface SettingsState extends StoredSettings {

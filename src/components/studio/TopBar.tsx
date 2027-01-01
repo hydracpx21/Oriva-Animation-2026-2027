@@ -23,7 +23,6 @@ const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
   { id: 'shading', labelKey: 'wsShading', icon: PrismIcons.Palette },
   { id: 'nodes', labelKey: 'wsNodes', icon: PrismIcons.NodesRight },
   { id: 'fx', labelKey: 'wsFx', icon: PrismIcons.Cloud },
-  { id: 'store', labelKey: 'wsStore', icon: PrismIcons.Boxes3 },
 ];
 
 const MENU_CATEGORIES = [
@@ -343,8 +342,6 @@ export function TopBar({
             <div className="menu-title">Modo da Cena</div>
             <Row label="Modo 2D (Ortográfico XY)" icon={engineMode === '2d' ? PrismIcons.Check : PrismIcons.Square} onClick={() => run(() => setEngineMode('2d'))} />
             <Row label="Modo 3D (Perspectiva XYZ)" icon={engineMode === '3d' ? PrismIcons.Check : PrismIcons.Cube} onClick={() => run(() => setEngineMode('3d'))} />
-            <div className="menu-sep" />
-            <Row label={t('settings')} icon={PrismIcons.Settings} onClick={() => run(() => setSettingsOpen(true))} />
           </>
         );
       case 'create':
@@ -444,13 +441,17 @@ export function TopBar({
                 <Row label="Editor de Terreno" icon={mode === 'terrain' ? PrismIcons.Check : PrismIcons.Terrain} onClick={() => run(enterTerrainMode)} />
               </>
             )}
-            <div className="menu-sep" />
-            <div className="menu-title">Transform</div>
-            <Row label="Move" kbd="G" icon={PrismIcons.Move} onClick={() => run(() => setTool('move'))} />
-            <Row label="Rotate" kbd="R" icon={PrismIcons.Redo} onClick={() => run(() => setTool('rotate'))} />
-            <Row label="Scale" kbd="S" icon={PrismIcons.Expand} onClick={() => run(() => setTool('scale'))} />
-            <Row label={`Space: ${transformSpace === 'world' ? 'World' : 'Local'}`} icon={PrismIcons.Undo} onClick={() => run(() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world'))} />
-            <Row label="Reset transform" icon={PrismIcons.Undo} disabled={!selection.objectIds.length} onClick={() => run(resetSelectedTransforms)} />
+            {selection.objectIds.length > 0 && (
+              <>
+                <div className="menu-sep" />
+                <div className="menu-title">Transform</div>
+                <Row label="Move" kbd="G" icon={PrismIcons.Move} onClick={() => run(() => setTool('move'))} />
+                <Row label="Rotate" kbd="R" icon={PrismIcons.Redo} onClick={() => run(() => setTool('rotate'))} />
+                <Row label="Scale" kbd="S" icon={PrismIcons.Expand} onClick={() => run(() => setTool('scale'))} />
+                <Row label={`Space: ${transformSpace === 'world' ? 'World' : 'Local'}`} icon={PrismIcons.Undo} onClick={() => run(() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world'))} />
+                <Row label="Reset transform" icon={PrismIcons.Undo} onClick={() => run(resetSelectedTransforms)} />
+              </>
+            )}
             <Row label="Focus selection" kbd="F" icon={PrismIcons.Target} onClick={() => run(() => getViewportRenderer()?.focusSelection())} />
             <div className="menu-sep" />
             <div className="menu-title">State</div>
@@ -481,14 +482,6 @@ export function TopBar({
             <Row label="Pause" kbd="Space" icon={PrismIcons.Pause} disabled={!isPlaying} onClick={() => run(pausePlay)} />
             <Row label="Stop & restore" kbd="Esc" icon={PrismIcons.Square} disabled={playStatus === 'stopped'} onClick={() => run(stopPlay)} />
             <Row label="Restart" icon={PrismIcons.Undo} onClick={() => run(restartPlay)} />
-            <div className="menu-sep" />
-            <Row label="Saída" icon={PrismIcons.Terminal} onClick={() => run(() => { setBottomTab('console'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
-            <Row label="Depurador" icon={PrismIcons.Bug} onClick={() => run(() => { setBottomTab('profiler'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
-            <Row label="Áudio" icon={PrismIcons.Volume} onClick={() => run(() => { setBottomTab('audio'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
-            <Row label="Animação" icon={PrismIcons.Filmstrip} onClick={() => run(() => { setBottomTab('anim'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
-            <Row label="Editor de Shader" icon={PrismIcons.Droplet} onClick={() => run(() => { setBottomTab('shader'); window.dispatchEvent(new CustomEvent('prism:open-dock')); })} />
-            <div className="menu-sep" />
-            <Row label="Exportar projeto" icon={PrismIcons.Box} onClick={() => run(() => onOpenExportDialog?.())} />
           </>
         );
       case 'rigging':
@@ -618,7 +611,8 @@ export function TopBar({
     const r = e.currentTarget.getBoundingClientRect();
     const width = 264;
     const left = Math.max(8, Math.min(r.right + 4, window.innerWidth - width - 8));
-    setMenuPos({ top: Math.max(8, Math.min(r.top, window.innerHeight - 400)), left });
+    const maxTop = Math.max(34, window.innerHeight - 240);
+    setMenuPos({ top: Math.max(34, Math.min(r.top, maxTop)), left });
     setOpenMenu(cat);
   };
 
@@ -688,7 +682,6 @@ export function TopBar({
               <div
                 className="menu-pop menu-pop-portal rbs-main-menu"
                 role="menu"
-                style={{ position: 'fixed', top: 34, left: 8, width: 196 }}
                 onPointerDown={(e) => e.stopPropagation()}
               >
                 <div className="menu-title">PRISM ENGINE</div>
@@ -706,16 +699,6 @@ export function TopBar({
                     <PrismIcons.ChevronRight size={11} />
                   </button>
                 ))}
-                <div className="menu-sep" />
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="menu-row"
-                  onClick={() => { setMenuDropdownOpen(false); setOpenMenu(null); onBack(); }}
-                >
-                  <PrismIcons.FolderOpen size={13} />
-                  <span>{t('supportBack')}</span>
-                </button>
               </div>
             )}
           </div>
@@ -843,34 +826,38 @@ export function TopBar({
               active={tool === 'select'}
               onClick={() => setTool('select')}
             />
-            <RibbonBtn
-              label="Mover"
-              icon={PrismIcons.Move}
-              active={tool === 'move'}
-              title={showKbd ? 'Mover (G)' : 'Mover'}
-              onClick={() => setTool('move')}
-            />
-            <RibbonBtn
-              label="Escalar"
-              icon={PrismIcons.Expand}
-              active={tool === 'scale'}
-              title={showKbd ? 'Escalar (S)' : 'Escalar'}
-              onClick={() => setTool('scale')}
-            />
-            <RibbonBtn
-              label="Girar"
-              icon={PrismIcons.Redo}
-              active={tool === 'rotate'}
-              title={showKbd ? 'Girar (R)' : 'Girar'}
-              onClick={() => setTool('rotate')}
-            />
-            <RibbonBtn
-              label={transformSpace === 'world' ? 'Global' : 'Local'}
-              icon={PrismIcons.Globe}
-              active={transformSpace === 'local'}
-              title={`Espaço de transformação: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
-              onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
-            />
+            {selection.objectIds.length > 0 && (
+              <>
+                <RibbonBtn
+                  label="Mover"
+                  icon={PrismIcons.Move}
+                  active={tool === 'move'}
+                  title={showKbd ? 'Mover (G)' : 'Mover'}
+                  onClick={() => setTool('move')}
+                />
+                <RibbonBtn
+                  label="Escalar"
+                  icon={PrismIcons.Expand}
+                  active={tool === 'scale'}
+                  title={showKbd ? 'Escalar (S)' : 'Escalar'}
+                  onClick={() => setTool('scale')}
+                />
+                <RibbonBtn
+                  label="Girar"
+                  icon={PrismIcons.Redo}
+                  active={tool === 'rotate'}
+                  title={showKbd ? 'Girar (R)' : 'Girar'}
+                  onClick={() => setTool('rotate')}
+                />
+                <RibbonBtn
+                  label={transformSpace === 'world' ? 'Global' : 'Local'}
+                  icon={PrismIcons.Globe}
+                  active={transformSpace === 'local'}
+                  title={`Espaço de transformação: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
+                  onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
+                />
+              </>
+            )}
           </div>
 
           <span className="rbs-sep" aria-hidden="true" />
@@ -880,9 +867,13 @@ export function TopBar({
             <label className="rbs-snap-row" title="Ativar/desativar encaixe (Snap)">
               <input
                 type="checkbox"
+                className="rbs-snap-native"
                 checked={snap}
                 onChange={(e) => setSnap(e.target.checked)}
               />
+              <span className={`rbs-snap-check${snap ? ' checked' : ''}`} aria-hidden="true">
+                {snap && <PrismIcons.Check size={9} />}
+              </span>
               <span className={`rbs-snap-pill${snap ? ' active' : ''}`}>
                 <PrismIcons.Move size={10} />
                 <span>{snap ? 'Snap ON' : 'Snap OFF'}</span>
@@ -891,9 +882,13 @@ export function TopBar({
             <label className="rbs-snap-row" title="Exibir/ocultar grade do piso">
               <input
                 type="checkbox"
+                className="rbs-snap-native"
                 checked={showGrid}
                 onChange={(e) => setShowGrid(e.target.checked)}
               />
+              <span className={`rbs-snap-check${showGrid ? ' checked' : ''}`} aria-hidden="true">
+                {showGrid && <PrismIcons.Check size={9} />}
+              </span>
               <span className={`rbs-snap-pill${showGrid ? ' active' : ''}`}>
                 <PrismIcons.LayoutCells size={10} />
                 <span>{showGrid ? 'Grade ON' : 'Grade OFF'}</span>
@@ -999,7 +994,6 @@ export function TopBar({
               <RibbonBtn label="Exportar" icon={PrismIcons.Box} onClick={() => onOpenExportDialog?.()} />
               <RibbonBtn label="Snapshot" icon={PrismIcons.Picture} onClick={onRenderImage} />
               <RibbonBtn label="Skybox" icon={PrismIcons.Sun} onClick={onImportSkybox} />
-              <RibbonBtn label="Projetos" icon={PrismIcons.FolderOpen} onClick={onBack} />
             </div>
           )}
         </div>
@@ -1011,7 +1005,7 @@ export function TopBar({
           className="menu-pop menu-pop-portal"
           role="menu"
           aria-label={openMenu}
-          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: 264, maxHeight: 'min(76vh, 560px)' }}
+          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: 264, maxHeight: 'calc(100dvh - 44px)' }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           {renderMenuContent(openMenu)}

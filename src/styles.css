@@ -13711,7 +13711,10 @@ html[data-hw-keyboard="false"] .kbd {
   top: 32px;
   left: 8px;
   z-index: 1000;
-  min-width: 196px;
+  width: 196px;
+  min-width: 192px;
+  max-height: calc(100dvh - 42px);
+  overflow-y: auto;
   padding: 4px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -14036,19 +14039,42 @@ html[data-hw-keyboard="false"] .kbd {
   padding: 0 2px;
 }
 .studio .rbs-snap-row {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   height: 20px;
   cursor: pointer;
 }
-.studio .rbs-snap-row input[type="checkbox"] {
+.studio .rbs-snap-native {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+.studio .rbs-snap-check {
   width: 13px;
   height: 13px;
-  margin: 0;
-  accent-color: var(--accent-2);
-  cursor: pointer;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-2);
+  border: 1px solid var(--line-strong);
   border-radius: 3px;
+  color: transparent;
+  cursor: pointer;
+  transition: background 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+.studio .rbs-snap-row:hover .rbs-snap-check {
+  border-color: var(--accent-2);
+}
+.studio .rbs-snap-check.checked {
+  background: var(--accent-2);
+  border-color: var(--accent-2);
+  color: #07090d;
 }
 .studio .rbs-snap-pill {
   min-width: 72px;
@@ -14913,45 +14939,58 @@ html[data-hw-keyboard="false"] .kbd {
 /* ══════════════════════════════════════════════════════════════════ */
 .studio.studio-mobile .topbar.topbar-two-row.rbs-topbar .topbar-strip.rbs-strip,
 .studio.studio-mobile .rbs-strip {
-  height: 25px;
-  min-height: 25px;
-  padding: 0 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 max(16px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+  gap: 6px;
+}
+.studio.studio-mobile .rbs-strip-left,
+.studio.studio-mobile .rbs-strip-right {
   gap: 4px;
 }
 .studio.studio-mobile .rbs-test-btn {
-  height: 19px;
-  padding: 0 6px;
-  font-size: 10px;
+  height: 25px;
+  padding: 0 9px;
+  font-size: 11px;
 }
 .studio.studio-mobile .rbs-main-menu {
-  top: 25px;
-  left: 6px;
+  top: 32px;
+  left: max(10px, env(safe-area-inset-left, 0px));
+  width: 192px;
 }
 .studio.studio-mobile .rbs-tab {
-  height: 19px;
+  height: 24px;
   padding: 0 8px;
-  font-size: 10.5px;
+  font-size: 11px;
 }
 .studio.studio-mobile .rbs-tab-add,
 .studio.studio-mobile .rbs-play-ico,
 .studio.studio-mobile .rbs-pause-ico,
 .studio.studio-mobile .rbs-stop-ico,
-.studio.studio-mobile .rbs-restart-ico,
+.studio.studio-mobile .rbs-restart-ico {
+  width: 27px;
+  height: 25px;
+}
 .studio.studio-mobile .rbs-ico-btn {
-  width: 21px;
-  height: 19px;
+  width: 30px;
+  height: 26px;
+  border-radius: 6px;
+}
+.studio.studio-mobile .rbs-ico-btn svg {
+  width: 15px;
+  height: 15px;
 }
 .studio.studio-mobile .rbs-collab-pill {
-  height: 19px;
-  padding: 0 7px;
-  font-size: 10px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 10.5px;
 }
 
 .studio.studio-mobile .topbar.topbar-two-row.rbs-topbar .topbar-main.rbs-ribbon,
 .studio.studio-mobile .rbs-ribbon {
   height: 42px;
   min-height: 42px;
-  padding: 0 5px;
+  padding: 0 max(12px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
 }
 .studio.studio-mobile .rbs-btn {
   min-width: 42px;
@@ -14974,9 +15013,9 @@ html[data-hw-keyboard="false"] .kbd {
   height: 16px;
   gap: 4px;
 }
-.studio.studio-mobile .rbs-snap-row input[type="checkbox"] {
-  width: 11px;
-  height: 11px;
+.studio.studio-mobile .rbs-snap-check {
+  width: 12px;
+  height: 12px;
 }
 .studio.studio-mobile .rbs-snap-pill {
   min-width: 58px;
@@ -14991,7 +15030,7 @@ html[data-hw-keyboard="false"] .kbd {
 }
 .studio.studio-mobile.rbs-studio .studio-col-right.rbs-right-dock,
 .studio.studio-mobile .studio-col-right.rbs-right-dock {
-  min-width: 224px;
+  min-width: 236px;
   max-width: 340px;
 }
 .studio.studio-mobile .panel-head,
@@ -15004,10 +15043,13 @@ html[data-hw-keyboard="false"] .kbd {
 }
 .studio.studio-mobile .outliner-head {
   padding: 0 4px 0 6px;
-  gap: 3px;
+  gap: 2px;
+}
+.studio.studio-mobile .outliner-header-tabs {
+  gap: 1px;
 }
 .studio.studio-mobile .outliner-tab {
-  padding: 0 6px;
+  padding: 0 5px;
   font-size: 10px;
 }
 .studio.studio-mobile .outliner .outliner-controls {
@@ -15052,11 +15094,11 @@ html[data-hw-keyboard="false"] .kbd {
 
 @media (max-height: 540px) {
   .studio .topbar.topbar-two-row.rbs-topbar .topbar-strip.rbs-strip,
-  .studio .rbs-strip { height: 25px; min-height: 25px; }
+  .studio .rbs-strip { height: 32px; min-height: 32px; }
   .studio .topbar.topbar-two-row.rbs-topbar .topbar-main.rbs-ribbon,
   .studio .rbs-ribbon { height: 42px; min-height: 42px; }
   .studio .rbs-btn { min-width: 42px; height: 36px; padding: 2px 5px; gap: 2px; }
   .studio .rbs-btn-label { font-size: 9px; }
   .studio .vp-scene-tabs { height: 22px; min-height: 22px; }
-  .studio .rbs-main-menu { top: 25px; }
+  .studio .rbs-main-menu { top: 32px; }
 }

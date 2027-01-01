@@ -861,6 +861,12 @@ export function SettingsMenu({
                         checked={display.startFullscreen}
                         onChange={(v) => choose(() => updateDisplayPrefs({ startFullscreen: v }))}
                       />
+                      <ToggleRow
+                        title="Controles mobile na tela (Joystick e botões)"
+                        desc="Exibe o joystick analógico e botões verticais na viewport para jogar ou testar controles touch (desativado por padrão)."
+                        checked={display.mobileControlsEnabled}
+                        onChange={(v) => choose(() => updateDisplayPrefs({ mobileControlsEnabled: v }))}
+                      />
                     </div>
                   </section>
                 </div>

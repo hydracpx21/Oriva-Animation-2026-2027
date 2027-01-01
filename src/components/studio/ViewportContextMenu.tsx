@@ -388,12 +388,14 @@ export function ViewportContextMenu({
             </div>
           ) : (
             <div className="vp-ctx-group">
-              <div className="vp-ctx-label">Transformar &amp; Selecionar</div>
-              <div className="vp-ctx-seg">
-                <button type="button" onClick={() => run(() => setTool('move'))}><PrismIcons.Move size={11} /> Mover</button>
-                <button type="button" onClick={() => run(() => setTool('rotate'))}><PrismIcons.Refresh size={11} /> Girar</button>
-                <button type="button" onClick={() => run(() => setTool('scale'))}><PrismIcons.Expand size={11} /> Escala</button>
-              </div>
+              <div className="vp-ctx-label">{hasSelection ? 'Transformar & Selecionar' : 'Selecionar'}</div>
+              {hasSelection && (
+                <div className="vp-ctx-seg">
+                  <button type="button" onClick={() => run(() => setTool('move'))}><PrismIcons.Move size={11} /> Mover</button>
+                  <button type="button" onClick={() => run(() => setTool('rotate'))}><PrismIcons.Refresh size={11} /> Girar</button>
+                  <button type="button" onClick={() => run(() => setTool('scale'))}><PrismIcons.Expand size={11} /> Escala</button>
+                </div>
+              )}
               <button type="button" className={`vp-ctx-item${boxSelectMode ? ' active' : ''}`} onClick={() => run(onToggleBoxSelect)}>
                 <PrismIcons.SquareDashed size={13} /> <span>{boxSelectMode ? 'Desativar seleção por caixa' : 'Seleção por caixa'}</span>
               </button>

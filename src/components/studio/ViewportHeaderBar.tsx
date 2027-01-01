@@ -266,43 +266,49 @@ export function ViewportHeaderBar({
             >
               <EditorToolIcon name="ToolSelect" size={14} />
             </button>
-            <button
-              type="button"
-              className={`vp-it-btn${tool === 'move' ? ' active' : ''}`}
-              title={showKbd ? 'Mover (G)' : 'Mover'}
-              onClick={() => setTool('move')}
-            >
-              <EditorToolIcon name="ToolMove" size={14} />
-            </button>
-            <button
-              type="button"
-              className={`vp-it-btn${tool === 'rotate' ? ' active' : ''}`}
-              title={showKbd ? 'Girar (R)' : 'Girar'}
-              onClick={() => setTool('rotate')}
-            >
-              <EditorToolIcon name="ToolRotate" size={14} />
-            </button>
-            <button
-              type="button"
-              className={`vp-it-btn${tool === 'scale' ? ' active' : ''}`}
-              title={showKbd ? 'Escalar (S)' : 'Escalar'}
-              onClick={() => setTool('scale')}
-            >
-              <EditorToolIcon name="ToolScale" size={14} />
-            </button>
+            {selection.objectIds.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  className={`vp-it-btn${tool === 'move' ? ' active' : ''}`}
+                  title={showKbd ? 'Mover (G)' : 'Mover'}
+                  onClick={() => setTool('move')}
+                >
+                  <EditorToolIcon name="ToolMove" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={`vp-it-btn${tool === 'rotate' ? ' active' : ''}`}
+                  title={showKbd ? 'Girar (R)' : 'Girar'}
+                  onClick={() => setTool('rotate')}
+                >
+                  <EditorToolIcon name="ToolRotate" size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={`vp-it-btn${tool === 'scale' ? ' active' : ''}`}
+                  title={showKbd ? 'Escalar (S)' : 'Escalar'}
+                  onClick={() => setTool('scale')}
+                >
+                  <EditorToolIcon name="ToolScale" size={14} />
+                </button>
+              </>
+            )}
           </div>
 
           <span className="vp-it-sep" aria-hidden="true" />
 
           <div className="vp-it-group" role="group" aria-label="Espaço, encaixe e seleção">
-            <button
-              type="button"
-              className={`vp-it-btn${transformSpace === 'local' ? ' active' : ''}`}
-              title={`Espaço: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
-              onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
-            >
-              <PrismIcons.Globe size={12} />
-            </button>
+            {selection.objectIds.length > 0 && (
+              <button
+                type="button"
+                className={`vp-it-btn${transformSpace === 'local' ? ' active' : ''}`}
+                title={`Espaço: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
+                onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
+              >
+                <PrismIcons.Globe size={12} />
+              </button>
+            )}
             <button
               type="button"
               className={`vp-it-btn${snap ? ' active' : ''}`}
