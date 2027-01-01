@@ -69,14 +69,7 @@ interface EditorState {
   error: string | null;
 }
 
-const DEFAULT_EXPANDED = new Set([
-  'Scenes',
-  'Models',
-  'Sprites',
-  'VFX',
-  'Materials',
-  'Blueprints',
-]);
+const DEFAULT_EXPANDED = new Set<string>();
 
 const ROOT_FS_ENTRY: PrismFsEntry = {
   name: 'res://',
@@ -130,6 +123,7 @@ function findEntryByPath(list: PrismFsEntry[], target: string): PrismFsEntry | n
 }
 
 const FILE_TEMPLATES = [
+  { label: '.ps', suffix: '.ps', sample: 'NovoScript.ps' },
   { label: '.pscene', suffix: '.pscene', sample: 'NovaCena.pscene' },
   { label: '.pvfx', suffix: '.pvfx', sample: 'NovoEfeito.pvfx' },
   { label: '.pmat', suffix: '.pmat', sample: 'NovoMaterial.pmat' },
@@ -149,6 +143,7 @@ function entryIcon(entry: PrismFsEntry, _isOpen: boolean) {
   const e = entry.ext.toLowerCase();
   const cls =
     entry.name === 'Projeto.prism' || entry.name === 'Projeto.orvia' ? 'manifest'
+      : e === '.ps' ? 'script'
       : e === '.pscene' || e === '.oscene' || e === '.tscn' || e === '.escn' || e === '.scn' ? 'scene'
         : e === '.pmodel' || e === '.omodel' || e === '.glb' || e === '.gltf' || e === '.obj' || e === '.fbx' || e === '.stl' || e === '.dae' ? 'model'
           : e === '.psprite' || e === '.osprite' ? 'sprite'
@@ -285,12 +280,20 @@ function sortTree(entries: PrismFsEntry[], asc: boolean): PrismFsEntry[] {
 export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D }: Props) {
   const { showMouseCommands: showMouse } = usePlatformInput();
   const project = useStudio((s) => s.project);
+  const selection = useStudio((s) => s.selection);
   const setSelection = useStudio((s) => s.setSelection);
   const setActiveCollection = useStudio((s) => s.setActiveCollection);
   const setActiveMaterial = useStudio((s) => s.setActiveMaterial);
   const openBlueprintEditor = useStudio((s) => s.openBlueprintEditor);
   const openVfxEditor = useStudio((s) => s.openVfxEditor);
   const openVfxFileFromDisk = useStudio((s) => s.openVfxFileFromDisk);
+  const openDiskPsInEditor = useStudio((s) => s.openDiskPsInEditor);
+  const attachDiskPsToObject = useStudio((s) => s.attachDiskPsToObject);
+  const syncPsFileCreated = useStudio((s) => s.syncPsFileCreated);
+  const syncPsPathRenamed = useStudio((s) => s.syncPsPathRenamed);
+  const syncPsPathMoved = useStudio((s) => s.syncPsPathMoved);
+  const syncPsPathDeleted = useStudio((s) => s.syncPsPathDeleted);
+  const syncPsFileContentUpdated = useStudio((s) => s.syncPsFileContentUpdated);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addImageTexture = useStudio((s) => s.addImageTexture);
   const addAudioClip = useStudio((s) => s.addAudioClip);
@@ -379,12 +382,13 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const syncSignature = useMemo(() => {
     if (!project) return '';
     const cols = project.collections.map((c) => `${c.id}:${c.name}`).join(',');
-    const objs = project.objects.map((o) => `${o.id}:${o.name}:${o.kind}:${o.isSprite2d ? 1 : 0}:${o.blueprint?.id ?? ''}`).join(',');
+    const objs = project.objects.map((o) => `${o.id}:${o.name}:${o.kind}:${o.isSprite2d ? 1 : 0}:${o.blueprint?.id ?? ''}:${(o.prismScripts ?? []).map((s) => `${s.id}:${s.filePath || s.name}`).join(';')}`).join(',');
     const mats = project.materials.map((m) => `${m.id}:${m.name}`).join(',');
     const texs = project.textures.map((t) => `${t.id}:${t.name}`).join(',');
     const bps = (project.blueprints ?? []).map((b) => `${b.id}:${b.name}`).join(',');
+    const scripts = (project.prismScripts ?? []).map((s) => `${s.id}:${s.filePath || s.name}`).join(',');
     const clips = (project.audioClips ?? []).map((a) => `${a.id}:${a.name}`).join(',');
-    return `${project.id}|${project.engineMode ?? '3d'}|${project.name}|${cols}|${objs}|${mats}|${texs}|${bps}|${clips}`;
+    return `${project.id}|${project.engineMode ?? '3d'}|${project.name}|${cols}|${objs}|${mats}|${texs}|${bps}|${scripts}|${clips}`;
   }, [project]);
 
   const lastSyncedSigRef = useRef<string>('');
@@ -456,6 +460,10 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
   const applyDiskEditToActiveProject = useCallback((relPath: string, content: string) => {
     const norm = relPath.replace(/\\/g, '/');
     const lower = norm.toLowerCase();
+    if (lower.endsWith('.ps')) {
+      syncPsFileContentUpdated(norm, content);
+      return;
+    }
     if (!lower.endsWith('.pmat') && !lower.endsWith('.omat') && !lower.endsWith('.pbp') && !lower.endsWith('.obp') && lower !== 'config/engine.cfg.json') return;
     let parsed: Record<string, unknown>;
     try {
@@ -689,6 +697,10 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       notify('Projeto.prism é um arquivo principal bloqueado e não pode ser aberto ou editado.');
       return;
     }
+    if (entry.ext.toLowerCase() === '.ps') {
+      await openDiskPsInEditor(entry.path);
+      return;
+    }
     setError(null);
     try {
       const file = await readDiskFile(project.id, entry.path);
@@ -729,6 +741,11 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     }
     if (entry.protected || entry.name === 'Projeto.prism' || entry.name === 'Projeto.orvia') {
       notify('Projeto.prism está bloqueado pelo sistema e não pode ser aberto, editado ou executado.');
+      return;
+    }
+
+    if (entry.ext.toLowerCase() === '.ps') {
+      void openDiskPsInEditor(entry.path);
       return;
     }
 
@@ -822,7 +839,11 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         setRootExpanded(true);
         setExpanded((prev) => new Set(prev).add(fullPath));
       } else {
-        await createDiskFile(project.id, fullPath, defaultTemplateForExtension(raw));
+        const content = defaultTemplateForExtension(raw);
+        await createDiskFile(project.id, fullPath, content);
+        if (fullPath.toLowerCase().endsWith('.ps')) {
+          syncPsFileCreated(fullPath, content);
+        }
       }
       navigateSelect(fullPath);
       setCreateMode(null);
@@ -844,6 +865,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     if (!renamingPath) return;
     const nextName = renameValue.trim();
     const currentBase = renamingPath.split('/').pop() ?? '';
+    const renamedEntry = findEntryByPath(entries, renamingPath);
     setRenamingPath(null);
     if (!nextName || nextName === currentBase) return;
     setBusyAction(true);
@@ -852,6 +874,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       await renameDiskEntry(project.id, renamingPath, nextName);
       const parent = parentFolderOf(renamingPath);
       const renamedTo = parent ? `${parent}/${nextName}` : nextName;
+      syncPsPathRenamed(renamingPath, renamedTo, renamedEntry?.kind === 'folder');
       navigateSelect(renamedTo);
       if (favorites.some((f) => f === renamingPath || f.startsWith(`${renamingPath}/`))) {
         const nextFavs = favorites.map((f) => (
@@ -875,6 +898,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     if (!fromPath) return;
     const fromParent = parentFolderOf(fromPath);
     if (fromParent === targetFolder) return;
+    const movedEntry = findEntryByPath(entries, fromPath);
     setBusyAction(true);
     setError(null);
     try {
@@ -885,6 +909,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
       }
       const baseName = fromPath.split('/').pop() ?? fromPath;
       const movedTo = targetFolder ? `${targetFolder}/${baseName}` : baseName;
+      syncPsPathMoved(fromPath, movedTo, movedEntry?.kind === 'folder');
       navigateSelect(movedTo);
       if (favorites.some((f) => f === fromPath || f.startsWith(`${fromPath}/`))) {
         const nextFavs = favorites.map((f) => (
@@ -911,6 +936,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
     setError(null);
     try {
       await deleteDiskEntry(project.id, deleteEntry.path);
+      syncPsPathDeleted(deleteEntry.path, deleteEntry.kind === 'folder');
       if (selectedPath === deleteEntry.path || selectedPath.startsWith(`${deleteEntry.path}/`)) {
         navigateSelect('');
       }
@@ -1091,7 +1117,10 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
             }
             setDraggingPath(entry.path);
             e.dataTransfer.setData('text/prism-path', entry.path);
-            e.dataTransfer.effectAllowed = 'move';
+            if (!isFolder && entry.ext.toLowerCase() === '.ps') {
+              e.dataTransfer.setData('text/prism-ps-path', entry.path);
+            }
+            e.dataTransfer.effectAllowed = 'copyMove';
           }}
           onDragEnd={() => {
             setDraggingPath(null);
@@ -1560,7 +1589,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
 
       <div className="ofs-footer">
         <span className="ofs-footer-path" title={`data/projects/${project.id}/`}>
-          {project.name} · Projeto.prism
+          {project.name} · res://
         </span>
         <span className="ofs-footer-right">
           <span>{totalCount}</span>
@@ -1614,11 +1643,31 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
           ) : (
             <>
               <button type="button" className="ofs-ctx-item" onClick={() => { handleOpenEntry(ctxMenu.entry); setCtxMenu(null); }}>
-                <PrismIcons.FileCode size={13} /> Abrir recurso
+                <PrismIcons.FileCode size={13} /> {ctxMenu.entry.ext.toLowerCase() === '.ps' ? 'Abrir no PRISM Script' : 'Abrir recurso'}
               </button>
-              <button type="button" className="ofs-ctx-item" onClick={() => { void openEditorModal(ctxMenu.entry); setCtxMenu(null); }}>
-                <PrismIcons.Pencil size={13} /> Editar conteúdo
-              </button>
+              {ctxMenu.entry.ext.toLowerCase() === '.ps' && (() => {
+                const selObj = selection.objectIds[0]
+                  ? project.objects.find((o) => o.id === selection.objectIds[0])
+                  : null;
+                if (!selObj) return null;
+                return (
+                  <button
+                    type="button"
+                    className="ofs-ctx-item"
+                    onClick={() => {
+                      void attachDiskPsToObject(ctxMenu.entry.path, selObj.id);
+                      setCtxMenu(null);
+                    }}
+                  >
+                    <PrismIcons.Link size={13} /> Anexar a “{selObj.name}”
+                  </button>
+                );
+              })()}
+              {ctxMenu.entry.ext.toLowerCase() !== '.ps' && (
+                <button type="button" className="ofs-ctx-item" onClick={() => { void openEditorModal(ctxMenu.entry); setCtxMenu(null); }}>
+                  <PrismIcons.Pencil size={13} /> Editar conteúdo
+                </button>
+              )}
               <button type="button" className="ofs-ctx-item" onClick={() => { toggleFavorite(ctxMenu.entry.path); setCtxMenu(null); }}>
                 <PrismIcons.Star size={13} /> {isFavorite(ctxMenu.entry.path) ? 'Remover dos Favoritos' : 'Adicionar aos Favoritos'}
               </button>

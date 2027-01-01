@@ -1,8 +1,8 @@
 /**
  * PRISM ENGINE — Water 3D System.
- * Real GLSL Gerstner multi-wave shader with Fresnel reflection, depth-based
- * absorption tint, crest foam, procedural underwater caustics, arbitrary wave
- * layers, and exact CPU height/normal sampling for buoyancy physics.
+ * Real GLSL Gerstner multi-wave shader with scene-synchronized sky reflection,
+ * Fresnel refraction/absorption, subsurface sun scatter, crest/shore foam,
+ * distance fog integration, procedural caustics, and CPU buoyancy sampling.
  */
 
 import * as THREE from 'three';
@@ -79,6 +79,12 @@ uniform vec3 uDeepColor;
 uniform vec3 uFoamColor;
 uniform vec3 uSunDir;
 uniform vec3 uSunColor;
+uniform vec3 uSkyTop;
+uniform vec3 uSkyHorizon;
+uniform vec3 uFogColor;
+uniform float uFogNear;
+uniform float uFogFar;
+uniform float uFogActive;
 uniform float uClarity;
 uniform float uOpacity;
 uniform float uReflectivity;
@@ -90,49 +96,69 @@ varying float vWaveHeight;
 varying vec2 vUv;
 
 float causticPattern(vec2 p, float t) {
-  float c1 = sin(p.x * 1.4 + t * 0.9) * cos(p.y * 1.3 - t * 0.7);
-  float c2 = sin((p.x + p.y) * 1.9 - t * 1.1) * cos((p.x - p.y) * 1.6 + t * 0.8);
+  float c1 = sin(p.x * 1.45 + t * 0.95) * cos(p.y * 1.35 - t * 0.72);
+  float c2 = sin((p.x + p.y) * 1.95 - t * 1.12) * cos((p.x - p.y) * 1.65 + t * 0.85);
   return pow(max(0.0, 0.5 + 0.5 * (c1 + c2) * 0.5), 3.0);
 }
 
 void main() {
   vec3 N = normalize(vNormalW);
-  // Subtle micro-ripple detail normal
-  float rx = sin(vWorldPos.x * 2.7 + uTime * 1.7) * 0.04;
-  float rz = cos(vWorldPos.z * 2.4 - uTime * 1.4) * 0.04;
-  N = normalize(N + vec3(rx, 0.0, rz));
+  // Dual-layer animated micro-ripple normal detail
+  float rx1 = sin(vWorldPos.x * 2.8 + vWorldPos.z * 1.3 + uTime * 1.9) * 0.042;
+  float rz1 = cos(vWorldPos.z * 2.5 - vWorldPos.x * 1.1 - uTime * 1.5) * 0.042;
+  float rx2 = sin(vWorldPos.x * 6.4 - vWorldPos.z * 4.9 - uTime * 2.7) * 0.022;
+  float rz2 = cos(vWorldPos.z * 5.9 + vWorldPos.x * 4.3 + uTime * 2.3) * 0.022;
+  N = normalize(N + vec3(rx1 + rx2, 0.0, rz1 + rz2));
 
-  vec3 V = normalize(cameraPosition - vWorldPos);
+  vec3 toCam = cameraPosition - vWorldPos;
+  float camDist = length(toCam);
+  vec3 V = toCam / max(0.0001, camDist);
   vec3 L = normalize(uSunDir);
   vec3 H = normalize(L + V);
 
   float ndotv = max(0.0, dot(N, V));
-  float fresnel = pow(1.0 - ndotv, 4.0);
+  // Physically grounded water Schlick Fresnel (F0 ~ 0.02)
+  float fresnel = 0.02 + 0.98 * pow(1.0 - ndotv, 4.2);
 
-  // Depth/height absorption tint
-  float depthMix = clamp(0.5 - vWaveHeight * 0.65 - (1.0 - uClarity) * 0.2, 0.0, 1.0);
+  // Beer-Lambert depth/height absorption tint
+  float depthMix = clamp(0.48 - vWaveHeight * 0.7 - (1.0 - uClarity) * 0.24, 0.0, 1.0);
   vec3 baseCol = mix(uShallowColor, uDeepColor, depthMix);
+
+  // Forward subsurface scatter glow when waves are backlit by the sun
+  float sss = pow(max(0.0, dot(V, -L)), 3.2) * clamp(0.35 + vWaveHeight * 1.8, 0.0, 1.0);
+  baseCol += uShallowColor * uSunColor * sss * 0.45;
 
   // Underwater caustics shimmer
   float caust = causticPattern(vWorldPos.xz * 0.65, uTime) * uCaustics * (1.0 - depthMix * 0.6);
-  baseCol += vec3(0.45, 0.85, 0.95) * caust * 0.35;
+  baseCol += mix(uShallowColor, vec3(0.75, 0.95, 1.0), 0.5) * caust * 0.38;
 
-  // Sky reflection tint
-  vec3 skyCol = mix(vec3(0.28, 0.45, 0.68), vec3(0.75, 0.88, 1.0), clamp(reflect(-V, N).y, 0.0, 1.0));
-  vec3 color = mix(baseCol, skyCol, fresnel * uReflectivity);
+  // Synchronized sky & horizon environment reflection + sun disk glint
+  vec3 R = reflect(-V, N);
+  float reflUp = smoothstep(-0.08, 0.68, R.y);
+  vec3 skyCol = mix(uSkyHorizon, uSkyTop, reflUp);
+  float reflSun = pow(max(0.0, dot(R, L)), 64.0) * 0.45;
+  skyCol += uSunColor * reflSun;
+
+  vec3 color = mix(baseCol, skyCol, clamp(fresnel * uReflectivity, 0.0, 0.95));
 
   // Crisp sun specular highlight
-  float spec = pow(max(0.0, dot(N, H)), 140.0) * 1.65;
+  float spec = pow(max(0.0, dot(N, H)), 180.0) * 1.85;
   color += uSunColor * spec;
 
   // Wave crest foam + shoreline ring foam
-  float crestFoam = smoothstep(0.18, 0.48, vWaveHeight);
+  float crestNoise = 0.7 + 0.3 * sin(vWorldPos.x * 3.1 + uTime) * cos(vWorldPos.z * 2.9 - uTime * 0.8);
+  float crestFoam = smoothstep(0.16, 0.44, vWaveHeight * crestNoise);
   float edgeDist = min(min(vUv.x, 1.0 - vUv.x), min(vUv.y, 1.0 - vUv.y));
   float shoreFoam = (1.0 - smoothstep(0.0, 0.055, edgeDist)) * 0.55;
   float foam = clamp(crestFoam + shoreFoam, 0.0, 1.0);
-  color = mix(color, uFoamColor, foam * 0.65);
+  color = mix(color, uFoamColor, foam * 0.68);
 
-  float alpha = clamp(uOpacity + fresnel * 0.22 + foam * 0.15, 0.18, 0.97);
+  if (uFogActive > 0.5) {
+    float fogFactor = smoothstep(uFogNear, max(uFogNear + 1.0, uFogFar), camDist);
+    color = mix(color, uFogColor, clamp(fogFactor, 0.0, 1.0));
+  }
+
+  float alpha = clamp(uOpacity + fresnel * 0.24 + foam * 0.16, 0.22, 0.97);
   gl_FragColor = vec4(color, alpha);
 }
 `;
@@ -173,8 +199,8 @@ export class WaterSystem implements EngineSystemModule {
     id: 'water' as const,
     label: 'Água 3D',
     category: 'rendering' as const,
-    version: '1.0.0',
-    description: 'Ondas Gerstner multi-camada, Fresnel, espuma de crista/costa, cáusticas procedurais e física de flutuabilidade.',
+    version: '1.1.0',
+    description: 'Ondas Gerstner multi-camada, Fresnel sincronizado ao céu, SSS, espuma, névoa, cáusticas procedurais e flutuabilidade física.',
     extensible: true,
   };
   enabled = true;
@@ -185,6 +211,12 @@ export class WaterSystem implements EngineSystemModule {
   private segments = 72;
   private sunDir = new THREE.Vector3(0.45, 0.78, 0.42).normalize();
   private sunColor = new THREE.Color('#fff5e0');
+  private skyTop = new THREE.Color('#5f93d6');
+  private skyHorizon = new THREE.Color('#bfd9f5');
+  private fogColor = new THREE.Color('#bfd9f5');
+  private fogNear = 40;
+  private fogFar = 220;
+  private fogActive = 0;
 
   constructor() {
     engineSystems.register(this);
@@ -216,6 +248,34 @@ export class WaterSystem implements EngineSystemModule {
     for (const e of this.entries.values()) {
       e.material.uniforms.uSunDir.value.copy(this.sunDir);
       e.material.uniforms.uSunColor.value.copy(this.sunColor);
+    }
+  }
+
+  setEnvironment(
+    skyTopHex: string,
+    skyHorizonHex: string,
+    fogColorHex?: string | null,
+    fogNear = 40,
+    fogFar = 220,
+  ): void {
+    this.skyTop.set(skyTopHex);
+    this.skyHorizon.set(skyHorizonHex);
+    if (fogColorHex) {
+      this.fogColor.set(fogColorHex);
+      this.fogNear = fogNear;
+      this.fogFar = fogFar;
+      this.fogActive = 1;
+    } else {
+      this.fogActive = 0;
+    }
+    for (const e of this.entries.values()) {
+      const u = e.material.uniforms;
+      u.uSkyTop.value.copy(this.skyTop);
+      u.uSkyHorizon.value.copy(this.skyHorizon);
+      u.uFogColor.value.copy(this.fogColor);
+      u.uFogNear.value = this.fogNear;
+      u.uFogFar.value = this.fogFar;
+      u.uFogActive.value = this.fogActive;
     }
   }
 
@@ -260,6 +320,12 @@ export class WaterSystem implements EngineSystemModule {
             uFoamColor: { value: new THREE.Color(cfg.foamColor) },
             uSunDir: { value: this.sunDir.clone() },
             uSunColor: { value: this.sunColor.clone() },
+            uSkyTop: { value: this.skyTop.clone() },
+            uSkyHorizon: { value: this.skyHorizon.clone() },
+            uFogColor: { value: this.fogColor.clone() },
+            uFogNear: { value: this.fogNear },
+            uFogFar: { value: this.fogFar },
+            uFogActive: { value: this.fogActive },
             uClarity: { value: cfg.clarity },
             uOpacity: { value: cfg.opacity },
             uReflectivity: { value: cfg.reflectivity },

@@ -13,6 +13,7 @@ import {
   type PerformancePrefs,
   type PerformanceProfileId,
 } from '../engine/core/performanceOptimizer';
+import { engineSystems, profileIdToQualityTier } from '../engine/systems/SystemRegistry';
 
 export type { PerformancePrefs, PerformanceProfileId, ConcretePerformanceProfileId };
 
@@ -160,6 +161,9 @@ export interface RenderingPrefs {
   bloomStrength: number;
   bloomThreshold: number;
   fxaaEnabled: boolean;
+  aaMode: 'off' | 'fxaa' | 'smaa';
+  ssaoEnabled: boolean;
+  ssaoIntensity: number;
   frustumCulling: boolean;
   pauseWhenUnfocused: boolean;
   lowPowerMobileMode: boolean;
@@ -429,6 +433,9 @@ const DEFAULT_RENDERING_PREFS: RenderingPrefs = {
   bloomStrength: 0.22,
   bloomThreshold: 0.85,
   fxaaEnabled: true,
+  aaMode: 'fxaa',
+  ssaoEnabled: false,
+  ssaoIntensity: 0.55,
   frustumCulling: true,
   pauseWhenUnfocused: false,
   lowPowerMobileMode: true,
@@ -735,6 +742,11 @@ function sanitizeLoadedSettings(raw: Partial<StoredSettings>, base: StoredSettin
       bloomStrength: clampNum(ren.bloomStrength, 0, 2, base.rendering.bloomStrength),
       bloomThreshold: clampNum(ren.bloomThreshold, 0.1, 2, base.rendering.bloomThreshold),
       fxaaEnabled: typeof ren.fxaaEnabled === 'boolean' ? ren.fxaaEnabled : base.rendering.fxaaEnabled,
+      aaMode: ren.aaMode && ['off', 'fxaa', 'smaa'].includes(ren.aaMode)
+        ? ren.aaMode
+        : (ren.fxaaEnabled === false ? 'off' : base.rendering.aaMode),
+      ssaoEnabled: typeof ren.ssaoEnabled === 'boolean' ? ren.ssaoEnabled : base.rendering.ssaoEnabled,
+      ssaoIntensity: clampNum(ren.ssaoIntensity, 0, 1.5, base.rendering.ssaoIntensity),
       frustumCulling: typeof ren.frustumCulling === 'boolean' ? ren.frustumCulling : base.rendering.frustumCulling,
       pauseWhenUnfocused: typeof ren.pauseWhenUnfocused === 'boolean' ? ren.pauseWhenUnfocused : base.rendering.pauseWhenUnfocused,
       lowPowerMobileMode: typeof ren.lowPowerMobileMode === 'boolean' ? ren.lowPowerMobileMode : base.rendering.lowPowerMobileMode,
@@ -756,6 +768,10 @@ function sanitizeLoadedSettings(raw: Partial<StoredSettings>, base: StoredSettin
       lazyResourceLoading: typeof perf.lazyResourceLoading === 'boolean' ? perf.lazyResourceLoading : base.performance.lazyResourceLoading,
       distanceCullingEnabled: typeof perf.distanceCullingEnabled === 'boolean' ? perf.distanceCullingEnabled : base.performance.distanceCullingEnabled,
       maxDrawDistance: Math.round(clampNum(perf.maxDrawDistance, 20, 1000, base.performance.maxDrawDistance)),
+      meshLodEnabled: typeof perf.meshLodEnabled === 'boolean' ? perf.meshLodEnabled : base.performance.meshLodEnabled,
+      lodBias: clampNum(perf.lodBias, 0.4, 1.8, base.performance.lodBias),
+      particleDensityScale: clampNum(perf.particleDensityScale, 0.25, 1.5, base.performance.particleDensityScale),
+      transmissionEnabled: typeof perf.transmissionEnabled === 'boolean' ? perf.transmissionEnabled : base.performance.transmissionEnabled,
       skipOffscreenSims: typeof perf.skipOffscreenSims === 'boolean' ? perf.skipOffscreenSims : base.performance.skipOffscreenSims,
       reflectionProbeQuality: perf.reflectionProbeQuality && ['off', 'low', 'medium', 'high'].includes(perf.reflectionProbeQuality)
         ? perf.reflectionProbeQuality
@@ -960,7 +976,10 @@ export function applySettings(settings: StoredSettings): void {
   root.style.setProperty('--accent-soft', accentSoft);
   root.style.setProperty('--accent-line', accentLine);
 
-  // Live audio sync
+  // Live quality tier & audio sync
+  if (settings.performance?.profile) {
+    engineSystems.setQualityTier(profileIdToQualityTier(settings.performance.profile));
+  }
   if (settings.audio) {
     audioEngine.setMasterVolume(settings.audio.masterVolume);
     audioEngine.setMasterMuted(settings.audio.muted);
@@ -1142,7 +1161,15 @@ export const useSettings = create<SettingsState>((set, get) => {
     updateThemePrefs: (patch) => update({ themePrefs: { ...get().themePrefs, ...patch } }),
     updateDisplayPrefs: (patch) => update({ display: { ...get().display, ...patch } }),
     updateScriptEditorPrefs: (patch) => update({ scriptEditor: { ...get().scriptEditor, ...patch } }),
-    updateRenderingPrefs: (patch) => update({ rendering: { ...get().rendering, ...patch } }),
+    updateRenderingPrefs: (patch) => {
+      const next = { ...get().rendering, ...patch };
+      if (patch.aaMode !== undefined) {
+        next.fxaaEnabled = patch.aaMode !== 'off';
+      } else if (patch.fxaaEnabled !== undefined) {
+        next.aaMode = patch.fxaaEnabled ? (next.aaMode === 'smaa' ? 'smaa' : 'fxaa') : 'off';
+      }
+      update({ rendering: next });
+    },
     updatePerformancePrefs: (patch) => {
       const current = get().performance;
       const nextProfile: PerformanceProfileId = patch.profile ?? 'custom';
@@ -1154,6 +1181,7 @@ export const useSettings = create<SettingsState>((set, get) => {
         : profile;
       const preset = PERFORMANCE_PRESETS[targetId];
       const cur = get();
+      engineSystems.setQualityTier(profileIdToQualityTier(profile));
       update({
         performance: { ...preset.performance, profile },
         rendering: { ...cur.rendering, ...preset.rendering },

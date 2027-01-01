@@ -51,6 +51,13 @@ export interface QualityProfileBudgets {
   audioMaxEmitters: number;
   aiMaxUpdatesPerFrame: number;
   targetFps: number;
+  meshLodEnabled: boolean;
+  meshLodBias: number;
+  particleDensityScale: number;
+  aaMode: 'off' | 'fxaa' | 'smaa';
+  ssaoEnabled: boolean;
+  transmissionEnabled: boolean;
+  shadowUpdateInterval: number;
 }
 
 export const QUALITY_PROFILES: Record<Exclude<QualityTier, 'auto'>, QualityProfileBudgets> = {
@@ -67,6 +74,13 @@ export const QUALITY_PROFILES: Record<Exclude<QualityTier, 'auto'>, QualityProfi
     audioMaxEmitters: 12,
     aiMaxUpdatesPerFrame: 16,
     targetFps: 30,
+    meshLodEnabled: true,
+    meshLodBias: 0.6,
+    particleDensityScale: 0.4,
+    aaMode: 'off',
+    ssaoEnabled: false,
+    transmissionEnabled: false,
+    shadowUpdateInterval: 3,
   },
   'android-mid': {
     tier: 'android-mid',
@@ -81,6 +95,13 @@ export const QUALITY_PROFILES: Record<Exclude<QualityTier, 'auto'>, QualityProfi
     audioMaxEmitters: 24,
     aiMaxUpdatesPerFrame: 32,
     targetFps: 60,
+    meshLodEnabled: true,
+    meshLodBias: 0.82,
+    particleDensityScale: 0.7,
+    aaMode: 'fxaa',
+    ssaoEnabled: false,
+    transmissionEnabled: false,
+    shadowUpdateInterval: 2,
   },
   'pc-balanced': {
     tier: 'pc-balanced',
@@ -95,6 +116,13 @@ export const QUALITY_PROFILES: Record<Exclude<QualityTier, 'auto'>, QualityProfi
     audioMaxEmitters: 48,
     aiMaxUpdatesPerFrame: 64,
     targetFps: 60,
+    meshLodEnabled: true,
+    meshLodBias: 1.0,
+    particleDensityScale: 1.0,
+    aaMode: 'fxaa',
+    ssaoEnabled: true,
+    transmissionEnabled: true,
+    shadowUpdateInterval: 1,
   },
   'pc-ultra': {
     tier: 'pc-ultra',
@@ -109,8 +137,31 @@ export const QUALITY_PROFILES: Record<Exclude<QualityTier, 'auto'>, QualityProfi
     audioMaxEmitters: 96,
     aiMaxUpdatesPerFrame: 160,
     targetFps: 120,
+    meshLodEnabled: true,
+    meshLodBias: 1.35,
+    particleDensityScale: 1.35,
+    aaMode: 'smaa',
+    ssaoEnabled: true,
+    transmissionEnabled: true,
+    shadowUpdateInterval: 1,
   },
 };
+
+export function profileIdToQualityTier(profile: string): QualityTier {
+  switch (profile) {
+    case 'ultra-low':
+      return 'android-low';
+    case 'eco':
+      return 'android-mid';
+    case 'balanced':
+      return 'pc-balanced';
+    case 'quality':
+      return 'pc-ultra';
+    case 'auto':
+    default:
+      return 'auto';
+  }
+}
 
 export function detectOptimalQualityTier(): Exclude<QualityTier, 'auto'> {
   if (typeof navigator === 'undefined') return 'pc-balanced';

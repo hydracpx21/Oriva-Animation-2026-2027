@@ -235,6 +235,8 @@ interface EvalCtx {
   links: ShaderLink[];
   textures: TextureAsset[];
   imageCache: Map<string, THREE.Texture>;
+  maxAnisotropy: number;
+  textureOpts?: TextureCompileOptions;
   depth: number;
 }
 
@@ -443,16 +445,57 @@ function evalNode(ctx: EvalCtx, nodeId: string, port: string): EvalValue {
       case 'image': {
         const asset = ctx.textures.find((t) => t.id === String(p.assetId));
         if (!asset) return { color: [1, 1, 1] };
-        const key = asset.id;
+        const maxTexSize = ctx.textureOpts?.maxTextureSize ?? 0;
+        const isNearest = ctx.textureOpts?.textureFilter === 'nearest';
+        const wantMipmaps = !isNearest && (ctx.textureOpts?.generateMipmaps ?? true);
+        const minFilter = isNearest
+          ? THREE.NearestFilter
+          : wantMipmaps
+            ? THREE.LinearMipmapLinearFilter
+            : THREE.LinearFilter;
+        const magFilter = isNearest ? THREE.NearestFilter : THREE.LinearFilter;
+        const key = `${asset.id}:srgb:${maxTexSize}`;
         let tex = ctx.imageCache.get(key);
         if (!tex) {
-          const loader = new THREE.TextureLoader();
-          tex = loader.load(asset.dataUrl);
+          const pendingClones: THREE.Texture[] = [];
+          tex = new THREE.TextureLoader().load(asset.dataUrl, (loaded) => {
+            if (maxTexSize > 0 && loaded.image) {
+              const scaled = downscaleImageForVram(loaded.image, maxTexSize);
+              if (scaled) loaded.image = scaled;
+            }
+            loaded.needsUpdate = true;
+            if (loaded.source) loaded.source.needsUpdate = true;
+            for (const c of pendingClones) {
+              c.image = loaded.image;
+              if (c.source) c.source.needsUpdate = true;
+              c.needsUpdate = true;
+            }
+            pendingClones.length = 0;
+          });
+          tex.userData.__pendingClones = pendingClones;
           tex.colorSpace = THREE.SRGBColorSpace;
+          tex.flipY = asset.flipY ?? true;
           tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+          tex.generateMipmaps = wantMipmaps;
+          tex.minFilter = minFilter;
+          tex.magFilter = magFilter;
+          tex.anisotropy = Math.max(1, Math.min(16, ctx.maxAnisotropy));
           ctx.imageCache.set(key, tex);
         }
         const clone = tex.clone();
+        clone.flipY = asset.flipY ?? true;
+        clone.colorSpace = THREE.SRGBColorSpace;
+        clone.generateMipmaps = wantMipmaps;
+        clone.minFilter = minFilter;
+        clone.magFilter = magFilter;
+        clone.anisotropy = Math.max(1, Math.min(16, ctx.maxAnisotropy));
+        const imgEl = clone.image as HTMLImageElement | undefined;
+        const isReady = Boolean(imgEl) && (typeof HTMLImageElement !== 'undefined' && imgEl instanceof HTMLImageElement
+          ? imgEl.complete && imgEl.naturalWidth > 0
+          : true);
+        if (!isReady && Array.isArray(tex.userData.__pendingClones)) {
+          (tex.userData.__pendingClones as THREE.Texture[]).push(clone);
+        }
         applyUv(clone, readUv(), Number(p.scale ?? 1));
         return { texture: clone, color: [1, 1, 1] };
       }
@@ -592,6 +635,7 @@ export interface TextureCompileOptions {
   maxTextureSize?: number;
   textureFilter?: 'linear' | 'nearest';
   generateMipmaps?: boolean;
+  transmissionEnabled?: boolean;
 }
 
 export function compileMaterial(
@@ -601,15 +645,20 @@ export function compileMaterial(
   maxAnisotropy = 8,
   textureOpts?: TextureCompileOptions,
 ): CompiledMaterial {
-  const isTransparent = mat.transparent || mat.opacity < 0.995;
-  const transmissionVal = Math.max(0, Math.min(1, mat.transmission ?? 0));
+  const allowTransmission = textureOpts?.transmissionEnabled ?? true;
+  const rawTransmission = Math.max(0, Math.min(1, mat.transmission ?? 0));
+  const transmissionVal = allowTransmission ? rawTransmission : 0;
+  const fallbackAlpha = !allowTransmission && rawTransmission > 0.02
+    ? Math.max(0.18, Math.min(mat.opacity, 1 - rawTransmission * 0.72))
+    : mat.opacity;
+  const isTransparent = mat.transparent || fallbackAlpha < 0.995;
   const phys = new THREE.MeshPhysicalMaterial({
     color: mat.color,
     roughness: mat.roughness,
     metalness: mat.metallic,
     emissive: mat.emissive,
     emissiveIntensity: mat.emissiveIntensity,
-    opacity: mat.opacity,
+    opacity: fallbackAlpha,
     transparent: isTransparent,
     depthWrite: !isTransparent && transmissionVal < 0.02,
     side: mat.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
@@ -620,7 +669,7 @@ export function compileMaterial(
     clearcoatRoughness: Math.max(0, Math.min(1, mat.clearcoatRoughness ?? 0.08)),
     transmission: transmissionVal,
     ior: Math.max(1.0, Math.min(2.5, mat.ior ?? 1.5)),
-    thickness: Math.max(0, Math.min(10, mat.thickness ?? 0.4)),
+    thickness: allowTransmission ? Math.max(0, Math.min(10, mat.thickness ?? 0.4)) : 0,
     sheen: Math.max(0, Math.min(1, mat.sheen ?? 0)),
     sheenRoughness: Math.max(0, Math.min(1, mat.sheenRoughness ?? 0.5)),
     sheenColor: new THREE.Color(mat.sheenColor ?? '#ffffff'),
@@ -641,6 +690,8 @@ export function compileMaterial(
       links: mat.nodes.links,
       textures: textureAssets,
       imageCache,
+      maxAnisotropy,
+      textureOpts,
       depth: 0,
     };
     const output = mat.nodes.nodes.find((n) => n.type === 'output');

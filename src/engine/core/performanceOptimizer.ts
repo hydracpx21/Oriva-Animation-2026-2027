@@ -35,6 +35,10 @@ export interface PerformancePrefs {
   lazyResourceLoading: boolean;
   distanceCullingEnabled: boolean;
   maxDrawDistance: number;
+  meshLodEnabled: boolean;
+  lodBias: number;
+  particleDensityScale: number;
+  transmissionEnabled: boolean;
   skipOffscreenSims: boolean;
   reflectionProbeQuality: ReflectionProbeQuality;
   disablePostMsaa: boolean;
@@ -55,6 +59,10 @@ export const DEFAULT_PERFORMANCE_PREFS: PerformancePrefs = {
   lazyResourceLoading: true,
   distanceCullingEnabled: false,
   maxDrawDistance: 250,
+  meshLodEnabled: true,
+  lodBias: 1.0,
+  particleDensityScale: 1.0,
+  transmissionEnabled: true,
   skipOffscreenSims: true,
   reflectionProbeQuality: 'medium',
   disablePostMsaa: false,
@@ -247,6 +255,9 @@ export interface PresetBundle {
     shadowDistance: number;
     bloomEnabled: boolean;
     fxaaEnabled: boolean;
+    aaMode: 'off' | 'fxaa' | 'smaa';
+    ssaoEnabled: boolean;
+    ssaoIntensity: number;
     frustumCulling: boolean;
     pauseWhenUnfocused: boolean;
     lowPowerMobileMode: boolean;
@@ -283,6 +294,10 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       lazyResourceLoading: true,
       distanceCullingEnabled: true,
       maxDrawDistance: 90,
+      meshLodEnabled: true,
+      lodBias: 0.6,
+      particleDensityScale: 0.4,
+      transmissionEnabled: false,
       skipOffscreenSims: true,
       reflectionProbeQuality: 'off',
       disablePostMsaa: true,
@@ -302,6 +317,9 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       shadowDistance: 20,
       bloomEnabled: false,
       fxaaEnabled: false,
+      aaMode: 'off',
+      ssaoEnabled: false,
+      ssaoIntensity: 0.4,
       frustumCulling: true,
       pauseWhenUnfocused: true,
       lowPowerMobileMode: true,
@@ -336,6 +354,10 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       lazyResourceLoading: true,
       distanceCullingEnabled: true,
       maxDrawDistance: 160,
+      meshLodEnabled: true,
+      lodBias: 0.82,
+      particleDensityScale: 0.7,
+      transmissionEnabled: false,
       skipOffscreenSims: true,
       reflectionProbeQuality: 'low',
       disablePostMsaa: true,
@@ -355,6 +377,9 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       shadowDistance: 28,
       bloomEnabled: false,
       fxaaEnabled: true,
+      aaMode: 'fxaa',
+      ssaoEnabled: false,
+      ssaoIntensity: 0.5,
       frustumCulling: true,
       pauseWhenUnfocused: true,
       lowPowerMobileMode: true,
@@ -389,6 +414,10 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       lazyResourceLoading: true,
       distanceCullingEnabled: false,
       maxDrawDistance: 250,
+      meshLodEnabled: true,
+      lodBias: 1.0,
+      particleDensityScale: 1.0,
+      transmissionEnabled: true,
       skipOffscreenSims: true,
       reflectionProbeQuality: 'medium',
       disablePostMsaa: false,
@@ -408,6 +437,9 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       shadowDistance: 40,
       bloomEnabled: true,
       fxaaEnabled: true,
+      aaMode: 'fxaa',
+      ssaoEnabled: true,
+      ssaoIntensity: 0.55,
       frustumCulling: true,
       pauseWhenUnfocused: false,
       lowPowerMobileMode: true,
@@ -442,6 +474,10 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       lazyResourceLoading: false,
       distanceCullingEnabled: false,
       maxDrawDistance: 600,
+      meshLodEnabled: true,
+      lodBias: 1.35,
+      particleDensityScale: 1.25,
+      transmissionEnabled: true,
       skipOffscreenSims: false,
       reflectionProbeQuality: 'high',
       disablePostMsaa: false,
@@ -461,6 +497,9 @@ export const PERFORMANCE_PRESETS: Record<ConcretePerformanceProfileId, PresetBun
       shadowDistance: 80,
       bloomEnabled: true,
       fxaaEnabled: true,
+      aaMode: 'smaa',
+      ssaoEnabled: true,
+      ssaoIntensity: 0.72,
       frustumCulling: true,
       pauseWhenUnfocused: false,
       lowPowerMobileMode: false,

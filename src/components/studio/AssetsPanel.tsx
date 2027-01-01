@@ -128,13 +128,13 @@ export function AssetsPanel({ onImportModel }: {
           const img = new Image();
           img.onload = () => {
             addTexture(file.name, dataUrl, img.naturalWidth || img.width || 512, img.naturalHeight || img.height || 512);
-            void uploadDiskImage(project.id, file.name, dataUrl, 'Textures').catch(() => {});
+            void uploadDiskImage(project.id, file.name, dataUrl, project.emptyRoot ? '' : 'Textures').catch(() => {});
             importedCount++;
             resolve();
           };
           img.onerror = () => {
             addTexture(file.name, dataUrl, 512, 512);
-            void uploadDiskImage(project.id, file.name, dataUrl, 'Textures').catch(() => {});
+            void uploadDiskImage(project.id, file.name, dataUrl, project.emptyRoot ? '' : 'Textures').catch(() => {});
             importedCount++;
             resolve();
           };

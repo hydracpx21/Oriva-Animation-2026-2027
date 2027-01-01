@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 import type { CameraData, PostProcessingSettings, ProjectStyleSettings } from '../../types';
 import { dofUniforms } from '../camera/cinematic';
@@ -36,6 +38,10 @@ export const DEFAULT_POST_PROCESSING: PostProcessingSettings = {
   toneMapping: 'aces',
   exposureBoost: 1.0,
   fxaaEnabled: true,
+  aaMode: 'fxaa',
+  ssaoEnabled: false,
+  ssaoIntensity: 0.9,
+  ssaoRadius: 8,
   vignetteStrength: 0,
   contrastBoost: 1.04,
   saturationBoost: 1.06,
@@ -116,15 +122,17 @@ class ConditionalOutputPass extends OutputPass {
 export class PostPipeline {
   private composer: EffectComposer | null = null;
   private renderPass: RenderPass | null = null;
+  private ssaoPass: SSAOPass | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private bokehPass: BokehPass | null = null;
   private outputPass: ConditionalOutputPass | null = null;
   private proGradePass: ShaderPass | null = null;
   private stylePass: ShaderPass | null = null;
   private fxaaPass: ShaderPass | null = null;
+  private smaaPass: SMAAPass | null = null;
   private sizeKey = '';
   private disablePostMsaa = false;
-  private composerMsaaSamples = -1;
+  private composerSignature = '';
 
   constructor(
     private renderer: THREE.WebGLRenderer,
@@ -152,23 +160,43 @@ export class PostPipeline {
     return true;
   }
 
-  private ensureComposer(width: number, height: number, camera: THREE.Camera) {
-    const key = `${width}x${height}`;
+  private ensureComposer(
+    width: number,
+    height: number,
+    camera: THREE.Camera,
+    wantSsao: boolean,
+    wantSmaa: boolean,
+  ) {
+    const w = Math.max(1, Math.round(width));
+    const h = Math.max(1, Math.round(height));
+    const key = `${w}x${h}`;
     const wantSamples =
       this.renderer.capabilities.isWebGL2 && !this.isSoftwareGl && !isMobileDevice() && !this.disablePostMsaa
         ? 4
         : 0;
-    if (!this.composer || this.composerMsaaSamples !== wantSamples) {
+    const signature = `${wantSamples}:${wantSsao ? 1 : 0}:${wantSmaa ? 1 : 0}`;
+    if (!this.composer || this.composerSignature !== signature) {
       if (this.composer) this.dispose();
-      const hdrTarget = new THREE.WebGLRenderTarget(Math.max(1, width), Math.max(1, height), {
+      const hdrTarget = new THREE.WebGLRenderTarget(w, h, {
         type: THREE.HalfFloatType,
         samples: wantSamples,
       });
-      this.composerMsaaSamples = wantSamples;
+      this.composerSignature = signature;
       this.composer = new EffectComposer(this.renderer, hdrTarget);
       this.renderPass = new RenderPass(this.scene, camera);
+      this.composer.addPass(this.renderPass);
+
+      if (wantSsao) {
+        const ssao = new SSAOPass(this.scene, camera, w, h, 16);
+        ssao.kernelRadius = 8;
+        ssao.minDistance = 0.0025;
+        ssao.maxDistance = 0.14;
+        this.ssaoPass = ssao;
+        this.composer.addPass(ssao);
+      }
+
       this.bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, width), Math.max(1, height)),
+        new THREE.Vector2(w, h),
         DEFAULT_POST_PROCESSING.bloomStrength,
         DEFAULT_POST_PROCESSING.bloomRadius,
         DEFAULT_POST_PROCESSING.bloomThreshold,
@@ -183,28 +211,48 @@ export class PostPipeline {
       this.stylePass = new ShaderPass(StylizedPostShader);
       this.fxaaPass = new ShaderPass(FXAAShader);
 
-      this.composer.addPass(this.renderPass);
       this.composer.addPass(this.bloomPass);
       this.composer.addPass(this.bokehPass);
       this.composer.addPass(this.outputPass);
       this.composer.addPass(this.proGradePass);
       this.composer.addPass(this.stylePass);
       this.composer.addPass(this.fxaaPass);
-      this.composer.setSize(width, height);
+
+      if (wantSmaa) {
+        const dpr = Math.max(1, this.renderer.getPixelRatio());
+        this.smaaPass = new SMAAPass(Math.round(w * dpr), Math.round(h * dpr));
+        this.composer.addPass(this.smaaPass);
+      }
+
+      this.composer.setSize(w, h);
       this.sizeKey = key;
     }
+
     if (this.renderPass) this.renderPass.camera = camera;
     if (this.bokehPass) this.bokehPass.camera = camera;
+    if (this.ssaoPass) {
+      this.ssaoPass.scene = this.scene;
+      this.ssaoPass.camera = camera;
+      if (camera instanceof THREE.PerspectiveCamera) {
+        this.ssaoPass.ssaoMaterial.uniforms.cameraNear.value = camera.near;
+        this.ssaoPass.ssaoMaterial.uniforms.cameraFar.value = camera.far;
+        this.ssaoPass.ssaoMaterial.uniforms.cameraProjectionMatrix.value.copy(camera.projectionMatrix);
+        this.ssaoPass.ssaoMaterial.uniforms.cameraInverseProjectionMatrix.value.copy(camera.projectionMatrixInverse);
+        this.ssaoPass.depthRenderMaterial.uniforms.cameraNear.value = camera.near;
+        this.ssaoPass.depthRenderMaterial.uniforms.cameraFar.value = camera.far;
+      }
+    }
+
     if (this.sizeKey !== key) {
-      this.composer.setSize(width, height);
-      this.bloomPass?.resolution.set(Math.max(1, width), Math.max(1, height));
+      this.composer.setSize(w, h);
+      this.bloomPass?.resolution.set(w, h);
       this.sizeKey = key;
     }
     if (this.fxaaPass) {
       const dpr = Math.max(1, this.renderer.getPixelRatio());
       (this.fxaaPass.uniforms.resolution.value as THREE.Vector2).set(
-        1 / Math.max(1, width * dpr),
-        1 / Math.max(1, height * dpr),
+        1 / Math.max(1, w * dpr),
+        1 / Math.max(1, h * dpr),
       );
     }
   }
@@ -235,10 +283,17 @@ export class PostPipeline {
   }) {
     const { camera, width, height, cameraData, focusDistance, projectStyle, postSettings, timeSec } = opts;
     const cfg = postSettings ?? DEFAULT_POST_PROCESSING;
-    const dof = Boolean(cameraData?.dofEnabled) && camera instanceof THREE.PerspectiveCamera;
+    const isPerspective = camera instanceof THREE.PerspectiveCamera;
+    const isWebGL2 = this.renderer.capabilities.isWebGL2;
+
+    const dof = Boolean(cameraData?.dofEnabled) && isPerspective;
     const normStyle = projectStyle ? normalizeProjectStyle(projectStyle) : null;
     const useStyle = Boolean(normStyle && hasActivePostStyle(normStyle));
     const useBloom = Boolean(cfg.bloomEnabled) && !this.isSoftwareGl;
+    const useSsao = Boolean(cfg.ssaoEnabled) && isPerspective && isWebGL2 && !this.isSoftwareGl;
+
+    const aaMode = cfg.aaMode ?? (cfg.fxaaEnabled === false ? 'off' : 'fxaa');
+    const useSmaa = aaMode === 'smaa' && isWebGL2 && !this.isSoftwareGl;
 
     const vignette = cfg.vignetteStrength ?? 0;
     const contrast = cfg.contrastBoost ?? 1;
@@ -249,25 +304,42 @@ export class PostPipeline {
       chromatic > 0.001 ||
       Math.abs(contrast - 1) > 0.005 ||
       Math.abs(saturation - 1) > 0.005;
-    const useFxaa = Boolean(cfg.fxaaEnabled) && !this.isSoftwareGl && (dof || useStyle || useBloom || useProGrade);
 
-    if (!dof && !useStyle && !useBloom && !useProGrade) {
+    const anyMainEffect = dof || useStyle || useBloom || useProGrade || useSsao || useSmaa;
+    const hasNativeAa = Boolean(this.renderer.getContext().getContextAttributes()?.antialias);
+    const useFxaaOnly = aaMode === 'fxaa' && !hasNativeAa && !this.isSoftwareGl;
+
+    if (!anyMainEffect && !useFxaaOnly) {
       this.renderer.render(this.scene, camera);
       return;
     }
 
-    this.ensureComposer(width, height, camera);
+    const useFxaa = aaMode === 'fxaa' && !this.isSoftwareGl;
+    this.ensureComposer(width, height, camera, useSsao, useSmaa);
+
+    if (this.ssaoPass) {
+      this.ssaoPass.enabled = useSsao;
+      if (useSsao) {
+        this.ssaoPass.kernelRadius = Math.max(2, Math.min(24, cfg.ssaoRadius ?? 8));
+        const copyUniforms = this.ssaoPass.copyMaterial.uniforms as Record<string, THREE.IUniform<number>>;
+        if (copyUniforms.opacity) {
+          copyUniforms.opacity.value = Math.max(0.08, Math.min(1.0, (cfg.ssaoIntensity ?? 0.9) * 0.62));
+        }
+      }
+    }
+
     if (this.bloomPass) {
       this.bloomPass.enabled = useBloom;
       if (useBloom) {
-        this.bloomPass.strength = Math.max(0, Math.min(0.8, cfg.bloomStrength));
+        this.bloomPass.strength = Math.max(0, Math.min(0.85, cfg.bloomStrength));
         this.bloomPass.radius = Math.max(0, Math.min(0.85, cfg.bloomRadius));
-        this.bloomPass.threshold = Math.max(0.7, Math.min(4, cfg.bloomThreshold));
+        this.bloomPass.threshold = Math.max(0.65, Math.min(4, cfg.bloomThreshold));
       }
     }
+
     if (this.bokehPass) {
       this.bokehPass.enabled = dof;
-      if (dof && cameraData && camera instanceof THREE.PerspectiveCamera) {
+      if (dof && cameraData && isPerspective) {
         const uniforms = dofUniforms(cameraData, focusDistance);
         const bu = this.bokehPass.uniforms as Record<string, THREE.IUniform<number>>;
         bu.focus.value = uniforms.focus;
@@ -278,9 +350,11 @@ export class PostPipeline {
         bu.farClip.value = camera.far;
       }
     }
+
     if (this.outputPass) {
       this.outputPass.preserveLinear = useStyle;
     }
+
     if (this.proGradePass) {
       this.proGradePass.enabled = useProGrade;
       if (useProGrade) {
@@ -290,6 +364,7 @@ export class PostPipeline {
         this.proGradePass.uniforms.uChromatic.value = chromatic;
       }
     }
+
     if (this.stylePass) {
       this.stylePass.enabled = useStyle;
       if (useStyle && normStyle) {
@@ -302,13 +377,32 @@ export class PostPipeline {
         );
       }
     }
+
     if (this.fxaaPass) {
       this.fxaaPass.enabled = useFxaa;
     }
+    if (this.smaaPass) {
+      this.smaaPass.enabled = useSmaa;
+    }
+
     this.composer!.render();
   }
 
   dispose() {
+    if (this.ssaoPass) {
+      const p = this.ssaoPass as SSAOPass & { dispose?: () => void };
+      p.dispose?.();
+    }
+    if (this.smaaPass) {
+      this.smaaPass.edgesRT.dispose();
+      this.smaaPass.weightsRT.dispose();
+      this.smaaPass.areaTexture.dispose();
+      this.smaaPass.searchTexture.dispose();
+      this.smaaPass.materialEdges.dispose();
+      this.smaaPass.materialWeights.dispose();
+      this.smaaPass.materialBlend.dispose();
+      this.smaaPass.fsQuad.dispose();
+    }
     this.bloomPass?.dispose();
     this.bokehPass?.dispose();
     this.proGradePass?.dispose();
@@ -318,13 +412,15 @@ export class PostPipeline {
     this.composer?.dispose();
     this.composer = null;
     this.renderPass = null;
+    this.ssaoPass = null;
     this.bloomPass = null;
     this.bokehPass = null;
     this.outputPass = null;
     this.proGradePass = null;
     this.stylePass = null;
     this.fxaaPass = null;
+    this.smaaPass = null;
     this.sizeKey = '';
-    this.composerMsaaSamples = -1;
+    this.composerSignature = '';
   }
 }

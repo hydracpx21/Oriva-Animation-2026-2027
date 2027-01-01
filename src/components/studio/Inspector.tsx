@@ -67,6 +67,12 @@ import {
 } from '../ui/controls';
 import { PrismIcons, PrismObjectIcon } from '../ui/PrismIcons';
 import { usePlatformInput } from '../../lib/uiMode';
+import {
+  collectFolders,
+  fetchProjectTree,
+  subscribeProjectFs,
+  type OrviaFsEntry,
+} from '../../storage/orviaFsClient';
 
 type Tab = 'object' | 'camera' | 'material' | 'style' | 'scene' | 'render';
 
@@ -211,6 +217,8 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const addPsScript = useStudio((s) => s.addPsScript);
   const updatePsScript = useStudio((s) => s.updatePsScript);
   const deletePsScript = useStudio((s) => s.deletePsScript);
+  const detachPsScript = useStudio((s) => s.detachPsScript);
+  const attachDiskPsToObject = useStudio((s) => s.attachDiskPsToObject);
   const addTexture = useStudio((s) => s.addTexture);
   const setObjectCharacter = useStudio((s) => s.setObjectCharacter);
   const playTargetId = usePlayMode((s) => s.targetId);
@@ -223,6 +231,43 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
   const [scaleLocked, setScaleLocked] = useState(false);
   const [skyboxBusy, setSkyboxBusy] = useState(false);
   const [weatherLive, setWeatherLive] = useState<WeatherLiveSnapshot | null>(null);
+  const [fsEntries, setFsEntries] = useState<OrviaFsEntry[]>([]);
+  const [selectedDiskPsPath, setSelectedDiskPsPath] = useState('');
+  const [newPsFolder, setNewPsFolder] = useState('');
+
+  useEffect(() => {
+    const pid = project?.id;
+    if (!pid) {
+      setFsEntries([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchProjectTree(pid)
+      .then((res) => {
+        if (!cancelled) setFsEntries(res.entries ?? []);
+      })
+      .catch(() => {});
+    const unsub = subscribeProjectFs((changedId, entries) => {
+      if (changedId === pid) setFsEntries(entries);
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [project?.id]);
+
+  const fsFolders = useMemo(() => collectFolders(fsEntries), [fsEntries]);
+  const fsPsFiles = useMemo(() => {
+    const out: string[] = [];
+    const walk = (list: OrviaFsEntry[]) => {
+      for (const e of list) {
+        if (e.kind === 'folder' && e.children) walk(e.children);
+        else if (e.kind === 'file' && e.name.toLowerCase().endsWith('.ps')) out.push(e.path);
+      }
+    };
+    walk(fsEntries);
+    return out.sort((a, b) => a.localeCompare(b));
+  }, [fsEntries]);
 
   useEffect(() => {
     const onLive = (ev: Event) => {
@@ -2715,73 +2760,171 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
             </Section>
 
             <Section title="PRISM Script (PS)" defaultOpen={Boolean(obj.prismScripts?.length)}>
-              {obj.prismScripts && obj.prismScripts.length > 0 ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {obj.prismScripts.map((sc) => (
-                    <div key={sc.id} className="ps-inspector-card">
-                      <div className="row between" style={{ gap: 6 }}>
-                        <span className="mono" style={{ fontSize: 11, color: 'var(--text)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {sc.name}
-                        </span>
-                        <Toggle
-                          on={sc.enabled}
-                          label="Ativar script PRISM Script"
-                          onChange={(v) => updatePsScript({ kind: 'object', objectId: obj.id }, sc.id, { enabled: v }, false)}
-                        />
-                      </div>
-                      <div className="row between" style={{ gap: 6, marginTop: 4 }}>
-                        <span className={`ps-ctx-badge is-${sc.runContext}`}>
-                          {sc.runContext.toUpperCase()}
-                        </span>
-                        {sc.compileValid === false && (
-                          <span className="mono" style={{ fontSize: 9.5, color: 'var(--danger)' }} title={sc.compileError ?? 'Erro de compilação'}>
-                            Erro
-                          </span>
-                        )}
-                        <div className="row" style={{ gap: 4, marginLeft: 'auto' }}>
-                          <button
-                            type="button"
-                            className="btn tiny primary"
-                            onClick={() => openPsEditor({ kind: 'object', objectId: obj.id, scriptId: sc.id })}
-                          >
-                            <PrismIcons.Code size={11} /> Editar
-                          </button>
-                          <button
-                            type="button"
-                            className="btn tiny danger"
-                            title="Remover script PRISM Script"
-                            onClick={() => deletePsScript({ kind: 'object', objectId: obj.id }, sc.id)}
-                          >
-                            <PrismIcons.Trash size={11} />
-                          </button>
+              {(() => {
+                const attachedPaths = new Set(
+                  (obj.prismScripts ?? []).map((s) =>
+                    (s.filePath || s.name || '').replace(/\\/g, '/').toLowerCase(),
+                  ),
+                );
+                const attachablePs = fsPsFiles.filter((p) => !attachedPaths.has(p.toLowerCase()));
+                const activeDiskPick = attachablePs.includes(selectedDiskPsPath)
+                  ? selectedDiskPsPath
+                  : (attachablePs[0] ?? '');
+                const validNewFolder = newPsFolder && fsFolders.includes(newPsFolder) ? newPsFolder : '';
+
+                return (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {obj.prismScripts && obj.prismScripts.length > 0 ? (
+                      obj.prismScripts.map((sc) => (
+                        <div key={sc.id} className="ps-inspector-card">
+                          <div className="row between" style={{ gap: 6 }}>
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                className="mono"
+                                style={{
+                                  fontSize: 11,
+                                  color: 'var(--text)',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                              >
+                                {sc.name}
+                              </div>
+                              <div
+                                className="mono"
+                                style={{
+                                  fontSize: 9.5,
+                                  color: 'var(--dim)',
+                                  overflow: 'hidden',
+                                  textOverflow: 'ellipsis',
+                                  whiteSpace: 'nowrap',
+                                }}
+                                title={`res://${sc.filePath || sc.name}`}
+                              >
+                                res://{sc.filePath || sc.name}
+                              </div>
+                            </div>
+                            <Toggle
+                              on={sc.enabled}
+                              label="Ativar script PRISM Script"
+                              onChange={(v) => updatePsScript({ kind: 'object', objectId: obj.id }, sc.id, { enabled: v }, false)}
+                            />
+                          </div>
+                          <div className="row between" style={{ gap: 6, marginTop: 6 }}>
+                            <SelectField
+                              size="xs"
+                              value={sc.runContext}
+                              options={[
+                                { value: 'client', label: 'CLIENT' },
+                                { value: 'server', label: 'SERVER' },
+                                { value: 'shared', label: 'SHARED' },
+                              ]}
+                              onChange={(v) =>
+                                updatePsScript(
+                                  { kind: 'object', objectId: obj.id },
+                                  sc.id,
+                                  { runContext: v as 'client' | 'server' | 'shared' },
+                                  false,
+                                )
+                              }
+                              title="Contexto de execução"
+                            />
+                            {sc.compileValid === false && (
+                              <span
+                                className="mono"
+                                style={{ fontSize: 9.5, color: 'var(--danger)' }}
+                                title={sc.compileError ?? 'Erro de compilação'}
+                              >
+                                Erro
+                              </span>
+                            )}
+                            <div className="row" style={{ gap: 4, marginLeft: 'auto' }}>
+                              <button
+                                type="button"
+                                className="btn tiny primary"
+                                onClick={() => openPsEditor({ kind: 'object', objectId: obj.id, scriptId: sc.id })}
+                              >
+                                <PrismIcons.Code size={11} /> Editar
+                              </button>
+                              <button
+                                type="button"
+                                className="btn tiny"
+                                title="Desanexar script deste objeto (mantém o arquivo .ps no disco)"
+                                onClick={() => detachPsScript(obj.id, sc.id)}
+                              >
+                                <PrismIcons.LinkSlash size={11} />
+                              </button>
+                              <button
+                                type="button"
+                                className="btn tiny danger"
+                                title="Excluir script PRISM Script do projeto e do disco"
+                                onClick={() => deletePsScript({ kind: 'object', objectId: obj.id }, sc.id, true)}
+                              >
+                                <PrismIcons.Trash size={11} />
+                              </button>
+                            </div>
+                          </div>
                         </div>
+                      ))
+                    ) : (
+                      <div className="inspector-subtle-note">
+                        Anexe um arquivo .ps do sistema de arquivos ou crie um novo script diretamente para este objeto.
                       </div>
+                    )}
+
+                    {attachablePs.length > 0 && (
+                      <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <SelectField
+                            size="xs"
+                            searchable={attachablePs.length > 5}
+                            value={activeDiskPick}
+                            options={attachablePs.map((p) => ({ value: p, label: `res://${p}` }))}
+                            onChange={setSelectedDiskPsPath}
+                            placeholder="Selecionar .ps existente..."
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn tiny"
+                          disabled={!activeDiskPick}
+                          onClick={() => {
+                            if (activeDiskPick) void attachDiskPsToObject(activeDiskPick, obj.id);
+                          }}
+                        >
+                          <PrismIcons.Link size={11} /> Anexar
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="row" style={{ gap: 4, alignItems: 'center' }}>
+                      {fsFolders.length > 0 && (
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <SelectField
+                            size="xs"
+                            value={validNewFolder}
+                            options={[
+                              { value: '', label: 'res:// (Raiz)' },
+                              ...fsFolders.map((f) => ({ value: f, label: `res://${f}` })),
+                            ]}
+                            onChange={setNewPsFolder}
+                            title="Pasta de destino do novo script .ps"
+                          />
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        style={{ flex: fsFolders.length > 0 ? undefined : 1 }}
+                        onClick={() => addPsScript({ kind: 'object', objectId: obj.id }, { folder: validNewFolder })}
+                      >
+                        <PrismIcons.Plus size={12} /> Novo Script (.ps)
+                      </button>
                     </div>
-                  ))}
-                  <button
-                    type="button"
-                    className="btn small"
-                    style={{ width: '100%' }}
-                    onClick={() => addPsScript({ kind: 'object', objectId: obj.id })}
-                  >
-                    <PrismIcons.Plus size={12} /> Adicionar Script (.ps)
-                  </button>
-                </div>
-              ) : (
-                <>
-                  <div className="inspector-subtle-note">
-                    Anexe scripts oficiais em PRISM Script (.ps) para controlar física, colisões, câmeras, animações, personagens, VFX e comunicação cliente-servidor em tempo real.
                   </div>
-                  <button
-                    type="button"
-                    className="btn small primary"
-                    style={{ width: '100%' }}
-                    onClick={() => addPsScript({ kind: 'object', objectId: obj.id })}
-                  >
-                    <PrismIcons.Code size={12} /> Adicionar Script (.ps)
-                  </button>
-                </>
-              )}
+                );
+              })()}
             </Section>
           </>
         ))}
@@ -3733,12 +3876,36 @@ export function Inspector({ onRenderImage, onRenderVideo }: { onRenderImage: () 
                   step={0.05}
                   onChange={(v) => updatePostProcessing({ exposureBoost: v }, true)}
                 />
+                <Field label="Antialiasing">
+                  <SelectField
+                    value={project.postProcessing?.aaMode ?? (project.postProcessing?.fxaaEnabled === false ? 'off' : 'fxaa')}
+                    onChange={(v) => updatePostProcessing({
+                      aaMode: v as 'off' | 'fxaa' | 'smaa',
+                      fxaaEnabled: v !== 'off',
+                    })}
+                    options={[
+                      { value: 'off', label: 'Desativado' },
+                      { value: 'fxaa', label: 'FXAA (Rápido)' },
+                      { value: 'smaa', label: 'SMAA (Alta Qualidade)' },
+                    ]}
+                  />
+                </Field>
                 <ToggleRow
-                  label="Antialiasing FXAA"
-                  hint="Suavização GPU de bordas em pós-processamento"
-                  on={project.postProcessing?.fxaaEnabled ?? true}
-                  onChange={(v) => updatePostProcessing({ fxaaEnabled: v })}
+                  label="Oclusão Ambiental (SSAO)"
+                  hint="Sombreamento realista em cantos e contatos"
+                  on={Boolean(project.postProcessing?.ssaoEnabled)}
+                  onChange={(v) => updatePostProcessing({ ssaoEnabled: v })}
                 />
+                {project.postProcessing?.ssaoEnabled && (
+                  <SliderField
+                    label="Intensidade SSAO"
+                    value={project.postProcessing.ssaoIntensity ?? 1}
+                    min={0.1}
+                    max={2}
+                    step={0.05}
+                    onChange={(v) => updatePostProcessing({ ssaoIntensity: v }, true)}
+                  />
+                )}
                 <SliderField
                   label="Contraste"
                   value={project.postProcessing?.contrastBoost ?? 1}

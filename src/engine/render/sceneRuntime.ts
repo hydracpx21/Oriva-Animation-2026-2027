@@ -52,6 +52,8 @@ import { initKtx2Support } from '../io/gltfHelpers';
 import { isPartOfRiggedCharacter } from '../physics/autoPhysics';
 import { bakeEditorSkyEnvironment, createEditorSkyDome, EDITOR_SUN_DIR } from './editorSkybox';
 import { VfxInstanceRuntime, createDefaultVfxData } from '../vfx/vfxEngine';
+import { waterSystem } from './WaterSystem';
+import { globalIlluminationSystem } from './GlobalIlluminationSystem';
 
 function createTerrainPbrMaterial(): THREE.MeshStandardMaterial {
   const mat = new THREE.MeshStandardMaterial({
@@ -171,6 +173,11 @@ export interface Runtime {
   selectionOutlines?: THREE.Mesh[];
   sigs: Record<string, string>;
   exprOverride?: Partial<ExpressionWeights>;
+  lod0Geo?: THREE.BufferGeometry;
+  lod1Geo?: THREE.BufferGeometry;
+  lod2Geo?: THREE.BufferGeometry;
+  activeLod?: 0 | 1 | 2;
+  origCastShadow?: boolean;
 }
 
 const DEFAULT_MESH_MAT = () => new THREE.MeshStandardMaterial({ color: '#d2d6dc', roughness: 0.52, metalness: 0.04 });
@@ -354,6 +361,120 @@ function hashSample(m: MeshData): number {
   return h;
 }
 
+/**
+ * Spatial voxel-clustering mesh decimator producing clean LOD1 / LOD2 geometries
+ * with averaged normals and preserved UVs. Returns null if the mesh is already lightweight.
+ */
+function buildLodGeometry(src: THREE.BufferGeometry, keepRatio: number): THREE.BufferGeometry | null {
+  const posAttr = src.getAttribute('position') as THREE.BufferAttribute | undefined;
+  if (!posAttr || posAttr.count < 120) return null;
+  const normAttr = src.getAttribute('normal') as THREE.BufferAttribute | undefined;
+  const uvAttr = src.getAttribute('uv') as THREE.BufferAttribute | undefined;
+  const indexAttr = src.getIndex();
+  const triCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(posAttr.count / 3);
+  if (triCount <= 240) return null;
+
+  if (!src.boundingBox) src.computeBoundingBox();
+  const bb = src.boundingBox;
+  if (!bb) return null;
+  const dx = Math.max(1e-4, bb.max.x - bb.min.x);
+  const dy = Math.max(1e-4, bb.max.y - bb.min.y);
+  const dz = Math.max(1e-4, bb.max.z - bb.min.z);
+
+  const targetVerts = Math.max(24, Math.floor(posAttr.count * Math.max(0.08, Math.min(0.85, keepRatio))));
+  const gridN = Math.max(4, Math.min(48, Math.round(Math.cbrt(targetVerts))));
+  const stride = gridN + 2;
+
+  const cellToNew = new Map<number, number>();
+  const vertToNew = new Int32Array(posAttr.count);
+  const sumsPos: number[] = [];
+  const sumsNorm: number[] = [];
+  const repUv: number[] = [];
+  const counts: number[] = [];
+
+  for (let i = 0; i < posAttr.count; i++) {
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const ix = Math.min(gridN - 1, Math.max(0, Math.floor(((x - bb.min.x) / dx) * gridN)));
+    const iy = Math.min(gridN - 1, Math.max(0, Math.floor(((y - bb.min.y) / dy) * gridN)));
+    const iz = Math.min(gridN - 1, Math.max(0, Math.floor(((z - bb.min.z) / dz) * gridN)));
+    const key = ix + iy * stride + iz * stride * stride;
+
+    let ni = cellToNew.get(key);
+    if (ni === undefined) {
+      ni = counts.length;
+      cellToNew.set(key, ni);
+      counts.push(0);
+      sumsPos.push(0, 0, 0);
+      sumsNorm.push(0, 0, 0);
+      repUv.push(uvAttr ? uvAttr.getX(i) : 0, uvAttr ? uvAttr.getY(i) : 0);
+    }
+    vertToNew[i] = ni;
+    counts[ni] += 1;
+    const p3 = ni * 3;
+    sumsPos[p3] += x;
+    sumsPos[p3 + 1] += y;
+    sumsPos[p3 + 2] += z;
+    if (normAttr) {
+      sumsNorm[p3] += normAttr.getX(i);
+      sumsNorm[p3 + 1] += normAttr.getY(i);
+      sumsNorm[p3 + 2] += normAttr.getZ(i);
+    }
+  }
+
+  const newVertCount = counts.length;
+  const newIndices: number[] = [];
+  for (let t = 0; t < triCount; t++) {
+    const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+    const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+    const a = vertToNew[i0];
+    const b = vertToNew[i1];
+    const c = vertToNew[i2];
+    if (a === b || b === c || a === c) continue;
+    newIndices.push(a, b, c);
+  }
+
+  const outTriCount = Math.floor(newIndices.length / 3);
+  if (outTriCount < 8 || outTriCount >= triCount * 0.92) return null;
+
+  const posOut = new Float32Array(newVertCount * 3);
+  const normOut = new Float32Array(newVertCount * 3);
+  const uvOut = uvAttr ? new Float32Array(newVertCount * 2) : null;
+
+  for (let i = 0; i < newVertCount; i++) {
+    const c = counts[i] || 1;
+    const p3 = i * 3;
+    posOut[p3] = sumsPos[p3] / c;
+    posOut[p3 + 1] = sumsPos[p3 + 1] / c;
+    posOut[p3 + 2] = sumsPos[p3 + 2] / c;
+    if (normAttr) {
+      const nx = sumsNorm[p3];
+      const ny = sumsNorm[p3 + 1];
+      const nz = sumsNorm[p3 + 2];
+      const len = Math.hypot(nx, ny, nz) || 1;
+      normOut[p3] = nx / len;
+      normOut[p3 + 1] = ny / len;
+      normOut[p3 + 2] = nz / len;
+    }
+    if (uvOut) {
+      uvOut[i * 2] = repUv[i * 2];
+      uvOut[i * 2 + 1] = repUv[i * 2 + 1];
+    }
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
+  if (normAttr) out.setAttribute('normal', new THREE.BufferAttribute(normOut, 3));
+  else out.computeVertexNormals();
+  if (uvOut) out.setAttribute('uv', new THREE.BufferAttribute(uvOut, 2));
+  out.setIndex(newIndices);
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
+
 export class SceneRuntime {
   scene: THREE.Scene;
   project: Project | null = null;
@@ -396,9 +517,18 @@ export class SceneRuntime {
   private currentProbeSize = 0;
   private _cullCamPos = new THREE.Vector3();
   private _cullObjPos = new THREE.Vector3();
+  private readonly _cullFrustum = new THREE.Frustum();
+  private readonly _cullProjScreen = new THREE.Matrix4();
+  private readonly _cullSphere = new THREE.Sphere();
+  private readonly _shadowSunDir = new THREE.Vector3(0.45, 0.78, 0.42).normalize();
+  private readonly _waterTmpTop = new THREE.Color();
+  private readonly _waterTmpHorizon = new THREE.Color();
+  private shadowUpdateInterval = 1;
+  private shadowFrameCounter = 0;
   private liveFpsEstimate = 60;
   public lastCulledMeshes = 0;
   public lastSkippedSims = 0;
+  public lastLodSimplified = 0;
   private readonly isMobile = isMobileDevice();
   private readonly isSoftwareGl = detectSoftwareGl();
   private readonly _savedStaticScratch = new Map<string, boolean>();
@@ -1108,42 +1238,100 @@ export class SceneRuntime {
     }
   }
 
+  setShadowUpdateInterval(interval: number) {
+    this.shadowUpdateInterval = Math.max(1, Math.min(8, Math.round(interval || 1)));
+  }
+
+  stepShadowPacing(renderer: THREE.WebGLRenderer, autoUpdate: boolean) {
+    if (!renderer.shadowMap.enabled) return;
+    if (!autoUpdate) {
+      renderer.shadowMap.autoUpdate = false;
+      return;
+    }
+    if (this.shadowUpdateInterval <= 1) {
+      renderer.shadowMap.autoUpdate = true;
+      return;
+    }
+    renderer.shadowMap.autoUpdate = false;
+    this.shadowFrameCounter = (this.shadowFrameCounter + 1) % this.shadowUpdateInterval;
+    if (this.shadowFrameCounter === 0) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
   /**
-   * Aligns the editor's directional sun shadow frustum around the viewport focus point
-   * with texel snapping to keep real-time shadows crisp, grounded, and shimmer-free.
+   * Aligns the active directional sun shadow frustum around the viewport focus point
+   * with texel snapping to keep real-time shadows crisp, grounded, and shimmer-free
+   * in Editor, Play Mode, and StandaloneRuntime.
    */
   updateEditorShadows(focusCenter: THREE.Vector3, cameraPos?: THREE.Vector3) {
-    if (!this.editorSkyActive || !this._lastStudioActive || !this.shadowsEnabled || this.isSoftwareGl) return;
+    if (!this.shadowsEnabled || this.isSoftwareGl || this.is2dMode) return;
+    let sunLight: THREE.DirectionalLight | null = null;
+    if (this._lastStudioActive) {
+      sunLight = this.keyLight;
+      if (this.editorSkyActive && !this.weatherActive) {
+        this._shadowSunDir.copy(EDITOR_SUN_DIR).normalize();
+      } else {
+        this._shadowSunDir.copy(this.keyLight.position).sub(this.keyLight.target.position);
+        if (this._shadowSunDir.lengthSq() < 0.001) this._shadowSunDir.set(0.45, 0.78, 0.42);
+        this._shadowSunDir.normalize();
+      }
+    } else {
+      for (const rt of this.runtimes.values()) {
+        if (
+          rt.light instanceof THREE.DirectionalLight &&
+          rt.light.castShadow &&
+          this.isVisibleInHierarchy(rt.group)
+        ) {
+          sunLight = rt.light;
+          rt.light.getWorldPosition(this._cullObjPos);
+          rt.light.target.getWorldPosition(this._boundsVecB);
+          this._shadowSunDir.copy(this._cullObjPos).sub(this._boundsVecB);
+          if (this._shadowSunDir.lengthSq() < 0.001) this._shadowSunDir.set(0.45, 0.78, 0.42);
+          this._shadowSunDir.normalize();
+          break;
+        }
+      }
+    }
+    if (!sunLight || !sunLight.castShadow) return;
+
     const dist = cameraPos ? cameraPos.distanceTo(focusCenter) : 22;
-    const nextExtent = Math.max(18, Math.min(48, dist * 0.85));
-    const shadowMapSize = Math.max(256, this.keyLight.shadow.mapSize.x || 1024);
+    const nextExtent = Math.max(18, Math.min(54, dist * 0.85));
+    const shadowMapSize = Math.max(256, sunLight.shadow.mapSize.x || 1024);
     const texelSize = (nextExtent * 2) / shadowMapSize;
 
     // Build stable orthonormal basis perpendicular to the sun direction for texel snapping
-    const worldUp = Math.abs(EDITOR_SUN_DIR.y) > 0.95 ? this._boundsVecA.set(0, 0, 1) : this._boundsVecA.set(0, 1, 0);
-    this._editorShadowRight.crossVectors(worldUp, EDITOR_SUN_DIR).normalize();
-    this._editorShadowUp.crossVectors(EDITOR_SUN_DIR, this._editorShadowRight).normalize();
+    const worldUp = Math.abs(this._shadowSunDir.y) > 0.95 ? this._boundsVecA.set(0, 0, 1) : this._boundsVecA.set(0, 1, 0);
+    this._editorShadowRight.crossVectors(worldUp, this._shadowSunDir).normalize();
+    this._editorShadowUp.crossVectors(this._shadowSunDir, this._editorShadowRight).normalize();
 
     const tx = Math.round(focusCenter.dot(this._editorShadowRight) / texelSize) * texelSize;
     const ty = Math.round(focusCenter.dot(this._editorShadowUp) / texelSize) * texelSize;
-    const tz = focusCenter.dot(EDITOR_SUN_DIR);
+    const tz = focusCenter.dot(this._shadowSunDir);
 
     this._editorShadowTarget
       .set(0, 0, 0)
       .addScaledVector(this._editorShadowRight, tx)
       .addScaledVector(this._editorShadowUp, ty)
-      .addScaledVector(EDITOR_SUN_DIR, tz);
+      .addScaledVector(this._shadowSunDir, tz);
 
     const sunDist = Math.max(36, nextExtent * 1.9);
-    this._editorShadowPos.copy(this._editorShadowTarget).addScaledVector(EDITOR_SUN_DIR, sunDist);
+    this._editorShadowPos.copy(this._editorShadowTarget).addScaledVector(this._shadowSunDir, sunDist);
 
-    this.keyLight.position.copy(this._editorShadowPos);
-    this.keyLight.target.position.copy(this._editorShadowTarget);
-    this.keyLight.target.updateMatrixWorld();
+    if (sunLight === this.keyLight) {
+      sunLight.position.copy(this._editorShadowPos);
+      sunLight.target.position.copy(this._editorShadowTarget);
+      sunLight.target.updateMatrixWorld();
+    } else if (sunLight.parent) {
+      sunLight.parent.worldToLocal(this._boundsVecC.copy(this._editorShadowPos));
+      sunLight.position.copy(this._boundsVecC);
+      sunLight.target.position.copy(this._editorShadowTarget);
+      sunLight.target.updateMatrixWorld();
+    }
 
     if (Math.abs(nextExtent - this._editorShadowExtent) > 0.5) {
       this._editorShadowExtent = nextExtent;
-      const cam = this.keyLight.shadow.camera;
+      const cam = sunLight.shadow.camera;
       cam.left = -nextExtent;
       cam.right = nextExtent;
       cam.top = nextExtent;
@@ -1517,6 +1705,20 @@ export class SceneRuntime {
     }
 
     this.syncEditorSkyAndLighting();
+
+    if (!is2d) {
+      const sunVec: Vec3 = [this.keyLight.position.x, this.keyLight.position.y, this.keyLight.position.z];
+      const sunHex = `#${this.keyLight.color.getHexString()}`;
+      waterSystem.setSun(sunVec, sunHex);
+      waterSystem.setEnvironment(
+        env.colorA || '#5f93d6',
+        env.colorB || '#bfd9f5',
+        env.fogEnabled ? (env.fogColor || '#bfd9f5') : null,
+        env.fogNear ?? 40,
+        env.fogFar ?? 220,
+      );
+      globalIlluminationSystem.setSunContext(sunVec, sunHex);
+    }
   }
 
   markReflectionsDirty() {
@@ -1630,6 +1832,25 @@ export class SceneRuntime {
     } else if (!env.fogEnabled) {
       this.scene.fog = null;
     }
+
+    // Sync sky reflections, sun direction/color, and fog to Water 3D and Global Illumination
+    const sunHex = `#${lf.keyColor.getHexString()}`;
+    const sunDir: Vec3 = [
+      lf.keyPosition.x - this._editorShadowTarget.x,
+      lf.keyPosition.y - this._editorShadowTarget.y,
+      lf.keyPosition.z - this._editorShadowTarget.z,
+    ];
+    waterSystem.setSun(sunDir, sunHex);
+    this._waterTmpTop.copy(lf.hemiSkyColor);
+    this._waterTmpHorizon.copy(lf.hemiSkyColor).lerp(lf.fogColor, 0.52);
+    waterSystem.setEnvironment(
+      `#${this._waterTmpTop.getHexString()}`,
+      `#${this._waterTmpHorizon.getHexString()}`,
+      lf.fogActive ? `#${lf.fogColor.getHexString()}` : null,
+      lf.fogNear,
+      lf.fogFar,
+    );
+    globalIlluminationSystem.setSunContext(sunDir, sunHex);
   }
 
   private getMaxAnisotropy(): number {
@@ -1646,6 +1867,7 @@ export class SceneRuntime {
       resolved.textureStreaming !== this.perfPrefs.textureStreaming ||
       resolved.generateMipmaps !== this.perfPrefs.generateMipmaps ||
       resolved.lazyResourceLoading !== this.perfPrefs.lazyResourceLoading ||
+      resolved.transmissionEnabled !== this.perfPrefs.transmissionEnabled ||
       resources.maxTextureSize !== this.resourcePrefs.maxTextureSize ||
       resources.textureFilter !== this.resourcePrefs.textureFilter ||
       resources.textureAnisotropy !== this.resourcePrefs.textureAnisotropy;
@@ -1664,6 +1886,9 @@ export class SceneRuntime {
     if (!resolved.distanceCullingEnabled) {
       this.restoreAllDistanceCulled();
     }
+    if (!resolved.meshLodEnabled) {
+      this.restoreAllLodLevels();
+    }
 
     if (texChanged && this.project) {
       this.rebuildMaterials(this.project);
@@ -1672,6 +1897,37 @@ export class SceneRuntime {
 
   setLiveFpsEstimate(fps: number) {
     if (Number.isFinite(fps) && fps > 0) this.liveFpsEstimate = fps;
+  }
+
+  private setRuntimeLodGeometry(rt: Runtime, lod: 0 | 1 | 2) {
+    if (!rt.mesh || !rt.lod0Geo) return;
+    const targetGeo =
+      lod === 2 && rt.lod2Geo ? rt.lod2Geo :
+      lod >= 1 && rt.lod1Geo ? rt.lod1Geo :
+      rt.lod0Geo;
+    if (rt.mesh.geometry !== targetGeo) {
+      rt.mesh.geometry = targetGeo;
+      if (rt.outlineMesh) rt.outlineMesh.geometry = targetGeo;
+      if (rt.selectionOutlines?.length) {
+        for (let i = 0; i < rt.selectionOutlines.length; i++) {
+          rt.selectionOutlines[i].geometry = targetGeo;
+        }
+      }
+    }
+    const wantShadow = lod === 2 ? false : (rt.origCastShadow ?? true);
+    if (rt.mesh.castShadow !== wantShadow) {
+      rt.mesh.castShadow = wantShadow;
+    }
+    rt.activeLod = lod;
+  }
+
+  private restoreAllLodLevels() {
+    for (const rt of this.runtimes.values()) {
+      if (rt.mesh && rt.lod0Geo && (rt.activeLod ?? 0) !== 0) {
+        this.setRuntimeLodGeometry(rt, 0);
+      }
+    }
+    this.lastLodSimplified = 0;
   }
 
   private restoreAllDistanceCulled() {
@@ -1689,14 +1945,28 @@ export class SceneRuntime {
   }
 
   applyDistanceCulling(camera: THREE.Camera | null | undefined) {
-    if (!this.perfPrefs.distanceCullingEnabled || !camera) {
+    if (!camera) {
       if (this.lastCulledMeshes > 0) this.restoreAllDistanceCulled();
+      if (this.lastLodSimplified > 0) this.restoreAllLodLevels();
       return;
     }
+    const doDistCull = Boolean(this.perfPrefs.distanceCullingEnabled);
+    const doLod = Boolean(this.perfPrefs.meshLodEnabled) && !this.editMode;
+    if (!doDistCull && this.lastCulledMeshes > 0) this.restoreAllDistanceCulled();
+    if (!doLod && this.lastLodSimplified > 0) this.restoreAllLodLevels();
+    if (!doDistCull && !doLod) return;
+
     const maxDist = Math.max(20, this.perfPrefs.maxDrawDistance || 250);
-    const maxDistSq = maxDist * maxDist;
+    const lodBias = Math.max(0.35, Math.min(2.5, this.perfPrefs.lodBias || 1));
     camera.getWorldPosition(this._cullCamPos);
+    camera.updateMatrixWorld();
+    this._cullProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._cullFrustum.setFromProjectionMatrix(this._cullProjScreen);
+
     let culled = 0;
+    let simplified = 0;
+    let lodBuildsThisFrame = 0;
+
     for (const rt of this.runtimes.values()) {
       // Never distance-cull cameras, lights, sky/terrain, armatures, or currently selected objects
       if (
@@ -1711,26 +1981,69 @@ export class SceneRuntime {
           rt.group.userData.__perfCulled = false;
           delete rt.group.userData.__origVisibleBeforeCull;
         }
+        if (rt.mesh && rt.lod0Geo && (rt.activeLod ?? 0) !== 0) {
+          this.setRuntimeLodGeometry(rt, 0);
+        }
         continue;
       }
       const obj = this.objById.get(rt.id);
       if (obj && !obj.visible) continue;
       rt.group.getWorldPosition(this._cullObjPos);
-      const dSq = this._cullCamPos.distanceToSquared(this._cullObjPos);
-      if (dSq > maxDistSq) {
+      const geo = rt.lod0Geo ?? rt.mesh?.geometry;
+      if (geo && !geo.boundingSphere) geo.computeBoundingSphere();
+      const maxScale = Math.max(
+        Math.abs(rt.group.scale.x),
+        Math.abs(rt.group.scale.y),
+        Math.abs(rt.group.scale.z),
+        0.01,
+      );
+      const radius = (geo?.boundingSphere?.radius ?? 1.2) * maxScale;
+      const dist = this._cullCamPos.distanceTo(this._cullObjPos);
+
+      if (doDistCull && dist - radius > maxDist) {
         if (!rt.group.userData.__perfCulled) {
           rt.group.userData.__origVisibleBeforeCull = rt.group.visible;
           rt.group.userData.__perfCulled = true;
         }
         rt.group.visible = false;
         culled += 1;
+        continue;
       } else if (rt.group.userData.__perfCulled) {
         rt.group.visible = Boolean(rt.group.userData.__origVisibleBeforeCull ?? true);
         rt.group.userData.__perfCulled = false;
         delete rt.group.userData.__origVisibleBeforeCull;
       }
+
+      if (doLod && rt.mesh && rt.lod0Geo && !rt.skin) {
+        const effRatio = (dist / Math.max(0.65, radius)) / lodBias;
+        let desiredLod: 0 | 1 | 2 = 0;
+        if (effRatio > 42) desiredLod = 2;
+        else if (effRatio > 18) desiredLod = 1;
+
+        if (desiredLod === 1 && !rt.lod1Geo && lodBuildsThisFrame < 4) {
+          lodBuildsThisFrame += 1;
+          rt.lod1Geo = buildLodGeometry(rt.lod0Geo, 0.45) ?? rt.lod0Geo;
+        } else if (desiredLod === 2 && !rt.lod2Geo && lodBuildsThisFrame < 4) {
+          lodBuildsThisFrame += 1;
+          rt.lod2Geo = buildLodGeometry(rt.lod0Geo, 0.18) ?? rt.lod1Geo ?? rt.lod0Geo;
+        }
+
+        if (desiredLod > 0) {
+          const canUseDesired =
+            (desiredLod === 2 && Boolean(rt.lod2Geo)) ||
+            (desiredLod === 1 && Boolean(rt.lod1Geo));
+          const applied: 0 | 1 | 2 = canUseDesired ? desiredLod : (rt.lod1Geo ? 1 : 0);
+          if (rt.activeLod !== applied) this.setRuntimeLodGeometry(rt, applied);
+          if (applied > 0 && rt.lod0Geo !== (applied === 2 ? rt.lod2Geo : rt.lod1Geo)) {
+            simplified += 1;
+          }
+        } else if ((rt.activeLod ?? 0) !== 0) {
+          this.setRuntimeLodGeometry(rt, 0);
+        }
+      }
     }
     this.lastCulledMeshes = culled;
+    this.lastLodSimplified = simplified;
   }
 
   pruneUnusedGpuMemory(): { freedTextures: number; freedReflectionProbe: boolean; freedShadowMaps: number } {
@@ -1908,6 +2221,7 @@ export class SceneRuntime {
       maxTextureSize: maxTexSize,
       textureFilter: this.resourcePrefs.textureFilter,
       generateMipmaps: this.perfPrefs.generateMipmaps,
+      transmissionEnabled: this.perfPrefs.transmissionEnabled,
     };
     const visibleMaterialIds = this.perfPrefs.lazyResourceLoading
       ? new Set(project.objects.filter((o) => o.visible && o.mesh?.materialId).map((o) => o.mesh!.materialId!))
@@ -1924,7 +2238,7 @@ export class SceneRuntime {
       if (visibleMaterialIds && !visibleMaterialIds.has(mat.id) && !this.materials.has(mat.id)) {
         continue;
       }
-      const key = `${JSON.stringify(mat)}|aniso:${maxAniso}|max:${maxTexSize}|flt:${texOpts.textureFilter}|mip:${texOpts.generateMipmaps ? 1 : 0}`;
+      const key = `${JSON.stringify(mat)}|aniso:${maxAniso}|max:${maxTexSize}|flt:${texOpts.textureFilter}|mip:${texOpts.generateMipmaps ? 1 : 0}|trans:${texOpts.transmissionEnabled ? 1 : 0}`;
       const hit = this.materials.get(mat.id);
       if (hit && hit.key === key) continue;
       if (hit) { hit.mat.dispose(); hit.textures.forEach((t) => t.dispose()); }
@@ -2216,8 +2530,17 @@ export class SceneRuntime {
     const geo = toBufferGeometry(evaluated, false, !modifiersActive);
     addSphericalUVs(geo, evaluated);
     ensureSmoothOutlineNormals(geo);
-    rt.mesh.geometry.dispose();
+    const curGeo = rt.mesh.geometry;
+    if (rt.lod2Geo && rt.lod2Geo !== rt.lod0Geo && rt.lod2Geo !== rt.lod1Geo && rt.lod2Geo !== curGeo) rt.lod2Geo.dispose();
+    if (rt.lod1Geo && rt.lod1Geo !== rt.lod0Geo && rt.lod1Geo !== curGeo) rt.lod1Geo.dispose();
+    if (rt.lod0Geo && rt.lod0Geo !== curGeo) rt.lod0Geo.dispose();
+    curGeo.dispose();
     rt.mesh.geometry = geo;
+    rt.lod0Geo = geo;
+    rt.lod1Geo = undefined;
+    rt.lod2Geo = undefined;
+    rt.activeLod = 0;
+    rt.origCastShadow = rt.mesh.castShadow;
     if (rt.outlineMesh) rt.outlineMesh.geometry = geo;
     if (rt.selectionOutlines?.length) {
       for (let i = 0; i < rt.selectionOutlines.length; i++) {
@@ -4717,7 +5040,13 @@ export class SceneRuntime {
     if (!this.project) return;
     const skipFar = this.perfPrefs.skipOffscreenSims;
     const simDistSq = Math.pow(Math.max(30, this.perfPrefs.maxDrawDistance * 0.75), 2);
-    if (skipFar && camera) camera.getWorldPosition(this._cullCamPos);
+    const densityScale = Math.max(0.25, Math.min(1.5, this.perfPrefs.particleDensityScale ?? 1));
+    if (skipFar && camera) {
+      camera.getWorldPosition(this._cullCamPos);
+      camera.updateMatrixWorld();
+      this._cullProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      this._cullFrustum.setFromProjectionMatrix(this._cullProjScreen);
+    }
     let skipped = 0;
 
     for (const rt of this.runtimes.values()) {
@@ -4733,12 +5062,18 @@ export class SceneRuntime {
           skipped += 1;
           continue;
         }
+        this._cullSphere.set(this._cullObjPos, 6.5);
+        if (!this._cullFrustum.intersectsSphere(this._cullSphere)) {
+          skipped += 1;
+          continue;
+        }
       }
       if (rt.particles && rt.particlePoints && playing) {
-        rt.particles.step(dt);
+        rt.particles.step(dt, densityScale);
         this.syncParticleGeometry(rt);
       }
       if (rt.vfx && playing) {
+        rt.vfx.setDensityScale(densityScale);
         rt.vfx.step(dt, camera);
       }
       if (rt.cloth && rt.clothMesh && playing) {
@@ -5411,9 +5746,19 @@ export class SceneRuntime {
   }
 
   disposeRuntime(rt: Runtime) {
-    rt.mesh?.geometry.dispose();
+    const disposedGeos = new Set<THREE.BufferGeometry>();
+    const disposeGeo = (g: THREE.BufferGeometry | undefined | null) => {
+      if (g && !disposedGeos.has(g)) {
+        disposedGeos.add(g);
+        g.dispose();
+      }
+    };
+    disposeGeo(rt.mesh?.geometry);
+    disposeGeo(rt.lod0Geo);
+    disposeGeo(rt.lod1Geo);
+    disposeGeo(rt.lod2Geo);
     if (rt.terrainMesh && rt.terrainMesh !== rt.mesh) {
-      rt.terrainMesh.geometry.dispose();
+      disposeGeo(rt.terrainMesh.geometry);
     }
     (rt.terrainMesh?.material as THREE.Material | undefined)?.dispose?.();
     if (rt.kind === 'terrain') assetManager.release('geometry', `terrain:${rt.id}`, true);
@@ -5421,28 +5766,23 @@ export class SceneRuntime {
     rt.customShaderMat?.dispose();
     rt.outlineMat?.dispose();
     this.clearSelectionOutlines(rt);
-    rt.clothMesh?.geometry.dispose();
+    disposeGeo(rt.clothMesh?.geometry);
     (rt.clothMesh?.material as THREE.Material | undefined)?.dispose?.();
-    rt.hairLines?.geometry.dispose();
+    disposeGeo(rt.hairLines?.geometry);
     (rt.hairLines?.material as THREE.Material | undefined)?.dispose?.();
-    rt.particlePoints?.geometry.dispose();
+    disposeGeo(rt.particlePoints?.geometry);
     (rt.particlePoints?.material as THREE.Material | undefined)?.dispose?.();
     rt.vfx?.dispose();
-    rt.vfxPickSphere?.geometry.dispose();
+    disposeGeo(rt.vfxPickSphere?.geometry);
     (rt.vfxPickSphere?.material as THREE.Material | undefined)?.dispose?.();
     rt.armature?.dispose();
     if (rt.light && 'target' in rt.light) (rt.light as THREE.DirectionalLight | THREE.SpotLight).target?.removeFromParent();
     (rt.light as any)?.shadow?.map?.dispose?.();
     rt.lightHelper?.removeFromParent();
     rt.group.removeFromParent();
-    const disposedGeos = new Set<THREE.BufferGeometry>();
-    if (rt.mesh?.geometry) disposedGeos.add(rt.mesh.geometry);
     rt.group.traverse((o) => {
       const geo = (o as THREE.Mesh).geometry;
-      if (geo && !disposedGeos.has(geo)) {
-        disposedGeos.add(geo);
-        geo.dispose();
-      }
+      disposeGeo(geo);
       if (o.userData?.helper && o !== rt.outlineMesh && o.name !== 'selectionOutline') {
         const mat = (o as THREE.Mesh).material;
         if (Array.isArray(mat)) mat.forEach((m) => m?.dispose?.());

@@ -454,9 +454,27 @@ export function PerformanceTab({
       <section className="settings-section">
         <div className="settings-section-head">
           <h3>Otimização de Renderização &amp; Processamento</h3>
-          <p>Culling por distância da câmera e resolução do probe de reflexos em tempo real.</p>
+          <p>LOD automático de malhas, culling por distância, partículas, refração e probe de reflexos.</p>
         </div>
         <div className="settings-rows">
+          <ToggleRow
+            title="LOD automático de malhas (Level of Detail)"
+            desc="Simplifica geometrias estáticas distantes e reduz custo de sombras automaticamente conforme o hardware."
+            checked={perf.meshLodEnabled}
+            onChange={(v) => choose(() => updatePerformancePrefs({ meshLodEnabled: v }))}
+          />
+          {perf.meshLodEnabled && (
+            <RangeRow
+              title="Multiplicador de distância LOD (Bias)"
+              desc="Valores menores economizam mais GPU em celulares; maiores mantêm detalhe máximo por mais tempo."
+              value={perf.lodBias}
+              min={0.4}
+              max={2}
+              step={0.05}
+              suffix="x"
+              onChange={(v) => { updatePerformancePrefs({ lodBias: v }); onSaved(); }}
+            />
+          )}
           <ToggleRow
             title="Culling por distância da câmera"
             desc="Oculta temporariamente objetos comuns muito distantes (não afeta terreno, câmeras ou luzes)."
@@ -475,6 +493,22 @@ export function PerformanceTab({
               onChange={(v) => { updatePerformancePrefs({ maxDrawDistance: v }); onSaved(); }}
             />
           )}
+          <RangeRow
+            title="Densidade de partículas &amp; VFX"
+            desc="Escala a taxa de emissão de sistemas de partículas e emissores para manter FPS estável."
+            value={perf.particleDensityScale}
+            min={0.25}
+            max={1.5}
+            step={0.05}
+            suffix="x"
+            onChange={(v) => { updatePerformancePrefs({ particleDensityScale: v }); onSaved(); }}
+          />
+          <ToggleRow
+            title="Refração física em materiais (Transmission)"
+            desc="Quando desligado em dispositivos econômicos, vidros usam transparência Fresnel leve sem passe extra."
+            checked={perf.transmissionEnabled}
+            onChange={(v) => choose(() => updatePerformancePrefs({ transmissionEnabled: v }))}
+          />
           <div className="settings-row">
             <div>
               <b>Qualidade dos reflexos em tempo real (Probe)</b>

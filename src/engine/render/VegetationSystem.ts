@@ -191,6 +191,7 @@ export class VegetationSystem implements EngineSystemModule {
   private timeSec = 0;
   private densityScale = 1.0;
   private maxDrawDistance = 140;
+  private shadowsAllowed = true;
   private playerPos = new THREE.Vector3(0, 0, 0);
 
   constructor() {
@@ -205,6 +206,10 @@ export class VegetationSystem implements EngineSystemModule {
     const b = QUALITY_PROFILES[tier];
     this.densityScale = b.vegetationDensityScale;
     this.maxDrawDistance = b.vegetationDrawDistance;
+    this.shadowsAllowed = tier !== 'android-low';
+    for (const e of this.entries.values()) {
+      e.mesh.castShadow = this.shadowsAllowed && e.config.castShadow;
+    }
   }
 
   attachScene(scene: THREE.Scene): void {
@@ -247,7 +252,7 @@ export class VegetationSystem implements EngineSystemModule {
         existing.mesh.visible = this.enabled && cfg.enabled;
         existing.uniforms.uWindStrength.value = cfg.windStrength;
         existing.uniforms.uWindSpeed.value = cfg.windSpeed;
-        existing.mesh.castShadow = cfg.castShadow;
+        existing.mesh.castShadow = this.shadowsAllowed && cfg.castShadow;
         continue;
       }
 
@@ -262,10 +267,13 @@ export class VegetationSystem implements EngineSystemModule {
         uPlayerPos: { value: this.playerPos },
       };
 
+      const isThinFoliage = cfg.species === 'grass' || cfg.species === 'fern';
       const material = new THREE.MeshStandardMaterial({
         color: '#ffffff',
         roughness: cfg.species === 'rock' ? 0.92 : 0.78,
         metalness: cfg.species === 'rock' ? 0.08 : 0.02,
+        side: isThinFoliage ? THREE.DoubleSide : THREE.FrontSide,
+        shadowSide: THREE.FrontSide,
       });
 
       if (cfg.windStrength > 0.001) {
@@ -303,7 +311,7 @@ export class VegetationSystem implements EngineSystemModule {
 
       const mesh = new THREE.InstancedMesh(geometry, material, effCount);
       mesh.name = `Vegetation_${cfg.name}`;
-      mesh.castShadow = cfg.castShadow;
+      mesh.castShadow = this.shadowsAllowed && cfg.castShadow;
       mesh.receiveShadow = true;
       mesh.visible = this.enabled && cfg.enabled;
 

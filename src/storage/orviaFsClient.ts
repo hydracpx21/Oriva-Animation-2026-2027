@@ -317,6 +317,7 @@ function materializeLocalProject(
 ): LocalFsProjectRecord {
   const engineMode: '2d' | '3d' = project.engineMode === '2d' ? '2d' : '3d';
   const preserveOriginal = Boolean(project.preserveOriginalFolders);
+  const emptyRoot = Boolean(project.emptyRoot);
   const now = project.updatedAt || Date.now();
   const foldersSet = new Set<string>(existing?.folders ?? []);
   for (const f of project.projectFolders ?? []) {
@@ -346,7 +347,7 @@ function materializeLocalProject(
     || blueprints.length > 0
     || audioClips.length > 0;
 
-  if (!preserveOriginal && hasRealContent) {
+  if (!preserveOriginal && !emptyRoot && hasRealContent) {
     for (const col of collections) {
       const colName = sanitizeSlug(col.name || 'Principal', 'Principal');
       const sceneObjects = objects.filter((o) => o.collectionId === col.id);
@@ -455,7 +456,20 @@ function materializeLocalProject(
     }
   }
 
+  // Sync only user-placed .ps scripts that already carry a real filePath
+  const scriptsToSync = [
+    ...(Array.isArray(project.prismScripts) ? project.prismScripts : []),
+    ...objects.flatMap((o) => (Array.isArray(o.prismScripts) ? o.prismScripts : [])),
+  ];
+  for (const sc of scriptsToSync) {
+    const rel = typeof sc.filePath === 'string' ? normalizeRelPath(sc.filePath) : '';
+    if (rel && !files[rel] && typeof sc.source === 'string') {
+      putText(rel, sc.source);
+    }
+  }
+
   delete files[LEGACY_MANIFEST_FILE];
+  const hasVisibleManifest = Boolean(files[MANIFEST_FILE]);
   const manifest: PrismProjectManifest = {
     format: '.prism',
     version: 1,
@@ -463,13 +477,15 @@ function materializeLocalProject(
     id: project.id,
     name: project.name || 'Novo Projeto',
     engineMode,
-    mainScene: writtenScenes[0] ?? `res://${MANIFEST_FILE}`,
+    mainScene: writtenScenes[0] ?? (emptyRoot && !hasVisibleManifest ? 'res://' : `res://${MANIFEST_FILE}`),
     createdAt: project.createdAt || now,
     updatedAt: now,
     ownerId: existing?.manifest?.ownerId ?? null,
     folders: Array.from(foldersSet),
   };
-  putText(MANIFEST_FILE, JSON.stringify(manifest, null, 2));
+  if (!emptyRoot || hasVisibleManifest) {
+    putText(MANIFEST_FILE, JSON.stringify(manifest, null, 2));
+  }
 
   return {
     projectId: project.id,
@@ -967,16 +983,16 @@ export async function uploadDiskImage(
   projectId: string,
   name: string,
   dataUrl: string,
-  folder = 'Textures',
+  folder = '',
 ): Promise<{ path: string; entries: OrviaFsEntry[] }> {
   const localUpload = async () => {
-    const cleanFolder = normalizeRelPath(folder) || 'Textures';
+    const cleanFolder = normalizeRelPath(folder);
     const cleanName = sanitizeSlug(name, 'imagem.png');
-    const rel = `${cleanFolder}/${cleanName}`;
+    const rel = cleanFolder ? `${cleanFolder}/${cleanName}` : cleanName;
     const rec = await ensureLocalRecord(projectId);
     const set = new Set(rec.folders);
     ensureParentFolders(set, rel);
-    set.add(cleanFolder);
+    if (cleanFolder) set.add(cleanFolder);
     rec.folders = Array.from(set);
     rec.files[rel] = {
       content: dataUrl,
@@ -1179,6 +1195,9 @@ export function formatFsSize(bytes: number): string {
 export function defaultTemplateForExtension(name: string): string {
   const ext = name.includes('.') ? name.slice(name.lastIndexOf('.')).toLowerCase() : '';
   const base = name.replace(/\.[^.]+$/, '');
+  if (ext === '.ps') {
+    return `// PRISM Script (PS) — ${base || 'Script'}\n\nfn Start() {\n  \n}\n\nfn Update(dt: number) {\n  \n}\n`;
+  }
   if (ext === '.pscene' || ext === '.oscene') {
     return JSON.stringify({ format: '.pscene', version: 1, name: base, objects: [] }, null, 2);
   }

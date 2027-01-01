@@ -267,6 +267,7 @@ function dataUrlToBytes(dataUrl: string): Uint8Array | null {
 
 function buildRuntimeSceneSummary(project: Project) {
   const matColor = new Map<string, string>();
+  const matById = new Map(project.materials.map((m) => [m.id, m]));
   for (const m of project.materials) matColor.set(m.id, m.color);
   const engineMode = resolveEngineMode(project);
   const modeObjects = filterObjectsForMode(project.objects, engineMode);
@@ -321,6 +322,7 @@ function buildRuntimeSceneSummary(project: Project) {
           aiAgent: null,
         };
       }
+      const mat = o.mesh?.materialId ? matById.get(o.mesh.materialId) : undefined;
       return {
         id: o.id,
         name: o.name,
@@ -331,6 +333,15 @@ function buildRuntimeSceneSummary(project: Project) {
         rotation: [...o.transform.rotation],
         scale: [...o.transform.scale],
         color: (o.mesh?.materialId && matColor.get(o.mesh.materialId)) || '#94a3b8',
+        pbr: {
+          roughness: mat?.roughness ?? 0.52,
+          metallic: mat?.metallic ?? 0.06,
+          emissive: mat?.emissive ?? '#000000',
+          emissiveIntensity: mat?.emissiveIntensity ?? 0,
+          clearcoat: mat?.clearcoat ?? 0,
+          transmission: mat?.transmission ?? 0,
+          opacity: mat?.opacity ?? 1,
+        },
         positions: o.mesh!.positions,
         faces: o.mesh!.faces,
         terrain: null,
@@ -497,6 +508,17 @@ function buildRuntimeSceneSummary(project: Project) {
       background: project.environment?.background ?? 'gradient',
       colorA: project.environment?.colorA ?? '#131722',
       colorB: project.environment?.colorB ?? '#090b10',
+      ambientColor: project.environment?.ambientColor ?? '#b8c4d8',
+      ambientIntensity: project.environment?.ambientIntensity ?? 0.45,
+      giEnabled: project.environment?.giEnabled ?? true,
+      giIntensity: project.environment?.giIntensity ?? 0.65,
+      giGroundColor: project.environment?.giGroundColor ?? '#3d414a',
+      fogEnabled: project.environment?.fogEnabled ?? false,
+      fogColor: project.environment?.fogColor ?? '#9eb4cc',
+      fogNear: project.environment?.fogNear ?? 18,
+      fogFar: project.environment?.fogFar ?? 160,
+      exposure: project.environment?.exposure ?? 1.05,
+      shadowsEnabled: project.environment?.shadowsEnabled ?? true,
       gridVisible: project.environment?.gridVisible ?? true,
       groundVisible: false,
       skybox: project.environment?.skybox && (project.environment.skybox.bakedDataUrl || (project.environment.skybox.kind !== 'model' && project.environment.skybox.dataUrl))
@@ -530,6 +552,11 @@ function buildRuntimeSceneSummary(project: Project) {
           }
         : null,
     },
+    postProcessing: project.postProcessing ?? null,
+    globalIllumination: project.globalIllumination ?? null,
+    waterVolumes: (project.waterVolumes ?? []).filter((w) => w.enabled !== false),
+    vegetationLayers: (project.vegetationLayers ?? []).filter((v) => v.enabled !== false),
+    worldStreaming: project.worldStreaming ?? null,
     blueprints,
     prismScripts,
     inputMap: resolveInputMap(project.inputMap),
@@ -888,9 +915,15 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       for (const root of (byParent.get('__root__') || [])) uiStage.appendChild(buildNode(root, false));
     }
 
+    let dynResScale = 1.0;
+    let emaFrameMs = 16.6;
+    let lastDynAdjustAt = 0;
     function resize() {
-      const maxDpr = isMobileDevice() ? 1.5 : 2;
-      const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+      const hwCores = navigator.hardwareConcurrency || 4;
+      const devMem = navigator.deviceMemory || 4;
+      const mobile = isMobileDevice();
+      const tierCap = mobile ? (hwCores <= 4 || devMem <= 3 ? 1.25 : 1.65) : (hwCores <= 4 ? 1.75 : 2.0);
+      const dpr = Math.max(0.65, Math.min(window.devicePixelRatio || 1, tierCap) * dynResScale);
       const r = canvas.getBoundingClientRect();
       canvas.width = Math.max(1, Math.round(r.width * dpr));
       canvas.height = Math.max(1, Math.round(r.height * dpr));
@@ -995,11 +1028,59 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       return [w / 2 + panX + (x1 / z2) * f, h / 2 + panY - (y2 / z2) * f, z2];
     }
 
+    function parseRgb(hex) {
+      const h = (hex || '#94a3b8').replace('#', '');
+      const full = h.length === 3 ? h[0]+h[0]+h[1]+h[1]+h[2]+h[2] : h;
+      const n = parseInt(full, 16) || 0x94a3b8;
+      return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
     function hexShade(hex, k) {
-      const n = parseInt((hex || '#94a3b8').replace('#', ''), 16);
-      const r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * k)));
-      const g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * k)));
-      const b = Math.min(255, Math.max(0, Math.round((n & 255) * k)));
+      const rgb = parseRgb(hex);
+      const r = Math.min(255, Math.max(0, Math.round(rgb[0] * k)));
+      const g = Math.min(255, Math.max(0, Math.round(rgb[1] * k)));
+      const b = Math.min(255, Math.max(0, Math.round(rgb[2] * k)));
+      return 'rgb(' + r + ',' + g + ',' + b + ')';
+    }
+    function pbrShade(hex, pbr, ndl, upDot, specDot, fogRgb, fogAmt, giHemiRgb, lightMult, expBoost) {
+      const base = parseRgb(hex);
+      const giRgb = parseRgb((SCENE.environment && SCENE.environment.giGroundColor) || '#3d414a');
+      const rough = pbr ? Math.max(0.08, Math.min(1, pbr.roughness)) : 0.55;
+      const metal = pbr ? Math.max(0, Math.min(1, pbr.metallic)) : 0.05;
+      const sunDiff = Math.max(0, ndl) * (1 - metal * 0.45);
+      const hemiT = Math.max(0, Math.min(1, upDot * 0.5 + 0.5));
+      const skyFill = ((SCENE.environment && SCENE.environment.giIntensity) || 0.65) * 0.42;
+      const amb = ((SCENE.environment && SCENE.environment.ambientIntensity) || 0.45) * 0.55;
+      const specPow = Math.max(4, (1 - rough) * 44);
+      const specInt = (1 - rough) * (0.28 + metal * 0.65) * Math.pow(Math.max(0, specDot), specPow);
+      const em = pbr && pbr.emissiveIntensity > 0 ? parseRgb(pbr.emissive) : null;
+      const emInt = pbr ? Math.min(2.5, pbr.emissiveIntensity || 0) : 0;
+
+      let r = base[0] * (amb + sunDiff * 0.86 * lightMult) + ((giHemiRgb[0] * hemiT + giRgb[0] * (1 - hemiT)) * skyFill);
+      let g = base[1] * (amb + sunDiff * 0.85 * lightMult) + ((giHemiRgb[1] * hemiT + giRgb[1] * (1 - hemiT)) * skyFill);
+      let b = base[2] * (amb + sunDiff * 0.83 * lightMult) + ((giHemiRgb[2] * hemiT + giRgb[2] * (1 - hemiT)) * skyFill);
+
+      const specColR = metal > 0.2 ? base[0] : 255;
+      const specColG = metal > 0.2 ? base[1] : 250;
+      const specColB = metal > 0.2 ? base[2] : 240;
+      r += specColR * specInt * lightMult;
+      g += specColG * specInt * lightMult;
+      b += specColB * specInt * lightMult;
+
+      if (em && emInt > 0) {
+        r += em[0] * emInt;
+        g += em[1] * emInt;
+        b += em[2] * emInt;
+      }
+      r *= expBoost; g *= expBoost; b *= expBoost;
+      if (fogAmt > 0.005 && fogRgb) {
+        r = r + (fogRgb[0] - r) * fogAmt;
+        g = g + (fogRgb[1] - g) * fogAmt;
+        b = b + (fogRgb[2] - b) * fogAmt;
+      }
+      // Subtle Filmic soft-knee tone curve
+      r = Math.min(255, Math.max(0, Math.round((r / (1 + r / 680)))));
+      g = Math.min(255, Math.max(0, Math.round((g / (1 + g / 680)))));
+      b = Math.min(255, Math.max(0, Math.round((b / (1 + b / 680)))));
       return 'rgb(' + r + ',' + g + ',' + b + ')';
     }
 
@@ -2110,8 +2191,20 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     }
 
     function draw(now) {
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      const rawMs = Math.max(1, now - lastTime);
+      const dt = Math.min(0.05, Math.max(0.001, rawMs / 1000));
       lastTime = now;
+      emaFrameMs = emaFrameMs * 0.9 + rawMs * 0.1;
+      if (now - lastDynAdjustAt > 900) {
+        let nextDyn = dynResScale;
+        if (emaFrameMs > 28 && dynResScale > 0.65) nextDyn = Math.max(0.65, dynResScale - 0.1);
+        else if (emaFrameMs < 15 && dynResScale < 1.0) nextDyn = Math.min(1.0, dynResScale + 0.08);
+        if (Math.abs(nextDyn - dynResScale) > 0.03) {
+          dynResScale = nextDyn;
+          resize();
+        }
+        lastDynAdjustAt = now;
+      }
       stepRuntime(dt);
 
       const speed = 3;
@@ -2236,17 +2329,92 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         }
       }
 
+      const env = SCENE.environment || {};
+      const pp = SCENE.postProcessing || {};
+      const expBoost = Math.max(0.4, Math.min(2.2, (env.exposure || 1.05) * (pp.exposureBoost || 1) / 1.05));
+      const giHemiRgb = parseRgb(env.ambientColor || '#9ec5ff');
+      const fogEnabled = Boolean(env.fogEnabled || (WCFG && wCur.fog > 0.12));
+      const fogRgb = env.fogEnabled ? parseRgb(env.fogColor || '#9eb4cc') : (WCFG ? [Math.round(6 + wDay * 140), Math.round(10 + wDay * 146), Math.round(18 + wDay * 160)] : null);
+      const fogNear = env.fogEnabled ? (env.fogNear || 18) : 14;
+      const fogFar = env.fogEnabled ? Math.max(fogNear + 10, env.fogFar || 160) : 120;
+      const maxDrawDist = isMobileDevice() ? 140 : 240;
+
+      // Ground contact shadows for non-terrain 3D objects
+      if (SCENE.engineMode !== '2d' && env.shadowsEnabled !== false) {
+        for (const o of SCENE.objects) {
+          if (o.visible === false || o.terrain) continue;
+          const distCam = Math.hypot(o.position[0], o.position[1], o.position[2]);
+          if (distCam > maxDrawDist * 0.7) continue;
+          const fy = sampleTerrainHeightAt(o.position[0], o.position[2]);
+          const groundY = fy !== null ? fy + 0.02 : 0.01;
+          const alt = Math.max(0, o.position[1] - groundY);
+          if (alt > 9) continue;
+          const shCenter = project([o.position[0], groundY, o.position[2]], w, h);
+          const shEdge = project([o.position[0] + Math.max(0.45, Math.abs(o.scale[0] || 1) * 0.75), groundY, o.position[2]], w, h);
+          if (shCenter && shEdge) {
+            const rx = Math.max(4, Math.min(90, Math.abs(shEdge[0] - shCenter[0])));
+            const alpha = Math.max(0.06, 0.34 * (1 - alt / 9));
+            ctx.fillStyle = 'rgba(4,8,16,' + alpha.toFixed(2) + ')';
+            ctx.beginPath();
+            ctx.ellipse(shCenter[0], shCenter[1], rx, rx * 0.48, 0, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      }
+
+      // Water 3D volumes (multi-wave mesh + sky glint + crest foam)
+      const timeSec = now * 0.001;
+      const waterList = (SCENE.waterVolumes || []);
       const tris = [];
+      for (const wv of waterList) {
+        if (SCENE.engineMode === '2d' || wv.enabled === false) continue;
+        const c = wv.center || [0, -0.4, 0];
+        const seg = isMobileDevice() ? 8 : 14;
+        const hw = (wv.width || 80) * 0.5, hd = (wv.depth || 80) * 0.5;
+        const grid = [];
+        for (let gz = 0; gz <= seg; gz++) {
+          const row = [];
+          for (let gx = 0; gx <= seg; gx++) {
+            const wx = c[0] - hw + (gx / seg) * hw * 2;
+            const wz = c[2] - hd + (gz / seg) * hd * 2;
+            const wy = c[1] + Math.sin(wx * 0.38 + timeSec * 1.4) * 0.18 + Math.cos(wz * 0.44 - timeSec * 1.1) * 0.12;
+            row.push([wx, wy, wz, project([wx, wy, wz], w, h)]);
+          }
+          grid.push(row);
+        }
+        for (let gz = 0; gz < seg; gz++) {
+          for (let gx = 0; gx < seg; gx++) {
+            const p0 = grid[gz][gx], p1 = grid[gz][gx + 1], p2 = grid[gz + 1][gx + 1], p3 = grid[gz + 1][gx];
+            if (!p0[3] || !p1[3] || !p2[3] || !p3[3]) continue;
+            const crest = Math.max(0, Math.min(1, (p0[1] - c[1] + 0.18) * 2.2));
+            const depthZ = (p0[3][2] + p1[3][2] + p2[3][2] + p3[3][2]) * 0.25;
+            const fogAmt = fogEnabled ? Math.max(0, Math.min(0.85, (depthZ - fogNear) / Math.max(1, fogFar - fogNear))) : 0;
+            const fill = pbrShade(
+              crest > 0.72 ? (wv.foamColor || '#dff4ff') : (crest > 0.4 ? (wv.shallowColor || '#1ca3b8') : (wv.deepColor || '#0b2545')),
+              { roughness: 0.14, metallic: 0.15, emissive: '#000000', emissiveIntensity: 0 },
+              0.65 + crest * 0.25, 0.92, 0.65 + crest * 0.35, fogRgb, fogAmt, giHemiRgb, wLight, expBoost
+            );
+            tris.push({ proj: [p0[3], p1[3], p2[3], p3[3]], z: depthZ, fill, stroke: false });
+          }
+        }
+      }
+
+      // LOD + Distance Culling + PBR shaded scene geometry
       for (const o of SCENE.objects) {
         if (o.visible === false) continue;
         const pos = o.positions || [];
+        const objDist = Math.hypot(o.position[0], o.position[1], o.position[2]);
+        if (!o.terrain && objDist > maxDrawDist) continue;
         const world = [];
         for (let i = 0; i < pos.length; i++) {
           const s = [pos[i][0] * o.scale[0], pos[i][1] * o.scale[1], pos[i][2] * o.scale[2]];
           const rot = rotXYZ(s, o.rotation);
           world.push([rot[0] + o.position[0], rot[1] + o.position[1], rot[2] + o.position[2]]);
         }
-        for (const f of o.faces || []) {
+        const faces = o.faces || [];
+        const lodStep = !o.terrain && faces.length > 160 && objDist > 36 ? (objDist > 75 ? 3 : 2) : 1;
+        for (let fi = 0; fi < faces.length; fi += lodStep) {
+          const f = faces[fi];
           if (f.length < 3) continue;
           const pts = f.map((idx) => world[idx]).filter(Boolean);
           if (pts.length < 3) continue;
@@ -2257,9 +2425,12 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           const vx = pts[2][0] - pts[0][0], vy = pts[2][1] - pts[0][1], vz = pts[2][2] - pts[0][2];
           const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
           const nl = Math.hypot(nx, ny, nz) || 1;
-          const baseLight = Math.max(0.28, Math.min(1.15, (nx / nl) * 0.35 + (ny / nl) * 0.65 + (nz / nl) * 0.45 + 0.4));
-          const light = WCFG && SCENE.engineMode !== '2d' ? baseLight * Math.max(0.08, Math.min(1.5, wLight)) : baseLight;
-          tris.push({ proj, z, fill: hexShade(o.color, light) });
+          const nnx = nx / nl, nny = ny / nl, nnz = nz / nl;
+          const ndl = nnx * 0.42 + nny * 0.78 + nnz * 0.46;
+          const specDot = nnx * 0.28 + nny * 0.85 + nnz * 0.44;
+          const fogAmt = fogEnabled ? Math.max(0, Math.min(0.88, (z - fogNear) / Math.max(1, fogFar - fogNear))) : 0;
+          const fill = pbrShade(o.color, o.pbr || null, ndl, nny, specDot, fogRgb, fogAmt, giHemiRgb, wLight, expBoost);
+          tris.push({ proj, z, fill, stroke: !o.terrain && lodStep === 1 });
         }
       }
       tris.sort((a, b) => SCENE.engineMode === '2d' ? a.z - b.z : b.z - a.z);
@@ -2270,9 +2441,29 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         ctx.closePath();
         ctx.fillStyle = t.fill;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-        ctx.lineWidth = 0.7;
-        ctx.stroke();
+        if (t.stroke) {
+          ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+          ctx.lineWidth = 0.6;
+          ctx.stroke();
+        }
+      }
+
+      // Post-processing subtle bloom & vignette pass
+      if (pp.bloomEnabled) {
+        const bAlpha = Math.min(0.18, (pp.bloomStrength || 0.22) * 0.28);
+        const bg = ctx.createRadialGradient(w * 0.5, h * 0.35, h * 0.1, w * 0.5, h * 0.5, Math.max(w, h) * 0.75);
+        bg.addColorStop(0, 'rgba(255,246,225,' + bAlpha.toFixed(3) + ')');
+        bg.addColorStop(1, 'rgba(255,246,225,0)');
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+      }
+      if ((pp.vignetteStrength || 0) > 0.02) {
+        const va = Math.min(0.55, pp.vignetteStrength * 0.5);
+        const vg = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.32, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+        vg.addColorStop(0, 'rgba(0,0,0,0)');
+        vg.addColorStop(1, 'rgba(4,7,14,' + va.toFixed(3) + ')');
+        ctx.fillStyle = vg;
+        ctx.fillRect(0, 0, w, h);
       }
 
       if (WCFG && SCENE.engineMode !== '2d') {

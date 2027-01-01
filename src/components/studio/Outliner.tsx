@@ -117,6 +117,8 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
   const deleteCollection = useStudio((s) => s.deleteCollection);
   const setModelBrowserOpen = useStudio((s) => s.setModelBrowserOpen);
   const openPsEditor = useStudio((s) => s.openPsEditor);
+  const openDiskPsInEditor = useStudio((s) => s.openDiskPsInEditor);
+  const attachDiskPsToObject = useStudio((s) => s.attachDiskPsToObject);
   const openVfxEditor = useStudio((s) => s.openVfxEditor);
   const addImageSprite = useStudio((s) => s.addImageSprite);
   const addGodotNode = useStudio((s) => s.addGodotNode);
@@ -282,10 +284,13 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
         },
       });
     }
+    const knownPsPaths = new Set<string>();
     for (const sc of project.prismScripts ?? []) {
+      const p = (sc.filePath || sc.name || '').replace(/\\/g, '/').toLowerCase();
+      if (p) knownPsPaths.add(p);
       list.push({
         id: `ps:${sc.id}`,
-        name: sc.name,
+        name: sc.filePath || sc.name,
         kind: 'script',
         thumbKey: null,
         thumbLoader: null,
@@ -294,6 +299,9 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
     }
     for (const f of diskFiles) {
       const ext = f.ext.toLowerCase();
+      if (ext === '.ps' && knownPsPaths.has(f.path.replace(/\\/g, '/').toLowerCase())) {
+        continue;
+      }
       const kind = /\.(glb|gltf|obj|fbx|dae|stl|ply)$/.test(ext) ? 'model'
         : /\.(png|jpe?g|webp|gif|svg)$/.test(ext) ? 'texture'
           : /\.(mp3|wav|ogg|m4a|flac)$/.test(ext) ? 'audio'
@@ -308,7 +316,7 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           : null;
       list.push({
         id: `disk:${f.path}`,
-        name: f.name,
+        name: f.path,
         kind,
         thumbKey: diskKey,
         thumbLoader: kind === 'texture' && diskKey
@@ -317,12 +325,16 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
             ? () => renderDiskModelFileThumbnail(diskKey, project.id, f.path)
             : null,
         onClick: () => {
-          if (!is2d && kind === 'model' && onImportModel) setModelBrowserOpen(true);
+          if (ext === '.ps') {
+            void openDiskPsInEditor(f.path);
+          } else if (!is2d && kind === 'model' && onImportModel) {
+            setModelBrowserOpen(true);
+          }
         },
       });
     }
     return list;
-  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openPsEditor, openVfxEditor, onImportModel]);
+  }, [project, objects, diskFiles, is2d, addImageSprite, setModelBrowserOpen, setSelection, openPsEditor, openDiskPsInEditor, openVfxEditor, onImportModel]);
 
   const handleSpriteFile = (file: File | null) => {
     if (!file) return;
@@ -420,9 +432,21 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
           style={{ paddingLeft: 6 + depth * 14 }}
           draggable={editing !== obj.id}
           onDragStart={(e) => { (window as any).__overDragId = obj.id; e.dataTransfer.effectAllowed = 'move'; }}
-          onDragOver={(e) => { e.preventDefault(); setDragOver(obj.id); }}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(obj.id);
+          }}
           onDragLeave={() => setDragOver(null)}
-          onDrop={(e) => { e.preventDefault(); onDrop(obj); }}
+          onDrop={(e) => {
+            e.preventDefault();
+            const psPath = e.dataTransfer.getData('text/prism-ps-path');
+            if (psPath) {
+              setDragOver(null);
+              void attachDiskPsToObject(psPath, obj.id);
+              return;
+            }
+            onDrop(obj);
+          }}
           onClick={(e) => setSelection([obj.id], e.shiftKey)}
           onDoubleClick={() => { setEditing(obj.id); setEditText(obj.name); }}
         >
@@ -521,6 +545,20 @@ export function Outliner({ onImportModel }: { onImportModel?: () => void } = {})
               style={{ color: '#38bdf8' }}
             >
               <PrismIcons.Flame size={11} />
+            </button>
+          )}
+
+          {(obj.prismScripts?.length ?? 0) > 0 && editing !== obj.id && (
+            <button
+              type="button"
+              className="mini outliner-ps-btn"
+              title={`PRISM Script anexado:\n${obj.prismScripts!.map((s) => `res://${s.filePath || s.name}`).join('\n')}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                openPsEditor({ kind: 'object', objectId: obj.id, scriptId: obj.prismScripts![0].id });
+              }}
+            >
+              <PrismIcons.FileCode size={11} />
             </button>
           )}
 

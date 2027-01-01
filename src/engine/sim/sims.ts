@@ -86,10 +86,14 @@ export class ParticleSystem {
     return { p, v, age, life };
   }
 
-  step(dt: number) {
+  step(dt: number, densityScale = 1) {
     const d = this.data;
-    const n = Math.max(1, Math.min(20000, d.count));
-    if (!this.paused) this.acc += dt * d.rate;
+    const scale = Math.max(0.25, Math.min(1.5, densityScale || 1));
+    const n = Math.max(1, Math.min(20000, Math.round(d.count * scale)));
+    if (this.particles.length > n) {
+      this.particles.length = n;
+    }
+    if (!this.paused) this.acc += dt * d.rate * scale;
     for (const pt of this.particles) {
       pt.age += dt;
       pt.v[1] -= d.gravity * dt;

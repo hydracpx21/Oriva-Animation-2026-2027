@@ -617,12 +617,14 @@ export function normalizeProject(raw: any): Project {
     hudSceneId: typeof raw.hudSceneId === 'string' ? raw.hudSceneId : (raw.hudSceneId === null ? null : undefined),
     hudEnabled: typeof raw.hudEnabled === 'boolean' ? raw.hudEnabled : true,
     blueprints: Array.isArray(raw.blueprints) ? raw.blueprints : [],
+    prismScripts: Array.isArray(raw.prismScripts) ? raw.prismScripts : undefined,
     exportPresets: Array.isArray(raw.exportPresets) ? raw.exportPresets : undefined,
     vcs: raw.vcs === 'none' ? 'none' : 'git',
     projectPath: typeof raw.projectPath === 'string' ? raw.projectPath : undefined,
     preserveOriginalFolders: Boolean(raw.preserveOriginalFolders),
+    emptyRoot: typeof raw.emptyRoot === 'boolean' ? raw.emptyRoot : false,
     projectFolders: Array.isArray(raw.projectFolders)
-      ? (raw.preserveOriginalFolders
+      ? (raw.preserveOriginalFolders || raw.emptyRoot
           ? raw.projectFolders.map((f: string) => String(f)).filter(Boolean)
           : raw.projectFolders.filter((f: string) => {
               const head = String(f).replace(/\\/g, '/').split('/').filter(Boolean)[0]?.toLowerCase() ?? '';

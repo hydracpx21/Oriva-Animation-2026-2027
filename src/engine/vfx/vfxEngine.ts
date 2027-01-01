@@ -528,12 +528,17 @@ export class VfxInstanceRuntime {
   private scriptFn: ((ctx: any) => void) | null = null;
   private scriptSource = '';
   private scriptVars: Record<string, any> = {};
+  private densityScale = 1.0;
   public lastProgramError: string | null = null;
   public lastShaderError: string | null = null;
 
   constructor(data: VfxEffectData) {
     this.data = data;
     this.rebuild();
+  }
+
+  setDensityScale(scale: number) {
+    this.densityScale = Math.max(0.25, Math.min(1.5, scale || 1));
   }
 
   private computeSignature(d: VfxEffectData): string {
@@ -822,7 +827,7 @@ export class VfxInstanceRuntime {
     for (const rt of this.compiled) {
       if (!rt.layer.enabled || !rt.particles) continue;
       if (layerId !== 'all' && rt.layer.id !== layerId) continue;
-      const n = Math.max(1, Math.min(rt.particles.max, Math.round(count)));
+      const n = Math.max(1, Math.min(rt.particles.max, Math.round(count * this.densityScale)));
       for (let k = 0; k < n; k++) {
         this.spawnParticle(rt.particles, rt.layer, rt.override);
       }
@@ -1025,8 +1030,8 @@ export class VfxInstanceRuntime {
   }
 
   private stepParticles(pool: ParticlePool, l: VfxLayer, ov: LayerOverrideState, dt: number) {
-    const rate = Math.max(0, (l.emissionRate || 0) * ov.emissionRateMul);
-    pool.emitCarry += rate * dt + ov.pendingProgramEmit;
+    const rate = Math.max(0, (l.emissionRate || 0) * ov.emissionRateMul * this.densityScale);
+    pool.emitCarry += rate * dt + ov.pendingProgramEmit * this.densityScale;
     const toSpawn = Math.min(pool.max, Math.floor(pool.emitCarry));
     pool.emitCarry -= toSpawn;
     for (let s = 0; s < toSpawn; s++) {

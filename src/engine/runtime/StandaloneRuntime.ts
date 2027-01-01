@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { AIState, ExpressionWeights, Project, SceneObject } from '../../types';
+import type { AIState, ExpressionWeights, PostProcessingSettings, Project, SceneObject, Vec3 } from '../../types';
 import { SceneRuntime } from '../render/sceneRuntime';
 import { PostPipeline, detectSoftwareGl } from '../render/PostPipeline';
 import { EngineCore } from '../core/EngineCore';
@@ -27,6 +27,15 @@ import {
   type PerformancePrefs,
 } from '../core/performanceOptimizer';
 import { assetManager } from '../core/AssetManager';
+import { engineSystems, profileIdToQualityTier, QUALITY_PROFILES } from '../systems/SystemRegistry';
+import { waterSystem } from '../render/WaterSystem';
+import { vegetationSystem } from '../render/VegetationSystem';
+import { globalIlluminationSystem } from '../render/GlobalIlluminationSystem';
+import { worldStreamingSystem, sampleStreamingHeight } from '../world/WorldStreamingSystem';
+import { proceduralAnimationSystem } from '../anim/ProceduralAnimationSystem';
+import { destructionSystem } from '../physics/DestructionSystem';
+import { spatialAudioSystem } from '../audio/SpatialAudioSystem';
+import { multiplayerSystem } from '../network/MultiplayerSystem';
 
 export interface StandaloneRuntimeOptions {
   canvas: HTMLCanvasElement;
@@ -72,6 +81,7 @@ export class StandaloneRuntime {
   private readonly _sizeVec = new THREE.Vector2();
   private readonly _savedCamPos = new THREE.Vector3();
   private readonly _camWorldPos = new THREE.Vector3();
+  private readonly _shadowFocusPos = new THREE.Vector3();
   private readonly _camLookMat = new THREE.Matrix4();
   private readonly _camLookEye = new THREE.Vector3();
   private readonly _camLookTarget = new THREE.Vector3();
@@ -85,6 +95,7 @@ export class StandaloneRuntime {
   private baseResScale = 1;
   private targetFpsCap = 0;
   private pauseWhenUnfocused = false;
+  private shadowAutoUpdatePref = true;
   private lastRenderAt = 0;
   private lastMemorySweepAt = 0;
   private lastPerfCleanup: MemoryCleanupResult | null = null;
@@ -120,6 +131,16 @@ export class StandaloneRuntime {
     roomEnv.dispose();
     pmrem.dispose();
 
+    // Attach modular 3D engine systems
+    waterSystem.attachScene(this.scene);
+    vegetationSystem.attachScene(this.scene);
+    globalIlluminationSystem.attachScene(this.scene);
+    worldStreamingSystem.attachScene(this.scene);
+    destructionSystem.attachToScene(this.scene);
+    const groundSampler = (x: number, z: number) => this.sampleWorldGroundHeight(x, z);
+    proceduralAnimationSystem.setGroundSampler(groundSampler);
+    destructionSystem.setGroundSampler(groundSampler);
+
     this.camera = new THREE.PerspectiveCamera(45, 16 / 9, 0.05, 5000);
     this.camera.position.set(0, 3.5, 8);
     this.camera.lookAt(0, 0.8, 0);
@@ -131,6 +152,8 @@ export class StandaloneRuntime {
     this.runtime.setShading('rendered');
     this.runtime.sync(this.project);
     this.runtime.setPlayHelpersHidden(true, false);
+
+    this.syncModularSystems(this.project);
 
     this.postPipeline = new PostPipeline(this.renderer, this.scene, isSw);
     this.engineCore = new EngineCore();
@@ -165,11 +188,38 @@ export class StandaloneRuntime {
     this.bindEvents();
   }
 
+  private sampleWorldGroundHeight(x: number, z: number): number {
+    let highest: number | null = null;
+    for (const o of this.project.objects) {
+      if (!o.visible || o.kind !== 'terrain' || !o.terrain) continue;
+      const h = sampleTerrainHeight(o.terrain, o.transform, x, z);
+      if (h !== null && (highest === null || h > highest)) highest = h;
+    }
+    if (highest !== null) return highest;
+    if (this.project.worldStreaming?.enabled && this.project.worldStreaming.autoGenerateTerrain) {
+      return sampleStreamingHeight(x, z, this.project.worldStreaming.seed);
+    }
+    return 0;
+  }
+
+  private syncModularSystems(project: Project) {
+    waterSystem.syncVolumes(project.waterVolumes);
+    vegetationSystem.syncLayers(project.vegetationLayers, project.objects);
+    destructionSystem.syncConfigs(project.destructibles ?? []);
+    proceduralAnimationSystem.setRigs(project.proceduralRigs ?? []);
+    spatialAudioSystem.setEmitters(project.spatialEmitters ?? []);
+    worldStreamingSystem.setConfig(project.worldStreaming);
+    globalIlluminationSystem.setConfig(project.globalIllumination);
+    globalIlluminationSystem.bake(project.objects, project.materials);
+  }
+
   applySettings(s: StoredSettings) {
     if (this.disposed) return;
+    const mobileNow = isMobileDevice();
+    engineSystems.setQualityTier(profileIdToQualityTier(s.performance.profile));
     const isSw = detectSoftwareGl();
     const backendCap = s.rendering.rendererBackend === 'compatibility' ? 1.25 : s.rendering.rendererBackend === 'mobile' ? 1.75 : 3;
-    const mobileCap = s.rendering.lowPowerMobileMode && isMobileDevice() ? 1.5 : 3;
+    const mobileCap = s.rendering.lowPowerMobileMode && mobileNow ? 1.5 : 3;
     this.maxDpr = isSw ? 1 : Math.max(0.5, Math.min(backendCap, mobileCap, s.rendering.maxDpr));
     this.baseResScale = Math.max(0.5, Math.min(1, s.rendering.resolutionScale || 1));
     this.perfPrefs = resolveEffectivePerformancePrefs(s.performance);
@@ -177,16 +227,64 @@ export class StandaloneRuntime {
     this.renderer.setPixelRatio(
       Math.min(this.maxDpr, window.devicePixelRatio || 1) * this.baseResScale * this.dynRes.currentScale,
     );
+
+    const tierCfg = QUALITY_PROFILES[engineSystems.getEffectiveQualityTier()];
+    const shadowInterval = (s.rendering.lowPowerMobileMode && mobileNow)
+      ? Math.max(2, tierCfg.shadowUpdateInterval)
+      : tierCfg.shadowUpdateInterval;
+    this.runtime.setShadowUpdateInterval(shadowInterval);
+
     const allowShadows = s.rendering.shadowsEnabled && !isSw && s.rendering.rendererBackend !== 'compatibility';
-    this.renderer.shadowMap.enabled = allowShadows;
-    this.renderer.shadowMap.type =
+    this.renderer.shadowMap.enabled = allowShadows && this.runtime.shadowsEnabled;
+    const nextShadowType =
       s.rendering.shadowType === 'basic' ? THREE.BasicShadowMap :
       s.rendering.shadowType === 'pcf' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
-    this.renderer.shadowMap.autoUpdate = s.rendering.shadowAutoUpdate;
+    if (this.renderer.shadowMap.type !== nextShadowType) {
+      this.renderer.shadowMap.type = nextShadowType;
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+    this.shadowAutoUpdatePref = s.rendering.shadowAutoUpdate;
+    this.renderer.shadowMap.autoUpdate = s.rendering.shadowAutoUpdate && shadowInterval <= 1;
+    if (!s.rendering.shadowAutoUpdate || shadowInterval > 1) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    const targetMapSize = s.rendering.rendererBackend === 'compatibility'
+      ? Math.min(1024, s.rendering.shadowMapSize)
+      : s.rendering.shadowMapSize;
+    const shadowDist = Math.max(10, Math.min(200, s.rendering.shadowDistance || 40));
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.DirectionalLight || obj instanceof THREE.SpotLight || obj instanceof THREE.PointLight) {
+        if (obj.shadow) {
+          obj.shadow.bias = s.rendering.shadowBias;
+          obj.shadow.normalBias = s.rendering.shadowNormalBias;
+          if (obj.shadow.mapSize.x !== targetMapSize || obj.shadow.mapSize.y !== targetMapSize) {
+            obj.shadow.mapSize.set(targetMapSize, targetMapSize);
+            if (obj.shadow.map) { obj.shadow.map.dispose(); obj.shadow.map = null; }
+            obj.shadow.needsUpdate = true;
+          }
+          if (obj instanceof THREE.DirectionalLight && obj.shadow.camera instanceof THREE.OrthographicCamera) {
+            const half = shadowDist * 0.5;
+            if (Math.abs(obj.shadow.camera.right - half) > 0.5) {
+              obj.shadow.camera.left = -half;
+              obj.shadow.camera.right = half;
+              obj.shadow.camera.top = half;
+              obj.shadow.camera.bottom = -half;
+              obj.shadow.camera.far = Math.max(120, shadowDist * 3.5);
+              obj.shadow.camera.updateProjectionMatrix();
+            }
+          }
+        }
+      } else if (obj instanceof THREE.Mesh && !obj.userData?.helper) {
+        obj.frustumCulled = s.rendering.frustumCulling;
+      }
+    });
+
     this.targetFpsCap = s.rendering.targetFps;
     this.pauseWhenUnfocused = s.rendering.pauseWhenUnfocused;
     this.postPipeline.setOptimization({ disablePostMsaa: this.perfPrefs.disablePostMsaa });
     this.runtime.applyPerformanceSettings(s.performance, s.resources);
+    this.syncModularSystems(this.project);
   }
 
   runMemoryCleanup(): MemoryCleanupResult {
@@ -755,12 +853,63 @@ export class StandaloneRuntime {
     this.uiOverlay.flush();
     finalCam.updateMatrixWorld();
     finalCam.getWorldPosition(this._camWorldPos);
+
+    // Modular systems step (Water, Vegetation, GI, Streaming, Procedural Anim, Destruction, Audio, Net)
+    const resolveGroup = (id: string) => this.runtime.runtimes.get(id)?.group;
+    const focusCamVec3: Vec3 = [this._camWorldPos.x, this._camWorldPos.y, this._camWorldPos.z];
+    waterSystem.step(dt);
+    vegetationSystem.step(dt, focusCamVec3);
+    globalIlluminationSystem.step(dt, this.project.objects, this.project.materials);
+    worldStreamingSystem.update(focusCamVec3, dt);
+    proceduralAnimationSystem.update(dt, resolveGroup, this._camWorldPos);
+    destructionSystem.update(dt);
+    spatialAudioSystem.update(finalCam, dt, resolveGroup);
+    multiplayerSystem.step(dt);
+
+    // Align directional shadow frustum smoothly around camera / player focus
+    const playerRt = this.playerTargetId ? this.runtime.runtimes.get(this.playerTargetId) : null;
+    if (playerRt) {
+      playerRt.group.getWorldPosition(this._shadowFocusPos);
+    } else {
+      finalCam.getWorldDirection(this._camTmpVec);
+      this._shadowFocusPos.copy(this._camWorldPos).addScaledVector(this._camTmpVec, 12);
+    }
+
     this.runtime.applyDistanceCulling(finalCam);
     const camFar = (finalCam as THREE.PerspectiveCamera).far || 5000;
     this.runtime.stepWeather(dt, this._camWorldPos, camFar);
     this.runtime.updateStylizedMaterials(this.elapsedSec);
+    this.runtime.updateEditorShadows(this._shadowFocusPos, this._camWorldPos);
+    this.runtime.stepShadowPacing(this.renderer, this.shadowAutoUpdatePref);
     this.runtime.updateRealtimeReflections(false);
-    this.postPipeline.applyToneMapping(this.project.postProcessing, this.runtime.globalExposure);
+
+    const basePost = this.project.postProcessing;
+    const ren = useSettings.getState().rendering;
+    const compatOff = detectSoftwareGl() || ren.rendererBackend === 'compatibility';
+    const fallbackAa: 'off' | 'fxaa' | 'smaa' = ren.aaMode ?? (ren.fxaaEnabled ? 'fxaa' : 'off');
+    const effAa: 'off' | 'fxaa' | 'smaa' = basePost?.aaMode ?? (basePost?.fxaaEnabled === false ? 'off' : fallbackAa);
+    const effTone =
+      basePost?.toneMapping ??
+      (ren.toneMapping === 'agx' || ren.toneMapping === 'reinhard' || ren.toneMapping === 'linear' ? ren.toneMapping : 'aces');
+    const effectivePost: PostProcessingSettings = {
+      bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? ren.bloomEnabled,
+      bloomStrength: this.bpBloomOverride?.strength ?? basePost?.bloomStrength ?? 0.22,
+      bloomRadius: basePost?.bloomRadius ?? 0.35,
+      bloomThreshold: this.bpBloomOverride?.threshold ?? basePost?.bloomThreshold ?? 1.05,
+      toneMapping: effTone,
+      exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
+      fxaaEnabled: effAa !== 'off',
+      aaMode: effAa,
+      ssaoEnabled: !compatOff && (basePost?.ssaoEnabled ?? ren.ssaoEnabled),
+      ssaoIntensity: basePost?.ssaoIntensity ?? ren.ssaoIntensity ?? 0.35,
+      ssaoRadius: basePost?.ssaoRadius ?? 0.48,
+      vignetteStrength: basePost?.vignetteStrength ?? 0,
+      contrastBoost: basePost?.contrastBoost ?? 1.04,
+      saturationBoost: basePost?.saturationBoost ?? 1.06,
+      chromaticAberration: basePost?.chromaticAberration ?? 0,
+    };
+
+    this.postPipeline.applyToneMapping(effectivePost, this.runtime.globalExposure);
     const shouldShake = this.shakeTimeLeft > 0 && this.shakeDuration > 0;
     if (shouldShake) {
       this._savedCamPos.copy(finalCam.position);
@@ -770,17 +919,6 @@ export class StandaloneRuntime {
       finalCam.position.z += (Math.sin(this.elapsedSec * 49) * 0.25) * k;
       finalCam.updateMatrixWorld();
     }
-    const basePost = this.project.postProcessing;
-    const effectivePost = this.bpBloomOverride || this.bpExposureOverride !== null
-      ? {
-          bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? false,
-          bloomStrength: this.bpBloomOverride?.strength ?? basePost?.bloomStrength ?? 0.45,
-          bloomRadius: basePost?.bloomRadius ?? 0.35,
-          bloomThreshold: this.bpBloomOverride?.threshold ?? basePost?.bloomThreshold ?? 0.85,
-          toneMapping: basePost?.toneMapping ?? 'aces',
-          exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
-        }
-      : basePost;
     finalCam.getWorldPosition(this._camWorldPos);
     this.runtime.syncSkyboxCamera(this._camWorldPos, camFar);
     this.postPipeline.render({

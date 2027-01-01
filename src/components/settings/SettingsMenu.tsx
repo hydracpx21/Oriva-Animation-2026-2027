@@ -92,7 +92,7 @@ const SETTINGS_TABS: TabMeta[] = [
   { id: 'scriptEditor', label: 'PRISM Script (PS)', group: 'GERAL', icon: PrismIcons.FileCode, keywords: 'script prism ps codigo editor fonte tab linhas wrap autocomplete diagnostico reload' },
   { id: 'shortcuts', label: 'Atalhos', group: 'CONTROLES', icon: PrismIcons.Keyboard, keywords: 'atalhos shortcuts teclas teclado bind' },
   { id: 'inputMap', label: 'Input Map', group: 'CONTROLES', icon: PrismIcons.Compass, keywords: 'input map controle gamepad joystick teclado mouse acoes personagem movimento' },
-  { id: 'rendering', label: 'Rendering', group: 'MOTOR', icon: PrismIcons.Layers3D, keywords: 'render rendering gpu webgl forward mobile compatibility msaa sombras shadow dpr resolucao tone mapping exposicao bloom fxaa fps culling neblina iluminacao desempenho' },
+  { id: 'rendering', label: 'Rendering', group: 'MOTOR', icon: PrismIcons.Layers3D, keywords: 'render rendering gpu webgl forward mobile compatibility msaa sombras shadow dpr resolucao tone mapping exposicao bloom fxaa smaa ssao oclusao antialiasing fps culling neblina iluminacao desempenho' },
   { id: 'performance', label: 'Otimização', group: 'MOTOR', icon: PrismIcons.Cpu, keywords: 'otimizacao desempenho performance ram vram memoria cpu gpu android celular fraco notebook perfil eco ultra leve streaming mipmap lazy culling distancia resolucao dinamica msaa limpeza' },
   { id: 'physics', label: 'Física', group: 'MOTOR', icon: PrismIcons.Bolt, keywords: 'fisica physics gravidade chao colisor camadas hz substeps atrito restituicao sleep contatos' },
   { id: 'audio', label: 'Áudio', group: 'MOTOR', icon: PrismIcons.Volume, keywords: 'audio som volume musica sfx dialogo mute distancia polifonia panning' },
@@ -305,7 +305,10 @@ export function SettingsMenu({
       bloomEnabled: rendering.bloomEnabled,
       bloomStrength: rendering.bloomStrength,
       bloomThreshold: rendering.bloomThreshold,
-      fxaaEnabled: rendering.fxaaEnabled,
+      fxaaEnabled: rendering.aaMode !== 'off',
+      aaMode: rendering.aaMode,
+      ssaoEnabled: rendering.ssaoEnabled,
+      ssaoIntensity: rendering.ssaoIntensity,
     }, true);
     mutateProject('Aplicar qualidade de rendering ao projeto', (p) => {
       p.render.quality = rendering.quality;
@@ -460,9 +463,8 @@ export function SettingsMenu({
                         className={effectiveTab === item.id ? 'active' : ''}
                         onClick={() => setTab(item.id)}
                       >
-                        <Icon size={14} />
+                        <Icon size={15} />
                         <span>{item.label}</span>
-                        <PrismIcons.ChevronRight size={12} />
                       </button>
                     );
                   })}
@@ -1219,7 +1221,7 @@ export function SettingsMenu({
                   <section className="settings-section">
                     <div className="settings-section-head">
                       <h3>Iluminação, Cor &amp; Pós-Processamento</h3>
-                      <p>Tone mapping HDR, luz ambiente, ambiente IBL, neblina, bloom e FXAA.</p>
+                      <p>Tone mapping HDR, luz ambiente, ambiente IBL, neblina, bloom, SSAO e antialiasing.</p>
                     </div>
                     <div className="settings-rows">
                       <div className="settings-row">
@@ -1324,12 +1326,45 @@ export function SettingsMenu({
                           />
                         </>
                       )}
+                      <div className="settings-row">
+                        <div>
+                          <b>Antialiasing em Pós-Processamento</b>
+                          <span>FXAA é ultraleve; SMAA oferece bordas mais nítidas em PC e celulares médios/altos.</span>
+                        </div>
+                        <div className="settings-segment">
+                          {([
+                            ['off', 'Desl.'],
+                            ['fxaa', 'FXAA'],
+                            ['smaa', 'SMAA'],
+                          ] as const).map(([id, lbl]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              className={rendering.aaMode === id ? 'active' : ''}
+                              onClick={() => choose(() => updateRenderingPrefs({ aaMode: id, fxaaEnabled: id !== 'off' }))}
+                            >
+                              {lbl}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                       <ToggleRow
-                        title="Anti-aliasing FXAA"
-                        desc="Suaviza bordas serrilhadas no pós-processamento."
-                        checked={rendering.fxaaEnabled}
-                        onChange={(v) => choose(() => updateRenderingPrefs({ fxaaEnabled: v }))}
+                        title="Oclusão Ambiental (SSAO)"
+                        desc="Escurece cantos e pontos de contato para dar profundidade estilo Unity (requer WebGL 2)."
+                        checked={rendering.ssaoEnabled}
+                        onChange={(v) => choose(() => updateRenderingPrefs({ ssaoEnabled: v }))}
                       />
+                      {rendering.ssaoEnabled && (
+                        <RangeRow
+                          title="Intensidade do SSAO"
+                          desc="Força das sombras de contato entre superfícies próximas."
+                          value={rendering.ssaoIntensity}
+                          min={0.1}
+                          max={2}
+                          step={0.05}
+                          onChange={(v) => { updateRenderingPrefs({ ssaoIntensity: v }); markSaved(); }}
+                        />
+                      )}
                     </div>
                   </section>
 

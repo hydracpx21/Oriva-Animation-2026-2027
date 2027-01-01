@@ -528,6 +528,8 @@ export function PrismFileIcon({
     case '.pbp':
     case '.obp':
       return <PrismIcons.NodesRight size={size} className={className} />;
+    case '.ps':
+      return <PrismIcons.FileCode size={size} className={className} />;
     case '.ptex':
     case '.otex':
     case '.png':

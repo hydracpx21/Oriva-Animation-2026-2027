@@ -65,7 +65,14 @@ import {
 } from '../engine/physics/autoPhysics';
 import { clock } from './clock';
 import { notify } from './toastStore';
-import { uploadDiskImage, writeDiskFile } from '../storage/orviaFsClient';
+import {
+  deleteDiskEntry,
+  moveDiskEntry,
+  readDiskFile,
+  renameDiskEntry,
+  uploadDiskImage,
+  writeDiskFile,
+} from '../storage/orviaFsClient';
 
 export const PRIMITIVE_LABELS: Record<string, string> = {
   cube: 'Cubo', plane: 'Plano', checker_ground: 'Chão Quadriculado', grid: 'Grade', circle: 'Círculo', cylinder: 'Cilindro',
@@ -341,10 +348,30 @@ interface StudioState {
   removeObjectBlueprint: (objectId: ID) => void;
   openPsEditor: (target?: { kind: 'object'; objectId: ID; scriptId?: ID } | { kind: 'project'; scriptId?: ID } | null) => void;
   closePsEditor: () => void;
-  addPsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, opts?: { name?: string; source?: string; runContext?: PrismScriptRunContext }) => ID | null;
+  addPsScript: (
+    target: { kind: 'object'; objectId: ID } | { kind: 'project' },
+    opts?: {
+      name?: string;
+      folder?: string;
+      filePath?: string;
+      source?: string;
+      runContext?: PrismScriptRunContext;
+      openEditor?: boolean;
+    },
+  ) => ID | null;
   updatePsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, patch: Partial<PrismScriptAsset>, coalesce?: boolean) => void;
-  deletePsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID) => void;
+  deletePsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, removeDiskFile?: boolean) => void;
   reassignPsScript: (from: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, to: { kind: 'object'; objectId: ID } | { kind: 'project' }) => void;
+  renamePsScript: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, newName: string) => Promise<boolean>;
+  movePsScriptToFolder: (target: { kind: 'object'; objectId: ID } | { kind: 'project' }, scriptId: ID, targetFolder: string) => Promise<boolean>;
+  detachPsScript: (objectId: ID, scriptId: ID) => void;
+  openDiskPsInEditor: (filePath: string) => Promise<void>;
+  attachDiskPsToObject: (filePath: string, objectId: ID) => Promise<void>;
+  syncPsFileCreated: (filePath: string, content: string) => void;
+  syncPsPathRenamed: (oldPath: string, newPath: string, isFolder: boolean) => void;
+  syncPsPathMoved: (fromPath: string, toPath: string, isFolder: boolean) => void;
+  syncPsPathDeleted: (entryPath: string, isFolder: boolean) => void;
+  syncPsFileContentUpdated: (filePath: string, content: string) => void;
   addProjectFolder: (path: string) => void;
   removeProjectFolder: (path: string) => void;
 
@@ -2433,7 +2460,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       targetMatId = mat.id;
     });
     if (targetMatId) set({ activeMaterialId: targetMatId });
-    void uploadDiskImage(curProj.id, cleanName, dataUrl, 'Textures').catch(() => {});
+    void uploadDiskImage(curProj.id, cleanName, dataUrl, curProj.emptyRoot ? '' : 'Textures').catch(() => {});
     return texId;
   },
   addTexture: (name, dataUrl, width, height) => {
@@ -3425,7 +3452,7 @@ export const useStudio = create<StudioState>((set, get) => ({
           }
         });
         notify(`Imagem "${cleanName}" adicionada à cena.`, { title: 'Elemento 2D adicionado', variant: 'success' });
-        void uploadDiskImage(p.id, name, dataUrl, 'Textures').catch(() => {});
+        void uploadDiskImage(p.id, name, dataUrl, p.emptyRoot ? '' : 'Textures').catch(() => {});
       }
       return;
     }
@@ -3488,7 +3515,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     });
     get().log(`Imagem/Sprite 2D adicionado: ${cleanName}`);
     notify(`Imagem “${cleanName}” adicionada à cena.`, { title: 'Sprite 2D', variant: 'success' });
-    void uploadDiskImage(p.id, name, dataUrl, 'Sprites').catch(() => {});
+    void uploadDiskImage(p.id, name, dataUrl, p.emptyRoot ? '' : 'Sprites').catch(() => {});
   },
 
   addImageTexture: (name, dataUrl, width, height) => {
@@ -3507,8 +3534,8 @@ export const useStudio = create<StudioState>((set, get) => ({
       });
     });
     get().log(`Textura importada: ${cleanName} (${width}×${height})`);
-    notify(`Imagem “${cleanName}” salva em Texturas do projeto.`, { title: 'Textura importada', variant: 'success' });
-    void uploadDiskImage(p.id, cleanName, dataUrl, 'Textures').catch(() => {});
+    notify(`Imagem “${cleanName}” salva no projeto.`, { title: 'Textura importada', variant: 'success' });
+    void uploadDiskImage(p.id, cleanName, dataUrl, p.emptyRoot ? '' : 'Textures').catch(() => {});
   },
 
   addUi2D: (kind, parentId = null, collectionId = null) => {
@@ -3748,15 +3775,46 @@ export const useStudio = create<StudioState>((set, get) => ({
   addPsScript: (target, opts) => {
     const project = get().project;
     if (!project) return null;
-    const existingCount = target.kind === 'project'
-      ? (project.prismScripts?.length ?? 0)
-      : (findObjectContainer(project, target.objectId)?.obj.prismScripts?.length ?? 0);
-    const defaultName = `Script_${existingCount + 1}.ps`;
-    const scriptName = (opts?.name ?? defaultName).trim() || defaultName;
-    const initialSource = opts?.source ?? '// PRISM Script (PS)\n\nfn Start() {\n  \n}\n\nfn Update(dt: number) {\n  \n}\n';
+    const normalizePsRel = (raw: string) => raw.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+    const usedPaths = new Set<string>();
+    for (const sc of project.prismScripts ?? []) {
+      usedPaths.add(normalizePsRel(sc.filePath || sc.name).toLowerCase());
+    }
+    for (const obj of project.objects) {
+      for (const sc of obj.prismScripts ?? []) {
+        usedPaths.add(normalizePsRel(sc.filePath || sc.name).toLowerCase());
+      }
+    }
+    const cleanFolder = normalizePsRel(opts?.folder ?? '');
+    let scriptName: string;
+    let filePath: string;
+    if (opts?.filePath) {
+      filePath = normalizePsRel(opts.filePath);
+      if (!filePath.toLowerCase().endsWith('.ps')) filePath = `${filePath}.ps`;
+      scriptName = filePath.split('/').pop() || 'Script.ps';
+    } else if (opts?.name && opts.name.trim()) {
+      const rawName = opts.name.trim().replace(/[\\:*?"<>|\u0000-\u001f]+/g, '_');
+      scriptName = rawName.toLowerCase().endsWith('.ps') ? rawName : `${rawName}.ps`;
+      filePath = cleanFolder ? `${cleanFolder}/${scriptName}` : scriptName;
+    } else {
+      let idx = 1;
+      while (true) {
+        const candidateName = `Script_${idx}.ps`;
+        const candidatePath = cleanFolder ? `${cleanFolder}/${candidateName}` : candidateName;
+        if (!usedPaths.has(candidatePath.toLowerCase())) {
+          scriptName = candidateName;
+          filePath = candidatePath;
+          break;
+        }
+        idx++;
+      }
+    }
+
+    const initialSource = opts?.source ?? `// PRISM Script (PS) — ${scriptName.replace(/\.ps$/i, '')}\n\nfn Start() {\n  \n}\n\nfn Update(dt: number) {\n  \n}\n`;
     const asset: PrismScriptAsset = {
       id: uid('ps_'),
-      name: scriptName.endsWith('.ps') ? scriptName : `${scriptName}.ps`,
+      name: scriptName,
+      filePath,
       source: initialSource,
       enabled: true,
       runContext: opts?.runContext ?? 'shared',
@@ -3775,37 +3833,87 @@ export const useStudio = create<StudioState>((set, get) => ({
         obj.prismScripts.push(asset);
       }
     });
-    set({
-      psEditorOpen: true,
-      psEditorTarget: target.kind === 'object'
-        ? { kind: 'object', objectId: target.objectId, scriptId: asset.id }
-        : { kind: 'project', scriptId: asset.id },
-    });
-    get().log(`Script PRISM Script criado: ${asset.name} (${asset.runContext.toUpperCase()})`);
+    if (opts?.openEditor !== false) {
+      set({
+        psEditorOpen: true,
+        psEditorTarget: target.kind === 'object'
+          ? { kind: 'object', objectId: target.objectId, scriptId: asset.id }
+          : { kind: 'project', scriptId: asset.id },
+      });
+    }
+    void writeDiskFile(project.id, filePath, initialSource).catch(() => {});
+    get().log(`Script criado: res://${filePath} (${asset.runContext.toUpperCase()})`);
     return asset.id;
   },
 
   updatePsScript: (target, scriptId, patch, coalesce = true) => {
+    let syncedPath: string | null = null;
+    let syncedSource: string | null = null;
+    let syncedProjectId: string | null = null;
     get().mutate('Editar script PRISM Script', (p) => {
+      syncedProjectId = p.id;
       const list = target.kind === 'project'
         ? p.prismScripts
         : findObjectContainer(p, target.objectId)?.obj.prismScripts;
       const sc = list?.find((s) => s.id === scriptId);
-      if (sc) Object.assign(sc, patch);
+      if (!sc) return;
+      const targetFilePath = (sc.filePath || sc.name || '').trim();
+      Object.assign(sc, patch);
+      const nextFilePath = (patch.filePath ?? sc.filePath ?? sc.name ?? '').trim();
+      if (patch.source !== undefined && nextFilePath) {
+        syncedPath = nextFilePath;
+        syncedSource = patch.source;
+        // Propagate source edits to any other scene objects attached to the same .ps file
+        for (const gs of p.prismScripts ?? []) {
+          if (gs.id !== sc.id && (gs.filePath || gs.name) === targetFilePath) {
+            gs.source = patch.source;
+            if (patch.compileValid !== undefined) gs.compileValid = patch.compileValid;
+            if (patch.compileError !== undefined) gs.compileError = patch.compileError;
+          }
+        }
+        for (const obj of p.objects) {
+          for (const os of obj.prismScripts ?? []) {
+            if (os.id !== sc.id && (os.filePath || os.name) === targetFilePath) {
+              os.source = patch.source;
+              if (patch.compileValid !== undefined) os.compileValid = patch.compileValid;
+              if (patch.compileError !== undefined) os.compileError = patch.compileError;
+            }
+          }
+        }
+      }
     }, coalesce);
+    if (syncedProjectId && syncedPath && syncedSource !== null) {
+      void writeDiskFile(syncedProjectId, syncedPath, syncedSource).catch(() => {});
+    }
   },
 
-  deletePsScript: (target, scriptId) => {
+  deletePsScript: (target, scriptId, removeDiskFile = true) => {
+    const projectBefore = get().project;
+    let removedFilePath: string | null = null;
+    let stillReferenced = false;
     get().mutate('Remover script PRISM Script', (p) => {
       if (target.kind === 'project') {
+        const hit = (p.prismScripts ?? []).find((s) => s.id === scriptId);
+        if (hit) removedFilePath = hit.filePath || hit.name;
         p.prismScripts = (p.prismScripts ?? []).filter((s) => s.id !== scriptId);
       } else {
         const obj = findObjectContainer(p, target.objectId)?.obj;
         if (obj?.prismScripts) {
+          const hit = obj.prismScripts.find((s) => s.id === scriptId);
+          if (hit) removedFilePath = hit.filePath || hit.name;
           obj.prismScripts = obj.prismScripts.filter((s) => s.id !== scriptId);
         }
       }
+      if (removedFilePath) {
+        stillReferenced = Boolean(
+          (p.prismScripts ?? []).some((s) => (s.filePath || s.name) === removedFilePath)
+          || p.objects.some((o) => (o.prismScripts ?? []).some((s) => (s.filePath || s.name) === removedFilePath)),
+        );
+      }
     });
+    if (removeDiskFile && projectBefore && removedFilePath && !stillReferenced) {
+      void deleteDiskEntry(projectBefore.id, removedFilePath).catch(() => {});
+    }
     const cur = get().psEditorTarget;
     if (cur?.scriptId === scriptId) {
       set({
@@ -3851,6 +3959,304 @@ export const useStudio = create<StudioState>((set, get) => ({
           : { kind: 'project', scriptId },
       });
     }
+  },
+
+  renamePsScript: async (target, scriptId, rawNewName) => {
+    const project = get().project;
+    if (!project) return false;
+    const list = target.kind === 'project'
+      ? project.prismScripts
+      : findObjectContainer(project, target.objectId)?.obj.prismScripts;
+    const sc = list?.find((s) => s.id === scriptId);
+    if (!sc) return false;
+    const cleaned = rawNewName.trim().replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_');
+    if (!cleaned) return false;
+    const nextName = cleaned.toLowerCase().endsWith('.ps') ? cleaned : `${cleaned}.ps`;
+    const oldPath = (sc.filePath || sc.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const slash = oldPath.lastIndexOf('/');
+    const parent = slash === -1 ? '' : oldPath.slice(0, slash);
+    const nextPath = parent ? `${parent}/${nextName}` : nextName;
+    if (oldPath === nextPath && sc.name === nextName) return true;
+    try {
+      if (oldPath) {
+        await renameDiskEntry(project.id, oldPath, nextName).catch(async () => {
+          await writeDiskFile(project.id, nextPath, sc.source);
+        });
+      } else {
+        await writeDiskFile(project.id, nextPath, sc.source);
+      }
+    } catch {
+      return false;
+    }
+    get().mutate('Renomear script PRISM Script', (p) => {
+      const updateList = (arr?: PrismScriptAsset[]) => {
+        for (const item of arr ?? []) {
+          const itemPath = (item.filePath || item.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          if (item.id === scriptId || (oldPath && itemPath === oldPath)) {
+            item.name = nextName;
+            item.filePath = nextPath;
+          }
+        }
+      };
+      updateList(p.prismScripts);
+      for (const obj of p.objects) updateList(obj.prismScripts);
+    });
+    return true;
+  },
+
+  movePsScriptToFolder: async (target, scriptId, targetFolder) => {
+    const project = get().project;
+    if (!project) return false;
+    const list = target.kind === 'project'
+      ? project.prismScripts
+      : findObjectContainer(project, target.objectId)?.obj.prismScripts;
+    const sc = list?.find((s) => s.id === scriptId);
+    if (!sc) return false;
+    const oldPath = (sc.filePath || sc.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const baseName = (oldPath.split('/').pop() || sc.name || 'Script.ps').trim();
+    const cleanDest = targetFolder.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+    const nextPath = cleanDest ? `${cleanDest}/${baseName}` : baseName;
+    if (oldPath === nextPath) return true;
+    try {
+      if (oldPath) {
+        await moveDiskEntry(project.id, oldPath, cleanDest).catch(async () => {
+          await writeDiskFile(project.id, nextPath, sc.source);
+        });
+      } else {
+        await writeDiskFile(project.id, nextPath, sc.source);
+      }
+    } catch {
+      return false;
+    }
+    get().mutate('Mover script para pasta', (p) => {
+      const updateList = (arr?: PrismScriptAsset[]) => {
+        for (const item of arr ?? []) {
+          const itemPath = (item.filePath || item.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          if (item.id === scriptId || (oldPath && itemPath === oldPath)) {
+            item.name = baseName;
+            item.filePath = nextPath;
+          }
+        }
+      };
+      updateList(p.prismScripts);
+      for (const obj of p.objects) updateList(obj.prismScripts);
+    });
+    return true;
+  },
+
+  detachPsScript: (objectId, scriptId) => {
+    get().reassignPsScript({ kind: 'object', objectId }, scriptId, { kind: 'project' });
+  },
+
+  openDiskPsInEditor: async (rawFilePath) => {
+    const project = get().project;
+    if (!project) return;
+    const cleanPath = rawFilePath.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+    if (!cleanPath) return;
+
+    const findMatch = () => {
+      for (const sc of project.prismScripts ?? []) {
+        const p = (sc.filePath || sc.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+        if (p.toLowerCase() === cleanPath.toLowerCase()) {
+          return { target: { kind: 'project' as const }, script: sc };
+        }
+      }
+      for (const obj of project.objects) {
+        for (const sc of obj.prismScripts ?? []) {
+          const p = (sc.filePath || sc.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          if (p.toLowerCase() === cleanPath.toLowerCase()) {
+            return { target: { kind: 'object' as const, objectId: obj.id }, script: sc };
+          }
+        }
+      }
+      return null;
+    };
+
+    const existing = findMatch();
+    if (existing) {
+      get().openPsEditor(
+        existing.target.kind === 'object'
+          ? { kind: 'object', objectId: existing.target.objectId, scriptId: existing.script.id }
+          : { kind: 'project', scriptId: existing.script.id },
+      );
+      return;
+    }
+
+    let content = '';
+    try {
+      const file = await readDiskFile(project.id, cleanPath);
+      content = file.content;
+    } catch {
+      return;
+    }
+    const baseName = cleanPath.split('/').pop() || cleanPath;
+    const asset: PrismScriptAsset = {
+      id: uid('ps_'),
+      name: baseName,
+      filePath: cleanPath,
+      source: content,
+      enabled: true,
+      runContext: 'shared',
+      targetObjectId: null,
+      compileValid: undefined,
+      compileError: null,
+    };
+    get().mutate('Abrir script .ps do disco', (p) => {
+      if (!p.prismScripts) p.prismScripts = [];
+      p.prismScripts.push(asset);
+    });
+    set({ psEditorOpen: true, psEditorTarget: { kind: 'project', scriptId: asset.id } });
+  },
+
+  attachDiskPsToObject: async (rawFilePath, objectId) => {
+    const project = get().project;
+    if (!project) return;
+    const cleanPath = rawFilePath.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+    if (!cleanPath || !cleanPath.toLowerCase().endsWith('.ps')) return;
+    const destObj = findObjectContainer(project, objectId)?.obj;
+    if (!destObj) return;
+
+    // Already attached to this exact object? Focus/open it cleanly.
+    const alreadyOnTarget = (destObj.prismScripts ?? []).find(
+      (s) => (s.filePath || s.name || '').replace(/\\/g, '/').toLowerCase() === cleanPath.toLowerCase(),
+    );
+    if (alreadyOnTarget) {
+      get().openPsEditor({ kind: 'object', objectId, scriptId: alreadyOnTarget.id });
+      return;
+    }
+
+    // Check if an unattached project script exists for this path -> move it onto this object
+    const globalMatch = (project.prismScripts ?? []).find(
+      (s) => (s.filePath || s.name || '').replace(/\\/g, '/').toLowerCase() === cleanPath.toLowerCase(),
+    );
+    if (globalMatch) {
+      get().reassignPsScript({ kind: 'project' }, globalMatch.id, { kind: 'object', objectId });
+      get().log(`Script res://${cleanPath} anexado a ${destObj.name}`);
+      return;
+    }
+
+    // Otherwise read from disk (or copy source from sibling script) and attach to target object
+    let source = '';
+    const sibling = project.objects
+      .flatMap((o) => o.prismScripts ?? [])
+      .find((s) => (s.filePath || s.name || '').replace(/\\/g, '/').toLowerCase() === cleanPath.toLowerCase());
+    if (sibling) {
+      source = sibling.source;
+    } else {
+      try {
+        const file = await readDiskFile(project.id, cleanPath);
+        source = file.content;
+      } catch {
+        return;
+      }
+    }
+    const baseName = cleanPath.split('/').pop() || cleanPath;
+    const asset: PrismScriptAsset = {
+      id: uid('ps_'),
+      name: baseName,
+      filePath: cleanPath,
+      source,
+      enabled: true,
+      runContext: sibling?.runContext ?? 'shared',
+      targetObjectId: objectId,
+      compileValid: undefined,
+      compileError: null,
+    };
+    get().mutate('Anexar script .ps ao objeto', (p) => {
+      const obj = findObjectContainer(p, objectId)?.obj;
+      if (!obj) return;
+      if (!obj.prismScripts) obj.prismScripts = [];
+      obj.prismScripts.push(asset);
+    });
+    get().log(`Script res://${cleanPath} anexado a ${destObj.name}`);
+  },
+
+  syncPsFileCreated: (rawPath, content) => {
+    const cleanPath = rawPath.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+    if (!cleanPath.toLowerCase().endsWith('.ps')) return;
+    get().mutate('Registrar script .ps no projeto', (p) => {
+      const exists =
+        (p.prismScripts ?? []).some((s) => (s.filePath || s.name || '').toLowerCase() === cleanPath.toLowerCase())
+        || p.objects.some((o) => (o.prismScripts ?? []).some((s) => (s.filePath || s.name || '').toLowerCase() === cleanPath.toLowerCase()));
+      if (exists) return;
+      const baseName = cleanPath.split('/').pop() || cleanPath;
+      if (!p.prismScripts) p.prismScripts = [];
+      p.prismScripts.push({
+        id: uid('ps_'),
+        name: baseName,
+        filePath: cleanPath,
+        source: content,
+        enabled: true,
+        runContext: 'shared',
+        targetObjectId: null,
+        compileValid: undefined,
+        compileError: null,
+      });
+    }, true);
+  },
+
+  syncPsPathRenamed: (rawOldPath, rawNewPath, isFolder) => {
+    const oldClean = rawOldPath.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+    const newClean = rawNewPath.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '');
+    if (!oldClean || !newClean) return;
+    get().mutate('Sincronizar script .ps renomeado', (p) => {
+      const patchList = (arr?: PrismScriptAsset[]) => {
+        for (const s of arr ?? []) {
+          const cur = (s.filePath || s.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+          if (!isFolder && cur.toLowerCase() === oldClean.toLowerCase()) {
+            s.filePath = newClean;
+            s.name = newClean.split('/').pop() || newClean;
+          } else if (isFolder && cur.toLowerCase().startsWith(`${oldClean.toLowerCase()}/`)) {
+            const next = `${newClean}${cur.slice(oldClean.length)}`;
+            s.filePath = next;
+            s.name = next.split('/').pop() || next;
+          }
+        }
+      };
+      patchList(p.prismScripts);
+      for (const o of p.objects) patchList(o.prismScripts);
+    }, true);
+  },
+
+  syncPsPathMoved: (rawFromPath, rawToPath, isFolder) => {
+    get().syncPsPathRenamed(rawFromPath, rawToPath, isFolder);
+  },
+
+  syncPsPathDeleted: (rawPath, isFolder) => {
+    const target = rawPath.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase();
+    if (!target) return;
+    const removedIds = new Set<string>();
+    get().mutate('Sincronizar exclusão de script .ps', (p) => {
+      const keep = (s: PrismScriptAsset) => {
+        const cur = (s.filePath || s.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+        const match = isFolder ? cur.startsWith(`${target}/`) : cur === target;
+        if (match) removedIds.add(s.id);
+        return !match;
+      };
+      if (p.prismScripts) p.prismScripts = p.prismScripts.filter(keep);
+      for (const o of p.objects) {
+        if (o.prismScripts) o.prismScripts = o.prismScripts.filter(keep);
+      }
+    });
+    const curTarget = get().psEditorTarget;
+    if (curTarget?.scriptId && removedIds.has(curTarget.scriptId)) {
+      set({ psEditorTarget: { kind: 'project' } });
+    }
+  },
+
+  syncPsFileContentUpdated: (rawPath, content) => {
+    const clean = rawPath.replace(/\\/g, '/').replace(/^res:\/\//i, '').replace(/^\/+|\/+$/g, '').toLowerCase();
+    if (!clean.endsWith('.ps')) return;
+    get().mutate('Atualizar conteúdo do script .ps', (p) => {
+      const patch = (arr?: PrismScriptAsset[]) => {
+        for (const s of arr ?? []) {
+          const cur = (s.filePath || s.name || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+          if (cur === clean) s.source = content;
+        }
+      };
+      patch(p.prismScripts);
+      for (const o of p.objects) patch(o.prismScripts);
+    }, true);
   },
 
   addProjectFolder: (path) => {

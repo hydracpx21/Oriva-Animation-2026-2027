@@ -896,6 +896,7 @@ export type PrismScriptRunContext = 'client' | 'server' | 'shared';
 export interface PrismScriptAsset {
   id: ID;
   name: string;
+  filePath?: string;
   source: string;
   enabled: boolean;
   runContext: PrismScriptRunContext;
@@ -1225,6 +1226,10 @@ export interface PostProcessingSettings {
   toneMapping: 'aces' | 'agx' | 'linear' | 'reinhard';
   exposureBoost: number;
   fxaaEnabled?: boolean;
+  aaMode?: 'off' | 'fxaa' | 'smaa';
+  ssaoEnabled?: boolean;
+  ssaoIntensity?: number;
+  ssaoRadius?: number;
   vignetteStrength?: number;
   contrastBoost?: number;
   saturationBoost?: number;
@@ -1308,6 +1313,7 @@ export interface Project {
   projectPath?: string;
   projectFolders?: string[];
   preserveOriginalFolders?: boolean;
+  emptyRoot?: boolean;
 }
 
 export interface WaterWaveLayer {

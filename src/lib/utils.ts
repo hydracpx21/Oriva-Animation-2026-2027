@@ -136,6 +136,7 @@ export function createEmptyProject(
     vcs: opts?.vcs ?? 'git',
     projectPath: opts?.projectPath,
     projectFolders: [],
+    emptyRoot: true,
   };
 }
 

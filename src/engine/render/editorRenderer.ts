@@ -38,7 +38,7 @@ import {
   type PerformancePrefs,
 } from '../core/performanceOptimizer';
 import { assetManager } from '../core/AssetManager';
-import { engineSystems, type QualityTier } from '../systems/SystemRegistry';
+import { engineSystems, QUALITY_PROFILES, type QualityTier } from '../systems/SystemRegistry';
 import { waterSystem } from './WaterSystem';
 import { vegetationSystem } from './VegetationSystem';
 import { globalIlluminationSystem } from './GlobalIlluminationSystem';
@@ -154,6 +154,7 @@ export class EditorRenderer {
   private editorFpsEstimate = 60;
   private targetFpsCap = 0;
   private pauseWhenUnfocused = false;
+  private shadowAutoUpdatePref = true;
   private lastRenderAt = 0;
   private savedFog: THREE.Fog | THREE.FogExp2 | null = null;
   private fogSuppressed = false;
@@ -940,6 +941,12 @@ export class EditorRenderer {
     this.postPipeline.setOptimization({ disablePostMsaa: this.perfPrefs.disablePostMsaa });
     this.runtime.applyPerformanceSettings(s.performance, s.resources);
 
+    const tierCfg = QUALITY_PROFILES[engineSystems.getEffectiveQualityTier()];
+    const shadowInterval = (s.rendering.lowPowerMobileMode && isMobileDevice())
+      ? Math.max(2, tierCfg.shadowUpdateInterval)
+      : tierCfg.shadowUpdateInterval;
+    this.runtime.setShadowUpdateInterval(shadowInterval);
+
     // Shadows (enable, type, auto-update, map size, bias, distance)
     const allowShadows = s.rendering.shadowsEnabled && !isSw && s.rendering.rendererBackend !== 'compatibility';
     this.editorShadowOverride = allowShadows;
@@ -951,8 +958,9 @@ export class EditorRenderer {
       this.renderer.shadowMap.type = nextShadowType;
       this.renderer.shadowMap.needsUpdate = true;
     }
-    this.renderer.shadowMap.autoUpdate = s.rendering.shadowAutoUpdate;
-    if (!s.rendering.shadowAutoUpdate) {
+    this.shadowAutoUpdatePref = s.rendering.shadowAutoUpdate;
+    this.renderer.shadowMap.autoUpdate = s.rendering.shadowAutoUpdate && shadowInterval <= 1;
+    if (!s.rendering.shadowAutoUpdate || shadowInterval > 1) {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
@@ -2833,17 +2841,33 @@ export class EditorRenderer {
 
   private getEffectivePostSettings(): PostProcessingSettings | undefined {
     const basePost = this.project?.postProcessing;
-    if (!this.bpBloomOverride && !this.bpPostFxOverride && this.bpExposureOverride === null) {
-      return basePost;
-    }
+    const ren = useSettings.getState().rendering;
+    const compatOff = detectSoftwareGl() || ren.rendererBackend === 'compatibility';
+    const fallbackAa: 'off' | 'fxaa' | 'smaa' = ren.aaMode ?? (ren.fxaaEnabled ? 'fxaa' : 'off');
+    const effAa: 'off' | 'fxaa' | 'smaa' =
+      this.bpPostFxOverride?.fxaaEnabled === false
+        ? 'off'
+        : basePost?.aaMode ?? (basePost?.fxaaEnabled === false ? 'off' : fallbackAa);
+
+    const effTone =
+      this.bpPostFxOverride?.toneMapping ??
+      basePost?.toneMapping ??
+      (ren.toneMapping === 'agx' || ren.toneMapping === 'reinhard' || ren.toneMapping === 'linear'
+        ? ren.toneMapping
+        : 'aces');
+
     return {
-      bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? true,
+      bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? ren.bloomEnabled,
       bloomStrength: this.bpBloomOverride?.strength ?? basePost?.bloomStrength ?? 0.22,
       bloomRadius: basePost?.bloomRadius ?? 0.35,
       bloomThreshold: this.bpBloomOverride?.threshold ?? basePost?.bloomThreshold ?? 1.05,
-      toneMapping: this.bpPostFxOverride?.toneMapping ?? basePost?.toneMapping ?? 'aces',
+      toneMapping: effTone,
       exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
-      fxaaEnabled: this.bpPostFxOverride?.fxaaEnabled ?? basePost?.fxaaEnabled ?? true,
+      fxaaEnabled: this.bpPostFxOverride?.fxaaEnabled ?? (effAa !== 'off'),
+      aaMode: effAa,
+      ssaoEnabled: !compatOff && (basePost?.ssaoEnabled ?? ren.ssaoEnabled),
+      ssaoIntensity: basePost?.ssaoIntensity ?? ren.ssaoIntensity ?? 0.35,
+      ssaoRadius: basePost?.ssaoRadius ?? 0.48,
       vignetteStrength: this.bpPostFxOverride?.vignetteStrength ?? basePost?.vignetteStrength ?? 0,
       contrastBoost: this.bpPostFxOverride?.contrastBoost ?? basePost?.contrastBoost ?? 1.04,
       saturationBoost: this.bpPostFxOverride?.saturationBoost ?? basePost?.saturationBoost ?? 1.06,
@@ -2990,8 +3014,10 @@ export class EditorRenderer {
           this.lastFrame = clock.frame;
         }
         // Always allow active VFX objects to preview live in the editor viewport
+        const densityScale = Math.max(0.25, Math.min(1.5, this.perfPrefs.particleDensityScale ?? 1));
         for (const rt of this.runtime.runtimes.values()) {
           if (rt.vfx && rt.group.visible) {
+            rt.vfx.setDensityScale(densityScale);
             rt.vfx.step(dt, view.camera);
           }
         }
@@ -3116,6 +3142,7 @@ export class EditorRenderer {
     this.runtime.applyDistanceCulling(view.camera);
     this.runtime.updateGrid(view.camera, gridFocus);
     this.runtime.updateEditorShadows(gridFocus, this._weatherCamWorldPos);
+    this.runtime.stepShadowPacing(this.renderer, this.shadowAutoUpdatePref);
     const baseExposure = view.data
       ? exposureFactor(view.data) * (this.runtime.globalExposure / 1.05)
       : this.runtime.globalExposure;
