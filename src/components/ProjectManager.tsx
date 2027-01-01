@@ -15,6 +15,7 @@ import { SupportOrviaPage } from './SupportOrviaPage';
 import { OrviaFileBrowser, type BrowserSection } from './ui/OrviaFileBrowser';
 import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
+import { openAboutLegal } from '../data/aboutLegalDocs';
 
 const KAIROS_PROJECT_ID = 'prj_kairos_eclipse_24m';
 const KAIROS_SEED_KEY = 'prism:seeded_kairos_v1';
@@ -267,6 +268,15 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           </svg>
           <span>Discord</span>
         </a>
+        <button
+          type="button"
+          className="btn pm-credits-btn"
+          title="Créditos Oficiais da PRISM ENGINE"
+          onClick={() => openAboutLegal('credits')}
+        >
+          <PrismIcons.Medal size={13} />
+          <span>Créditos</span>
+        </button>
         <button
           type="button"
           className={`btn pm-support-btn${showSupport ? ' active' : ''}`}

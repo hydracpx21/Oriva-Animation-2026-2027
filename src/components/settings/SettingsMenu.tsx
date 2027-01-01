@@ -2185,7 +2185,7 @@ export function SettingsMenu({
                   <section className="settings-section">
                     <div className="settings-section-head">
                       <h3>Institucional &amp; Legal</h3>
-                      <p>DMC Studio LTD. · PRISM ENGINE · Licenças de código aberto e documentos editáveis.</p>
+                      <p>DMC Studio Power · PRISM ENGINE · Créditos oficiais permanentes e licenças de código aberto.</p>
                     </div>
                     <div className="settings-actions">
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('about'); }}>
