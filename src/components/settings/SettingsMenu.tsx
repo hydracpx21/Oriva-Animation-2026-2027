@@ -23,6 +23,7 @@ import { cinematicAudio } from '../../audio/cinematicAudio';
 import { audioEngine } from '../../engine/audio/audioEngine';
 import { openAboutLegal } from '../../data/aboutLegalDocs';
 import { isMobileDevice, usePlatformInput } from '../../lib/uiMode';
+import { getApiBase, getStoredApiBase, probeApiBase, setApiBase, type ApiProbeResult } from '../../lib/apiBase';
 
 const THEMES: ThemeId[] = ['dark', 'midnight', 'graphite', 'light', 'system'];
 
@@ -199,6 +200,9 @@ export function SettingsMenu({
   const [search, setSearch] = useState('');
   const [pruneMsg, setPruneMsg] = useState<string | null>(null);
   const [jsonStatus, setJsonStatus] = useState<string | null>(null);
+  const [apiBaseValue, setApiBaseValue] = useState(() => getStoredApiBase());
+  const [apiProbe, setApiProbe] = useState<ApiProbeResult | null>(null);
+  const [apiBusy, setApiBusy] = useState(false);
   const importJsonRef = useRef<HTMLInputElement>(null);
 
   const engineVersion = useSettings((s) => s.engineVersion);
@@ -1970,6 +1974,43 @@ export function SettingsMenu({
                         checked={network.offlineMode}
                         onChange={(v) => choose(() => updateNetworkPrefs({ offlineMode: v }))}
                       />
+                      <div className="settings-row">
+                        <div>
+                          <b>Servidor PS Engine (API)</b>
+                          <span>
+                            Endereço do backend que entrega Fab, colaboração, multiplayer e sincronização.
+                            {getApiBase() ? ` Em uso: ${getApiBase()}` : ' Em uso: servidor integrado do app.'}
+                          </span>
+                        </div>
+                        <div className="settings-inline-field">
+                          <input
+                            className="input settings-url-input"
+                            placeholder="https://api.seu-dominio.com"
+                            value={apiBaseValue}
+                            onChange={(e) => setApiBaseValue(e.target.value)}
+                            onBlur={() => { setApiBase(apiBaseValue); setApiProbe(null); }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-ghost"
+                            disabled={apiBusy}
+                            onClick={async () => {
+                              setApiBusy(true);
+                              setApiBase(apiBaseValue);
+                              const result = await probeApiBase(apiBaseValue);
+                              setApiProbe(result);
+                              setApiBusy(false);
+                            }}
+                          >
+                            {apiBusy ? 'Testando…' : 'Testar'}
+                          </button>
+                        </div>
+                      </div>
+                      {apiProbe ? (
+                        <p className={`settings-hint ${apiProbe.ok ? 'is-ok' : 'is-error'}`}>
+                          {apiProbe.ok ? '✔' : '✖'} {apiProbe.message}
+                        </p>
+                      ) : null}
                       <div className="settings-row">
                         <div>
                           <b>URL customizada do servidor Collab</b>

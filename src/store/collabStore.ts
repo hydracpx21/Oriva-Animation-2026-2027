@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import { useAuthStore } from './authStore';
+import { useSettings } from '../settings/settingsStore';
+import { getApiBase } from '../lib/apiBase';
 import { useStudio } from './studioStore';
 import { notify } from './toastStore';
 import type { ActionData, MaterialData, Project, SceneObject, Vec3 } from '../types';
@@ -193,6 +195,13 @@ function loadInitialNick(): string {
 }
 
 function resolveWsUrl(): string {
+  const custom = useSettings.getState().network.collabServerUrl.trim();
+  if (custom) {
+    const trimmed = custom.replace(/\/+$/, '');
+    return /\/ws\/collab$/.test(trimmed) ? trimmed : `${trimmed}/ws/collab`;
+  }
+  const base = getApiBase();
+  if (base) return `${base.replace(/^http/i, 'ws')}/ws/collab`;
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${proto}//${window.location.host}/ws/collab`;
 }

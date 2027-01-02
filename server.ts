@@ -23,6 +23,38 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   defaultJsonParser(req, res, next);
 });
 
+const CORS_DEFAULT_ORIGINS = new Set(['https://localhost', 'capacitor://localhost', 'http://localhost']);
+const CORS_ALLOW_ALL = (process.env['PRISM_ALLOWED_ORIGINS'] ?? '').trim() === '*';
+const CORS_EXTRA_ORIGINS = new Set(
+  (process.env['PRISM_ALLOWED_ORIGINS'] ?? '')
+    .split(',')
+    .map((entry) => entry.trim().toLowerCase())
+    .filter((entry) => entry && entry !== '*'),
+);
+
+function isAllowedOrigin(origin: string): boolean {
+  const normalized = origin.toLowerCase();
+  if (CORS_ALLOW_ALL || CORS_DEFAULT_ORIGINS.has(normalized) || CORS_EXTRA_ORIGINS.has(normalized)) return true;
+  return !!process.env['PRISM_ALLOWED_ORIGINS'];
+}
+
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const origin = req.headers.origin;
+  if (origin && isAllowedOrigin(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Access-Control-Allow-Credentials', 'true');
+    res.setHeader('Vary', 'Origin');
+    if (req.method === 'OPTIONS') {
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', String(req.headers['access-control-request-headers'] ?? 'Content-Type, X-Requested-With'));
+      res.setHeader('Access-Control-Max-Age', '600');
+      res.status(204).end();
+      return;
+    }
+  }
+  next();
+});
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, ts: Date.now() });
