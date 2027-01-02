@@ -1,5 +1,5 @@
 /**
- * PRISM ENGINE — Extensible Modular System Registry.
+ * PS ENGINE — Extensible Modular System Registry.
  * Allows registering, configuring, enabling/disabling, profiling, and scaling
  * any engine subsystem (built-in or future plugins) across PC and Android targets.
  */

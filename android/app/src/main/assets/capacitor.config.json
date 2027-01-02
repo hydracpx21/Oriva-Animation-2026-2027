@@ -1,6 +1,6 @@
 {
 	"appId": "com.prism.engine",
-	"appName": "PRISM ENGINE",
+	"appName": "PS ENGINE",
 	"webDir": "dist",
 	"backgroundColor": "#04060b",
 	"server": {

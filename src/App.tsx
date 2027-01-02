@@ -16,6 +16,8 @@ import { cinematicAudio } from './audio/cinematicAudio';
 import { ToastHost } from './components/ui/controls';
 import { ImportProgressOverlay } from './components/ui/ImportProgressOverlay';
 import { AboutLegalModal } from './components/studio/AboutLegalModal';
+import { UpdateModal } from './components/updater/UpdateModal';
+import { initAutoUpdateCheck } from './updater/updateService';
 import { initAutoFullscreen } from './lib/fullscreen';
 import type { Project } from './types';
 
@@ -51,6 +53,7 @@ export default function App() {
   } | null>(null);
 
   useEffect(() => {
+    initAutoUpdateCheck();
     const cleanupFullscreen = initAutoFullscreen();
     return () => {
       cleanupFullscreen();
@@ -240,6 +243,7 @@ export default function App() {
       <ToastHost />
       <ImportProgressOverlay />
       <AboutLegalModal />
+      <UpdateModal />
     </>
   );
 }

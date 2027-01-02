@@ -941,7 +941,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             ? folderMsg
                             : folder
                               ? `Armazenamento conectado: ${folder}`
-                              : 'Diretório local gerenciado pela PRISM ENGINE.'}
+                              : 'Diretório local gerenciado pela PS ENGINE.'}
                       </span>
                     </div>
 

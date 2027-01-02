@@ -1,5 +1,5 @@
 /* ============================================================================
-   PRISM ENGINE — Central de Extensões, MCP e IA (Original Studio Theme)
+   PS ENGINE — Central de Extensões, MCP e IA (Original Studio Theme)
    ============================================================================ */
 
 .oxm-backdrop {
@@ -903,7 +903,7 @@
   }
 }
 
-/* ── Official PRISM ENGINE MCP Endpoint & Token Manager ── */
+/* ── Official PS ENGINE MCP Endpoint & Token Manager ── */
 .oxm-official-panel {
   border-color: color-mix(in srgb, var(--accent-2) 32%, var(--line));
 }

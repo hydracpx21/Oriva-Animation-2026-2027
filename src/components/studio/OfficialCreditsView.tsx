@@ -23,7 +23,7 @@ function CreditEntryIcon({ id }: { id: string }) {
 }
 
 /**
- * Página oficial permanente e somente leitura de Créditos da PRISM ENGINE.
+ * Página oficial permanente e somente leitura de Créditos da PS ENGINE.
  * Não possui qualquer controle de edição, exclusão, importação ou override local.
  */
 export function OfficialCreditsView() {
@@ -82,7 +82,7 @@ export function OfficialCreditsView() {
       </section>
 
       {/* Grade Oficial de Créditos (Permanente) */}
-      <section className="oc-grid-wrap" aria-label="Créditos oficiais da PRISM ENGINE">
+      <section className="oc-grid-wrap" aria-label="Créditos oficiais da PS ENGINE">
         <div className="oc-grid">
           {secondaryEntries.map((entry) => (
             <article key={entry.id} className="oc-card">

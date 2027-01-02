@@ -189,7 +189,7 @@ export function createDefaultPreset(platform: ExportPlatform, project: Project):
     appName: project.name || 'Meu Jogo',
     versionName: '1.0.0',
     versionCode: 1,
-    description: `${project.name} — construído na PRISM ENGINE (${is2d ? '2D' : '3D'}).`,
+    description: `${project.name} — construído na PS ENGINE (${is2d ? '2D' : '3D'}).`,
     author: 'PRISM Developer',
     copyright: `© ${new Date().getFullYear()}`,
     iconDataUrl: null,
@@ -2774,7 +2774,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         ctx.fillStyle = 'rgba(203,213,225,0.65)';
         ctx.font = '13px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('Cena vazia exportada da PRISM ENGINE', w / 2, h / 2);
+        ctx.fillText('Cena vazia exportada da PS ENGINE', w / 2, h / 2);
       }
       ctx.restore();
       requestAnimationFrame(draw);

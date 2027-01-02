@@ -2745,7 +2745,7 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* ------------------------------------------------------------------ */
-/* Apoiar a PRISM ENGINE (Project Manager internal page)              */
+/* Apoiar a PS ENGINE (Project Manager internal page)              */
 /* ------------------------------------------------------------------ */
 
 .pm-discord-btn {
@@ -6505,7 +6505,7 @@ input[type="range"]::-moz-range-thumb {
   border-color: var(--line-strong);
 }
 
-/* 100% Native PRISM ENGINE Integrated Workbench (no web-modal chrome) */
+/* 100% Native PS ENGINE Integrated Workbench (no web-modal chrome) */
 .ps-workbench {
   position: fixed;
   inset: 0;
@@ -14281,12 +14281,12 @@ html[data-hw-keyboard="false"] .kbd {
 }
 
 /* ================================================================== */
-/* PRISM ENGINE — Roblox-Layout Ribbon Theme w/ Original PRISM Colors */
+/* PS ENGINE — Roblox-Layout Ribbon Theme w/ Original PRISM Colors */
 /* ================================================================== */
 
 .studio.rbs-studio,
 .studio {
-  /* Original PRISM ENGINE obsidian & teal palette */
+  /* Original PS ENGINE obsidian & teal palette */
   --rbs-bg: var(--bg);
   --rbs-strip: var(--bg-2);
   --rbs-ribbon: var(--panel);
@@ -15379,7 +15379,7 @@ html[data-hw-keyboard="false"] .kbd {
   background: rgba(255, 255, 255, 0.05);
   color: var(--white);
 }
-/* PRISM ENGINE signature dark teal selection bar */
+/* PS ENGINE signature dark teal selection bar */
 .studio .outliner .object-row.selected,
 .studio .outliner .object-row.selected:hover {
   background: rgba(53, 214, 200, 0.16) !important;
