@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">PRISM ENGINE</string>
-    <string name="title_activity_main">PRISM ENGINE</string>
+    <string name="app_name">PS ENGINE</string>
+    <string name="title_activity_main">PS ENGINE</string>
     <string name="package_name">com.prism.engine</string>
     <string name="custom_url_scheme">com.prism.engine</string>
 </resources>

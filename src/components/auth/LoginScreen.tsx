@@ -280,12 +280,12 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           : '';
 
   const renderBrandLockup = (variant: 'form' | 'showcase') => (
-    <div className={`pm-brand-lockup is-${variant}`} aria-label="PRISM ENGINE">
+    <div className={`pm-brand-lockup is-${variant}`} aria-label="PS ENGINE">
       {!logoBroken ? (
         <span className="pm-brand-mark-wrap" aria-hidden="true">
           <img
             src={PRISM_LOGO_SRC}
-            alt="Logo PRISM ENGINE"
+            alt="Logo PS ENGINE"
             className="pm-brand-mark"
             draggable={false}
             referrerPolicy="no-referrer"
@@ -296,7 +296,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
         <span className="pm-brand-mark-fallback" aria-hidden="true">P</span>
       )}
       <div className="pm-brand-wordmark">
-        <span className="pm-brand-name">PRISM</span>
+        <span className="pm-brand-name">PS</span>
         <span className="pm-brand-sub">
           <span className="pm-brand-rule" aria-hidden="true" />
           <span>ENGINE</span>
@@ -309,11 +309,11 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   return (
     <main
       className={`pm-login${forceRotatedHorizontal ? ' is-portrait-horizontal' : ''}`}
-      aria-label="Acesso à PRISM ENGINE"
+      aria-label="Acesso à PS ENGINE"
     >
       <div className="pm-login-stage">
         <div className="pm-login-shell">
-          {/* Left column: clean PRISM ENGINE authentication form */}
+          {/* Left column: clean PS ENGINE authentication form */}
           <section className="pm-login-workspace">
             <div className="pm-login-panel">
               <div className="pm-login-brand-slot">
@@ -642,13 +642,13 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               )}
 
               <p className="pm-login-footnote">
-                Sincronização segura dos seus projetos pela sua conta PRISM ENGINE.
+                Sincronização segura dos seus projetos pela sua conta PS ENGINE.
               </p>
             </div>
           </section>
 
-          {/* Right column: branded PRISM ENGINE obsidian-teal showcase with logo, welcome & news */}
-          <section className="pm-login-showcase" aria-label="Boas-vindas e novidades da PRISM ENGINE">
+          {/* Right column: branded PS ENGINE obsidian-teal showcase with logo, welcome & news */}
+          <section className="pm-login-showcase" aria-label="Boas-vindas e novidades da PS ENGINE">
             <div className="pm-showcase-arcs" aria-hidden="true" />
             <div className="pm-login-grid" aria-hidden="true" />
             {!mechBroken ? (
@@ -667,7 +667,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             <div className="pm-showcase-content">
               <div className="pm-showcase-top">
                 {renderBrandLockup('showcase')}
-                <h2 className="pm-showcase-title">Bem-vindo à PRISM ENGINE</h2>
+                <h2 className="pm-showcase-title">Bem-vindo à PS ENGINE</h2>
                 <p className="pm-showcase-desc">
                   Crie jogos 2D e 3D completos com renderização em tempo real, física, animação, áudio espacial e multiplayer na nuvem.
                 </p>

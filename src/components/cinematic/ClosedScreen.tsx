@@ -9,7 +9,7 @@ export function ClosedScreen({ onReopen }: { onReopen: () => void }) {
       <div className="app-closed-mark" aria-hidden="true">
         <img src="/assets/aistudio/download_e48a30da.webp" alt="" draggable={false} />
       </div>
-      <div className="app-closed-kicker">PRISM ENGINE</div>
+      <div className="app-closed-kicker">PS ENGINE</div>
       <h1>{t('closedTitle')}</h1>
       <p>{t('closedDesc')}</p>
       <button type="button" className="btn primary" onClick={onReopen}>

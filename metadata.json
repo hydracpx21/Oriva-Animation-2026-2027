@@ -1,6 +1,6 @@
 {
-  "name": "PRISM ENGINE",
-  "description": "PRISM ENGINE — Criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.",
+  "name": "PS ENGINE",
+  "description": "PS ENGINE — Criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.",
   "requestFramePermissions": ["camera", "microphone"],
   "capabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -18,7 +18,7 @@ export type OrviaFsEntry = PrismFsEntry;
 export interface PrismProjectManifest {
   format: '.prism' | '.orvia';
   version: 1;
-  engine: 'PRISM ENGINE' | 'ORVIA ENGINE';
+  engine: 'PS ENGINE' | 'ORVIA ENGINE';
   id: string;
   name: string;
   engineMode: '2d' | '3d';
@@ -421,7 +421,7 @@ function materializeLocalProject(
   const manifest: PrismProjectManifest = {
     format: '.prism',
     version: 1,
-    engine: 'PRISM ENGINE',
+    engine: 'PS ENGINE',
     id: project.id,
     name: project.name || 'Novo Projeto',
     engineMode,
@@ -456,7 +456,7 @@ async function ensureLocalRecord(projectId: string): Promise<LocalFsProjectRecor
   const manifest: PrismProjectManifest = {
     format: '.prism',
     version: 1,
-    engine: 'PRISM ENGINE',
+    engine: 'PS ENGINE',
     id: projectId,
     name: 'Projeto',
     engineMode: '3d',
@@ -608,7 +608,7 @@ export async function readDiskBinaryArrayBuffer(projectId: string, relPath: stri
 
 /**
  * Batch-persists imported external project files at their exact relative `res://` paths
- * in the PRISM ENGINE virtual filesystem (IndexedDB + server disk sync), yielding
+ * in the PS ENGINE virtual filesystem (IndexedDB + server disk sync), yielding
  * cooperatively so large projects never freeze PC or mobile.
  */
 export interface PreservedFsFile {

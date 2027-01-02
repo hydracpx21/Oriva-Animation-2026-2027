@@ -589,7 +589,7 @@ export function EditorIcon({
 
 /**
  * Variante monocromática que usa CSS mask-image + currentColor para se adaptar
- * perfeitamente às cores de estado (hover/ativo/inativo) das barras de ferramentas da PRISM ENGINE.
+ * perfeitamente às cores de estado (hover/ativo/inativo) das barras de ferramentas da PS ENGINE.
  */
 export function EditorToolIcon({
   name,

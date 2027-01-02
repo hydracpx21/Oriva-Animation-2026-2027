@@ -1,5 +1,5 @@
 /**
- * PRISM ENGINE — Procedural Animation & Kinematics System.
+ * PS ENGINE — Procedural Animation & Kinematics System.
  * Real 3D runtime solvers: Two-Bone Analytic IK (with pole target), FABRIK, CCD,
  * damped Look-At with angular clamping, second-order spring/jiggle secondary motion,
  * procedural bipedal/hover gait generator, foot planting ground adaptation,

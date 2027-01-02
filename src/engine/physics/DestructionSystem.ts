@@ -1,5 +1,5 @@
 /**
- * PRISM ENGINE — Physical Destruction & Fracture System.
+ * PS ENGINE — Physical Destruction & Fracture System.
  * Real 3D mesh fracturing preserving material/color, structural health & stress
  * thresholds, rigid debris physics (gravity, ground bounce, friction, angular spin,
  * sleep, lifetime fade), shockwave chain explosions, debris pool budgeting for

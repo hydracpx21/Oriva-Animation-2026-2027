@@ -2,7 +2,7 @@ import type { SceneObject, Vec3 } from '../../types';
 import { detectAnimalSizeSpec } from './animalRealSizes';
 
 /**
- * Canonical 3D world unit definition for PRISM ENGINE.
+ * Canonical 3D world unit definition for PS ENGINE.
  * Every 1.0 unit along X, Y, Z corresponds strictly to 1.0 meter (m).
  */
 export const METERS_PER_UNIT = 1;

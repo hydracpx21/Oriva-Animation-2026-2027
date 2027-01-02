@@ -907,6 +907,6 @@ export function placeholderThumbnail(name: string, engineMode: '2d' | '3d' = '3d
   g.fillText(name, 28, 330);
   g.fillStyle = is2d ? '#5eead4' : '#a5b4fc';
   g.font = '600 11px ui-monospace, monospace';
-  g.fillText(`PRISM ENGINE · ${is2d ? '2D' : '3D'}`, 28, 36);
+  g.fillText(`PS ENGINE · ${is2d ? '2D' : '3D'}`, 28, 36);
   return c.toDataURL('image/png');
 }

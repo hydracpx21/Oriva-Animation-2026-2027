@@ -1,5 +1,5 @@
 /**
- * PRISM ENGINE — Open World Streaming System.
+ * PS ENGINE — Open World Streaming System.
  * Supports unlimited spatial coordinates via chunk coordinates (cx, cz),
  * hysteresis load/unload rings, priority time-budgeted queue, HLOD tiers,
  * extensible custom chunk generators, and memory budget eviction.

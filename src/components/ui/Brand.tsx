@@ -7,7 +7,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
         <img src={PRISM_LOGO_SRC} alt="" draggable={false} />
       </div>
       <div className="word">
-        <b>PRISM</b>
+        <b>PS</b>
         <span>ENGINE</span>
       </div>
     </div>

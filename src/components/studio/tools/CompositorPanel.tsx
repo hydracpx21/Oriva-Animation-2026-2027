@@ -158,7 +158,7 @@ export function CompositorPanel() {
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => onAddImage(e.target.files?.[0] ?? null)} />
           <button className="btn small" onClick={() => fileRef.current?.click()}><PrismIcons.Picture size={12} /> Imagem 2D</button>
-          <button className="btn small" onClick={() => addLayer({ id: uid('lyr_'), name: 'Texto 2D', kind: 'text', visible: true, opacity: 1, blend: 'source-over', x: 0, y: 0, scale: 1, rotation: 0, text: 'PRISM ENGINE', color: '#ffffff', fontSize: 48 })}><PrismIcons.Font size={12} /> Texto</button>
+          <button className="btn small" onClick={() => addLayer({ id: uid('lyr_'), name: 'Texto 2D', kind: 'text', visible: true, opacity: 1, blend: 'source-over', x: 0, y: 0, scale: 1, rotation: 0, text: 'PS ENGINE', color: '#ffffff', fontSize: 48 })}><PrismIcons.Font size={12} /> Texto</button>
           <button className="btn small" onClick={() => addLayer({ id: uid('lyr_'), name: 'Cor sólida', kind: 'solid', visible: true, opacity: 0.4, blend: 'overlay', x: 0, y: 0, scale: 1, rotation: 0, color: '#35d6c8', colorB: '#8b7cff' })}><PrismIcons.Square size={12} /> Cor / Gradiente</button>
         </div>
         <div className="pro-sublist" style={{ maxHeight: 150, overflowY: 'auto' }}>

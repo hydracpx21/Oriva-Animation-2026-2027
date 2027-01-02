@@ -64,7 +64,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(rootDir, 'dist');
+    const distDir = process.env['PRISM_DIST_DIR']
+      ? path.resolve(process.env['PRISM_DIST_DIR'])
+      : path.resolve(rootDir, 'dist');
     const indexHtml = path.resolve(distDir, 'index.html');
     app.use(express.static(distDir, { index: false }));
     app.get(/.*/, (_req: Request, res: Response) => {
@@ -78,7 +80,7 @@ async function startServer() {
 
   const port = Number(process.env['PORT']) || 3000;
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`PRISM ENGINE server listening on http://0.0.0.0:${port}`);
+    console.log(`PS ENGINE server listening on http://0.0.0.0:${port}`);
   });
 }
 

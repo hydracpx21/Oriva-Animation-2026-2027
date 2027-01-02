@@ -1,6 +1,6 @@
-/* PRISM ENGINE Login Screen and Integrated File Browser. */
+/* PS ENGINE Login Screen and Integrated File Browser. */
 
-/* ---------- Prism Engine Login Screen ---------- */
+/* ---------- PS Engine Login Screen ---------- */
 
 .pm-login {
   position: fixed;
@@ -87,7 +87,7 @@
   align-items: center;
 }
 
-/* Official PRISM ENGINE lockup */
+/* Official PS ENGINE lockup */
 .pm-brand-lockup {
   display: inline-flex;
   align-items: center;
@@ -497,7 +497,7 @@
   min-width: 0;
 }
 
-/* PRISM ENGINE signature teal primary button */
+/* PS ENGINE signature teal primary button */
 .pm-submit {
   width: 100%;
   height: 42px;
@@ -654,7 +654,7 @@
   justify-content: center;
 }
 
-/* Right rounded showcase card in PRISM ENGINE obsidian-teal palette */
+/* Right rounded showcase card in PS ENGINE obsidian-teal palette */
 .pm-login-showcase {
   position: relative;
   width: 100%;
