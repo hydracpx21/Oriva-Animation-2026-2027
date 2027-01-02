@@ -7,13 +7,16 @@ import { createCheckerGroundObject } from '../engine/geometry/checkerGround';
 import {
   deleteProject, duplicateProject, exportProjectFile, getStorageFolderName,
   listProjects, loadProject, placeholderThumbnail, processHdProjectImage, saveProject,
-  syncFolderProjects, updateProjectAppearance,
+  syncAllProjectsNow, syncFolderProjects, updateProjectAppearance,
 } from '../storage/projectStorage';
 import { recoverDiskProjects } from '../storage/orviaFsClient';
+import { useSyncStore } from '../storage/syncStore';
+import { useAuthStore } from '../store/authStore';
 import { Brand } from './ui/Brand';
 import { SupportOrviaPage } from './SupportOrviaPage';
 import { OrviaFileBrowser, type BrowserSection } from './ui/OrviaFileBrowser';
 import { PrismAssetStore } from './studio/PrismAssetStore';
+import { QuickSettingsPanel } from './QuickSettingsPanel';
 import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
 
@@ -76,12 +79,38 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
     setBrowserState({ open: true, section, mode });
   };
 
+  const user = useAuthStore((s) => s.user);
+  const syncStatus = useSyncStore((s) => s.status);
+  const pendingCount = useSyncStore((s) => s.pendingIds.length);
+  const autoSync = useSyncStore((s) => s.autoSync);
   const [rescanning, setRescanning] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const refresh = async () => {
     const list = await listProjects();
     setProjects(list);
     setLoading(false);
+  };
+
+  const handleSyncNow = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    try {
+      const res = await syncAllProjectsNow();
+      setProjects(res.projects);
+      setLoading(false);
+      if (res.ok) {
+        if (res.pushed > 0) {
+          show(`Sincronizado: ${res.pushed} projeto(s) pendente(s) enviado(s) para a conta.`);
+        } else {
+          show(`${res.projects.length} projeto(s) sincronizado(s) com sua conta.`);
+        }
+      } else if (res.error) {
+        show(res.error);
+      }
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const handleRescan = async () => {
@@ -91,18 +120,19 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       const res = await recoverDiskProjects();
       await refresh();
       if (res.recoveredCount > 0) {
-        show(`${res.projects.length} projeto(s) encontrado(s) no disco (${res.recoveredCount} recuperado(s)).`);
+        show(`${res.projects.length} projeto(s) encontrado(s) na conta (${res.recoveredCount} recuperado(s)).`);
       } else {
-        show(`${res.projects.length} projeto(s) sincronizado(s) com o disco.`);
+        show(`${res.projects.length} projeto(s) sincronizado(s) com sua conta.`);
       }
     } catch (err) {
-      show(err instanceof Error ? err.message : 'Falha ao reescanear projetos no disco.');
+      show(err instanceof Error ? err.message : 'Falha ao reescanear projetos na conta.');
     } finally {
       setRescanning(false);
     }
   };
 
   useEffect(() => {
+    let active = true;
     (async () => {
       try {
         const existing = await loadProject(KAIROS_PROJECT_ID);
@@ -110,14 +140,42 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         localStorage.removeItem(KAIROS_SEED_KEY);
         localStorage.removeItem('orvia:seeded_kairos_v1');
       } catch { /* ignore storage restrictions */ }
-      await refresh();
+      if (!active) return;
+      if (user?.id && autoSync) {
+        const res = await syncAllProjectsNow();
+        if (active) {
+          setProjects(res.projects);
+          setLoading(false);
+        }
+      } else if (active) {
+        await refresh();
+      }
       const f = await getStorageFolderName();
+      if (!active) return;
       setFolder(f);
       if (f) {
-        try { await syncFolderProjects(); await refresh(); } catch { /* ignore */ }
+        try { await syncFolderProjects(); if (active) await refresh(); } catch { /* ignore */ }
       }
     })();
-  }, []);
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!user?.id || !autoSync) return;
+    const triggerSync = () => {
+      void syncAllProjectsNow().then((res) => {
+        setProjects(res.projects);
+        setLoading(false);
+      });
+    };
+    window.addEventListener('online', triggerSync);
+    window.addEventListener('focus', triggerSync);
+    return () => {
+      window.removeEventListener('online', triggerSync);
+      window.removeEventListener('focus', triggerSync);
+    };
+  }, [user?.id, autoSync]);
 
   useEffect(() => {
     if (showNew) {
@@ -358,6 +416,27 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         </div>
 
         <div className="pmx-side-footer">
+          {user && (
+            <div className="pmx-account-card" title={`${user.name} · ${user.email}`}>
+              <span className="pmx-account-avatar" aria-hidden="true">
+                {user.name
+                  .trim()
+                  .split(/\s+/)
+                  .slice(0, 2)
+                  .map((part) => part[0]?.toUpperCase() ?? '')
+                  .join('') || <PrismIcons.Person size={12} />}
+              </span>
+              <span className="pmx-account-meta">
+                <b>{user.name}</b>
+                <small>{user.email}</small>
+              </span>
+              <span
+                className={`pmx-account-dot${syncStatus === 'offline' ? ' is-off' : syncStatus === 'error' ? ' is-err' : ''}`}
+                aria-hidden="true"
+              />
+            </div>
+          )}
+
           <button
             type="button"
             className="pmx-storage-card"
@@ -483,6 +562,34 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
 
             <button
               type="button"
+              className={`pmx-sync-btn${syncing || syncStatus === 'syncing' ? ' is-syncing' : syncStatus === 'offline' ? ' is-offline' : syncStatus === 'error' ? ' is-error' : ''}`}
+              disabled={syncing || syncStatus === 'syncing'}
+              title={
+                syncing || syncStatus === 'syncing'
+                  ? 'Sincronizando projetos…'
+                  : syncStatus === 'offline'
+                    ? pendingCount > 0
+                      ? `Offline · ${pendingCount} projeto(s) aguardando sincronização`
+                      : 'Sem conexão com o servidor (clique para tentar)'
+                    : syncStatus === 'error'
+                      ? 'Falha na sincronização (clique para tentar novamente)'
+                      : 'Sincronizado com sua conta (clique para atualizar)'
+              }
+              aria-label="Sincronizar projetos"
+              onClick={() => void handleSyncNow()}
+            >
+              <PrismIcons.Refresh size={14} className={syncing || syncStatus === 'syncing' ? 'pmx-spin' : undefined} />
+              {pendingCount > 0 && <em className="pmx-sync-badge tabular-nums">{pendingCount}</em>}
+            </button>
+
+            <QuickSettingsPanel
+              onSyncNow={handleSyncNow}
+              syncBusy={syncing}
+              onNotify={show}
+            />
+
+            <button
+              type="button"
               className="pmx-btn-create pm-top-new"
               onClick={() => setShowNew(true)}
             >
@@ -510,7 +617,13 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
               <div className="pmx-grid">
                 {visible.map((p) => {
                   const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
-                  const storageLabel = p.storage === 'folder' ? t('file') : p.storage === 'disk' ? 'Disco' : t('local');
+                  const storageLabel = p.pendingSync
+                    ? 'Pendente'
+                    : p.storage === 'folder'
+                      ? t('file')
+                      : p.storage === 'disk'
+                        ? 'Nuvem'
+                        : t('local');
                   const isBusy = busy === p.id;
                   return (
                     <article className="pmx-card pm-card" key={p.id}>
@@ -643,7 +756,13 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                 </div>
                 {visible.map((p) => {
                   const modeLabel = p.engineMode === '2d' ? '2D' : '3D';
-                  const storageLabel = p.storage === 'folder' ? t('file') : p.storage === 'disk' ? 'Disco' : t('local');
+                  const storageLabel = p.pendingSync
+                    ? 'Pendente'
+                    : p.storage === 'folder'
+                      ? t('file')
+                      : p.storage === 'disk'
+                        ? 'Nuvem'
+                        : t('local');
                   const isBusy = busy === p.id;
                   return (
                     <div className="pmx-list-row pm-card" role="row" key={p.id}>

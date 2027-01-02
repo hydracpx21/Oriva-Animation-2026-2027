@@ -1,7 +1,11 @@
 import type { Project, SceneObject, Ui2DData, Ui2DKind } from '../../types';
 import { engineEvents } from '../core/EventBus';
 import { computeAdaptiveUiFrame, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
-import { resolveHudSourceObjects } from '../scene/modeIsolation';
+import {
+  buildHudHierarchyLookup,
+  isUi2DVisibleInHierarchy,
+  resolveHudSourceObjects,
+} from '../scene/modeIsolation';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import { clearAllMobileControls } from '../input/mobileControlsState';
 
@@ -14,6 +18,21 @@ interface Ui2DRuntimePatch {
   fillColor?: string;
   textColor?: string;
   opacity?: number;
+}
+
+function stopInteractivePropagation(el: HTMLElement, blockKeys = false) {
+  const stop = (e: Event) => {
+    e.stopPropagation();
+  };
+  el.addEventListener('pointerdown', stop);
+  el.addEventListener('pointermove', stop);
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('touchstart', stop, { passive: true });
+  el.addEventListener('touchmove', stop, { passive: true });
+  if (blockKeys) {
+    el.addEventListener('keydown', stop);
+    el.addEventListener('keyup', stop);
+  }
 }
 
 function applyAnchorCss(el: HTMLElement, d: Ui2DData) {
@@ -146,9 +165,15 @@ export class StandaloneUi2DOverlay {
   private overrides = new Map<string, Ui2DRuntimePatch>();
   private lastW = 1024;
   private lastH = 640;
+  private lastOffsetL = -1;
+  private lastOffsetT = -1;
   private lastAspect: number | null = null;
   private overlayVisible = true;
   private dirty = true;
+  private ro: ResizeObserver | null = null;
+  private onWindowResize = () => {
+    this.syncLayout();
+  };
 
   constructor(canvas: HTMLCanvasElement, project: Project) {
     this.canvas = canvas;
@@ -168,7 +193,7 @@ export class StandaloneUi2DOverlay {
     layer.style.position = 'absolute';
     layer.style.pointerEvents = 'none';
     layer.style.overflow = 'hidden';
-    layer.style.zIndex = '8';
+    layer.style.zIndex = '10';
 
     const stage = document.createElement('div');
     stage.className = 'ui2d-stage';
@@ -180,6 +205,13 @@ export class StandaloneUi2DOverlay {
     parent.appendChild(layer);
     this.layer = layer;
     this.stage = stage;
+    if (typeof ResizeObserver !== 'undefined') {
+      this.ro = new ResizeObserver(() => this.syncLayout());
+      this.ro.observe(this.canvas);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', this.onWindowResize);
+    }
     this.syncLayout();
     this.render();
   }
@@ -264,6 +296,18 @@ export class StandaloneUi2DOverlay {
   }
 
   flush() {
+    const cw = this.canvas.clientWidth;
+    const ch = this.canvas.clientHeight;
+    const ol = this.canvas.offsetLeft;
+    const ot = this.canvas.offsetTop;
+    if (
+      (cw > 0 && cw !== this.lastW) ||
+      (ch > 0 && ch !== this.lastH) ||
+      ol !== this.lastOffsetL ||
+      ot !== this.lastOffsetT
+    ) {
+      this.syncLayout();
+    }
     if (!this.dirty) return;
     this.dirty = false;
     this.render();
@@ -273,8 +317,14 @@ export class StandaloneUi2DOverlay {
     if (!this.layer || !this.stage) return;
     const cw = this.canvas.clientWidth || this.lastW;
     const ch = this.canvas.clientHeight || this.lastH;
-    this.layer.style.left = `${this.canvas.offsetLeft}px`;
-    this.layer.style.top = `${this.canvas.offsetTop}px`;
+    const ol = this.canvas.offsetLeft;
+    const ot = this.canvas.offsetTop;
+    this.lastW = Math.max(1, cw);
+    this.lastH = Math.max(1, ch);
+    this.lastOffsetL = ol;
+    this.lastOffsetT = ot;
+    this.layer.style.left = `${ol}px`;
+    this.layer.style.top = `${ot}px`;
     this.layer.style.width = `${cw}px`;
     this.layer.style.height = `${ch}px`;
     const frame = computeAdaptiveUiFrame(cw, ch, this.lastAspect);
@@ -291,13 +341,13 @@ export class StandaloneUi2DOverlay {
     if (!stage) return;
     stage.innerHTML = '';
 
-    const hudData = resolveHudSourceObjects(this.project);
+    const hudData = resolveHudSourceObjects(this.project, { ignoreHudEnabled: true });
+    const lookup = buildHudHierarchyLookup(this.project, hudData.objects);
+    const getOvVis = (id: string) => this.overrides.get(id)?.visible;
     const nodes = hudData.objects.filter((o) => {
       if (!o.ui2d) return false;
       if (isMobileOnlyUiKind(o.ui2d.kind)) return false;
-      if (!(hudData.collectionVisibility.get(o.collectionId) ?? true)) return false;
-      const eff = this.effectiveData(o);
-      return Boolean(eff?.visible);
+      return isUi2DVisibleInHierarchy(o, lookup, hudData.collectionVisibility, getOvVis);
     });
     if (nodes.length === 0) return;
 
@@ -394,11 +444,14 @@ export class StandaloneUi2DOverlay {
         btn.style.width = '100%';
         btn.style.height = '100%';
         btn.style.border = 'none';
+        btn.style.borderRadius = 'inherit';
         btn.style.background = 'transparent';
         btn.style.color = 'inherit';
         btn.style.font = 'inherit';
         btn.style.cursor = 'pointer';
+        btn.style.touchAction = 'manipulation';
         btn.textContent = d.text ?? 'Botão';
+        stopInteractivePropagation(btn);
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           engineEvents.emit('custom', { name: `ui:${obj.name}:pressed`, payload: { id: obj.id, name: obj.name, text: d.text } });
@@ -449,16 +502,20 @@ export class StandaloneUi2DOverlay {
       } else if (d.kind === 'line_edit') {
         const inp = document.createElement('input');
         inp.type = 'text';
+        inp.className = 'ui2d-line-edit';
         inp.value = d.text ?? '';
         inp.placeholder = d.placeholder ?? 'Digite aqui...';
         inp.style.width = '100%';
         inp.style.height = '100%';
         inp.style.border = 'none';
+        inp.style.borderRadius = 'inherit';
         inp.style.outline = 'none';
         inp.style.background = 'transparent';
         inp.style.color = 'inherit';
         inp.style.font = 'inherit';
         inp.style.padding = `0 ${d.padding ?? 10}px`;
+        inp.style.touchAction = 'manipulation';
+        stopInteractivePropagation(inp, true);
         inp.addEventListener('input', () => {
           this.setUiText(obj.id, inp.value);
           engineEvents.emit('custom', { name: `ui:${obj.name}:changed`, payload: { id: obj.id, name: obj.name, text: inp.value } });
@@ -466,13 +523,19 @@ export class StandaloneUi2DOverlay {
         wrap.appendChild(inp);
       } else if (d.kind === 'check_box') {
         const row = document.createElement('div');
+        row.className = 'ui2d-checkbox';
+        row.setAttribute('role', 'checkbox');
+        row.setAttribute('aria-checked', String(Boolean(d.checked)));
+        row.tabIndex = 0;
         row.style.display = 'flex';
         row.style.alignItems = 'center';
         row.style.gap = '8px';
         row.style.width = '100%';
         row.style.height = '100%';
+        row.style.borderRadius = 'inherit';
         row.style.cursor = 'pointer';
         row.style.padding = '0 4px';
+        row.style.touchAction = 'manipulation';
 
         const box = document.createElement('span');
         box.style.width = '16px';
@@ -491,17 +554,29 @@ export class StandaloneUi2DOverlay {
         const txt = document.createElement('span');
         txt.textContent = d.text ?? 'Ativado';
         row.append(box, txt);
-        row.addEventListener('click', (e) => {
-          e.stopPropagation();
+        stopInteractivePropagation(row);
+        const toggleCheck = () => {
           const cur = this.overrides.get(obj.id) ?? {};
           const next = !d.checked;
           this.overrides.set(obj.id, { ...cur, checked: next });
           this.dirty = true;
           engineEvents.emit('custom', { name: `ui:${obj.name}:toggled`, payload: { id: obj.id, name: obj.name, checked: next } });
+        };
+        row.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleCheck();
+          }
+        });
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleCheck();
         });
         wrap.appendChild(row);
       } else if (d.kind === 'slider') {
         const box = document.createElement('div');
+        box.className = 'ui2d-slider';
         box.style.width = '100%';
         box.style.height = '100%';
         box.style.display = 'flex';
@@ -515,6 +590,8 @@ export class StandaloneUi2DOverlay {
         rng.style.width = '100%';
         rng.style.margin = '0';
         rng.style.accentColor = d.fillColor ?? '#6366f1';
+        rng.style.touchAction = 'none';
+        stopInteractivePropagation(rng);
         rng.addEventListener('input', () => {
           const next = Number(rng.value);
           this.setUiValue(obj.id, next);
@@ -539,6 +616,11 @@ export class StandaloneUi2DOverlay {
 
   dispose() {
     clearAllMobileControls();
+    this.ro?.disconnect();
+    this.ro = null;
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', this.onWindowResize);
+    }
     this.layer?.remove();
     this.layer = null;
     this.stage = null;

@@ -4,7 +4,12 @@ import { useSettings } from '../../settings/settingsStore';
 import { usePlayMode } from '../../store/playMode';
 import { engineEvents } from '../../engine/core/EventBus';
 import { aspectValue, resolveCamera, resolveValidPlayCamera } from '../../engine/camera/cinematic';
-import { resolveEngineMode, resolveHudSourceObjects } from '../../engine/scene/modeIsolation';
+import {
+  buildHudHierarchyLookup,
+  isUi2DVisibleInHierarchy,
+  resolveEngineMode,
+  resolveHudSourceObjects,
+} from '../../engine/scene/modeIsolation';
 import { computeAdaptiveUiFrame, UI2D_DEFAULT_VIEW } from '../../engine/scene/ui2dSync';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
 import type { SceneObject, Ui2DAnchorPreset, Ui2DData, Ui2DKind, Vec3 } from '../../types';
@@ -156,10 +161,11 @@ export function Ui2DOverlay() {
   const updateUi2D = useStudio((s) => s.updateUi2D);
   const setTransform = useStudio((s) => s.setTransform);
   const playStatus = usePlayMode((s) => s.status);
+  const playUseActiveCam = usePlayMode((s) => s.useActiveCamera);
   const ui2dOverrides = usePlayMode((s) => s.ui2dOverrides);
   const setUi2DOverride = usePlayMode((s) => s.setUi2DOverride);
   const isPlaying = playStatus !== 'stopped';
-  const layerRef = useRef<HTMLDivElement>(null);
+  const [layerEl, setLayerEl] = useState<HTMLDivElement | null>(null);
   const [layerSize, setLayerSize] = useState({ w: UI2D_DEFAULT_VIEW.width, h: UI2D_DEFAULT_VIEW.height });
   const dragRef = useRef<{
     id: string;
@@ -180,29 +186,38 @@ export function Ui2DOverlay() {
   } | null>(null);
 
   useEffect(() => {
-    const el = layerRef.current;
-    if (!el) return;
+    if (!layerEl) return;
     const updateSize = () => {
-      if (el.clientWidth > 0 && el.clientHeight > 0) {
-        setLayerSize({ w: el.clientWidth, h: el.clientHeight });
+      const w = layerEl.clientWidth;
+      const h = layerEl.clientHeight;
+      if (w > 0 && h > 0) {
+        setLayerSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
       }
     };
     const ro = new ResizeObserver(updateSize);
-    ro.observe(el);
+    ro.observe(layerEl);
+    window.addEventListener('resize', updateSize);
     updateSize();
-    return () => ro.disconnect();
-  }, []);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [layerEl]);
 
   const engineMode = resolveEngineMode(project);
   const is3dMode = engineMode === '3d';
 
   const aspectRatio = useMemo(() => {
     if (!project) return null;
-    if (!isPlaying && !cameraView) return null;
+    if (isPlaying) {
+      if (!playUseActiveCam) return null;
+    } else if (!cameraView) {
+      return null;
+    }
     const camObj = resolveValidPlayCamera(project, project.activeCameraId);
     if (!camObj?.camera) return null;
     return aspectValue(resolveCamera(camObj.camera).aspect);
-  }, [project, isPlaying, cameraView]);
+  }, [project, isPlaying, playUseActiveCam, cameraView]);
 
   const frame = useMemo(
     () => computeAdaptiveUiFrame(layerSize.w, layerSize.h, aspectRatio),
@@ -224,12 +239,12 @@ export function Ui2DOverlay() {
   const uiNodes = useMemo(() => {
     if (!project || !hudVisible) return [] as SceneObject[];
     const colVis = hudResolvedAll.collectionVisibility;
+    const lookup = buildHudHierarchyLookup(project, hudResolvedAll.objects);
+    const getOvVis = isPlaying ? (id: string) => ui2dOverrides[id]?.visible : undefined;
     return hudResolvedAll.objects.filter((o) => {
       if (!o.ui2d) return false;
       if (isMobileOnlyUiKind(o.ui2d.kind)) return false;
-      if (!(colVis.get(o.collectionId) ?? true)) return false;
-      const ov = isPlaying ? ui2dOverrides[o.id] : undefined;
-      return ov?.visible !== undefined ? ov.visible : o.visible;
+      return isUi2DVisibleInHierarchy(o, lookup, colVis, getOvVis);
     });
   }, [project, hudVisible, hudResolvedAll, isPlaying, ui2dOverrides]);
 
@@ -249,7 +264,6 @@ export function Ui2DOverlay() {
   }, [uiNodes]);
 
   if (!project) return null;
-  if (isPlaying && is3dMode && !resolveValidPlayCamera(project, project.activeCameraId)) return null;
   if (uiNodes.length === 0) return null;
 
   const beginDrag = (
@@ -462,8 +476,20 @@ export function Ui2DOverlay() {
           <button
             type="button"
             className="ui2d-btn"
-            style={{ pointerEvents: isPlaying ? 'auto' : 'none' }}
+            style={{ pointerEvents: isPlaying ? 'auto' : 'none', touchAction: 'manipulation' }}
             onPointerDown={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onPointerMove={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onPointerUp={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onTouchStart={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onTouchMove={(e) => {
               if (isPlaying) e.stopPropagation();
             }}
             onClick={(e) => {
@@ -517,11 +543,39 @@ export function Ui2DOverlay() {
           <input
             type="text"
             className="ui2d-line-edit"
-            style={{ padding: `0 ${d.padding ?? 10}px`, pointerEvents: isPlaying ? 'auto' : 'none' }}
+            style={{
+              padding: `0 ${d.padding ?? 10}px`,
+              pointerEvents: isPlaying ? 'auto' : 'none',
+              touchAction: 'manipulation',
+            }}
             value={d.text ?? ''}
             placeholder={d.placeholder ?? 'Digite aqui...'}
             onPointerDown={(e) => {
               if (isPlaying) e.stopPropagation();
+            }}
+            onPointerMove={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onPointerUp={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onTouchStart={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onTouchMove={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onKeyDown={(e) => {
+              if (isPlaying) {
+                e.stopPropagation();
+                e.nativeEvent.stopPropagation();
+              }
+            }}
+            onKeyUp={(e) => {
+              if (isPlaying) {
+                e.stopPropagation();
+                e.nativeEvent.stopPropagation();
+              }
             }}
             onChange={(e) => {
               if (isPlaying) {
@@ -540,8 +594,38 @@ export function Ui2DOverlay() {
         {d.kind === 'check_box' && (
           <div
             className="ui2d-checkbox"
+            role="checkbox"
+            aria-checked={Boolean(d.checked)}
+            tabIndex={isPlaying ? 0 : -1}
+            style={{ pointerEvents: isPlaying ? 'auto' : 'none', touchAction: 'manipulation' }}
             onPointerDown={(e) => {
               if (isPlaying) e.stopPropagation();
+            }}
+            onPointerMove={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onPointerUp={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onTouchStart={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onTouchMove={(e) => {
+              if (isPlaying) e.stopPropagation();
+            }}
+            onKeyDown={(e) => {
+              if (!isPlaying) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                e.nativeEvent.stopPropagation();
+                const next = !d.checked;
+                setUi2DOverride(obj.id, { checked: next });
+                engineEvents.emit('custom', {
+                  name: `ui:${obj.name}:toggled`,
+                  payload: { id: obj.id, name: obj.name, checked: next },
+                });
+              }
             }}
             onClick={(e) => {
               if (!isPlaying) return;
@@ -574,8 +658,24 @@ export function Ui2DOverlay() {
               min={min}
               max={max}
               value={val}
-              style={{ accentColor: d.fillColor ?? '#6366f1', pointerEvents: isPlaying ? 'auto' : 'none' }}
+              style={{
+                accentColor: d.fillColor ?? '#6366f1',
+                pointerEvents: isPlaying ? 'auto' : 'none',
+                touchAction: 'none',
+              }}
               onPointerDown={(e) => {
+                if (isPlaying) e.stopPropagation();
+              }}
+              onPointerMove={(e) => {
+                if (isPlaying) e.stopPropagation();
+              }}
+              onPointerUp={(e) => {
+                if (isPlaying) e.stopPropagation();
+              }}
+              onTouchStart={(e) => {
+                if (isPlaying) e.stopPropagation();
+              }}
+              onTouchMove={(e) => {
                 if (isPlaying) e.stopPropagation();
               }}
               onChange={(e) => {
@@ -627,7 +727,7 @@ export function Ui2DOverlay() {
   const roots = byParent.get('__root__') ?? [];
   const isEditingHudIn3d = !isPlaying && is3dMode;
   return (
-    <div ref={layerRef} className={`ui2d-layer${isPlaying ? ' is-playing' : ''}`}>
+    <div ref={setLayerEl} className={`ui2d-layer${isPlaying ? ' is-playing' : ''}`}>
       <div
         className={`ui2d-stage${isEditingHudIn3d ? ' is-hud-in-3d' : ''}`}
         style={{

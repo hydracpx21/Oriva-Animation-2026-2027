@@ -1118,17 +1118,27 @@ html[data-mobile-device="true"] .ps-overlay.is-kb-open .ps-bottom {
 
 /* Mobile Isolated Real-Game Play Window & Compact Shader Dock */
 .studio.studio-mobile .studio-center-stage.is-isolated-runner.mode-windowed {
-  width: min(88vw, 820px);
-  height: min(82dvh, calc(var(--prism-vh, 100dvh) - 28px), 440px);
+  top: 50%;
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  width: min(96vw, 960px);
+  height: min(88dvh, calc(var(--prism-vh, 100dvh) - 16px));
+  border-radius: 8px;
 }
 .studio.studio-mobile .studio-center-stage.is-isolated-runner.mode-maximized {
-  top: max(4px, env(safe-area-inset-top, 0px));
-  left: max(4px, env(safe-area-inset-left, 0px));
-  right: max(4px, env(safe-area-inset-right, 0px));
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  top: max(2px, env(safe-area-inset-top, 0px));
+  left: max(2px, env(safe-area-inset-left, 0px));
+  right: max(2px, env(safe-area-inset-right, 0px));
+  bottom: max(2px, env(safe-area-inset-bottom, 0px));
+  width: auto;
+  height: auto;
+  transform: none;
+  border-radius: 0;
 }
 .play-runner-chrome.is-compact {
-  height: 34px;
+  height: 36px;
   padding: 0 7px;
   gap: 6px;
 }
@@ -1144,6 +1154,15 @@ html[data-mobile-device="true"] .ps-overlay.is-kb-open .ps-bottom {
 .play-runner-chrome.is-compact .play-runner-close {
   height: 26px;
   min-width: 26px;
+}
+@media (max-width: 520px) {
+  .play-runner-chrome.is-compact .play-runner-divider,
+  .play-runner-chrome.is-compact .play-runner-telemetry {
+    display: none;
+  }
+  .play-runner-chrome.is-compact .play-runner-title {
+    max-width: 72px;
+  }
 }
 .studio.studio-mobile .shader-dock-meta {
   display: none;

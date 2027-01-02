@@ -25,7 +25,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 
 app.get('/api/health', (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
-  res.json({ ok: true });
+  res.json({ ok: true, ts: Date.now() });
 });
 
 app.use('/api/auth', createAuthRouter());

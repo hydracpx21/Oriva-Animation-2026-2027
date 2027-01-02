@@ -197,6 +197,10 @@ export class SpatialAudioSystem implements EngineSystemModule {
     }
   }
 
+  isRunning(): boolean {
+    return this.running;
+  }
+
   /** Play a one-shot 3D positional synth ping (great for PRISM Script SFX & editor preview). */
   playOneShot(
     position: [number, number, number],

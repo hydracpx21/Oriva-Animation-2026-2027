@@ -441,17 +441,14 @@ export function TopBar({
                 <Row label="Editor de Terreno" icon={mode === 'terrain' ? PrismIcons.Check : PrismIcons.Terrain} onClick={() => run(enterTerrainMode)} />
               </>
             )}
-            {selection.objectIds.length > 0 && (
-              <>
-                <div className="menu-sep" />
-                <div className="menu-title">Transform</div>
-                <Row label="Move" kbd="G" icon={PrismIcons.Move} onClick={() => run(() => setTool('move'))} />
-                <Row label="Rotate" kbd="R" icon={PrismIcons.Redo} onClick={() => run(() => setTool('rotate'))} />
-                <Row label="Scale" kbd="S" icon={PrismIcons.Expand} onClick={() => run(() => setTool('scale'))} />
-                <Row label={`Space: ${transformSpace === 'world' ? 'World' : 'Local'}`} icon={PrismIcons.Undo} onClick={() => run(() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world'))} />
-                <Row label="Reset transform" icon={PrismIcons.Undo} onClick={() => run(resetSelectedTransforms)} />
-              </>
-            )}
+            <div className="menu-sep" />
+            <div className="menu-title">Transform</div>
+            <Row label="Select" icon={PrismIcons.Compass} onClick={() => run(() => setTool('select'))} />
+            <Row label="Move" kbd="G" icon={PrismIcons.Move} onClick={() => run(() => setTool('move'))} />
+            <Row label="Rotate" kbd="R" icon={PrismIcons.Redo} onClick={() => run(() => setTool('rotate'))} />
+            <Row label="Scale" kbd="S" icon={PrismIcons.Expand} onClick={() => run(() => setTool('scale'))} />
+            <Row label={`Space: ${transformSpace === 'world' ? 'World' : 'Local'}`} icon={PrismIcons.Undo} onClick={() => run(() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world'))} />
+            <Row label="Reset transform" icon={PrismIcons.Undo} disabled={!selection.objectIds.length} onClick={() => run(resetSelectedTransforms)} />
             <Row label="Focus selection" kbd="F" icon={PrismIcons.Target} onClick={() => run(() => getViewportRenderer()?.focusSelection())} />
             <div className="menu-sep" />
             <div className="menu-title">State</div>
@@ -826,38 +823,34 @@ export function TopBar({
               active={tool === 'select'}
               onClick={() => setTool('select')}
             />
-            {selection.objectIds.length > 0 && (
-              <>
-                <RibbonBtn
-                  label="Mover"
-                  icon={PrismIcons.Move}
-                  active={tool === 'move'}
-                  title={showKbd ? 'Mover (G)' : 'Mover'}
-                  onClick={() => setTool('move')}
-                />
-                <RibbonBtn
-                  label="Escalar"
-                  icon={PrismIcons.Expand}
-                  active={tool === 'scale'}
-                  title={showKbd ? 'Escalar (S)' : 'Escalar'}
-                  onClick={() => setTool('scale')}
-                />
-                <RibbonBtn
-                  label="Girar"
-                  icon={PrismIcons.Redo}
-                  active={tool === 'rotate'}
-                  title={showKbd ? 'Girar (R)' : 'Girar'}
-                  onClick={() => setTool('rotate')}
-                />
-                <RibbonBtn
-                  label={transformSpace === 'world' ? 'Global' : 'Local'}
-                  icon={PrismIcons.Globe}
-                  active={transformSpace === 'local'}
-                  title={`Espaço de transformação: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
-                  onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
-                />
-              </>
-            )}
+            <RibbonBtn
+              label="Mover"
+              icon={PrismIcons.Move}
+              active={tool === 'move'}
+              title={showKbd ? 'Mover (G)' : 'Mover'}
+              onClick={() => setTool('move')}
+            />
+            <RibbonBtn
+              label="Escalar"
+              icon={PrismIcons.Expand}
+              active={tool === 'scale'}
+              title={showKbd ? 'Escalar (S)' : 'Escalar'}
+              onClick={() => setTool('scale')}
+            />
+            <RibbonBtn
+              label="Girar"
+              icon={PrismIcons.Redo}
+              active={tool === 'rotate'}
+              title={showKbd ? 'Girar (R)' : 'Girar'}
+              onClick={() => setTool('rotate')}
+            />
+            <RibbonBtn
+              label={transformSpace === 'world' ? 'Global' : 'Local'}
+              icon={PrismIcons.Globe}
+              active={transformSpace === 'local'}
+              title={`Espaço de transformação: ${transformSpace === 'world' ? 'Global' : 'Local'}`}
+              onClick={() => setTransformSpace(transformSpace === 'world' ? 'local' : 'world')}
+            />
           </div>
 
           <span className="rbs-sep" aria-hidden="true" />

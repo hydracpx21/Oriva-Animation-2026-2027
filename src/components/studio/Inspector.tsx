@@ -30,6 +30,7 @@ import {
 import { createBlankTerrainData } from '../../engine/terrain/TerrainSystem';
 import { DEFAULT_CUSTOM_FRAGMENT_SHADER, DEFAULT_CUSTOM_VERTEX_SHADER } from '../../engine/materials/nodegraph';
 import { SUPPORTED_SKYBOX_ACCEPT, computeObjectsWorldBounds, importSkyboxFiles } from '../../engine/io/modelIO';
+import { ModelAnimationsInspectorSection } from './ModelAnimDragStrip';
 import {
   collectObjectSubtree,
   formatDimensionsMeters,
@@ -2558,6 +2559,10 @@ export function Inspector({
                   Use vazios como controles de hierarquia. Objetos filhos herdam a transformação.
                 </div>
               </Section>
+            )}
+
+            {!isHudTarget && !is2d && (obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty') && (
+              <ModelAnimationsInspectorSection objectId={obj.id} />
             )}
 
             {!isHudTarget && (obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty' || Boolean(obj.character)) && (() => {

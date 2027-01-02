@@ -11,6 +11,14 @@ export interface MpPlayer {
   updatedAt: number;
 }
 
+export interface MpReplicatedEntityDto {
+  id: string;
+  ownerId: string;
+  kind: string;
+  state: Record<string, unknown>;
+  updatedAt: number;
+}
+
 export interface MpRoomSnapshot {
   code: string;
   name: string;
@@ -20,6 +28,7 @@ export interface MpRoomSnapshot {
   createdAt: number;
   updatedAt: number;
   players: MpPlayer[];
+  entities?: MpReplicatedEntityDto[];
 }
 
 export interface MpStreamEvent {

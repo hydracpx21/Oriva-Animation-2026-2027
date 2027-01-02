@@ -2,7 +2,12 @@ import JSZip from 'jszip';
 import type { ExportPlatform, ExportPreset, Project } from '../../types';
 import { downloadBlob, safeFileName, uid } from '../../lib/utils';
 import { isMobileOnlyUiKind } from '../../lib/uiMode';
-import { filterObjectsForMode, resolveEngineMode, resolveHudSourceObjects } from '../scene/modeIsolation';
+import {
+  buildHudHierarchyLookup,
+  filterObjectsForMode,
+  resolveEngineMode,
+  resolveHudSourceObjects,
+} from '../scene/modeIsolation';
 import { resolveInputMap } from '../input/inputMap';
 import { compilePrismSource } from '../prismscript/compiler';
 import { buildStandalonePrismScriptVmSource } from '../prismscript/standaloneVmBundle';
@@ -396,7 +401,7 @@ function buildRuntimeSceneSummary(project: Project) {
     o.tags?.includes('player') || /player|jogador|hero|char/i.test(o.name),
   ) ?? modeObjects.find((o) => o.physics?.enabled && !o.physics?.isStatic);
 
-  const hudData = resolveHudSourceObjects(project);
+  const hudData = resolveHudSourceObjects(project, { ignoreHudEnabled: true });
   const hudOnlyObjects = hudData.objects.filter((ho) => !modeObjects.some((mo) => mo.id === ho.id));
   const scriptOwners = [...modeObjects, ...hudOnlyObjects];
 
@@ -438,18 +443,39 @@ function buildRuntimeSceneSummary(project: Project) {
     ),
   ];
 
+  const hudLookup = buildHudHierarchyLookup(project, hudData.objects);
   const uiNodes = hudData.objects
     .filter((o) => Boolean(o.ui2d) && !isMobileOnlyUiKind(o.ui2d?.kind) && (hudData.collectionVisibility.get(o.collectionId) ?? true))
-    .map((o) => ({
-      id: o.id,
-      name: o.name,
-      parentId: o.parentId ?? null,
-      visible: o.visible !== false,
-      rotationZ: o.transform.rotation?.[2] ?? 0,
-      scaleX: o.transform.scale?.[0] ?? 1,
-      scaleY: o.transform.scale?.[1] ?? 1,
-      ui2d: { ...o.ui2d! },
-    }));
+    .map((o) => {
+      // Check non-UI ancestors / collection visibility so hidden groups/collections never leak children
+      let hiddenByExternal = false;
+      const visited = new Set<string>([o.id]);
+      let curParentId = o.parentId ?? null;
+      while (curParentId && !visited.has(curParentId)) {
+        visited.add(curParentId);
+        const parent = hudLookup.get(curParentId);
+        if (!parent) break;
+        if (!(hudData.collectionVisibility.get(parent.collectionId) ?? true)) {
+          hiddenByExternal = true;
+          break;
+        }
+        if (!parent.ui2d && parent.visible === false) {
+          hiddenByExternal = true;
+          break;
+        }
+        curParentId = parent.parentId ?? null;
+      }
+      return {
+        id: o.id,
+        name: o.name,
+        parentId: o.parentId ?? null,
+        visible: !hiddenByExternal && o.visible !== false,
+        rotationZ: o.transform.rotation?.[2] ?? 0,
+        scaleX: o.transform.scale?.[0] ?? 1,
+        scaleY: o.transform.scale?.[1] ?? 1,
+        ui2d: { ...o.ui2d! },
+      };
+    });
   const usedTexIds = new Set(uiNodes.map((n) => n.ui2d.textureId).filter((x): x is string => Boolean(x)));
   const uiTextures = project.textures
     .filter((t) => usedTexIds.has(t.id))
@@ -560,6 +586,16 @@ function buildRuntimeSceneSummary(project: Project) {
     blueprints,
     prismScripts,
     inputMap: resolveInputMap(project.inputMap),
+    audioClips: (project.audioClips ?? [])
+      .filter((c) => c && c.dataUrl && !c.muted)
+      .map((c) => ({
+        id: c.id,
+        name: c.name,
+        dataUrl: c.dataUrl,
+        volume: c.volume ?? 1,
+        loop: Boolean(c.loop),
+      })),
+    multiplayer: project.multiplayer ?? null,
     cameras,
     lights,
     particles,
@@ -788,11 +824,35 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       uiStage.style.transform = 'scale(' + scale + ')';
     }
 
+    function stopUiWidgetEvents(el, blockKeys) {
+      const stop = (ev) => { ev.stopPropagation(); };
+      el.addEventListener('pointerdown', stop);
+      el.addEventListener('pointermove', stop);
+      el.addEventListener('pointerup', stop);
+      el.addEventListener('touchstart', stop, { passive: true });
+      el.addEventListener('touchmove', stop, { passive: true });
+      if (blockKeys) {
+        el.addEventListener('keydown', stop);
+        el.addEventListener('keyup', stop);
+      }
+    }
+
     function renderUiOverlay() {
       if (!uiDirty || !uiStage) return;
       uiDirty = false;
       uiStage.innerHTML = '';
-      const visibleNodes = (SCENE.uiNodes || []).filter((n) => n.visible !== false && !isMobileOnlyUiKind(n.ui2d?.kind));
+      const isNodeVisibleInTree = (node) => {
+        const seen = new Set();
+        let cur = node;
+        while (cur) {
+          if (seen.has(cur.id)) break;
+          seen.add(cur.id);
+          if (cur.visible === false) return false;
+          cur = cur.parentId ? uiById.get(cur.parentId) : null;
+        }
+        return true;
+      };
+      const visibleNodes = (SCENE.uiNodes || []).filter((n) => !isMobileOnlyUiKind(n.ui2d?.kind) && isNodeVisibleInTree(n));
       if (!visibleNodes.length) return;
       const idSet = new Set(visibleNodes.map((n) => n.id));
       const byParent = new Map();
@@ -838,11 +898,26 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           if (d.anchor === 'top_right') { wrap.style.right = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
           else if (d.anchor === 'bottom_left') { wrap.style.left = ox + 'px'; wrap.style.bottom = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
           else if (d.anchor === 'bottom_right') { wrap.style.right = ox + 'px'; wrap.style.bottom = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
-          else if (d.anchor === 'center') { wrap.style.left = '50%'; wrap.style.top = '50%'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; wrap.style.transform = 'translate(calc(-50% + ' + ox + 'px), calc(-50% + ' + oy + 'px))'; }
+          else if (d.anchor === 'center') { wrap.style.left = '50%'; wrap.style.top = '50%'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
           else if (d.anchor === 'top_wide') { wrap.style.left = ox + 'px'; wrap.style.right = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.height = h + 'px'; }
           else if (d.anchor === 'bottom_wide') { wrap.style.left = ox + 'px'; wrap.style.right = ox + 'px'; wrap.style.bottom = oy + 'px'; wrap.style.height = h + 'px'; }
           else if (d.anchor === 'full_rect') { wrap.style.left = ox + 'px'; wrap.style.right = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.bottom = oy + 'px'; }
           else { wrap.style.left = ox + 'px'; wrap.style.top = oy + 'px'; wrap.style.width = w + 'px'; wrap.style.height = h + 'px'; }
+        }
+        const rzDeg = -(((n.rotationZ || 0) * 180) / Math.PI);
+        const sx = n.scaleX ?? 1;
+        const sy = n.scaleY ?? 1;
+        const hasRotOrScale = Math.abs(rzDeg) > 0.05 || Math.abs(sx - 1) > 0.002 || Math.abs(sy - 1) > 0.002;
+        const baseTx = !isFlexChild && d.anchor === 'center'
+          ? 'translate(calc(-50% + ' + ox + 'px), calc(-50% + ' + oy + 'px))'
+          : '';
+        const combinedTx = [
+          baseTx,
+          hasRotOrScale ? 'rotate(' + rzDeg.toFixed(2) + 'deg) scale(' + sx.toFixed(3) + ', ' + sy.toFixed(3) + ')' : '',
+        ].filter(Boolean).join(' ');
+        if (combinedTx) {
+          wrap.style.transform = combinedTx;
+          wrap.style.transformOrigin = 'center center';
         }
         if (containers.has(d.kind)) {
           const pad = Math.max(0, d.padding ?? 8), gap = Math.max(0, d.separation ?? 8);
@@ -857,15 +932,17 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         const pct = mx > mn ? Math.max(0, Math.min(100, ((val - mn) / (mx - mn)) * 100)) : 0;
         if (d.kind === 'label') {
           const el = document.createElement('div');
-          el.style.cssText = 'display:flex;align-items:center;width:100%;height:100%;padding:0 4px;';
+          el.style.cssText = 'display:flex;align-items:center;width:100%;height:100%;padding:0 4px;white-space:pre-wrap;word-break:break-word;overflow:hidden;';
           el.style.justifyContent = d.textAlign === 'center' ? 'center' : d.textAlign === 'right' ? 'flex-end' : 'flex-start';
+          el.style.textAlign = d.textAlign || 'left';
           el.textContent = d.text ?? 'Texto';
           wrap.appendChild(el);
         } else if (d.kind === 'button') {
           const b = document.createElement('button');
           b.type = 'button';
-          b.style.cssText = 'width:100%;height:100%;border:none;background:transparent;color:inherit;font:inherit;cursor:pointer;';
+          b.style.cssText = 'width:100%;height:100%;border:none;border-radius:inherit;background:transparent;color:inherit;font:inherit;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;';
           b.textContent = d.text ?? 'Botão';
+          stopUiWidgetEvents(b, false);
           b.addEventListener('click', (ev) => { ev.stopPropagation(); uiButtonEvents.push({ id: n.id, name: n.name }); });
           wrap.appendChild(b);
         } else if (d.kind === 'progress_bar') {
@@ -885,27 +962,39 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         } else if (d.kind === 'line_edit') {
           const inp = document.createElement('input');
           inp.type = 'text'; inp.value = d.text || ''; inp.placeholder = d.placeholder || 'Digite aqui...';
-          inp.style.cssText = 'width:100%;height:100%;border:none;outline:none;background:transparent;color:inherit;font:inherit;padding:0 ' + (d.padding ?? 10) + 'px;';
+          inp.style.cssText = 'width:100%;height:100%;border:none;border-radius:inherit;outline:none;background:transparent;color:inherit;font:inherit;touch-action:manipulation;padding:0 ' + (d.padding ?? 10) + 'px;';
+          stopUiWidgetEvents(inp, true);
           inp.addEventListener('input', () => { d.text = inp.value; });
           wrap.appendChild(inp);
         } else if (d.kind === 'check_box') {
           const row = document.createElement('div');
-          row.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;height:100%;cursor:pointer;padding:0 4px;';
+          row.setAttribute('role', 'checkbox');
+          row.setAttribute('aria-checked', String(Boolean(d.checked)));
+          row.tabIndex = 0;
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;width:100%;height:100%;border-radius:inherit;cursor:pointer;padding:0 4px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;';
           const box = document.createElement('span');
-          box.style.cssText = 'width:16px;height:16px;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800;';
+          box.style.cssText = 'width:16px;height:16px;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;font-weight:800;flex-shrink:0;';
           box.style.border = '1.5px solid ' + (d.checked ? (d.fillColor || '#6366f1') : '#64748b');
           box.style.backgroundColor = d.checked ? (d.fillColor || '#6366f1') : 'rgba(15,23,42,0.75)';
           box.textContent = d.checked ? '✓' : '';
           const txt = document.createElement('span'); txt.textContent = d.text || 'Ativado';
           row.append(box, txt);
-          row.addEventListener('click', () => { d.checked = !d.checked; uiDirty = true; });
+          stopUiWidgetEvents(row, false);
+          row.addEventListener('keydown', (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); ev.stopPropagation(); d.checked = !d.checked; uiDirty = true; }
+          });
+          row.addEventListener('click', (ev) => { ev.stopPropagation(); d.checked = !d.checked; uiDirty = true; });
           wrap.appendChild(row);
         } else if (d.kind === 'slider') {
+          const sbox = document.createElement('div');
+          sbox.style.cssText = 'width:100%;height:100%;display:flex;align-items:center;padding:0 6px;';
           const rng = document.createElement('input');
           rng.type = 'range'; rng.min = String(mn); rng.max = String(mx); rng.value = String(val);
-          rng.style.cssText = 'width:100%;margin:auto;accent-color:' + (d.fillColor || '#6366f1') + ';';
+          rng.style.cssText = 'width:100%;margin:0;touch-action:none;accent-color:' + (d.fillColor || '#6366f1') + ';';
+          stopUiWidgetEvents(rng, false);
           rng.addEventListener('input', () => { d.value = Number(rng.value); });
-          wrap.appendChild(rng);
+          sbox.appendChild(rng);
+          wrap.appendChild(sbox);
         }
         if (containers.has(d.kind)) {
           for (const ch of (byParent.get(n.id) || [])) wrap.appendChild(buildNode(ch, true, d.kind));
@@ -1005,8 +1094,13 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         ? Math.max(16, Math.min(400, zoom * (e.deltaY > 0 ? 0.92 : 1.08)))
         : Math.max(2, Math.min(45, zoom * (e.deltaY > 0 ? 1.08 : 0.92)));
     }, { passive: false });
-    window.addEventListener('keydown', (e) => keys.add(e.key.toLowerCase()));
-    window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+    const isUiEditableTarget = (t) => {
+      if (!t || !t.tagName) return false;
+      const tag = t.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || Boolean(t.isContentEditable);
+    };
+    window.addEventListener('keydown', (e) => { if (!isUiEditableTarget(e.target)) keys.add(e.key.toLowerCase()); });
+    window.addEventListener('keyup', (e) => { if (!isUiEditableTarget(e.target)) keys.delete(e.key.toLowerCase()); });
 
     function rotXYZ(p, r) {
       let [x, y, z] = p;
@@ -2075,10 +2169,100 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     window.__PRISM_MECANIM__ = MECANIM;
     const stepMecanim = MECANIM.stepMecanim;
 
+    let lastMobInput = { joyX: 0, joyY: 0, axisX: 0, axisY: 0, axisZ: 0 };
+    const collisionQueue = [];
+    const triggerQueue = [];
+    const activeCollisions = new Set();
+    const activeTriggers = new Set();
+
+    function getObjAabb(o) {
+      const p = o.position || [0, 0, 0];
+      const sc = o.scale || [1, 1, 1];
+      let hx = Math.max(0.25, Math.abs(sc[0]) * 0.5);
+      let hy = Math.max(0.25, Math.abs(sc[1]) * 0.5);
+      let hz = Math.max(0.25, Math.abs(sc[2]) * 0.5);
+      if (o.positions && o.positions.length) {
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+        const step = Math.max(1, Math.floor(o.positions.length / 64));
+        for (let i = 0; i < o.positions.length; i += step) {
+          const v = o.positions[i];
+          if (v[0] < minX) minX = v[0]; if (v[0] > maxX) maxX = v[0];
+          if (v[1] < minY) minY = v[1]; if (v[1] > maxY) maxY = v[1];
+          if (v[2] < minZ) minZ = v[2]; if (v[2] > maxZ) maxZ = v[2];
+        }
+        if (Number.isFinite(minX)) {
+          hx = Math.max(0.15, (maxX - minX) * Math.abs(sc[0]) * 0.5);
+          hy = Math.max(0.15, (maxY - minY) * Math.abs(sc[1]) * 0.5);
+          hz = Math.max(0.15, (maxZ - minZ) * Math.abs(sc[2]) * 0.5);
+        }
+      }
+      return {
+        minX: p[0] - hx, maxX: p[0] + hx,
+        minY: p[1] - hy, maxY: p[1] + hy,
+        minZ: p[2] - hz, maxZ: p[2] + hz,
+        hx, hy, hz,
+      };
+    }
+
+    function aabbOverlap(a, b) {
+      return a.minX <= b.maxX && a.maxX >= b.minX &&
+             a.minY <= b.maxY && a.maxY >= b.minY &&
+             a.minZ <= b.maxZ && a.maxZ >= b.minZ;
+    }
+
+    function isObjTrigger(o) {
+      return Boolean(o && o.physics && Array.isArray(o.physics.colliders) && o.physics.colliders.some((c) => c && c.isTrigger));
+    }
+
+    function raycastObjects(origin, direction, maxDistance, excludeId) {
+      const ox = Number(origin && origin[0]) || 0, oy = Number(origin && origin[1]) || 0, oz = Number(origin && origin[2]) || 0;
+      let dx = Number(direction && direction[0]) || 0, dy = Number(direction && direction[1]) || 0, dz = Number(direction && direction[2]) || -1;
+      const dl = Math.hypot(dx, dy, dz) || 1;
+      dx /= dl; dy /= dl; dz /= dl;
+      const maxD = Number(maxDistance) > 0 ? Number(maxDistance) : 100;
+      let best = null;
+      for (const o of SCENE.objects) {
+        if (!o || o.visible === false || o.id === excludeId || o.terrain) continue;
+        const b = getObjAabb(o);
+        let tmin = -Infinity, tmax = Infinity;
+        let hitN = [0, 1, 0];
+        const axes = [
+          [ox, dx, b.minX, b.maxX, [-1, 0, 0], [1, 0, 0]],
+          [oy, dy, b.minY, b.maxY, [0, -1, 0], [0, 1, 0]],
+          [oz, dz, b.minZ, b.maxZ, [0, 0, -1], [0, 0, 1]],
+        ];
+        let miss = false;
+        for (const [ro, rd, lo, hi, nLo, nHi] of axes) {
+          if (Math.abs(rd) < 1e-8) {
+            if (ro < lo || ro > hi) { miss = true; break; }
+          } else {
+            let t1 = (lo - ro) / rd;
+            let t2 = (hi - ro) / rd;
+            let n = nLo;
+            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; n = nHi; }
+            if (t1 > tmin) { tmin = t1; hitN = n; }
+            tmax = Math.min(tmax, t2);
+            if (tmin > tmax) { miss = true; break; }
+          }
+        }
+        if (miss || tmin < 0 || tmin > maxD) continue;
+        if (!best || tmin < best.distance) {
+          best = {
+            bodyId: o.id,
+            distance: tmin,
+            point: [ox + dx * tmin, oy + dy * tmin, oz + dz * tmin],
+            normal: hitN,
+          };
+        }
+      }
+      return best;
+    }
+
     function stepRuntime(dt) {
       const g = SCENE.physics && SCENE.physics.enabled ? (SCENE.physics.gravity || 9.81) : 0;
       const byId = new Map(SCENE.objects.map((o) => [o.id, o]));
       const mob = stepMobileControls(dt);
+      lastMobInput = { joyX: mob.joyX || 0, joyY: mob.joyY || 0, axisX: mob.axisX || 0, axisY: mob.axisY || 0, axisZ: mob.axisZ || 0 };
       let suspendGravId = null;
 
       if (mob.active) {
@@ -2092,7 +2276,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             const dy2 = Math.max(-1, Math.min(1, mob.joyY + vIn)) * pSpeed * dt;
             pObj.position[0] += dx2;
             pObj.position[1] += dy2;
-            if (Math.abs(vIn) > 1e-4) {
+            if (Math.abs(dy2) > 1e-4) {
               suspendGravId = pObj.id;
               const pv = velMap.get(pObj.id);
               if (pv) pv[1] = 0;
@@ -2140,6 +2324,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
       started = true;
 
       // Physics & Gravity + Terrain Height Collision
+      const collidable = [];
       for (const o of SCENE.objects) {
         if (o.physics && o.physics.enabled && !o.physics.isStatic && !o.terrain) {
           const v = velMap.get(o.id) || [0, 0, 0];
@@ -2156,12 +2341,16 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           v[2] *= Math.max(0, 1 - 2.5 * dt);
           velMap.set(o.id, v);
         }
+        if (o.visible !== false && !o.terrain && o.physics && o.physics.enabled) {
+          collidable.push({ o, box: getObjAabb(o), trig: isObjTrigger(o) });
+        }
 
         // AI Agent FSM
         if (o.aiAgent && o.aiAgent.enabled && o.aiAgent.state !== 'idle') {
           const ai = o.aiAgent;
           const targetObj = ai.targetObjectId ? byId.get(ai.targetObjectId) : null;
           let goal = null;
+          let invert = false;
           if (targetObj && (ai.state === 'chase' || ai.state === 'patrol')) {
             const dist = Math.hypot(targetObj.position[0] - o.position[0], targetObj.position[2] - o.position[2]);
             if (dist <= ai.detectionRadius) {
@@ -2169,6 +2358,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             }
           }
           if (ai.state === 'chase' && targetObj) goal = targetObj.position;
+          else if (ai.state === 'flee' && targetObj) { goal = targetObj.position; invert = true; }
           else if (ai.state === 'patrol' && ai.waypoints && ai.waypoints.length) {
             const idx = aiWayIdx.get(o.id) || 0;
             goal = ai.waypoints[idx % ai.waypoints.length];
@@ -2177,17 +2367,51 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             }
           }
           if (goal) {
-            const dx = goal[0] - o.position[0];
-            const dz = goal[2] - o.position[2];
+            const dx = (goal[0] - o.position[0]) * (invert ? -1 : 1);
+            const dz = (goal[2] - o.position[2]) * (invert ? -1 : 1);
             const len = Math.hypot(dx, dz) || 1;
-            if (len > (ai.stoppingDistance || 0.5)) {
-              o.position[0] += (dx / len) * ai.speed * dt;
-              o.position[2] += (dz / len) * ai.speed * dt;
+            const speed = Number(ai.speed) || 3;
+            if (invert || len > (ai.stoppingDistance || 0.5)) {
+              o.position[0] += (dx / len) * speed * dt;
+              o.position[2] += (dz / len) * speed * dt;
               o.rotation[1] = Math.atan2(dx, dz);
             }
           }
         }
       }
+
+      // Pairwise AABB collision & trigger events for scripts
+      const nextCols = new Set();
+      const nextTrigs = new Set();
+      for (let i = 0; i < collidable.length; i++) {
+        for (let j = i + 1; j < collidable.length; j++) {
+          const A = collidable[i], B = collidable[j];
+          if (A.o.physics.isStatic && B.o.physics.isStatic) continue;
+          if (!aabbOverlap(A.box, B.box)) continue;
+          const pairKey = A.o.id < B.o.id ? A.o.id + '|' + B.o.id : B.o.id + '|' + A.o.id;
+          if (A.trig || B.trig) {
+            nextTrigs.add(pairKey);
+            const evType = activeTriggers.has(pairKey) ? 'stay' : 'enter';
+            if (triggerQueue.length < 64) triggerQueue.push({ aId: A.o.id, bId: B.o.id, type: evType });
+          } else {
+            nextCols.add(pairKey);
+            const va = velMap.get(A.o.id) || [0, 0, 0];
+            const vb = velMap.get(B.o.id) || [0, 0, 0];
+            const imp = Math.hypot(va[0] - vb[0], va[1] - vb[1], va[2] - vb[2]);
+            if (!activeCollisions.has(pairKey) && collisionQueue.length < 64) {
+              collisionQueue.push({ aId: A.o.id, bId: B.o.id, impulse: imp });
+            }
+          }
+        }
+      }
+      for (const key of activeTriggers) {
+        if (!nextTrigs.has(key)) {
+          const [aId, bId] = key.split('|');
+          if (triggerQueue.length < 64) triggerQueue.push({ aId, bId, type: 'exit' });
+        }
+      }
+      activeCollisions.clear(); for (const k of nextCols) activeCollisions.add(k);
+      activeTriggers.clear(); for (const k of nextTrigs) activeTriggers.add(k);
     }
 
     function draw(now) {
@@ -2557,6 +2781,36 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
     }
     window.__PRISM_EXPORT_KEYS__ = keys;
     window.__PRISM_EXPORT_SCENE__ = SCENE;
+    window.__PRISM_RT__ = {
+      velMap,
+      collisionQueue,
+      triggerQueue,
+      shake: (intensity, duration) => {
+        const dur = Math.max(0.05, Math.min(10, Number(duration) || 0.25));
+        const inten = Math.max(0, Math.min(5, Number(intensity) || 0.25));
+        bpShakeInt = Math.max(bpShakeInt, inten);
+        bpShakeDur = dur;
+        bpShakeTime = Math.max(bpShakeTime, dur);
+      },
+      getTerrainHeight: (x, z) => {
+        const h = sampleTerrainHeightAt(Number(x) || 0, Number(z) || 0);
+        return h === null ? 0 : h;
+      },
+      getMobileInput: () => lastMobInput,
+      getObjAabb,
+      aabbOverlap,
+      isObjTrigger,
+      raycast: raycastObjects,
+      controlParticles: (id, opts) => {
+        const list = SCENE.particles || [];
+        const pt = list.find((p) => p.id === id || p.name === id);
+        if (!pt || !opts || typeof opts !== 'object') return;
+        if (typeof opts.active === 'boolean') pt.active = opts.active;
+        if (typeof opts.rate === 'number') pt.rate = Math.max(0, opts.rate);
+        if (typeof opts.color === 'string') pt.color = opts.color;
+        if (typeof opts.burstCount === 'number') pt.burstCount = (pt.burstCount || 0) + Math.max(1, Math.round(opts.burstCount));
+      },
+    };
     requestAnimationFrame(draw);
   </script>
   <script type="module">
@@ -2589,7 +2843,122 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         const customHandlers = new Map(), customQueue = [];
         const srvHandlers = new Map(), cliHandlers = new Map();
         const toServer = [], toClient = [];
-        const velMap = new Map();
+        const rt = window.__PRISM_RT__ || {};
+        const velMap = rt.velMap || new Map();
+        const collisionQueue = rt.collisionQueue || [];
+        const triggerQueue = rt.triggerQueue || [];
+
+        // Real Web Audio API clip playback for exported HTML5 builds
+        let audioCtx = null;
+        let masterGain = null;
+        const audioBuffers = new Map();
+        const activeAudioSources = new Map();
+        const ensureAudio = () => {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return null;
+          if (!audioCtx) {
+            audioCtx = new AC();
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.85;
+            masterGain.connect(audioCtx.destination);
+          }
+          if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+          return audioCtx;
+        };
+        const unlockAudio = () => { ensureAudio(); };
+        window.addEventListener('pointerdown', unlockAudio, { once: true });
+        window.addEventListener('keydown', unlockAudio, { once: true });
+        const playAudioClip = (clipId, opts) => {
+          const clips = Array.isArray(SCENE.audioClips) ? SCENE.audioClips : [];
+          const clip = clips.find((c) => c.id === clipId || c.name === clipId);
+          if (!clip || !clip.dataUrl) return;
+          const ctxA = ensureAudio();
+          if (!ctxA || !masterGain) return;
+          const startBuf = (buf) => {
+            try {
+              const prev = activeAudioSources.get(clip.id);
+              if (prev) { try { prev.stop(); } catch {} activeAudioSources.delete(clip.id); }
+              const src = ctxA.createBufferSource();
+              src.buffer = buf;
+              src.loop = opts && typeof opts.loop === 'boolean' ? opts.loop : Boolean(clip.loop);
+              if (opts && typeof opts.rate === 'number') src.playbackRate.value = Math.max(0.25, Math.min(4, opts.rate));
+              const gNode = ctxA.createGain();
+              gNode.gain.value = Math.max(0, Math.min(2, (opts && typeof opts.volume === 'number' ? opts.volume : clip.volume) ?? 1));
+              src.connect(gNode);
+              gNode.connect(masterGain);
+              src.onended = () => { if (activeAudioSources.get(clip.id) === src) activeAudioSources.delete(clip.id); };
+              activeAudioSources.set(clip.id, src);
+              src.start(0);
+            } catch {}
+          };
+          const cached = audioBuffers.get(clip.id);
+          if (cached) { startBuf(cached); return; }
+          fetch(clip.dataUrl)
+            .then((r) => r.arrayBuffer())
+            .then((ab) => ctxA.decodeAudioData(ab))
+            .then((buf) => { audioBuffers.set(clip.id, buf); startBuf(buf); })
+            .catch(() => {});
+        };
+        const stopAudioClip = (clipId) => {
+          const clips = Array.isArray(SCENE.audioClips) ? SCENE.audioClips : [];
+          const clip = clips.find((c) => c.id === clipId || c.name === clipId);
+          const key = clip ? clip.id : String(clipId);
+          const src = activeAudioSources.get(key);
+          if (src) { try { src.stop(); } catch {} activeAudioSources.delete(key); }
+        };
+
+        // Real Multiplayer Client (fetch + EventSource SSE)
+        const mpBase = (SCENE.multiplayer && SCENE.multiplayer.serverUrl ? String(SCENE.multiplayer.serverUrl).replace(/\\/+$/, '') : '/api/mp');
+        const mpState = {
+          roomCode: '', roomName: '', playerId: '', connected: false,
+          players: new Map(), entities: new Map(), handlers: new Map(),
+          es: null,
+        };
+        const mpJson = async (path, init) => {
+          const res = await fetch(mpBase + path, Object.assign({ headers: { 'Content-Type': 'application/json' } }, init || {}));
+          const data = await res.json();
+          if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+          return data;
+        };
+        const mpOpenStream = (code) => {
+          if (mpState.es) { try { mpState.es.close(); } catch {} mpState.es = null; }
+          if (typeof EventSource !== 'function') return;
+          const es = new EventSource(mpBase + '/rooms/' + encodeURIComponent(code) + '/stream');
+          es.addEventListener('init', (e) => {
+            try {
+              const room = JSON.parse(e.data);
+              mpState.players.clear();
+              for (const p of (room.players || [])) mpState.players.set(p.id, p);
+              mpState.entities.clear();
+              for (const ent of (room.entities || [])) if (ent && ent.id) mpState.entities.set(ent.id, ent);
+            } catch {}
+          });
+          es.addEventListener('player:joined', (e) => { try { const d = JSON.parse(e.data); if (d.player) mpState.players.set(d.player.id, d.player); } catch {} });
+          es.addEventListener('player:state', (e) => { try { const d = JSON.parse(e.data); if (d.player) mpState.players.set(d.player.id, d.player); } catch {} });
+          es.addEventListener('player:left', (e) => { try { const d = JSON.parse(e.data); if (d.playerId) mpState.players.delete(d.playerId); } catch {} });
+          es.addEventListener('player:event', (e) => {
+            try {
+              const ev = JSON.parse(e.data);
+              if (ev.type === 'entity:sync' && ev.payload && ev.payload.id) mpState.entities.set(ev.payload.id, ev.payload);
+              const list = mpState.handlers.get(ev.type) || [];
+              for (const fn of list) { try { fn(ev.fromPlayerId, ev.payload, mpState.roomCode); } catch {} }
+            } catch {}
+          });
+          mpState.es = es;
+        };
+        const mpLeave = () => {
+          if (mpState.es) { try { mpState.es.close(); } catch {} mpState.es = null; }
+          if (mpState.roomCode && mpState.playerId) {
+            fetch(mpBase + '/rooms/' + encodeURIComponent(mpState.roomCode) + '/leave', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ playerId: mpState.playerId }), keepalive: true,
+            }).catch(() => {});
+          }
+          mpState.roomCode = ''; mpState.roomName = ''; mpState.playerId = ''; mpState.connected = false;
+          mpState.players.clear(); mpState.entities.clear();
+        };
+        window.addEventListener('beforeunload', mpLeave);
+
         const timeTable = { deltaTime: 0.016, elapsed: 0, frame: 0, fps: 60 };
         const modulesByName = new Map();
         for (const sc of scripts) {
@@ -2672,6 +3041,29 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
         };
         const findObj = (q) => (SCENE.objects || []).find((o) => o.id === q || o.name === q);
         const findUi = (q) => (SCENE.uiNodes || []).find((u) => u.id === q || u.name === q);
+        const checkObjColliding = (obj, otherId) => {
+          if (!rt.getObjAabb || !rt.aabbOverlap) return false;
+          const a = rt.getObjAabb(obj);
+          for (const o of (SCENE.objects || [])) {
+            if (!o || o.id === obj.id || o.visible === false || o.terrain) continue;
+            if (otherId && o.id !== otherId && o.name !== otherId) continue;
+            if (rt.aabbOverlap(a, rt.getObjAabb(o))) return true;
+          }
+          return false;
+        };
+        const applyFogPatch = (patch) => {
+          if (!patch || typeof patch !== 'object') return;
+          if (!SCENE.environment) SCENE.environment = {};
+          if (typeof patch.enabled === 'boolean') SCENE.environment.fogEnabled = patch.enabled;
+          if (typeof patch.color === 'string') SCENE.environment.fogColor = patch.color;
+          if (typeof patch.near === 'number') SCENE.environment.fogNear = patch.near;
+          if (typeof patch.far === 'number') SCENE.environment.fogFar = patch.far;
+        };
+        const applyPostPatch = (patch) => {
+          if (!patch || typeof patch !== 'object') return;
+          if (!SCENE.postProcessing) SCENE.postProcessing = {};
+          Object.assign(SCENE.postProcessing, patch);
+        };
         const makeHandle = (id) => {
           const obj = findObj(id);
           if (!obj) return null;
@@ -2702,9 +3094,38 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             ApplyImpulse: (vx, vy, vz) => { const cur = velMap.get(obj.id) || [0,0,0]; velMap.set(obj.id, [cur[0]+(Number(vx)||0), cur[1]+(Number(vy)||0), cur[2]+(Number(vz)||0)]); },
             SetVelocity: (vx, vy, vz) => { velMap.set(obj.id, [Number(vx)||0, Number(vy)||0, Number(vz)||0]); },
             GetVelocity: () => { const c = velMap.get(obj.id) || [0,0,0]; return makeVec3(c[0], c[1], c[2]); },
-            MoveAndCollide: (dx, dy, dz = 0) => { obj.position[0] += Number(dx)||0; obj.position[1] += Number(dy)||0; obj.position[2] += Number(dz)||0; return { hit: false, otherId: '', grounded: obj.position[1] <= 0.01 }; },
-            IsGrounded: () => obj.position[1] <= 0.01,
-            IsColliding: () => false,
+            MoveAndCollide: (dx, dy, dz = 0) => {
+              const ox = obj.position[0], oy = obj.position[1], oz = obj.position[2];
+              let hit = false, otherId = '';
+              const tryAxis = (idx, delta) => {
+                if (!delta) return;
+                obj.position[idx] += delta;
+                if (rt.getObjAabb && rt.aabbOverlap) {
+                  const a = rt.getObjAabb(obj);
+                  for (const o of (SCENE.objects || [])) {
+                    if (!o || o.id === obj.id || o.visible === false || o.terrain || !o.physics || !o.physics.enabled) continue;
+                    if (rt.isObjTrigger && rt.isObjTrigger(o)) continue;
+                    if (rt.aabbOverlap(a, rt.getObjAabb(o))) {
+                      obj.position[idx] -= delta;
+                      hit = true; otherId = o.id;
+                      return;
+                    }
+                  }
+                }
+              };
+              tryAxis(0, Number(dx)||0);
+              tryAxis(2, Number(dz)||0);
+              tryAxis(1, Number(dy)||0);
+              const floorY = rt.getTerrainHeight ? rt.getTerrainHeight(obj.position[0], obj.position[2]) : 0;
+              const grounded = obj.position[1] <= floorY + 0.02;
+              if (grounded && obj.position[1] < floorY) { obj.position[1] = floorY; hit = true; }
+              return { hit, otherId, grounded, moved: [obj.position[0] - ox, obj.position[1] - oy, obj.position[2] - oz] };
+            },
+            IsGrounded: () => {
+              const floorY = rt.getTerrainHeight ? rt.getTerrainHeight(obj.position[0], obj.position[2]) : 0;
+              return obj.position[1] <= floorY + 0.05;
+            },
+            IsColliding: (otherId) => checkObjColliding(obj, otherId),
             SetColor: (hex) => { obj.color = String(hex); },
             SetLight: (props) => { if (props && typeof props === 'object') { const l = (SCENE.lights || []).find((x) => x.id === obj.id); if (l) { if (typeof props.intensity === 'number') l.intensity = props.intensity; if (typeof props.color === 'string') l.color = props.color; } } },
             SetText: (t) => { const n = findUi(obj.id); if (n && n.ui2d) n.ui2d.text = String(t); },
@@ -2766,8 +3187,19 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             GetAxis: getAxis,
             GetVector: getVector,
             GetMouseDelta: () => { const d = makeVec2(mouseDx, mouseDy); mouseDx = 0; mouseDy = 0; return d; },
-            GetGamepadVector: () => makeVec2(0, 0),
-            GetMobileVector: () => makeVec3(0, 0, 0),
+            GetGamepadVector: (padIndex = 0, dz = 0.15) => {
+              const gps = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
+              const gp = gps && gps[Number(padIndex) || 0];
+              if (!gp || !gp.axes) return makeVec2(0, 0);
+              const d = Math.max(0.02, Math.min(0.9, Number(dz) || 0.15));
+              const ax = Math.abs(gp.axes[0] || 0) > d ? gp.axes[0] : 0;
+              const ay = Math.abs(gp.axes[1] || 0) > d ? gp.axes[1] : 0;
+              return makeVec2(ax, ay);
+            },
+            GetMobileVector: () => {
+              const m = rt.getMobileInput ? rt.getMobileInput() : { joyX: 0, joyY: 0, axisY: 0 };
+              return makeVec3(m.joyX || 0, m.axisY || 0, m.joyY || 0);
+            },
           }, true);
           vm.defineGlobal('game', {
             GetObject: makeHandle,
@@ -2800,9 +3232,74 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             GetActive: () => SCENE.activeCameraId || '',
             SetActive: (id) => { const c = (SCENE.cameras || []).find((x) => x.id === id || x.name === id); if (c) SCENE.activeCameraId = c.id; },
             SetFOV: (id, fov) => { const c = (SCENE.cameras || []).find((x) => x.id === id || x.name === id); if (c) c.fov = Number(fov)||50; },
-            Shake: () => {},
+            Shake: (intensity = 0.25, duration = 0.25) => { if (rt.shake) rt.shake(intensity, duration); },
           }, true);
-          vm.defineGlobal('Physics', { Raycast: () => null, GetTerrainHeight: () => 0, ApplyImpulse: (id,x,y,z) => { const h = makeHandle(id); if (h) h.ApplyImpulse(x,y,z); }, SetVelocity: (id,x,y,z) => { const h = makeHandle(id); if (h) h.SetVelocity(x,y,z); } }, true);
+          vm.defineGlobal('Physics', {
+            Raycast: (origin, dir, maxDist = 100, excludeId) => {
+              const oArr = Array.isArray(origin) ? origin : [readC(origin, 'x'), readC(origin, 'y'), readC(origin, 'z')];
+              const dArr = Array.isArray(dir) ? dir : [readC(dir, 'x'), readC(dir, 'y'), readC(dir, 'z')];
+              return rt.raycast ? rt.raycast(oArr, dArr, maxDist, excludeId) : null;
+            },
+            GetTerrainHeight: (x, z) => (rt.getTerrainHeight ? rt.getTerrainHeight(x, z) : 0),
+            ApplyImpulse: (id,x,y,z) => { const h = makeHandle(id); if (h) h.ApplyImpulse(x,y,z); },
+            SetVelocity: (id,x,y,z) => { const h = makeHandle(id); if (h) h.SetVelocity(x,y,z); },
+          }, true);
+          vm.defineGlobal('AI', {
+            SetState: (id, state) => { const o = findObj(id); if (o) { if (!o.aiAgent) o.aiAgent = { enabled: true, state: 'idle', speed: 3, detectionRadius: 12, attackRadius: 2, stoppingDistance: 0.6, waypoints: [] }; o.aiAgent.enabled = true; o.aiAgent.state = String(state); } },
+            GetState: (id) => { const o = findObj(id); return (o && o.aiAgent && o.aiAgent.state) || 'idle'; },
+            SetTarget: (id, targetId, speed) => { const o = findObj(id); if (o) { if (!o.aiAgent) o.aiAgent = { enabled: true, state: 'chase', speed: 3, detectionRadius: 12, attackRadius: 2, stoppingDistance: 0.6, waypoints: [] }; o.aiAgent.enabled = true; o.aiAgent.targetObjectId = targetId ? String(targetId) : null; if (typeof speed === 'number') o.aiAgent.speed = speed; } },
+          }, true);
+          vm.defineGlobal('Net', {
+            ListRooms: () => mpJson('/rooms'),
+            CreateRoom: async (opts) => {
+              const o = opts && typeof opts === 'object' ? opts : {};
+              const created = await mpJson('/rooms', { method: 'POST', body: JSON.stringify(o) });
+              const joined = await mpJson('/rooms/' + encodeURIComponent(created.room.code) + '/join', { method: 'POST', body: JSON.stringify({ name: o.playerName || 'Jogador', team: o.team }) });
+              mpState.roomCode = joined.room.code; mpState.roomName = joined.room.name; mpState.playerId = joined.playerId; mpState.connected = true;
+              mpState.players.clear(); for (const p of joined.room.players || []) mpState.players.set(p.id, p);
+              mpState.entities.clear(); for (const ent of joined.room.entities || []) if (ent && ent.id) mpState.entities.set(ent.id, ent);
+              mpOpenStream(mpState.roomCode);
+              return joined.room;
+            },
+            JoinRoom: async (code, opts) => {
+              const o = opts && typeof opts === 'object' ? opts : {};
+              const joined = await mpJson('/rooms/' + encodeURIComponent(String(code)) + '/join', { method: 'POST', body: JSON.stringify({ name: o.playerName || 'Jogador', playerId: o.playerId, team: o.team, position: o.position }) });
+              mpState.roomCode = joined.room.code; mpState.roomName = joined.room.name; mpState.playerId = joined.playerId; mpState.connected = true;
+              mpState.players.clear(); for (const p of joined.room.players || []) mpState.players.set(p.id, p);
+              mpState.entities.clear(); for (const ent of joined.room.entities || []) if (ent && ent.id) mpState.entities.set(ent.id, ent);
+              mpOpenStream(mpState.roomCode);
+              return joined.room;
+            },
+            LeaveRoom: mpLeave,
+            GetRoomInfo: () => (mpState.roomCode ? { code: mpState.roomCode, name: mpState.roomName, connected: mpState.connected, playerCount: mpState.players.size } : null),
+            GetPlayers: () => Array.from(mpState.players.values()),
+            GetRemotePlayers: () => Array.from(mpState.players.values()).filter((p) => p.id !== mpState.playerId),
+            GetPlayerId: () => mpState.playerId,
+            IsConnected: () => mpState.connected,
+            SetLocalState: (patch) => {
+              if (!mpState.roomCode || !mpState.playerId || !patch || typeof patch !== 'object') return;
+              mpJson('/rooms/' + encodeURIComponent(mpState.roomCode) + '/state', { method: 'POST', body: JSON.stringify(Object.assign({ playerId: mpState.playerId }, patch)) }).catch(() => {});
+            },
+            SendRpc: (type, payload) => {
+              if (!mpState.roomCode || !mpState.playerId) return Promise.resolve(false);
+              return mpJson('/rooms/' + encodeURIComponent(mpState.roomCode) + '/event', { method: 'POST', body: JSON.stringify({ playerId: mpState.playerId, type: String(type), payload }) }).then(() => true).catch(() => false);
+            },
+            SyncEntity: (id, kind, state) => {
+              const entity = { id: String(id), ownerId: mpState.playerId || 'local', kind: String(kind), state: state || {}, updatedAt: Date.now() };
+              mpState.entities.set(entity.id, entity);
+              if (!mpState.roomCode || !mpState.playerId) return Promise.resolve(false);
+              return mpJson('/rooms/' + encodeURIComponent(mpState.roomCode) + '/event', { method: 'POST', body: JSON.stringify({ playerId: mpState.playerId, type: 'entity:sync', payload: entity }) }).then(() => true).catch(() => false);
+            },
+            GetEntities: () => Array.from(mpState.entities.values()),
+            OnEvent: (type, fn) => {
+              const cb = vm.toJsCallable(fn);
+              if (!cb) return () => {};
+              const key = String(type);
+              const list = mpState.handlers.get(key) || [];
+              list.push(cb); mpState.handlers.set(key, list);
+              return () => { const cur = mpState.handlers.get(key); if (cur) { const idx = cur.indexOf(cb); if (idx !== -1) cur.splice(idx, 1); } };
+            },
+          }, true);
           vm.defineGlobal('Animation', {
             Play: (id, s = 1, l = true) => { window.__PRISM_MECANIM__?.playClip?.(String(id), s, l); },
             Stop: () => { window.__PRISM_MECANIM__?.stopClip?.(); },
@@ -2810,10 +3307,31 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
             SetBool: (t, p, v) => { window.__PRISM_MECANIM__?.setParam?.(t || SCENE.playerTargetId || '', String(p), Boolean(v)); },
             SetTrigger: (t, p) => { window.__PRISM_MECANIM__?.setTrigger?.(t || SCENE.playerTargetId || '', String(p)); },
           }, true);
-          vm.defineGlobal('Character', { GetPlayer: () => (SCENE.playerTargetId ? makeHandle(SCENE.playerTargetId) : null), SetExpression: () => {}, SetFootGrounding: () => {}, SetRootMotion: () => {} }, true);
-          vm.defineGlobal('VFX', { Burst: () => {}, SetActive: () => {}, SetRate: () => {}, SetColor: () => {}, SetPostFx: () => {}, SetBloom: () => {}, SetFog: () => {} }, true);
-          vm.defineGlobal('Audio', { Play: () => {}, Stop: () => {}, SetMasterVolume: () => {} }, true);
-          vm.defineGlobal('World', { SetFog: () => {}, SetBloom: () => {}, SetExposure: () => {} }, true);
+          vm.defineGlobal('Character', {
+            GetPlayer: () => (SCENE.playerTargetId ? makeHandle(SCENE.playerTargetId) : null),
+            SetExpression: (id, expr, w) => { window.__PRISM_MECANIM__?.setParam?.(id || SCENE.playerTargetId || '', 'expr_' + String(expr), Number(w)||0); },
+            SetFootGrounding: (id, en, w) => { window.__PRISM_MECANIM__?.setFootGrounding?.(id || SCENE.playerTargetId || '', Boolean(en), w); },
+            SetRootMotion: (id, en) => { window.__PRISM_MECANIM__?.setRootMotion?.(id || SCENE.playerTargetId || '', Boolean(en)); },
+          }, true);
+          vm.defineGlobal('VFX', {
+            Burst: (id, count = 20) => { if (rt.controlParticles) rt.controlParticles(id, { active: true, burstCount: Number(count) || 20 }); },
+            SetActive: (id, active) => { if (rt.controlParticles) rt.controlParticles(id, { active: Boolean(active) }); },
+            SetRate: (id, rate) => { if (rt.controlParticles) rt.controlParticles(id, { rate: Number(rate) || 0 }); },
+            SetColor: (id, color) => { if (rt.controlParticles) rt.controlParticles(id, { color: String(color) }); },
+            SetPostFx: applyPostPatch,
+            SetBloom: (patch) => applyPostPatch({ bloomEnabled: Boolean(patch && patch.enabled), bloomStrength: patch && typeof patch.strength === 'number' ? patch.strength : undefined }),
+            SetFog: applyFogPatch,
+          }, true);
+          vm.defineGlobal('Audio', {
+            Play: (clipId, opts) => playAudioClip(String(clipId), opts),
+            Stop: (clipId) => stopAudioClip(String(clipId)),
+            SetMasterVolume: (vol) => { ensureAudio(); if (masterGain) masterGain.gain.value = Math.max(0, Math.min(2, Number(vol) || 0)); },
+          }, true);
+          vm.defineGlobal('World', {
+            SetFog: applyFogPatch,
+            SetBloom: (patch) => applyPostPatch({ bloomEnabled: Boolean(patch && patch.enabled), bloomStrength: patch && typeof patch.strength === 'number' ? patch.strength : undefined }),
+            SetExposure: (val) => { if (!SCENE.environment) SCENE.environment = {}; SCENE.environment.exposure = Math.max(0.05, Math.min(8, Number(val) || 1)); },
+          }, true);
           vm.defineGlobal('Prism', {
             RunContext: runContext,
             Remote: {
@@ -2866,6 +3384,7 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
               inst.hooks = {
                 Start: pick('Start'), Update: pick('Update'), FixedUpdate: pick('FixedUpdate'),
                 OnKeyDown: pick('OnKeyDown'), OnKeyUp: pick('OnKeyUp'), OnActionPressed: pick('OnActionPressed'),
+                OnCollision: pick('OnCollision'), OnTrigger: pick('OnTrigger'),
                 OnDestroy: pick('OnDestroy'),
               };
             } catch (err) {
@@ -2895,17 +3414,28 @@ export function buildPlayableHtml(project: Project, preset: ExportPreset): strin
           last = now; elapsed += dt; frame++; fixedAccum += dt;
           timeTable.deltaTime = dt; timeTable.elapsed = elapsed; timeTable.frame = frame; timeTable.fps = Math.round(1 / dt);
 
-          for (const [id, v] of velMap.entries()) {
-            const o = findObj(id);
-            if (o && o.position) {
-              o.position[0] += v[0] * dt;
-              o.position[1] = Math.max(0, o.position[1] + v[1] * dt);
-              o.position[2] += v[2] * dt;
-            }
-          }
           while (toServer.length) { const m = toServer.shift(); for (const h of (srvHandlers.get(m.n) || [])) { try { h.fn(m.p); } catch {} } }
           while (toClient.length) { const m = toClient.shift(); for (const h of (cliHandlers.get(m.n) || [])) { try { h.fn(m.p); } catch {} } }
           while (customQueue.length) { const ev = customQueue.shift(); for (const h of (customHandlers.get(ev.n) || [])) { try { h.fn(ev.p); } catch {} } }
+          while (collisionQueue.length) {
+            const col = collisionQueue.shift();
+            for (const i of insts) {
+              if (!i.hooks.OnCollision || i.error) continue;
+              const tid = i.sc.targetObjectId;
+              if (!tid) safeCall(i, i.hooks.OnCollision, [col.aId, col.impulse, col.bId]);
+              else if (col.aId === tid) safeCall(i, i.hooks.OnCollision, [col.bId, col.impulse]);
+              else if (col.bId === tid) safeCall(i, i.hooks.OnCollision, [col.aId, col.impulse]);
+            }
+          }
+          while (triggerQueue.length) {
+            const tr = triggerQueue.shift();
+            for (const i of insts) {
+              if (!i.hooks.OnTrigger || i.error) continue;
+              const tid = i.sc.targetObjectId;
+              if (!tid || tr.aId === tid) safeCall(i, i.hooks.OnTrigger, [tr.bId, tr.type]);
+              else if (tr.bId === tid) safeCall(i, i.hooks.OnTrigger, [tr.aId, tr.type]);
+            }
+          }
           while (pendingDown.length) { const k = pendingDown.shift(); for (const i of insts) safeCall(i, i.hooks.OnKeyDown, [k]); }
           while (pendingUp.length) { const k = pendingUp.shift(); for (const i of insts) safeCall(i, i.hooks.OnKeyUp, [k]); }
           for (const entry of inputMap) {

@@ -15,9 +15,7 @@ import { useIsMobileDevice } from './lib/uiMode';
 import { cinematicAudio } from './audio/cinematicAudio';
 import { ToastHost } from './components/ui/controls';
 import { ImportProgressOverlay } from './components/ui/ImportProgressOverlay';
-import { UpdateModal } from './components/updater/UpdateModal';
 import { AboutLegalModal } from './components/studio/AboutLegalModal';
-import { initAutoUpdateCheck } from './updater/updateService';
 import { initAutoFullscreen } from './lib/fullscreen';
 import type { Project } from './types';
 
@@ -53,7 +51,6 @@ export default function App() {
   } | null>(null);
 
   useEffect(() => {
-    initAutoUpdateCheck();
     const cleanupFullscreen = initAutoFullscreen();
     return () => {
       cleanupFullscreen();
@@ -203,10 +200,7 @@ export default function App() {
 
   if (closed) {
     return (
-      <>
-        <ClosedScreen onReopen={reopen} />
-        <UpdateModal />
-      </>
+      <ClosedScreen onReopen={reopen} />
     );
   }
 
@@ -245,7 +239,6 @@ export default function App() {
 
       <ToastHost />
       <ImportProgressOverlay />
-      <UpdateModal />
       <AboutLegalModal />
     </>
   );

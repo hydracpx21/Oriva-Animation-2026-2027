@@ -1106,6 +1106,10 @@ export interface ActionData {
   frameStart: number;
   frameEnd: number;
   loop: boolean;
+  /** Primary armature/root object ID this animation clip belongs to (set on import). */
+  sourceObjectId?: ID | null;
+  /** Set when this clip was extracted into the Animation editor as an editable copy, preserving the original clip intact. */
+  extractedFromActionId?: ID | null;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1757,6 +1761,8 @@ export interface ProjectMeta {
   path?: string;
   objectCount: number;
   engineMode?: '2d' | '3d';
+  ownerId?: string | null;
+  pendingSync?: boolean;
 }
 
 /* ------------------------------------------------------------------ */

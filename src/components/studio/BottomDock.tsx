@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { PrismIcons } from '../ui/PrismIcons';
 import { useStudio } from '../../store/studioStore';
+import { usePlayMode } from '../../store/playMode';
+import { useT } from '../../i18n/useT';
 import { AnimationEditorPanel } from './AnimationEditorPanel';
 import { Timeline } from './Timeline';
 import { GraphEditor } from './GraphEditor';
@@ -8,19 +10,19 @@ import { AudioLipSyncPanel } from './AudioLipSyncPanel';
 import { ConsolePanel } from './AssetsPanel';
 import { ProfilerPanel } from './ProfilerPanel';
 import { ShaderDockPanel } from './ShaderDockPanel';
-import { SystemsPanel } from './SystemsPanel';
-import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 
-export type BottomDockTabId = 'console' | 'profiler' | 'systems' | 'audio' | 'anim' | 'shader' | 'dope' | 'graph';
+export type BottomDockTabId = 'console' | 'profiler' | 'audio' | 'anim' | 'shader' | 'dope' | 'graph';
 
-const TABS: ReadonlyArray<{ id: 'console' | 'profiler' | 'systems' | 'audio' | 'anim' | 'shader'; labelKey: TKey; icon: typeof PrismIcons.Terminal }> = [
+const PRIMARY_TABS: ReadonlyArray<{
+  id: 'console' | 'profiler' | 'audio' | 'anim';
+  labelKey: TKey;
+  icon: typeof PrismIcons.Terminal;
+}> = [
   { id: 'console', labelKey: 'dockConsole', icon: PrismIcons.Terminal },
-  { id: 'systems', labelKey: 'dockSystems', icon: PrismIcons.Sliders },
   { id: 'profiler', labelKey: 'dockProfiler', icon: PrismIcons.Bug },
   { id: 'audio', labelKey: 'dockAudio', icon: PrismIcons.Volume },
   { id: 'anim', labelKey: 'dockAnim', icon: PrismIcons.Filmstrip },
-  { id: 'shader', labelKey: 'dockShader', icon: PrismIcons.Droplet },
 ];
 
 const DOCK_STORAGE_KEY = 'prism:dock:height:v1';
@@ -44,6 +46,44 @@ function readStoredDockHeight(compact?: boolean) {
   return defaultDockHeight(compact);
 }
 
+export function BottomDockPeekBar({
+  compact = false,
+  onOpenTab,
+}: {
+  compact?: boolean;
+  onOpenTab: (tab: 'console' | 'profiler' | 'audio' | 'anim') => void;
+}) {
+  const t = useT();
+  const logCount = useStudio((s) => s.console.length);
+  const bottomTab = useStudio((s) => s.bottomTab);
+
+  return (
+    <div className={`dock-peek-bar${compact ? ' is-compact' : ''}`} role="tablist" aria-label="Abrir barra inferior">
+      {PRIMARY_TABS.map((item) => {
+        const Icon = item.icon;
+        const isLast = bottomTab === item.id;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={false}
+            className={`dock-peek-btn${isLast ? ' is-last' : ''}`}
+            title={`Abrir ${t(item.labelKey)}`}
+            onClick={() => onOpenTab(item.id)}
+          >
+            <Icon size={11} />
+            <span>{t(item.labelKey)}</span>
+            {item.id === 'console' && logCount > 0 && (
+              <span className="dock-tab-count">{logCount}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export function BottomDock({
   compact,
   minimized = false,
@@ -62,6 +102,15 @@ export function BottomDock({
   const logCount = useStudio((s) => s.console.length);
   const [height, setHeight] = useState(() => readStoredDockHeight(compact));
   const [isDragging, setIsDragging] = useState(false);
+
+  // Sync guard: if an old state ever references 'systems', fall back to 'console'
+  useEffect(() => {
+    const rawTab = tab as string;
+    if (rawTab === 'systems') {
+      setTab('console');
+    }
+  }, [tab, setTab]);
+
   useEffect(() => {
     setHeight(readStoredDockHeight(compact));
   }, [compact]);
@@ -82,8 +131,10 @@ export function BottomDock({
   }, []);
   const dragRef = useRef<{ y: number; h: number } | null>(null);
   const t = useT();
+  const playStatus = usePlayMode((s) => s.status);
+  if (playStatus !== 'stopped') return null;
 
-  const handleTabClick = (id: 'console' | 'profiler' | 'systems' | 'audio' | 'anim' | 'shader') => {
+  const handleTabClick = (id: 'console' | 'profiler' | 'audio' | 'anim' | 'shader') => {
     if (minimized) {
       setTab(id);
       onExpand?.();
@@ -131,9 +182,9 @@ export function BottomDock({
       )}
       <div className="dock-head">
         <div className="dock-tabs" role="tablist" aria-label="Ferramentas inferiores">
-          {TABS.map((item) => {
+          {PRIMARY_TABS.map((item) => {
             const Icon = item.icon;
-            const isActive = tab === item.id && !minimized;
+            const isActive = (tab === item.id || (item.id === 'anim' && (tab === 'dope' || tab === 'graph'))) && !minimized;
             return (
               <button
                 key={item.id}
@@ -151,6 +202,18 @@ export function BottomDock({
               </button>
             );
           })}
+          {tab === 'shader' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!minimized}
+              className={`dock-tab${!minimized ? ' active' : ''}`}
+              onClick={() => handleTabClick('shader')}
+            >
+              <PrismIcons.Droplet size={11} className="dock-tab-icon" />
+              <span>{t('dockShader')}</span>
+            </button>
+          )}
         </div>
         <div className="dock-meta-controls">
           {minimized ? (
@@ -194,7 +257,6 @@ export function BottomDock({
       {!minimized && (
         <div className="dock-body">
           {tab === 'console' && <ConsolePanel />}
-          {tab === 'systems' && <SystemsPanel />}
           {tab === 'profiler' && <ProfilerPanel />}
           {tab === 'audio' && <AudioLipSyncPanel />}
           {tab === 'anim' && <AnimationEditorPanel />}

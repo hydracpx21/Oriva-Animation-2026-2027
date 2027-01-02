@@ -48,6 +48,7 @@ import { bakeDialogueToAction } from '../engine/audio/lipSync';
 import { aimRotationAt, computeCameraMove, resolveCamera, type CameraMoveKind } from '../engine/camera/cinematic';
 import { aimDirectionRotation, normalizeLightData } from '../engine/render/lightingUtils';
 import { resolveEngineMode } from '../engine/scene/modeIsolation';
+import { getModelHierarchyRoot, getModelSubtree } from '../engine/scene/modelHierarchy';
 import { getLiveUi2DViewportSize, syncTransformToUi2D, syncUi2DToTransform } from '../engine/scene/ui2dSync';
 import { getGodotNodeDef } from '../engine/scene/godotNodesCatalog';
 import { instantiateGodotNodeInProject } from '../engine/scene/godotNodeFactory';
@@ -117,7 +118,7 @@ interface StudioState {
   sculpt: SculptSettings;
   terrainBrush: TerrainBrushSettings;
   console: string[];
-  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'systems' | 'shader';
+  bottomTab: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'shader';
   activeMaterialId: string | null;
   historyLabel: string;
   blueprintTarget: { kind: 'object'; objectId: ID } | { kind: 'project'; blueprintId: ID } | null;
@@ -176,7 +177,7 @@ interface StudioState {
   setSculpt: (s: Partial<SculptSettings>) => void;
   setTerrainBrush: (patch: Partial<TerrainBrushSettings>) => void;
   enterTerrainMode: () => void;
-  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'systems' | 'shader') => void;
+  setBottomTab: (t: 'anim' | 'dope' | 'graph' | 'audio' | 'console' | 'profiler' | 'shader') => void;
   setActiveMaterial: (id: string | null) => void;
   log: (msg: string) => void;
 
@@ -299,6 +300,8 @@ interface StudioState {
   setActiveAction: (id: ID) => void;
   renameAction: (id: ID, name: string) => void;
   setActionRange: (id: ID, start: number, end: number) => void;
+  extractAnimationToEditor: (sourceActionId: ID, targetObjectId?: ID | null) => ID | null;
+  extractAllModelAnimations: (objectId: ID) => number;
   keyframeObject: (id: ID, paths: string[]) => void;
   keyframeBone: (id: ID, boneId: ID) => void;
   keyframeAllBones: (id: ID) => void;
@@ -910,12 +913,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const sel = get().selection;
     if (sel.objectIds.some((id) => !ids.has(id))) {
       const nextIds = sel.objectIds.filter((id) => ids.has(id));
-      const curTool = get().tool;
-      const shouldResetTool = nextIds.length === 0 && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale');
-      set({
-        selection: { ...sel, objectIds: nextIds },
-        ...(shouldResetTool ? { tool: 'select' as const } : {}),
-      });
+      set({ selection: { ...sel, objectIds: nextIds } });
     }
   },
 
@@ -931,12 +929,7 @@ export const useStudio = create<StudioState>((set, get) => ({
     const sel = get().selection;
     if (sel.objectIds.some((id) => !ids.has(id))) {
       const nextIds = sel.objectIds.filter((id) => ids.has(id));
-      const curTool = get().tool;
-      const shouldResetTool = nextIds.length === 0 && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale');
-      set({
-        selection: { ...sel, objectIds: nextIds },
-        ...(shouldResetTool ? { tool: 'select' as const } : {}),
-      });
+      set({ selection: { ...sel, objectIds: nextIds } });
     }
   },
 
@@ -962,12 +955,8 @@ export const useStudio = create<StudioState>((set, get) => ({
           : null;
       }
     }
-    const curTool = get().tool;
-    const isTransformTool = curTool === 'move' || curTool === 'rotate' || curTool === 'scale';
-    const nextTool = objectIds.length === 0 && isTransformTool ? 'select' : curTool;
     set({
       selection: { ...emptySelection(), objectIds },
-      tool: nextTool,
       selectedCollider: nextCol,
       activeMaterialId: nextActiveMaterialId,
     });
@@ -976,11 +965,10 @@ export const useStudio = create<StudioState>((set, get) => ({
   setMode: (mode) => {
     const is2d = resolveEngineMode(get().project) === '2d';
     const nextMode: EditMode = is2d ? 'object' : mode;
-    const hasSel = get().selection.objectIds.length > 0;
     const curTool = get().tool;
     const nextTool = nextMode === 'sculpt'
       ? 'sculptDraw'
-      : (!hasSel && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale')) || curTool.startsWith('sculpt')
+      : curTool.startsWith('sculpt')
         ? 'select'
         : curTool;
     set({
@@ -991,11 +979,6 @@ export const useStudio = create<StudioState>((set, get) => ({
   },
   setSelectMode: (selectMode) => set({ selectMode, selection: { ...get().selection, vertices: [], edges: [], faces: [] } }),
   setTool: (tool) => {
-    const isTransformTool = tool === 'move' || tool === 'rotate' || tool === 'scale';
-    if (isTransformTool && get().selection.objectIds.length === 0) {
-      set({ tool: 'select' });
-      return;
-    }
     set({ tool });
   },
   setWorkspace: (workspace) => {
@@ -1008,11 +991,10 @@ export const useStudio = create<StudioState>((set, get) => ({
       ? 'layout'
       : workspace;
     const mode: EditMode = safeWs === 'sculpt' ? 'sculpt' : safeWs === 'rig' ? 'pose' : safeWs === 'model' ? 'edit' : 'object';
-    const hasSel = get().selection.objectIds.length > 0;
     const curTool = get().tool;
     const nextTool = mode === 'sculpt'
       ? 'sculptDraw'
-      : (!hasSel && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale')) || curTool.startsWith('sculpt')
+      : curTool.startsWith('sculpt')
         ? 'select'
         : curTool;
     set({
@@ -1853,10 +1835,8 @@ export const useStudio = create<StudioState>((set, get) => ({
         ? proj.activeCameraId
         : (remainingCams[0]?.id ?? null);
       proj.activeCameraId = nextActiveCam;
-      const curTool = get().tool;
       set({
         selection: emptySelection(),
-        ...(curTool === 'move' || curTool === 'rotate' || curTool === 'scale' ? { tool: 'select' as const } : {}),
         ...(remainingCams.length === 0 ? { cameraView: false } : {}),
       });
     });
@@ -1891,10 +1871,8 @@ export const useStudio = create<StudioState>((set, get) => ({
         proj.activeCameraId = remainingCams[0]?.id ?? null;
       }
       const sel = get().selection.objectIds.filter((x) => x !== id);
-      const curTool = get().tool;
       set({
         selection: { ...emptySelection(), objectIds: sel },
-        ...(sel.length === 0 && (curTool === 'move' || curTool === 'rotate' || curTool === 'scale') ? { tool: 'select' as const } : {}),
         ...(remainingCams.length === 0 ? { cameraView: false } : {}),
       });
     });
@@ -3044,6 +3022,156 @@ export const useStudio = create<StudioState>((set, get) => ({
     }, true);
     if (get().project?.activeActionId === id) clock.setRange(s, e);
   },
+  extractAnimationToEditor: (sourceActionId, targetObjectId) => {
+    const cur = get().project;
+    if (!cur) return null;
+    const source = cur.actions.find((a) => a.id === sourceActionId);
+    if (!source) return null;
+
+    let resultId: ID | null = null;
+    let rangeStart = source.frameStart;
+    let rangeEnd = source.frameEnd;
+
+    get().mutate('Extrair animação para editor', (p) => {
+      const orig = p.actions.find((a) => a.id === sourceActionId);
+      if (!orig) return;
+      const existing = orig.extractedFromActionId
+        ? orig
+        : p.actions.find((a) => a.extractedFromActionId === orig.id);
+      const chosen = existing ?? (() => {
+        const clone: ActionData = {
+          id: uid('act_'),
+          name: orig.name,
+          frameStart: orig.frameStart,
+          frameEnd: orig.frameEnd,
+          loop: orig.loop,
+          sourceObjectId: orig.sourceObjectId ?? targetObjectId ?? null,
+          extractedFromActionId: orig.id,
+          tracks: orig.tracks.map((t) => ({
+            id: uid('trk_'),
+            targetId: t.targetId,
+            path: t.path,
+            keys: t.keys.map((k) => ({
+              id: uid('key_'),
+              frame: k.frame,
+              value: [...k.value],
+              interp: k.interp,
+              handleIn: [k.handleIn[0], k.handleIn[1]],
+              handleOut: [k.handleOut[0], k.handleOut[1]],
+            })),
+          })),
+        };
+        p.actions.push(clone);
+        return clone;
+      })();
+
+      p.activeActionId = chosen.id;
+      p.render.frameEnd = Math.max(p.render.frameEnd, chosen.frameEnd);
+      resultId = chosen.id;
+      rangeStart = chosen.frameStart;
+      rangeEnd = chosen.frameEnd;
+
+      if (targetObjectId && p.objects.some((o) => o.id === targetObjectId)) {
+        set({
+          selection: { ...emptySelection(), objectIds: [targetObjectId] },
+          bottomTab: 'anim',
+        });
+      } else {
+        set({ bottomTab: 'anim' });
+      }
+    });
+
+    if (resultId) {
+      clock.setRange(rangeStart, rangeEnd);
+      clock.setFrame(rangeStart);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('prism:open-dock', { detail: { tab: 'anim' } }));
+      }
+    }
+    return resultId;
+  },
+  extractAllModelAnimations: (objectId) => {
+    const cur = get().project;
+    if (!cur) return 0;
+    const target = cur.objects.find((o) => o.id === objectId);
+    if (!target) return 0;
+    const root = getModelHierarchyRoot(cur.objects, target.id) ?? target;
+    const subtree = getModelSubtree(cur.objects, root.id);
+    const subtreeIds = new Set<ID>(subtree.map((o) => o.id));
+    subtreeIds.add(root.id);
+    for (const o of subtree) {
+      if (o.skin?.armatureId) subtreeIds.add(o.skin.armatureId);
+      if (o.boneAttachment?.armatureId) subtreeIds.add(o.boneAttachment.armatureId);
+    }
+    const primaryTargetId = subtree.find((o) => o.kind === 'armature')?.id ?? root.id;
+    const originals = cur.actions.filter(
+      (a) => !a.extractedFromActionId && (
+        (a.sourceObjectId && subtreeIds.has(a.sourceObjectId))
+        || a.tracks.some((t) => subtreeIds.has(t.targetId))
+      ),
+    );
+    if (!originals.length) return 0;
+
+    let added = 0;
+    let firstId: ID | null = null;
+    let rangeStart = 0;
+    let rangeEnd = cur.render.frameEnd;
+
+    get().mutate('Extrair todas as animações do modelo', (p) => {
+      for (const orig of originals) {
+        const existing = p.actions.find((a) => a.extractedFromActionId === orig.id);
+        const chosen = existing ?? (() => {
+          added += 1;
+          const clone: ActionData = {
+            id: uid('act_'),
+            name: orig.name,
+            frameStart: orig.frameStart,
+            frameEnd: orig.frameEnd,
+            loop: orig.loop,
+            sourceObjectId: orig.sourceObjectId ?? primaryTargetId,
+            extractedFromActionId: orig.id,
+            tracks: orig.tracks.map((t) => ({
+              id: uid('trk_'),
+              targetId: t.targetId,
+              path: t.path,
+              keys: t.keys.map((k) => ({
+                id: uid('key_'),
+                frame: k.frame,
+                value: [...k.value],
+                interp: k.interp,
+                handleIn: [k.handleIn[0], k.handleIn[1]],
+                handleOut: [k.handleOut[0], k.handleOut[1]],
+              })),
+            })),
+          };
+          p.actions.push(clone);
+          return clone;
+        })();
+        if (!firstId) {
+          firstId = chosen.id;
+          rangeStart = chosen.frameStart;
+          rangeEnd = chosen.frameEnd;
+        }
+        p.render.frameEnd = Math.max(p.render.frameEnd, chosen.frameEnd);
+      }
+      if (firstId) {
+        p.activeActionId = firstId;
+        set({
+          selection: { ...emptySelection(), objectIds: [primaryTargetId] },
+          bottomTab: 'anim',
+        });
+      }
+    });
+
+    if (firstId) {
+      clock.setRange(rangeStart, rangeEnd);
+      clock.setFrame(rangeStart);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('prism:open-dock', { detail: { tab: 'anim' } }));
+      }
+    }
+    return added || originals.length;
+  },
 
   keyframeObject: (id, paths) => {
     const project = get().project;
@@ -3351,16 +3479,19 @@ export const useStudio = create<StudioState>((set, get) => ({
     p.materials.push(...materials);
     p.textures.push(...textures);
     p.objects.push(...objects);
+    const armRoot = roots.find((r) => r.kind === 'armature') ?? objects.find((o) => o.kind === 'armature');
+    const primarySourceId = armRoot?.id ?? roots[0]?.id ?? objects[0]?.id ?? null;
     if (actions.length) {
+      for (const act of actions) {
+        if (!act.sourceObjectId && primarySourceId) act.sourceObjectId = primarySourceId;
+      }
       p.actions.push(...actions);
       p.activeActionId = actions[0].id;
       p.render.frameEnd = Math.max(p.render.frameEnd, actions[0].frameEnd);
       clock.setRange(actions[0].frameStart, actions[0].frameEnd);
     }
-    const armRoot = roots.find((r) => r.kind === 'armature') ?? objects.find((o) => o.kind === 'armature');
     const stSettings = useSettings.getState();
     const autoBind = stSettings.importDefaults.autoBindCharacterStates !== false;
-    const autoOpenAnim = stSettings.editor.autoOpenAnimDock !== false;
     if (armRoot && !armRoot.character) {
       const pickAction = (re: RegExp) => actions.find((a) => re.test(a.name))?.id ?? null;
       const armBounds = computeLocalBoundsForObject(armRoot, objects);
@@ -3396,16 +3527,9 @@ export const useStudio = create<StudioState>((set, get) => ({
         selection: { ...emptySelection(), objectIds: primaryId ? [primaryId] : [] },
         activeMaterialId: nextActiveMatId,
         ...(get().shading === 'wireframe' ? { shading: 'material' } : {}),
-        ...(autoOpenAnim && (armRoot || actions.length) ? { bottomTab: 'anim' } : {}),
+        ...(actions.length ? { bottomTab: 'anim' } : {}),
       });
     });
-    if (
-      useSettings.getState().editor.autoOpenAnimDock !== false
-      && (payload.actions?.length || payload.objects.some((o) => o.kind === 'armature'))
-      && typeof window !== 'undefined'
-    ) {
-      window.dispatchEvent(new CustomEvent('prism:open-dock', { detail: { tab: 'anim' } }));
-    }
   },
   setTrackInterpolation: (trackIds, interp) => get().mutate('Interpolação', (p) => {
     const action = activeActionOf(p);

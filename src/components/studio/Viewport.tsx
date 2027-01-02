@@ -1022,7 +1022,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       />
       {project && (
         (playStatus === 'stopped' && (is2d || (hudHasNodes && (hudEnabled || hudNodeSelected))))
-        || (playStatus !== 'stopped' && (is2d || (hudHasNodes && hudEnabled) || Boolean(validPlayCamera)))
+        || (playStatus !== 'stopped' && hudHasNodes)
       ) && <Ui2DOverlay />}
       {project && showTouchHud && (
         playStatus === 'stopped' || playerMovementEnabled

@@ -72,6 +72,7 @@ export class StandaloneRuntime {
   private bpCameraOverrideId: string | null = null;
   private bpActionOverride: { actionId: string; speed: number; loop: boolean; startSec: number } | null = null;
   private bpBloomOverride: { enabled: boolean; strength?: number; threshold?: number } | null = null;
+  private bpPostFxOverride: Partial<PostProcessingSettings> | null = null;
   private bpExposureOverride: number | null = null;
   private shakeIntensity = 0;
   private shakeDuration = 0;
@@ -315,13 +316,20 @@ export class StandaloneRuntime {
     return dyn?.id ?? null;
   }
 
+  private isEditableTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof HTMLElement)) return false;
+    const tag = target.tagName;
+    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+  }
+
   private onKeyDown = (e: KeyboardEvent) => {
-    if (!isPhysicalKeyboardEvent(e)) return;
+    if (!isPhysicalKeyboardEvent(e) || this.isEditableTarget(e.target)) return;
     if (e.code) this.keys.add(e.code);
     if (e.key) this.keys.add(e.key.toLowerCase());
   };
 
   private onKeyUp = (e: KeyboardEvent) => {
+    if (this.isEditableTarget(e.target)) return;
     if (e.code) this.keys.delete(e.code);
     if (e.key) this.keys.delete(e.key.toLowerCase());
   };
@@ -384,6 +392,7 @@ export class StandaloneRuntime {
   start() {
     if (this.disposed) return;
     this.engineCore.startSession(this.project.id);
+    spatialAudioSystem.start();
     this.lastAt = performance.now();
     const tick = () => {
       if (this.disposed) return;
@@ -550,6 +559,7 @@ export class StandaloneRuntime {
       },
       isColliding: (id, otherId) => this.runtime.physics.isColliding(id, otherId),
       isGrounded: (id) => Boolean(this.runtime.physics.getBody(id)?.grounded),
+      getTerrainHeightAt: (x, z) => this.sampleWorldGroundHeight(x, z),
       raycast: (origin, direction, maxDistance, excludeId) => {
         const hit = this.runtime.physics.raycast(origin, direction, maxDistance, excludeId);
         if (!hit) return null;
@@ -601,6 +611,9 @@ export class StandaloneRuntime {
       },
       setPostBloom: (patch) => {
         this.bpBloomOverride = patch;
+      },
+      setPostFx: (patch) => {
+        this.bpPostFxOverride = { ...(this.bpPostFxOverride ?? {}), ...patch };
       },
       setExposure: (exposure) => {
         this.bpExposureOverride = Math.max(0.05, Math.min(8, exposure));
@@ -887,26 +900,30 @@ export class StandaloneRuntime {
     const ren = useSettings.getState().rendering;
     const compatOff = detectSoftwareGl() || ren.rendererBackend === 'compatibility';
     const fallbackAa: 'off' | 'fxaa' | 'smaa' = ren.aaMode ?? (ren.fxaaEnabled ? 'fxaa' : 'off');
-    const effAa: 'off' | 'fxaa' | 'smaa' = basePost?.aaMode ?? (basePost?.fxaaEnabled === false ? 'off' : fallbackAa);
+    const effAa: 'off' | 'fxaa' | 'smaa' =
+      this.bpPostFxOverride?.fxaaEnabled === false
+        ? 'off'
+        : this.bpPostFxOverride?.aaMode ?? basePost?.aaMode ?? (basePost?.fxaaEnabled === false ? 'off' : fallbackAa);
     const effTone =
+      this.bpPostFxOverride?.toneMapping ??
       basePost?.toneMapping ??
       (ren.toneMapping === 'agx' || ren.toneMapping === 'reinhard' || ren.toneMapping === 'linear' ? ren.toneMapping : 'aces');
     const effectivePost: PostProcessingSettings = {
-      bloomEnabled: this.bpBloomOverride?.enabled ?? basePost?.bloomEnabled ?? ren.bloomEnabled,
-      bloomStrength: this.bpBloomOverride?.strength ?? basePost?.bloomStrength ?? 0.22,
-      bloomRadius: basePost?.bloomRadius ?? 0.35,
-      bloomThreshold: this.bpBloomOverride?.threshold ?? basePost?.bloomThreshold ?? 1.05,
+      bloomEnabled: this.bpBloomOverride?.enabled ?? this.bpPostFxOverride?.bloomEnabled ?? basePost?.bloomEnabled ?? ren.bloomEnabled,
+      bloomStrength: this.bpBloomOverride?.strength ?? this.bpPostFxOverride?.bloomStrength ?? basePost?.bloomStrength ?? 0.22,
+      bloomRadius: this.bpPostFxOverride?.bloomRadius ?? basePost?.bloomRadius ?? 0.35,
+      bloomThreshold: this.bpBloomOverride?.threshold ?? this.bpPostFxOverride?.bloomThreshold ?? basePost?.bloomThreshold ?? 1.05,
       toneMapping: effTone,
-      exposureBoost: this.bpExposureOverride ?? basePost?.exposureBoost ?? 1,
-      fxaaEnabled: effAa !== 'off',
+      exposureBoost: this.bpExposureOverride ?? this.bpPostFxOverride?.exposureBoost ?? basePost?.exposureBoost ?? 1,
+      fxaaEnabled: this.bpPostFxOverride?.fxaaEnabled ?? (effAa !== 'off'),
       aaMode: effAa,
-      ssaoEnabled: !compatOff && (basePost?.ssaoEnabled ?? ren.ssaoEnabled),
-      ssaoIntensity: basePost?.ssaoIntensity ?? ren.ssaoIntensity ?? 0.35,
-      ssaoRadius: basePost?.ssaoRadius ?? 0.48,
-      vignetteStrength: basePost?.vignetteStrength ?? 0,
-      contrastBoost: basePost?.contrastBoost ?? 1.04,
-      saturationBoost: basePost?.saturationBoost ?? 1.06,
-      chromaticAberration: basePost?.chromaticAberration ?? 0,
+      ssaoEnabled: !compatOff && (this.bpPostFxOverride?.ssaoEnabled ?? basePost?.ssaoEnabled ?? ren.ssaoEnabled),
+      ssaoIntensity: this.bpPostFxOverride?.ssaoIntensity ?? basePost?.ssaoIntensity ?? ren.ssaoIntensity ?? 0.35,
+      ssaoRadius: this.bpPostFxOverride?.ssaoRadius ?? basePost?.ssaoRadius ?? 0.48,
+      vignetteStrength: this.bpPostFxOverride?.vignetteStrength ?? basePost?.vignetteStrength ?? 0,
+      contrastBoost: this.bpPostFxOverride?.contrastBoost ?? basePost?.contrastBoost ?? 1.04,
+      saturationBoost: this.bpPostFxOverride?.saturationBoost ?? basePost?.saturationBoost ?? 1.06,
+      chromaticAberration: this.bpPostFxOverride?.chromaticAberration ?? basePost?.chromaticAberration ?? 0,
     };
 
     this.postPipeline.applyToneMapping(effectivePost, this.runtime.globalExposure);
@@ -945,10 +962,16 @@ export class StandaloneRuntime {
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', this.onKeyDown);
       window.removeEventListener('keyup', this.onKeyUp);
+      window.removeEventListener('blur', this.onBlur);
     }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    spatialAudioSystem.stop();
     this.bpCameraOverrideId = null;
     this.bpActionOverride = null;
     this.bpBloomOverride = null;
+    this.bpPostFxOverride = null;
     this.bpExposureOverride = null;
     this.shakeTimeLeft = 0;
     clearAllMobileControls();

@@ -284,3 +284,40 @@ export function isHudObject(project: Project | null | undefined, obj: SceneObjec
   const hudScene = resolveHudScene(project);
   return Boolean(hudScene && hudScene.objects.some((o) => o.id === obj.id));
 }
+
+export function buildHudHierarchyLookup(
+  project: Project | null | undefined,
+  hudObjects: SceneObject[],
+): Map<string, SceneObject> {
+  const byId = new Map<string, SceneObject>();
+  if (project) {
+    const hudScene = resolveHudScene(project);
+    if (hudScene) {
+      for (const o of hudScene.objects) byId.set(o.id, o);
+    }
+    for (const o of project.objects) byId.set(o.id, o);
+  }
+  for (const o of hudObjects) byId.set(o.id, o);
+  return byId;
+}
+
+export function isUi2DVisibleInHierarchy(
+  obj: SceneObject,
+  lookup: Map<string, SceneObject>,
+  collectionVisibility: Map<string, boolean>,
+  getVisibilityOverride?: (id: string) => boolean | undefined,
+): boolean {
+  const visited = new Set<string>();
+  let cur: SceneObject | undefined = obj;
+  while (cur) {
+    if (visited.has(cur.id)) break;
+    visited.add(cur.id);
+    if (!(collectionVisibility.get(cur.collectionId) ?? true)) return false;
+    const ov = getVisibilityOverride ? getVisibilityOverride(cur.id) : undefined;
+    const selfVisible = ov !== undefined ? ov : cur.visible !== false;
+    if (!selfVisible) return false;
+    cur = cur.parentId ? lookup.get(cur.parentId) : undefined;
+  }
+  return true;
+}
+

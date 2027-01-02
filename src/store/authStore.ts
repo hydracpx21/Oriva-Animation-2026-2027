@@ -13,6 +13,8 @@ import {
   updateLocalPassword,
   verifyLocalAccount,
 } from '../auth/localAuth';
+import { useSyncStore } from '../storage/syncStore';
+import { hydrateSettingsFromServer } from '../settings/settingsStore';
 
 export interface AuthUser {
   id: string;
@@ -91,6 +93,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const data = (await res.json()) as { user: AuthUser | null };
       const user = data.user ?? null;
       set(user ? { user, checked: true } : { user: null, token: null, checked: true });
+      useSyncStore.getState().bindUser(user?.id ?? null);
+      if (user) void hydrateSettingsFromServer();
       return user;
     } catch {
       set({ checked: true });
@@ -132,6 +136,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (res.ok && data.user) {
         await syncLocalAccountCredentials(data.user, password);
         set({ user: data.user, token: data.token ?? null, mode: 'server', checked: true, loading: false, error: null });
+        useSyncStore.getState().bindUser(data.user.id);
+        void hydrateSettingsFromServer();
         return true;
       }
 
@@ -162,6 +168,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             if (regRes.ok && regData.user) {
               await syncLocalAccountCredentials(regData.user, password);
               set({ user: regData.user, token: regData.token ?? null, mode: 'server', checked: true, loading: false, error: null });
+              useSyncStore.getState().bindUser(regData.user.id);
+              void hydrateSettingsFromServer();
               return true;
             }
             if (regRes.status === 409) {
@@ -248,6 +256,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       await syncLocalAccountCredentials(data.user, password);
       set({ user: data.user, token: data.token ?? null, mode: 'server', checked: true, loading: false, error: null });
+      useSyncStore.getState().bindUser(data.user.id);
+      void hydrateSettingsFromServer();
       return true;
     } catch {
       set({ loading: false, error: 'Falha de conexão com o servidor de autenticação.' });
@@ -410,5 +420,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       // Clear local session regardless of network hiccup
     }
     set({ user: null, token: null, mode: initialMode, error: null });
+    useSyncStore.getState().bindUser(null);
   },
 }));

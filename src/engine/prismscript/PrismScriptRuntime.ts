@@ -341,6 +341,7 @@ export class PrismScriptRuntime {
   private keyDownListener: ((e: KeyboardEvent) => void) | null = null;
   private keyUpListener: ((e: KeyboardEvent) => void) | null = null;
   private unsubscribes: Array<() => void> = [];
+  private netRpcUnsubs: Array<() => void> = [];
 
   constructor() {
     this.bindEngineEvents();
@@ -1208,7 +1209,31 @@ export class PrismScriptRuntime {
     }, true);
 
     vm.defineGlobal('Net', {
+      CreateRoom: (opts?: Record<string, unknown>) => multiplayerSystem.createAndJoinRoom(opts ?? {}),
+      JoinRoom: (code: string, opts?: Record<string, unknown>) => multiplayerSystem.joinRoom(String(code), opts as any),
+      LeaveRoom: () => multiplayerSystem.leave(),
+      ListRooms: () => multiplayerSystem.listRooms(),
+      GetRoomInfo: () => multiplayerSystem.getRoomInfo(),
+      GetPlayers: () => multiplayerSystem.getAllPlayers(),
+      GetRemotePlayers: (origin?: [number, number, number]) => multiplayerSystem.getRemotePlayers(origin),
+      GetPlayerId: () => multiplayerSystem.getPlayerId(),
+      SetLocalState: (patch: Record<string, unknown>) => {
+        if (patch && typeof patch === 'object') multiplayerSystem.queueLocalState(patch as any);
+      },
       SendRpc: (type: string, payload?: unknown) => multiplayerSystem.sendRpc(String(type), payload),
+      OnEvent: (type: string, fn: PsValue) => {
+        const cb = vm.toJsCallable(fn);
+        if (!cb) return () => {};
+        const unsub = multiplayerSystem.registerRpc(String(type), (fromId, payload, roomCode) => {
+          try {
+            cb(fromId, payload, roomCode);
+          } catch (err) {
+            this.pushLog('runtime', 'Net', runContext, 'error', err instanceof Error ? err.message : String(err));
+          }
+        });
+        this.netRpcUnsubs.push(unsub);
+        return unsub;
+      },
       SyncEntity: (id: string, kind: string, state: Record<string, unknown>) =>
         multiplayerSystem.syncEntity(String(id), String(kind), state),
       GetEntities: () => multiplayerSystem.getReplicatedEntities(),
@@ -1252,6 +1277,9 @@ export class PrismScriptRuntime {
     }, true);
 
     vm.defineGlobal('SpatialAudio', {
+      Start: () => spatialAudioSystem.start(),
+      Stop: () => spatialAudioSystem.stop(),
+      IsRunning: () => spatialAudioSystem.isRunning(),
       PlayPing: (x: number, y: number, z: number, freq = 440, dur = 0.25, vol = 0.35) =>
         spatialAudioSystem.playOneShot([Number(x) || 0, Number(y) || 0, Number(z) || 0], Number(freq) || 440, Number(dur) || 0.25, Number(vol) || 0.35),
       SetReverb: (preset: string) => spatialAudioSystem.setReverbPreset(preset as ReverbPreset),
@@ -1886,6 +1914,8 @@ export class PrismScriptRuntime {
     this.serverRemoteHandlers.clear();
     this.clientRemoteHandlers.clear();
     this.customEventHandlers.clear();
+    for (const unsub of this.netRpcUnsubs) unsub();
+    this.netRpcUnsubs = [];
     this.pendingToServer = [];
     this.pendingToClient = [];
     this.collisionQueue = [];

@@ -484,18 +484,18 @@ export async function syncProjectToDisk(
   project: Project,
   thumbnail?: string,
   icon?: string,
-): Promise<{ manifest: OrviaProjectManifest; entries: OrviaFsEntry[] }> {
-  const localSync = async () => {
+): Promise<{ manifest: OrviaProjectManifest; entries: OrviaFsEntry[]; offlineFallback?: boolean }> {
+  const localSync = async (offlineFallback = false) => {
     const existing = await getLocalFsRecord(project.id);
     const next = materializeLocalProject(project, existing);
     await putLocalFsRecord(next);
     const entries = buildLocalTree(next);
     emitTree(project.id, entries);
-    return { manifest: next.manifest, entries };
+    return { manifest: next.manifest, entries, offlineFallback };
   };
 
   if (isStandaloneApp()) {
-    return localSync();
+    return localSync(true);
   }
 
   try {
@@ -507,13 +507,13 @@ export async function syncProjectToDisk(
     });
     const data = await parseJson<{ manifest: OrviaProjectManifest; entries: OrviaFsEntry[] }>(res);
     // Keep local IndexedDB mirror updated too
-    void localSync().catch(() => {});
+    void localSync(false).catch(() => {});
     emitTree(project.id, data.entries);
-    return data;
+    return { ...data, offlineFallback: false };
   } catch (err) {
-    // Only fall back to IndexedDB on genuine network failures, never mask real server/disk errors.
+    // Only fall back to IndexedDB on genuine network failures, never mask real server/auth errors.
     if (err instanceof TypeError) {
-      return localSync();
+      return localSync(true);
     }
     throw err;
   }

@@ -1461,6 +1461,7 @@ function buildActionsFromClips(
   nodeNameToObjectId: Map<string, ID>,
   boneNameLookup: Map<string, BoneLookupEntry>,
   fps = 30,
+  sourceObjectId: ID | null = null,
 ): ActionData[] {
   const actions: ActionData[] = [];
   for (const clip of clips) {
@@ -1671,6 +1672,7 @@ function buildActionsFromClips(
         frameStart: 0,
         frameEnd: maxFrame,
         loop: true,
+        ...(sourceObjectId ? { sourceObjectId } : {}),
       });
     }
   }
@@ -2206,8 +2208,9 @@ async function buildImportedModel(
   }
   const importAnims = options?.importAnimations !== false;
   const samplingFps = Math.max(12, Math.min(120, Math.round(options?.animSamplingFps ?? 30)));
+  const primarySourceId = objects.find((o) => o.kind === 'armature')?.id ?? objects.find((o) => !o.parentId)?.id ?? null;
   const actions = importAnims && animations.length
-    ? buildActionsFromClips(animations, nodeNameToObjectId, boneNameLookup, samplingFps)
+    ? buildActionsFromClips(animations, nodeNameToObjectId, boneNameLookup, samplingFps, primarySourceId)
     : [];
   return { objects, materials, textures, actions };
 }

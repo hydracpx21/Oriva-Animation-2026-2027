@@ -1067,6 +1067,9 @@ export function getStoredSettingsSnapshot(): StoredSettings {
 let settingsSyncTimer: number | null = null;
 
 async function pushSettingsToDiskNow(stored: StoredSettings): Promise<void> {
+  if (stored.network?.offlineMode) return;
+  const { useAuthStore } = await import('../store/authStore');
+  if (!useAuthStore.getState().user) return;
   const { saveDiskSettings } = await import('../storage/orviaFsClient');
   await saveDiskSettings(stored as unknown as Record<string, unknown>);
 }
@@ -1089,6 +1092,29 @@ export async function flushSettingsToDisk(): Promise<void> {
   const stored = getStoredSettingsSnapshot();
   try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(stored)); } catch { /* ignore */ }
   await pushSettingsToDiskNow(stored);
+}
+
+export async function hydrateSettingsFromServer(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  try {
+    const { useAuthStore } = await import('../store/authStore');
+    if (!useAuthStore.getState().user) return false;
+    const { fetchDiskSettings } = await import('../storage/orviaFsClient');
+    const remote = await fetchDiskSettings<Partial<StoredSettings>>();
+    if (!remote || Object.keys(remote).length === 0) return false;
+    const current = getStoredSettingsSnapshot();
+    const merged = sanitizeLoadedSettings({
+      ...remote,
+      editor: { ...current.editor, ...(remote.editor ?? {}) },
+      network: { ...current.network, ...(remote.network ?? {}) },
+    }, current);
+    applySettings(merged);
+    try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(merged)); } catch { /* ignore */ }
+    useSettings.setState(merged);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function exportSettingsJsonString(): string {
@@ -1231,16 +1257,4 @@ if (typeof window !== 'undefined') {
     const state = useSettings.getState();
     if (state.theme === 'system') applySettings(state);
   });
-
-  // Hydrate persisted engine settings from disk once on startup (if available)
-  void import('../storage/orviaFsClient')
-    .then(({ fetchDiskSettings }) => fetchDiskSettings<Partial<StoredSettings>>())
-    .then((remote) => {
-      if (!remote || Object.keys(remote).length === 0) return;
-      const merged = sanitizeLoadedSettings(remote, getStoredSettingsSnapshot());
-      applySettings(merged);
-      try { localStorage.setItem(STORAGE_KEY_V2, JSON.stringify(merged)); } catch { /* ignore */ }
-      useSettings.setState(merged);
-    })
-    .catch(() => { /* fallback cleanly to localStorage */ });
 }

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type Request, type Response, type Router } from 'express';
-import { getAuthenticatedUser } from './auth.ts';
+import { getAuthenticatedUser, type PublicUser } from './auth.ts';
 
 export interface PrismFsEntry {
   name: string;
@@ -47,8 +47,9 @@ export interface PrismProjectListItem extends PrismProjectManifest {
 
 export type OrviaProjectListItem = PrismProjectListItem;
 
-const DATA_ROOT = path.resolve(process.cwd(), 'data');
+const DATA_ROOT = path.resolve(process.env['DATA_DIR']?.trim() || path.join(process.cwd(), 'data'));
 const PROJECTS_ROOT = path.resolve(DATA_ROOT, 'projects');
+const SETTINGS_DIR = path.resolve(DATA_ROOT, 'settings');
 const SETTINGS_FILE = path.resolve(DATA_ROOT, 'settings.json');
 const PROJECT_CACHE_DIR = '.prism-cache';
 const LEGACY_CACHE_DIR = '.orvia-cache';
@@ -152,6 +153,63 @@ function isValidCsrfOrigin(req: Request): boolean {
 
 function isValidProjectId(raw: string): boolean {
   return /^[a-zA-Z0-9_-]{3,80}$/.test(raw);
+}
+
+function isValidUserId(raw: string): boolean {
+  return /^usr_[a-zA-Z0-9_-]{4,64}$/.test(raw);
+}
+
+function requireAuth(req: Request, res: Response): PublicUser | null {
+  const user = getAuthenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Autenticação necessária. Entre na sua conta para acessar seus projetos.' });
+    return null;
+  }
+  return user;
+}
+
+function getUserSettingsFile(userId: string): string {
+  if (!isValidUserId(userId)) {
+    throw new Error('Identificador de usuário inválido.');
+  }
+  const target = path.resolve(SETTINGS_DIR, `${userId}.json`);
+  if (!target.startsWith(SETTINGS_DIR + path.sep)) {
+    throw new Error('Caminho de configurações inválido.');
+  }
+  return target;
+}
+
+function resolveAuthorizedProject(
+  req: Request,
+  res: Response,
+  rawProjectId: string,
+  options?: { allowCreate?: boolean },
+): { user: PublicUser; projectId: string; projectDir: string } | null {
+  const user = requireAuth(req, res);
+  if (!user) return null;
+  const projectId = String(rawProjectId ?? '');
+  let projectDir: string;
+  try {
+    projectDir = getProjectDir(projectId);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'Identificador de projeto inválido.' });
+    return null;
+  }
+  if (fs.existsSync(projectDir)) {
+    const manifest = readManifestFromDir(projectDir);
+    if (manifest?.ownerId) {
+      if (manifest.ownerId !== user.id) {
+        res.status(403).json({ error: 'Acesso negado: este projeto pertence a outra conta.' });
+        return null;
+      }
+    } else if (!options?.allowCreate || manifest !== null) {
+      res.status(403).json({ error: 'Acesso negado: projeto sem vínculo com a conta autenticada.' });
+      return null;
+    }
+  } else if (!options?.allowCreate) {
+    return { user, projectId, projectDir };
+  }
+  return { user, projectId, projectDir };
 }
 
 function getProjectDir(projectId: string): string {
@@ -944,8 +1002,10 @@ export function createProjectsFsRouter(): Router {
     next();
   });
 
-  // List real .prism projects physically stored on disk (promoting legacy manifests to root Projeto.prism)
-  router.get('/', (_req: Request, res: Response) => {
+  // List real .prism projects owned by the authenticated account
+  router.get('/', (req: Request, res: Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
     try {
       if (!fs.existsSync(PROJECTS_ROOT)) {
         res.json({ projects: [] });
@@ -957,7 +1017,7 @@ export function createProjectsFsRouter(): Router {
         const projectDir = path.resolve(PROJECTS_ROOT, entry.name);
         if (!projectDir.startsWith(PROJECTS_ROOT + path.sep)) continue;
         const manifest = promoteManifestToRoot(projectDir);
-        if (!manifest) continue;
+        if (!manifest || manifest.ownerId !== user.id) continue;
         list.push({
           ...manifest,
           id: entry.name,
@@ -976,12 +1036,14 @@ export function createProjectsFsRouter(): Router {
     }
   });
 
-  // Scan & recover all real project folders containing Projeto.prism (or valid backups) on disk
+  // Scan & recover all real project folders owned by the authenticated account
   router.post('/recover', (req: Request, res: Response) => {
     if (!isValidCsrfOrigin(req)) {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const user = requireAuth(req, res);
+    if (!user) return;
     try {
       fs.mkdirSync(PROJECTS_ROOT, { recursive: true });
       const list: PrismProjectListItem[] = [];
@@ -989,14 +1051,16 @@ export function createProjectsFsRouter(): Router {
       let recoveredCount = 0;
       for (const entry of fs.readdirSync(PROJECTS_ROOT, { withFileTypes: true })) {
         if (!entry.isDirectory() || !isValidProjectId(entry.name)) continue;
-        totalScanned += 1;
         const projectDir = path.resolve(PROJECTS_ROOT, entry.name);
         if (!projectDir.startsWith(PROJECTS_ROOT + path.sep)) continue;
+        const existingManifest = readManifestFromDir(projectDir);
+        if (!existingManifest || existingManifest.ownerId !== user.id) continue;
+        totalScanned += 1;
         const loaded = loadProjectSnapshotWithRecovery(projectDir, entry.name);
         if (!loaded) continue;
         if (loaded.recovered) recoveredCount += 1;
         const manifest = loaded.manifest ?? promoteManifestToRoot(projectDir);
-        if (!manifest) continue;
+        if (!manifest || manifest.ownerId !== user.id) continue;
         list.push({
           ...manifest,
           id: entry.name,
@@ -1018,9 +1082,10 @@ export function createProjectsFsRouter(): Router {
 
   // Real-time SSE file watcher stream for a project directory
   router.get('/:id/watch', (req: Request, res: Response) => {
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectId = String(req.params.id ?? '');
-      const projectDir = getProjectDir(projectId);
+      const { projectId, projectDir } = auth;
       const existingChannel = watchChannels.get(projectId);
       if (existingChannel && existingChannel.clients.size >= MAX_WATCH_CLIENTS_PER_PROJECT) {
         res.status(429).json({ error: 'Limite de conexões de monitoramento atingido para este projeto.' });
@@ -1067,9 +1132,10 @@ export function createProjectsFsRouter(): Router {
 
   // Load full saved project JSON from disk (with automatic backup/manifest recovery)
   router.get('/:id', (req: Request, res: Response) => {
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectId = String(req.params.id ?? '');
-      const projectDir = getProjectDir(projectId);
+      const { projectId, projectDir } = auth;
       if (!fs.existsSync(projectDir)) {
         res.status(404).json({ error: 'Projeto não encontrado no disco.' });
         return;
@@ -1098,19 +1164,19 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''), { allowCreate: true });
+    if (!auth) return;
     try {
-      const projectId = String(req.params.id ?? '');
-      const projectDir = getProjectDir(projectId);
+      const { user, projectId, projectDir } = auth;
       const body = req.body as { project?: Record<string, unknown>; thumbnail?: string; icon?: string };
       if (!body?.project || typeof body.project !== 'object') {
         res.status(400).json({ error: 'Dados do projeto não fornecidos.' });
         return;
       }
-      const user = getAuthenticatedUser(req);
       const manifest = materializeProject(
         projectDir,
         { ...body.project, id: projectId },
-        { thumbnail: body.thumbnail, icon: body.icon, ownerId: user?.id ?? null },
+        { thumbnail: body.thumbnail, icon: body.icon, ownerId: user.id },
       );
       const entries = broadcastProjectTree(projectId, projectDir, MANIFEST_FILE_NAME);
       res.json({ manifest, entries });
@@ -1121,9 +1187,10 @@ export function createProjectsFsRouter(): Router {
 
   // Return real recursive directory tree from disk
   router.get('/:id/tree', (req: Request, res: Response) => {
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectId = String(req.params.id ?? '');
-      const projectDir = getProjectDir(projectId);
+      const { projectId, projectDir } = auth;
       if (!fs.existsSync(projectDir)) {
         res.json({ exists: false, projectId, entries: [] });
         return;
@@ -1142,8 +1209,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const rawPath = String(req.body?.path ?? '').trim();
       const target = resolveInsideProject(projectDir, rawPath);
       if (isProtectedPath(projectDir, target)) {
@@ -1180,8 +1249,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const rawName = String(req.body?.name ?? '').trim();
       const dataUrl = String(req.body?.dataUrl ?? '');
       const folder = String(req.body?.folder ?? '').trim();
@@ -1231,8 +1302,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const rawPath = String(req.body?.path ?? '').trim();
       const dataUrl = String(req.body?.dataUrl ?? '');
       if (!rawPath) {
@@ -1269,8 +1342,10 @@ export function createProjectsFsRouter(): Router {
 
   // Serve raw binary/asset bytes directly from disk for thumbnails & previews
   router.get('/:id/raw', (req: Request, res: Response) => {
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const rawPath = String(req.query.path ?? '');
       const target = resolveInsideProject(projectDir, rawPath);
       if (isProtectedPath(projectDir, target)) {
@@ -1308,8 +1383,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const rawPath = String(req.body?.path ?? '').trim();
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
       const target = resolveInsideProject(projectDir, rawPath);
@@ -1334,8 +1411,10 @@ export function createProjectsFsRouter(): Router {
 
   // Read real file contents from disk
   router.get('/:id/file', (req: Request, res: Response) => {
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const rawPath = String(req.query.path ?? '');
       const target = resolveInsideProject(projectDir, rawPath);
       if (isProtectedPath(projectDir, target)) {
@@ -1384,8 +1463,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const rawPath = String(req.body?.path ?? '').trim();
       const content = typeof req.body?.content === 'string' ? req.body.content : '';
       const target = resolveInsideProject(projectDir, rawPath);
@@ -1410,8 +1491,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const from = resolveInsideProject(projectDir, String(req.body?.path ?? ''));
       if (isProtectedPath(projectDir, from)) {
         res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
@@ -1452,8 +1535,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const from = resolveInsideProject(projectDir, String(req.body?.fromPath ?? ''));
       if (isProtectedPath(projectDir, from)) {
         res.status(403).json({ error: 'Projeto.prism está bloqueado permanentemente pelo sistema e não pode ser acessado.' });
@@ -1507,8 +1592,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectDir = getProjectDir(String(req.params.id ?? ''));
+      const { projectDir } = auth;
       const target = resolveInsideProject(projectDir, String(req.query.path ?? ''));
       if (isProtectedPath(projectDir, target)) {
         res.status(403).json({ error: 'Projeto.prism não pode ser excluído.' });
@@ -1535,9 +1622,10 @@ export function createProjectsFsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const auth = resolveAuthorizedProject(req, res, String(req.params.id ?? ''));
+    if (!auth) return;
     try {
-      const projectId = String(req.params.id ?? '');
-      const projectDir = getProjectDir(projectId);
+      const { projectId, projectDir } = auth;
       if (fs.existsSync(projectDir)) {
         fs.rmSync(projectDir, { recursive: true, force: true });
       }
@@ -1581,6 +1669,27 @@ function sanitizeEngineSettings(raw: unknown): Record<string, unknown> {
   if (typeof input.reduceMotion === 'boolean') {
     out.reduceMotion = input.reduceMotion;
   }
+  if (input.editor && typeof input.editor === 'object') {
+    const ed = input.editor as Record<string, unknown>;
+    const uiScale = Number(ed.uiScale);
+    if (Number.isFinite(uiScale)) {
+      out.editor = { uiScale: Math.max(0.85, Math.min(1.25, uiScale)) };
+    }
+  }
+  if (input.network && typeof input.network === 'object') {
+    const net = input.network as Record<string, unknown>;
+    const netOut: Record<string, unknown> = {};
+    const timeout = Number(net.requestTimeoutMs);
+    if (Number.isFinite(timeout)) {
+      netOut.requestTimeoutMs = Math.max(2000, Math.min(30000, Math.round(timeout)));
+    }
+    if (typeof net.autoReconnectCollab === 'boolean') netOut.autoReconnectCollab = net.autoReconnectCollab;
+    if (typeof net.offlineMode === 'boolean') netOut.offlineMode = net.offlineMode;
+    if (typeof net.collabServerUrl === 'string') {
+      netOut.collabServerUrl = net.collabServerUrl.trim().slice(0, 240);
+    }
+    if (Object.keys(netOut).length > 0) out.network = netOut;
+  }
   return out;
 }
 
@@ -1591,13 +1700,25 @@ export function createSettingsRouter(): Router {
     next();
   });
 
-  router.get('/', (_req: Request, res: Response) => {
+  router.get('/', (req: Request, res: Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
     try {
-      if (!fs.existsSync(SETTINGS_FILE)) {
+      const userFile = getUserSettingsFile(user.id);
+      const sourceFile = fs.existsSync(userFile) ? userFile : (fs.existsSync(SETTINGS_FILE) ? SETTINGS_FILE : null);
+      if (!sourceFile) {
         res.json({ settings: null });
         return;
       }
-      const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) as {
+      // Do not share legacy global settings file across multiple accounts once user-scoped settings exist.
+      if (sourceFile === SETTINGS_FILE && fs.existsSync(SETTINGS_DIR)) {
+        const existingFiles = fs.readdirSync(SETTINGS_DIR).filter((f) => f.endsWith('.json'));
+        if (existingFiles.length > 0) {
+          res.json({ settings: null });
+          return;
+        }
+      }
+      const parsed = JSON.parse(fs.readFileSync(sourceFile, 'utf8')) as {
         settings?: unknown;
         updatedAt?: number;
       };
@@ -1615,10 +1736,14 @@ export function createSettingsRouter(): Router {
       res.status(403).json({ error: 'Origem inválida.' });
       return;
     }
+    const user = requireAuth(req, res);
+    if (!user) return;
     try {
+      const userFile = getUserSettingsFile(user.id);
+      fs.mkdirSync(SETTINGS_DIR, { recursive: true });
       const sanitized = sanitizeEngineSettings(req.body?.settings ?? req.body);
       const updatedAt = Date.now();
-      writeFileAtomic(SETTINGS_FILE, JSON.stringify({ settings: sanitized, updatedAt }, null, 2));
+      writeFileAtomic(userFile, JSON.stringify({ settings: sanitized, updatedAt }, null, 2));
       res.json({ ok: true, settings: sanitized, updatedAt });
     } catch (err) {
       res.status(500).json({ error: err instanceof Error ? err.message : 'Erro ao salvar configurações.' });

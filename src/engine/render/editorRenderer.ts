@@ -16,7 +16,7 @@ import { PrismScriptRuntime, type PsDebugSnapshot } from '../prismscript/PrismSc
 import { audioEngine } from '../audio/audioEngine';
 import { composeFrameToCanvas, hasActiveCompositor, preloadCompositorImages } from './compositorRender';
 import { computeAdaptiveUiFrame, resolveUi2DRect, UI2D_CONTAINER_SET } from '../scene/ui2dSync';
-import { resolveHudSourceObjects } from '../scene/modeIsolation';
+import { buildHudHierarchyLookup, isUi2DVisibleInHierarchy, resolveHudSourceObjects } from '../scene/modeIsolation';
 import { renderUi2DToCanvas } from './ui2dTexture';
 import { PostPipeline, detectSoftwareGl } from './PostPipeline';
 import { engineProfiler } from '../core/Profiler';
@@ -3288,8 +3288,12 @@ export class EditorRenderer {
     const comp = this.project?.compositor;
     const hasComp = Boolean(comp && hasActiveCompositor(comp));
     const hudData = resolveHudSourceObjects(this.project);
+    const hudLookup = buildHudHierarchyLookup(this.project, hudData.objects);
     const uiNodes = hudData.objects.filter(
-      (o) => Boolean(o.ui2d) && o.visible && (hudData.collectionVisibility.get(o.collectionId) ?? true) && !isMobileOnlyUiKind(o.ui2d?.kind),
+      (o) =>
+        Boolean(o.ui2d) &&
+        !isMobileOnlyUiKind(o.ui2d?.kind) &&
+        isUi2DVisibleInHierarchy(o, hudLookup, hudData.collectionVisibility),
     );
     if (!hasComp && uiNodes.length === 0) return glCanvas;
 
@@ -3397,8 +3401,12 @@ export class EditorRenderer {
     };
     await this.runtime.waitForAssets();
     const hudCheck = resolveHudSourceObjects(this.project);
+    const hudCheckLookup = buildHudHierarchyLookup(this.project, hudCheck.objects);
     const hasUiOverlay = hudCheck.objects.some(
-      (o) => Boolean(o.ui2d) && o.visible && (hudCheck.collectionVisibility.get(o.collectionId) ?? true) && !isMobileOnlyUiKind(o.ui2d?.kind),
+      (o) =>
+        Boolean(o.ui2d) &&
+        !isMobileOnlyUiKind(o.ui2d?.kind) &&
+        isUi2DVisibleInHierarchy(o, hudCheckLookup, hudCheck.collectionVisibility),
     );
     const useComp = Boolean((this.project?.compositor && hasActiveCompositor(this.project.compositor)) || hasUiOverlay);
     if (this.project?.compositor && hasActiveCompositor(this.project.compositor)) {

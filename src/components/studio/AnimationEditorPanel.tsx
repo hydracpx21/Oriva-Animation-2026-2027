@@ -6,6 +6,7 @@ import { useClock } from '../../store/useClock';
 import { boneLabel } from '../../engine/rig/humanoid';
 import { channelLabel, evaluateTrack, setKeyframe } from '../../engine/anim/anim';
 import { getModelHierarchyRoot, getModelSubtree } from '../../engine/scene/modelHierarchy';
+import { resolveModelAnimationInfo } from '../../engine/anim/modelAnimations';
 import { filterObjectsForMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
 import type { BoneData, Interpolation, Keyframe, SceneObject, Track, Vec3 } from '../../types';
 import { SelectField } from '../ui/controls';
@@ -613,10 +614,8 @@ export function AnimationEditorPanel() {
   const rigActions = useMemo(() => {
     if (!project) return [];
     if (!targetObj) return project.actions;
-    const subtreeIds = new Set(getModelSubtree(project.objects, targetObj.id).map((o) => o.id));
-    subtreeIds.add(targetObj.id);
-    const matching = project.actions.filter((a) => a.tracks.some((t) => subtreeIds.has(t.targetId)));
-    return matching.length > 0 ? matching : project.actions;
+    const info = resolveModelAnimationInfo(project, [targetObj.id]);
+    return info.clips.length > 0 ? info.clips : project.actions;
   }, [project, targetObj]);
 
   const charCfg = targetObj?.character;
@@ -932,12 +931,14 @@ fn Update(dt: number) {
                   role="tab"
                   aria-selected={isCur}
                   className={`animed-clip-tab${isCur ? ' active' : ''}`}
+                  title={clip.extractedFromActionId ? 'Cópia extraída para edição (original preservada)' : 'Animação original do modelo'}
                   onClick={() => {
                     setActiveAction(clip.id);
                     clock.setFrame(clip.frameStart ?? 0);
                   }}
                 >
                   <span className="animed-clip-name">{clip.name}</span>
+                  {clip.extractedFromActionId && <span className="animed-clip-badge">ED</span>}
                   <span className="animed-clip-dur">{frames}f</span>
                 </button>
               );

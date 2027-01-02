@@ -9,7 +9,9 @@ import { ProjectFilesPanel } from './ProjectFilesPanel';
 import { ViewportHeaderBar } from './ViewportHeaderBar';
 import { Viewport } from './Viewport';
 import { Inspector } from './Inspector';
-import { BottomDock } from './BottomDock';
+import { BottomDock, BottomDockPeekBar } from './BottomDock';
+import { AnimDragOverlay, ModelAnimDragStrip } from './ModelAnimDragStrip';
+import { useAnimDrag } from '../../engine/anim/modelAnimations';
 import { NodeEditor } from './NodeEditor';
 import { PlayRunnerChrome, type PlayRunnerAspect, type PlayRunnerWindowMode } from './PlayRunnerChrome';
 import { RenderDialog } from './RenderDialog';
@@ -89,10 +91,12 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
   const [runnerWindowMode, setRunnerWindowMode] = useState<PlayRunnerWindowMode>('windowed');
   const [runnerAspect, setRunnerAspect] = useState<PlayRunnerAspect>('free');
   const { isFullscreen: editorFullscreen, toggleFullscreen } = useFullscreenEditor(false);
+  const animDragActive = useAnimDrag((s) => s.active);
+  const animDragOver = useAnimDrag((s) => s.overDropzone);
   useEffect(() => {
     const onOpenDock = (e: Event) => {
       const tab = (e as CustomEvent<{ tab?: string }>).detail?.tab;
-      if (tab && ['console', 'profiler', 'systems', 'audio', 'anim', 'shader'].includes(tab)) {
+      if (tab && ['console', 'profiler', 'audio', 'anim', 'shader'].includes(tab)) {
         useStudio.getState().setBottomTab(tab as any);
       }
       setDockMode('open');
@@ -329,11 +333,12 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
             }}
           />
           <div
+            data-anim-dropzone={!isPlayingUi && workspace !== 'nodes' ? 'true' : undefined}
             className={`studio-center-stage${
               isPlayingUi
                 ? ` is-isolated-runner mode-${runnerWindowMode} aspect-${runnerAspect === '16:9' ? '16x9' : runnerAspect === '9:16' ? '9x16' : 'free'}`
                 : ''
-            }`}
+            }${animDragActive && animDragOver ? ' is-anim-drop-active' : ''}`}
           >
             {isPlayingUi && (
               <PlayRunnerChrome
@@ -350,14 +355,35 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
                 <Viewport />
               )}
             </div>
+            {!isPlayingUi && !screenMode && workspace !== 'nodes' && (
+              <ModelAnimDragStrip
+                dockOpen={dockMode === 'open'}
+                onNotify={(msg) => show(msg, { title: 'Animação', variant: 'success' })}
+              />
+            )}
+            {animDragActive && !isPlayingUi && workspace !== 'nodes' && (
+              <div className={`vp-anim-drop-overlay${animDragOver ? ' is-ready' : ''}`} aria-hidden="true">
+                <PrismIcons.Filmstrip size={20} />
+                <span>{animDragOver ? 'Solte para extrair para Animação' : 'Arraste até aqui para extrair'}</span>
+              </div>
+            )}
           </div>
-          {workspace !== 'nodes' && dockMode !== 'closed' && (
-            <BottomDock
-              minimized={dockMode === 'minimized'}
-              onMinimize={() => setDockMode('minimized')}
-              onExpand={() => setDockMode('open')}
-              onClose={() => setDockMode('closed')}
-            />
+          {workspace !== 'nodes' && !isPlayingUi && (
+            dockMode === 'closed' ? (
+              <BottomDockPeekBar
+                onOpenTab={(tab) => {
+                  useStudio.getState().setBottomTab(tab);
+                  setDockMode('open');
+                }}
+              />
+            ) : (
+              <BottomDock
+                minimized={dockMode === 'minimized'}
+                onMinimize={() => setDockMode('minimized')}
+                onExpand={() => setDockMode('open')}
+                onClose={() => setDockMode('closed')}
+              />
+            )
           )}
         </div>
 
@@ -526,6 +552,7 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
           </div>
         </Modal>
       )}
+      <AnimDragOverlay />
       <Toast message={message} />
     </div>
   );

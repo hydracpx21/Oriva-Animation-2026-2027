@@ -7,6 +7,8 @@ import { syncUi2DToTransform, UI2D_DEFAULT_VIEW } from '../engine/scene/ui2dSync
 import { deleteDiskProject, fetchDiskProjects, loadDiskProject, syncProjectToDisk } from './orviaFsClient';
 import { isStandaloneApp } from '../lib/appRuntime';
 import { notify } from '../store/toastStore';
+import { useAuthStore } from '../store/authStore';
+import { useSyncStore } from './syncStore';
 
 const DB_NAME = 'over-studio-animation';
 const DB_VERSION = 1;
@@ -169,6 +171,7 @@ export async function saveProject(project: Project, thumbnail?: string, icon?: s
   const nextThumb = thumbnail ?? existing?.thumb ?? '';
   const nextIcon = icon ?? existing?.icon ?? existing?.meta?.icon ?? '';
   const updatedAt = Date.now();
+  const activeUserId = useAuthStore.getState().user?.id ?? null;
   const projectToSave: Project = { ...project, updatedAt };
   const meta: ProjectMeta = {
     id: projectToSave.id,
@@ -180,18 +183,38 @@ export async function saveProject(project: Project, thumbnail?: string, icon?: s
     storage: 'local',
     objectCount: projectToSave.objects.length,
     engineMode: projectToSave.engineMode === '2d' ? '2d' : '3d',
+    ownerId: activeUserId,
+    pendingSync: false,
   };
   const json = JSON.stringify(projectToSave);
   const record: StoredProject = { id: projectToSave.id, meta, json, thumb: nextThumb, icon: nextIcon };
 
-  // Always persist real .prism project directory, Projeto.prism, full snapshot, and resources on disk.
-  // Propagate real server/disk errors so the UI never fakes a successful save.
-  // The packaged app has no backend, so IndexedDB stays the source of truth there.
+  // Always persist real .prism project directory, Projeto.prism, full snapshot, and resources on server.
+  // Propagate real server/auth errors so the UI never fakes a successful save.
+  // When offline (TypeError), persist locally and queue for automatic cloud sync upon reconnection.
   if (!isStandaloneApp()) {
-    const synced = await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
-    meta.storage = 'disk';
-    meta.path = synced.manifest.diskPath || `data/projects/${projectToSave.id}`;
-    record.meta = meta;
+    useSyncStore.getState().bindUser(activeUserId);
+    useSyncStore.getState().setStatus('syncing');
+    try {
+      const synced = await syncProjectToDisk(projectToSave, nextThumb || undefined, nextIcon || undefined);
+      if (synced.offlineFallback) {
+        meta.storage = 'local';
+        meta.pendingSync = true;
+        useSyncStore.getState().markPending(projectToSave.id, activeUserId);
+        useSyncStore.getState().setStatus('offline', 'Salvo localmente. Será sincronizado quando voltar online.');
+      } else {
+        meta.storage = 'disk';
+        meta.path = synced.manifest.diskPath || `data/projects/${projectToSave.id}`;
+        meta.ownerId = synced.manifest.ownerId ?? activeUserId;
+        meta.pendingSync = false;
+        useSyncStore.getState().clearPending(projectToSave.id, activeUserId);
+        useSyncStore.getState().markSynced(updatedAt);
+      }
+      record.meta = meta;
+    } catch (err) {
+      useSyncStore.getState().setStatus('error', err instanceof Error ? err.message : 'Falha ao sincronizar projeto.');
+      throw err;
+    }
   }
 
   await tx('projects', 'readwrite', (s) => s.put(record));
@@ -259,6 +282,7 @@ export async function updateProjectAppearance(
   const nextThumb = patch.thumbnail === undefined ? baseThumb : (patch.thumbnail ?? '');
   const nextIcon = patch.icon === undefined ? baseIcon : (patch.icon ?? '');
 
+  const activeUserId = useAuthStore.getState().user?.id ?? baseMeta.ownerId ?? null;
   const meta: ProjectMeta = {
     id: project.id,
     createdAt: baseMeta.createdAt ?? project.createdAt,
@@ -270,14 +294,27 @@ export async function updateProjectAppearance(
     icon: nextIcon || undefined,
     objectCount: project.objects.length,
     engineMode: project.engineMode === '2d' ? '2d' : '3d',
+    ownerId: activeUserId,
+    pendingSync: false,
   };
   const json = JSON.stringify(project);
   const record: StoredProject = { id: project.id, meta, json, thumb: nextThumb, icon: nextIcon };
   if (!isStandaloneApp()) {
+    useSyncStore.getState().bindUser(activeUserId);
     const synced = await syncProjectToDisk(project, nextThumb || undefined, nextIcon || undefined);
-    if (meta.storage !== 'folder') {
-      meta.storage = 'disk';
-      meta.path = synced.manifest.diskPath || `data/projects/${project.id}`;
+    if (synced.offlineFallback) {
+      meta.pendingSync = true;
+      useSyncStore.getState().markPending(project.id, activeUserId);
+      useSyncStore.getState().setStatus('offline', 'Alteração salva localmente; aguardando conexão.');
+    } else {
+      if (meta.storage !== 'folder') {
+        meta.storage = 'disk';
+        meta.path = synced.manifest.diskPath || `data/projects/${project.id}`;
+      }
+      meta.ownerId = synced.manifest.ownerId ?? activeUserId;
+      meta.pendingSync = false;
+      useSyncStore.getState().clearPending(project.id, activeUserId);
+      useSyncStore.getState().markSynced(project.updatedAt);
     }
     record.meta = meta;
   }
@@ -371,20 +408,74 @@ export async function processHdProjectImage(file: File, kind: 'cover' | 'icon'):
   }
 }
 
+function belongsToActiveUser(meta: ProjectMeta, activeUserId: string | null): boolean {
+  if (!activeUserId) return true;
+  // Never leak another account's cached projects when switching users on the same browser.
+  if (meta.ownerId && meta.ownerId !== activeUserId) return false;
+  // Legacy records without ownerId are kept only if explicitly linked to a local folder or pending offline.
+  if (!meta.ownerId) return meta.storage === 'folder' || Boolean(meta.pendingSync);
+  return true;
+}
+
+export async function flushPendingProjects(): Promise<{ pushed: number; failed: number }> {
+  if (isStandaloneApp()) return { pushed: 0, failed: 0 };
+  const activeUserId = useAuthStore.getState().user?.id ?? null;
+  if (!activeUserId) return { pushed: 0, failed: 0 };
+  useSyncStore.getState().bindUser(activeUserId);
+
+  const pendingSet = new Set(useSyncStore.getState().pendingIds);
+  const cachedRecords = await getAll<StoredProject>('projects').catch(() => [] as StoredProject[]);
+  const toPush = cachedRecords.filter(
+    (rec) =>
+      (rec.meta.pendingSync || pendingSet.has(rec.id)) &&
+      (!rec.meta.ownerId || rec.meta.ownerId === activeUserId),
+  );
+
+  let pushed = 0;
+  let failed = 0;
+  for (const rec of toPush) {
+    try {
+      const parsed = normalizeProject(JSON.parse(rec.json));
+      const res = await syncProjectToDisk(parsed, rec.thumb || undefined, rec.icon || undefined);
+      if (res.offlineFallback) {
+        failed += 1;
+        break;
+      }
+      const updatedMeta: ProjectMeta = {
+        ...rec.meta,
+        storage: rec.meta.storage === 'folder' ? 'folder' : 'disk',
+        path: rec.meta.storage === 'folder' ? rec.meta.path : (res.manifest.diskPath || `data/projects/${rec.id}`),
+        ownerId: res.manifest.ownerId ?? activeUserId,
+        pendingSync: false,
+      };
+      await tx('projects', 'readwrite', (s) => s.put({ ...rec, meta: updatedMeta })).catch(() => undefined);
+      useSyncStore.getState().clearPending(rec.id, activeUserId);
+      pushed += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+  return { pushed, failed };
+}
+
 export async function listProjects(): Promise<ProjectMeta[]> {
+  const activeUserId = useAuthStore.getState().user?.id ?? null;
+  useSyncStore.getState().bindUser(activeUserId);
+  const pendingSet = new Set(useSyncStore.getState().pendingIds);
   const cachedRecords = await getAll<StoredProject>('projects').catch(() => [] as StoredProject[]);
   const cachedById = new Map<string, StoredProject>();
   for (const rec of cachedRecords) cachedById.set(rec.id, rec);
 
-  if (!isStandaloneApp()) {
+  if (!isStandaloneApp() && activeUserId) {
     try {
       const diskProjects = await fetchDiskProjects();
       const diskIds = new Set(diskProjects.map((dp) => dp.id));
       const result: ProjectMeta[] = [];
 
-      // Disk is the authoritative source of truth online.
+      // Server disk is the authoritative source of truth for the signed-in account.
       for (const dp of diskProjects) {
         const cached = cachedById.get(dp.id);
+        const isPending = Boolean(cached?.meta?.pendingSync || pendingSet.has(dp.id));
         const diskPath = dp.diskPath || `data/projects/${dp.id}`;
         const meta: ProjectMeta = {
           id: dp.id,
@@ -397,38 +488,87 @@ export async function listProjects(): Promise<ProjectMeta[]> {
           path: cached?.meta?.storage === 'folder' ? cached.meta.path : diskPath,
           objectCount: typeof dp.objectCount === 'number' ? dp.objectCount : (cached?.meta?.objectCount ?? 0),
           engineMode: dp.engineMode === '2d' ? '2d' : '3d',
+          ownerId: dp.ownerId ?? activeUserId,
+          pendingSync: isPending,
         };
         result.push(meta);
       }
 
-      // Keep explicitly connected folder-handle projects if not on server disk,
-      // and prune stale disk-backed ghost entries whose folders were removed externally.
+      // Preserve explicitly connected folder-handle projects AND offline-pending projects owned by this account.
       for (const rec of cachedRecords) {
         if (diskIds.has(rec.id)) continue;
-        if (rec.meta.storage === 'folder') {
+        if (rec.meta.ownerId && rec.meta.ownerId !== activeUserId) continue;
+        const isPending = Boolean(rec.meta.pendingSync || pendingSet.has(rec.id));
+        if (rec.meta.storage === 'folder' || isPending) {
           result.push({
             ...rec.meta,
+            ownerId: rec.meta.ownerId ?? activeUserId,
+            pendingSync: isPending,
             thumbnail: rec.thumb || rec.meta.thumbnail,
             icon: rec.icon || rec.meta.icon,
           });
-        } else {
+        } else if (rec.meta.ownerId === activeUserId) {
+          // Prune stale server-backed cache entries that were removed on another device.
           void tx('projects', 'readwrite', (s) => s.delete(rec.id)).catch(() => undefined);
         }
       }
 
+      useSyncStore.getState().markSynced(Date.now());
       return result.sort((a, b) => b.updatedAt - a.updatedAt);
-    } catch {
-      // Server offline/unreachable: fall back to IndexedDB mirror.
+    } catch (err) {
+      if (err instanceof TypeError) {
+        useSyncStore.getState().setStatus('offline', 'Sem conexão com o servidor. Exibindo projetos locais.');
+      } else {
+        useSyncStore.getState().setStatus('error', err instanceof Error ? err.message : 'Falha ao listar projetos da conta.');
+      }
     }
   }
 
   return cachedRecords
+    .filter((p) => belongsToActiveUser(p.meta, activeUserId))
     .map((p) => ({
       ...p.meta,
+      pendingSync: Boolean(p.meta.pendingSync || pendingSet.has(p.id)),
       thumbnail: p.thumb || p.meta.thumbnail,
       icon: p.icon || p.meta.icon,
     }))
     .sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function syncAllProjectsNow(): Promise<{
+  ok: boolean;
+  pushed: number;
+  projects: ProjectMeta[];
+  error?: string;
+}> {
+  const activeUserId = useAuthStore.getState().user?.id ?? null;
+  if (!activeUserId || isStandaloneApp()) {
+    const projects = await listProjects();
+    return { ok: false, pushed: 0, projects, error: 'Entre na sua conta para sincronizar com a nuvem.' };
+  }
+
+  useSyncStore.getState().bindUser(activeUserId);
+  useSyncStore.getState().setStatus('syncing');
+
+  try {
+    const ping = await useSyncStore.getState().pingServer();
+    if (!ping.online) {
+      const projects = await listProjects();
+      return { ok: false, pushed: 0, projects, error: 'Servidor inacessível no momento.' };
+    }
+
+    const { pushed } = await flushPendingProjects();
+    const { hydrateSettingsFromServer } = await import('../settings/settingsStore');
+    await hydrateSettingsFromServer().catch(() => undefined);
+    const projects = await listProjects();
+    useSyncStore.getState().markSynced(Date.now());
+    return { ok: true, pushed, projects };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Falha ao sincronizar projetos.';
+    useSyncStore.getState().setStatus('error', message);
+    const projects = await listProjects();
+    return { ok: false, pushed: 0, projects, error: message };
+  }
 }
 
 export async function loadProject(id: string): Promise<Project | null> {
@@ -501,9 +641,11 @@ export async function loadProject(id: string): Promise<Project | null> {
 
 export async function deleteProject(id: string): Promise<void> {
   const rec = await tx<StoredProject | undefined>('projects', 'readonly', (s) => s.get(id));
+  const activeUserId = useAuthStore.getState().user?.id ?? null;
   if (!isStandaloneApp()) {
     await deleteDiskProject(id);
   }
+  useSyncStore.getState().clearPending(id, activeUserId);
   await tx('projects', 'readwrite', (s) => s.delete(id));
   if (rec) {
     const dir = await getStorageFolder();

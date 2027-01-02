@@ -172,13 +172,14 @@ export class MultiplayerSystem {
     });
   }
 
-  async joinRoom(code: string, opts?: { playerName?: string; team?: MpPlayer['team']; position?: Vec3 }): Promise<MpRoomSnapshot> {
+  async joinRoom(code: string, opts?: { playerName?: string; playerId?: string; team?: MpPlayer['team']; position?: Vec3 }): Promise<MpRoomSnapshot> {
     this.leave();
     this.localName = opts?.playerName ?? this.localName;
     if (opts?.team) this.localTeam = opts.team;
     const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const res = await multiplayerClient.joinRoom(code, {
       name: this.localName,
+      playerId: opts?.playerId,
       team: this.localTeam,
       position: opts?.position,
     });
@@ -190,6 +191,10 @@ export class MultiplayerSystem {
     for (const p of res.room.players) {
       this.players.set(p.id, p);
       this.pushSnapshot(p);
+    }
+    this.entities.clear();
+    for (const ent of res.room.entities ?? []) {
+      if (ent?.id) this.entities.set(ent.id, ent);
     }
     this.openStream(res.room.code);
     this.connected = true;
@@ -214,6 +219,12 @@ export class MultiplayerSystem {
         for (const p of room.players ?? []) {
           this.players.set(p.id, p);
           this.pushSnapshot(p);
+        }
+        if (Array.isArray(room.entities)) {
+          this.entities.clear();
+          for (const ent of room.entities) {
+            if (ent?.id) this.entities.set(ent.id, ent);
+          }
         }
         break;
       }
@@ -342,6 +353,10 @@ export class MultiplayerSystem {
     return Array.from(this.players.values());
   }
 
+  getPlayerId(): string {
+    return this.playerId ?? '';
+  }
+
   getReplicatedEntities(): ReplicatedEntity[] {
     return Array.from(this.entities.values());
   }
@@ -406,12 +421,14 @@ export class MultiplayerSystem {
 
   private scheduleReconnect(): void {
     if (!this.roomCode || this.reconnectTimer !== null) return;
+    const savedPlayerId = this.playerId ?? undefined;
+    const savedRoomCode = this.roomCode;
     this.reconnecting = true;
     this.notify();
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.roomCode) return;
-      void this.joinRoom(this.roomCode, { playerName: this.localName, team: this.localTeam }).catch(() => {
+      void this.joinRoom(savedRoomCode, { playerName: this.localName, playerId: savedPlayerId, team: this.localTeam }).catch(() => {
         this.scheduleReconnect();
       });
     }, 2200);
@@ -457,7 +474,15 @@ export class MultiplayerSystem {
   }
 
   getRoomInfo() {
-    return { code: this.roomCode, name: this.roomName, playerId: this.playerId };
+    return {
+      code: this.roomCode,
+      name: this.roomName,
+      playerId: this.playerId,
+      connected: this.connected,
+      reconnecting: this.reconnecting,
+      playerCount: this.players.size,
+      rttMs: this.rttMs,
+    };
   }
 
   getMetrics(): MultiplayerMetricsSnapshot {
