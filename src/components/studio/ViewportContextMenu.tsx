@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PrismIcons } from '../ui/PrismIcons';
 import type { EditMode, LightData, SceneObject, SelectMode, ToolId, Vec3 } from '../../types';
 import { useStudio } from '../../store/studioStore';
 import { filterObjectsForMode, isObjectCompatibleWithMode, resolveEngineMode } from '../../engine/scene/modeIsolation';
+import { formatClipDuration, resolveModelAnimationInfo } from '../../engine/anim/modelAnimations';
 import { usePlatformInput } from '../../lib/uiMode';
 
 export const PRISM_DRAG_PRIMITIVE_MIME = 'application/x-prism-primitive';
@@ -66,7 +67,7 @@ export function ViewportContextMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const { showKeyboardCommands: showKbd } = usePlatformInput();
   const [pos, setPos] = useState({ left: x, top: y });
-  const [section, setSection] = useState<'main' | 'mesh' | 'light' | 'sim'>('main');
+  const [section, setSection] = useState<'main' | 'mesh' | 'light' | 'sim' | 'anim'>('main');
 
   const project = useStudio((s) => s.project);
   const selection = useStudio((s) => s.selection);
@@ -97,6 +98,9 @@ export function ViewportContextMenu({
   const separateSelectedGeometry = useStudio((s) => s.separateSelectedGeometry);
   const deleteGeometrySelection = useStudio((s) => s.deleteGeometrySelection);
   const attachBlueprintToObject = useStudio((s) => s.attachBlueprintToObject);
+  const extractAnimationToEditor = useStudio((s) => s.extractAnimationToEditor);
+  const extractAllModelAnimations = useStudio((s) => s.extractAllModelAnimations);
+  const setBottomTab = useStudio((s) => s.setBottomTab);
 
   const engineMode = resolveEngineMode(project);
   const is2d = engineMode === '2d';
@@ -105,6 +109,15 @@ export function ViewportContextMenu({
   const safeHit = hitObject && isObjectCompatibleWithMode(hitObject, engineMode, project?.objects) ? hitObject : null;
   const primary = selectedObjs[0] ?? safeHit ?? null;
   const hasSelection = selectedObjs.length > 0;
+  const animTargets = useMemo(
+    () => (safeHit ? [safeHit.id] : selection.objectIds),
+    [safeHit, selection.objectIds],
+  );
+  const animInfo = useMemo(
+    () => resolveModelAnimationInfo(project, animTargets),
+    [project, animTargets],
+  );
+  const fps = project?.render?.fps ?? 30;
 
   useLayoutEffect(() => {
     const el = menuRef.current;
@@ -197,8 +210,9 @@ export function ViewportContextMenu({
           {section === 'mesh' ? 'Adicionar Malha'
             : section === 'light' ? 'Adicionar Luz'
               : section === 'sim' ? 'Adicionar Simulação'
-                : mode === 'edit' ? 'Edição de Malha'
-                  : primary ? primary.name : 'Menu da Cena'}
+                : section === 'anim' ? 'Extrair Animações'
+                  : mode === 'edit' ? 'Edição de Malha'
+                    : primary ? primary.name : 'Menu da Cena'}
         </span>
         {section !== 'main' && (
           <button type="button" className="vp-ctx-back" onClick={() => setSection('main')}>
@@ -267,8 +281,95 @@ export function ViewportContextMenu({
         </div>
       )}
 
+      {section === 'anim' && animInfo.targetObj && (
+        <div className="vp-ctx-group">
+          <div className="vp-ctx-hint">Toque para extrair e abrir em Animação</div>
+          {animInfo.originalClips.map((clip) => {
+            const { seconds } = formatClipDuration(clip, fps);
+            const alreadyExtracted = Boolean(animInfo.extractedBySourceId[clip.id]);
+            return (
+              <button
+                key={clip.id}
+                type="button"
+                className="vp-ctx-item"
+                onClick={() => run(() => extractAnimationToEditor(clip.id, animInfo.targetObj!.id))}
+              >
+                <PrismIcons.Filmstrip size={13} />
+                <span className="flex-1 truncate">{clip.name}</span>
+                <span className="text-[10px] opacity-65">{alreadyExtracted ? 'Aberta' : seconds}</span>
+              </button>
+            );
+          })}
+          {animInfo.originalClips.length > 1 && (
+            <button
+              type="button"
+              className="vp-ctx-item"
+              onClick={() => run(() => extractAllModelAnimations(animInfo.targetObj!.id))}
+            >
+              <PrismIcons.Layers size={13} />
+              <span>Extrair todas ({animInfo.originalClips.length})</span>
+            </button>
+          )}
+        </div>
+      )}
+
       {section === 'main' && (
         <>
+          {animInfo.targetObj && (animInfo.originalClips.length > 0 || animInfo.clips.length > 0) && (
+            <>
+              <div className="vp-ctx-group">
+                <div className="vp-ctx-label">Animações do modelo</div>
+                {animInfo.originalClips.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      className="vp-ctx-item"
+                      onClick={() => run(() => {
+                        if (animInfo.originalClips.length === 1) {
+                          extractAnimationToEditor(animInfo.originalClips[0].id, animInfo.targetObj!.id);
+                        } else {
+                          extractAllModelAnimations(animInfo.targetObj!.id);
+                        }
+                      })}
+                    >
+                      <PrismIcons.Filmstrip size={13} />
+                      <span>
+                        {animInfo.originalClips.length === 1
+                          ? 'Extrair animação'
+                          : `Extrair animações (${animInfo.originalClips.length})`}
+                      </span>
+                    </button>
+                    {animInfo.originalClips.length > 1 && (
+                      <button
+                        type="button"
+                        className="vp-ctx-item"
+                        onClick={() => setSection('anim')}
+                      >
+                        <PrismIcons.Layers size={13} />
+                        <span>Escolher animação…</span>
+                        <PrismIcons.ChevronRight size={12} className="vp-ctx-arrow" />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="vp-ctx-item"
+                    onClick={() => run(() => {
+                      setSelection([animInfo.targetObj!.id], false);
+                      setBottomTab('anim');
+                      window.dispatchEvent(new CustomEvent('prism:open-dock', { detail: { tab: 'anim' } }));
+                    })}
+                  >
+                    <PrismIcons.Filmstrip size={13} />
+                    <span>Abrir em Animação</span>
+                  </button>
+                )}
+              </div>
+              <div className="vp-ctx-sep" />
+            </>
+          )}
+
           {/* Add / Create Section (Mode-isolated) */}
           <div className="vp-ctx-group">
             <div className="vp-ctx-label">{is2d ? 'Adicionar na cena 2D' : 'Adicionar no ponto'}</div>

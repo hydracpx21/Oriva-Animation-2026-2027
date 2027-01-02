@@ -996,7 +996,7 @@ function disposeProjectWatcher(projectId: string): void {
 
 export function createProjectsFsRouter(): Router {
   const router = express.Router();
-  router.use(express.json({ limit: '64mb' }));
+  router.use(express.json({ limit: '512mb' }));
   router.use((_req, res, next) => {
     res.setHeader('Cache-Control', 'no-store');
     next();
@@ -1278,10 +1278,6 @@ export function createProjectsFsRouter(): Router {
       }
       fs.mkdirSync(folderDir, { recursive: true });
       const buf = Buffer.from(match[2], 'base64');
-      if (buf.length > 15 * 1024 * 1024) {
-        res.status(413).json({ error: 'Imagem muito grande (máximo de 15 MB).' });
-        return;
-      }
       fs.writeFileSync(target, buf, { mode: 0o644 });
       const projectId = String(req.params.id ?? '');
       const rel = toPosixRelative(projectDir, target);
@@ -1320,10 +1316,6 @@ export function createProjectsFsRouter(): Router {
       const comma = dataUrl.indexOf(',');
       const b64 = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
       const buf = Buffer.from(b64, 'base64');
-      if (buf.length > 48 * 1024 * 1024) {
-        res.status(413).json({ error: 'Arquivo binário excede o limite de 48 MB.' });
-        return;
-      }
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, buf, { mode: 0o644 });
       const projectId = String(req.params.id ?? '');
@@ -1364,11 +1356,26 @@ export function createProjectsFsRouter(): Router {
         '.webp': 'image/webp',
         '.gif': 'image/gif',
         '.svg': 'image/svg+xml',
+        '.tga': 'image/x-tga',
+        '.tif': 'image/tiff',
+        '.tiff': 'image/tiff',
         '.glb': 'model/gltf-binary',
         '.gltf': 'model/gltf+json',
+        '.fbx': 'application/octet-stream',
+        '.obj': 'text/plain',
+        '.mtl': 'text/plain',
+        '.stl': 'model/stl',
+        '.dae': 'model/vnd.collada+xml',
+        '.ply': 'application/octet-stream',
+        '.3mf': 'model/3mf',
+        '.bin': 'application/octet-stream',
+        '.hdr': 'application/octet-stream',
+        '.exr': 'application/octet-stream',
         '.mp3': 'audio/mpeg',
         '.wav': 'audio/wav',
         '.ogg': 'audio/ogg',
+        '.flac': 'audio/flac',
+        '.m4a': 'audio/mp4',
       };
       res.setHeader('Content-Type', mimeMap[ext] ?? 'application/octet-stream');
       res.sendFile(target);
@@ -1427,7 +1434,11 @@ export function createProjectsFsRouter(): Router {
       }
       const stat = fs.statSync(target);
       const ext = path.extname(target).toLowerCase();
-      const binaryExts = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.glb', '.fbx', '.mp3', '.wav', '.ogg']);
+      const binaryExts = new Set([
+        '.png', '.jpg', '.jpeg', '.webp', '.gif', '.tga', '.tif', '.tiff', '.ktx2', '.dds', '.hdr', '.exr',
+        '.glb', '.fbx', '.stl', '.ply', '.3mf', '.bin',
+        '.mp3', '.wav', '.ogg', '.flac', '.m4a',
+      ]);
       if (binaryExts.has(ext)) {
         res.json({
           path: toPosixRelative(projectDir, target),

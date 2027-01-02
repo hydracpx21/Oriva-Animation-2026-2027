@@ -10,7 +10,7 @@ import { ViewportHeaderBar } from './ViewportHeaderBar';
 import { Viewport } from './Viewport';
 import { Inspector } from './Inspector';
 import { BottomDock, BottomDockPeekBar } from './BottomDock';
-import { AnimDragOverlay, ModelAnimDragStrip } from './ModelAnimDragStrip';
+import { AnimDragOverlay } from './ModelAnimDragStrip';
 import { useAnimDrag } from '../../engine/anim/modelAnimations';
 import { NodeEditor } from './NodeEditor';
 import { PlayRunnerChrome, type PlayRunnerAspect, type PlayRunnerWindowMode } from './PlayRunnerChrome';
@@ -315,7 +315,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
       let totalObjs = 0;
       let rigCount = 0;
       let animCount = 0;
-      for (const group of groups.slice(0, 12)) {
+      for (const group of groups) {
         const res = await importModelFiles(group, targetColId, getImportOptionsFromSettings());
         useStudio.getState().importObjects(res.objects, res.materials, res.textures, res.actions);
         totalObjs += res.objects.length;
@@ -451,13 +451,6 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
                 <Viewport isMobileStudio />
               )}
             </div>
-            {!isPlayingUi && !screenMode && workspace !== 'nodes' && (
-              <ModelAnimDragStrip
-                compact
-                dockOpen={dockMode === 'open'}
-                onNotify={(msg) => show(msg, { title: 'Animação', variant: 'success' })}
-              />
-            )}
             {animDragActive && !isPlayingUi && workspace !== 'nodes' && (
               <div className={`vp-anim-drop-overlay${animDragOver ? ' is-ready' : ''}`} aria-hidden="true">
                 <PrismIcons.Filmstrip size={18} />

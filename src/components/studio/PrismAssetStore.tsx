@@ -428,7 +428,7 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
 
       if (modelFiles.length > 0) {
         const groups = splitModelImportGroups(files);
-        for (const grp of groups.slice(0, 6)) {
+        for (const grp of groups) {
           const payload = await importModelFiles(grp, colId, useSettings.getState().importDefaults);
           await commitPayloadToScene(payload, sourceLabel ?? grp[0].name, cat);
           if (groups.length === 1) {
@@ -460,7 +460,7 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
       }
 
       if (project && modelFiles.length === 0 && imgFiles.length > 0) {
-        for (const imf of imgFiles.slice(0, 8)) {
+        for (const imf of imgFiles) {
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const rd = new FileReader();
             rd.onload = () => resolve(String(rd.result));
@@ -584,29 +584,60 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
       if (modelFiles.length > 0) {
         const colId = activeCollectionId ?? project?.collections[0]?.id ?? 'col_default';
         const groups = splitModelImportGroups(files);
-        const payload = await importModelFiles(groups[0], colId, useSettings.getState().importDefaults);
-
-        setSelectedFab((cur) => {
-          if (cur?.uid === listing.uid) {
-            setPreviewPayload(payload);
-            setPreviewSourceUid(listing.uid);
-            setDetailTab('3d');
-          }
-          return cur;
-        });
+        const importDefaults = useSettings.getState().importDefaults;
 
         if (mode === 'import') {
           updateDownloadJob(jobId, {
             status: 'installing',
             phaseLabel: project ? `Instalando em “${project.name}”…` : 'Salvando em Meus Assets…',
           });
-          const savedItem = await commitPayloadToScene(payload, listing.title, listing.prismCategory);
+          let totalImportedObjects = 0;
+          let firstSavedItem: AssetLibraryItem | null = null;
+          let firstPayload: ImportedPayload | null = null;
+
+          for (let gi = 0; gi < groups.length; gi++) {
+            if (signal.aborted) {
+              updateDownloadJob(jobId, {
+                status: 'cancelled',
+                phaseLabel: 'Download cancelado',
+                speedBps: 0,
+                finishedAt: Date.now(),
+              });
+              return;
+            }
+            const grp = groups[gi];
+            if (groups.length > 1) {
+              updateDownloadJob(jobId, {
+                status: 'installing',
+                phaseLabel: `Importando modelo ${gi + 1} de ${groups.length}…`,
+              });
+            }
+            const payload = await importModelFiles(grp, colId, importDefaults);
+            if (gi === 0) firstPayload = payload;
+            const grpLabel = groups.length > 1 ? `${listing.title} · ${grp[0].name.replace(/\.[^.]+$/, '')}` : listing.title;
+            const savedItem = await commitPayloadToScene(payload, grpLabel, listing.prismCategory);
+            if (!firstSavedItem && savedItem) firstSavedItem = savedItem;
+            totalImportedObjects += payload.objects.length;
+          }
+
+          if (firstPayload) {
+            const previewRef = firstPayload;
+            setSelectedFab((cur) => {
+              if (cur?.uid === listing.uid) {
+                setPreviewPayload(previewRef);
+                setPreviewSourceUid(listing.uid);
+                setDetailTab('3d');
+              }
+              return cur;
+            });
+          }
+
           if (project) {
             await organizeImportedFilesInProjectFs(project.id, expanded).catch(() => {});
           }
           const installedRec = recordInstalled({
             listingUid: listing.uid,
-            libraryItemId: savedItem?.id ?? null,
+            libraryItemId: firstSavedItem?.id ?? null,
             title: listing.title,
             creator: listing.creator,
             thumbnailUrl: listing.thumbnailSmallUrl ?? listing.thumbnailUrl,
@@ -620,7 +651,7 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
             isFree: listing.isFree,
             projectId: targetProjectId,
             projectName: targetProjectName,
-            objectCount: payload.objects.length,
+            objectCount: totalImportedObjects,
             fabUrl: listing.fabUrl,
           });
           updateDownloadJob(jobId, {
@@ -628,8 +659,8 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
             phaseLabel: project ? `Instalado em “${project.name}”` : 'Salvo em Meus Assets',
             finishedAt: Date.now(),
             installedRecordId: installedRec.id,
-            libraryItemId: savedItem?.id ?? null,
-            importedObjectCount: payload.objects.length,
+            libraryItemId: firstSavedItem?.id ?? null,
+            importedObjectCount: totalImportedObjects,
           });
           show(
             project
@@ -641,6 +672,15 @@ export function PrismAssetStore({ onCloseStore, initialCategory, initialTargetMo
             },
           );
         } else {
+          const payload = await importModelFiles(groups[0], colId, importDefaults);
+          setSelectedFab((cur) => {
+            if (cur?.uid === listing.uid) {
+              setPreviewPayload(payload);
+              setPreviewSourceUid(listing.uid);
+              setDetailTab('3d');
+            }
+            return cur;
+          });
           updateDownloadJob(jobId, {
             status: 'installed',
             phaseLabel: 'Prévia 3D carregada',

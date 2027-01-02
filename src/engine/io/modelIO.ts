@@ -15,7 +15,7 @@ import type {
   SceneObject, SkyboxData, TextureAsset, Track, Transform, Vec3,
 } from '../../types';
 import { baseObject, defaultMaterial, uid } from '../../lib/utils';
-import { createFrameBudget, isCompactMobileDevice, yieldToMainThread } from '../../lib/asyncYield';
+import { createFrameBudget, yieldToMainThread } from '../../lib/asyncYield';
 import { runWithImportProgress } from '../../store/importProgressStore';
 import { bakeModelToEquirectangular360, loadEquirectangularTexture } from '../render/skyboxBaker';
 import { detectImportUnitScale, isLikelyHumanoidCharacter, uniformScaleForTargetHeight } from '../scene/worldUnits';
@@ -170,7 +170,7 @@ function safeDecodeURIComponent(value: string): string {
   }
 }
 
-const MISSING_IMAGE_FALLBACK_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=';
+const MISSING_IMAGE_FALLBACK_URL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==';
 const EXTERNAL_IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|avif|tga)$/i;
 
 function buildCompanionManager(files: File[]) {
@@ -834,8 +834,37 @@ async function meshParts(
   return parts;
 }
 
-const MAX_IMPORT_TEX_DIM_DESKTOP = 2048;
-const MAX_IMPORT_TEX_DIM_MOBILE = 1024;
+let cachedGpuMaxTextureSize: number | null = null;
+function getDeviceMaxTextureSize(): number {
+  if (cachedGpuMaxTextureSize !== null) return cachedGpuMaxTextureSize;
+  try {
+    if (typeof document !== 'undefined') {
+      const probe = document.createElement('canvas');
+      const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+      if (gl) {
+        const val = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE));
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        if (Number.isFinite(val) && val > 0) {
+          cachedGpuMaxTextureSize = val;
+          return val;
+        }
+      }
+    }
+  } catch {
+    // Fallback below when WebGL probing is unavailable
+  }
+  cachedGpuMaxTextureSize = 4096;
+  return cachedGpuMaxTextureSize;
+}
+
+function resolveImportTextureMaxDim(requested?: number): number {
+  const gpuMax = getDeviceMaxTextureSize();
+  if (requested && Number.isFinite(requested) && requested > 0) {
+    return Math.min(requested, gpuMax);
+  }
+  return gpuMax;
+}
+
 const ORM_NAME_RE = /(^|[_\-. /\\])(orm|arm|mrao|occlusionroughnessmetallic)([_\-. /\\]|$)/i;
 
 export function unpackOrmChannels(rgba: Uint8ClampedArray): {
@@ -858,14 +887,17 @@ export function unpackOrmChannels(rgba: Uint8ClampedArray): {
   return { ao, roughness, metalness };
 }
 
-function drawTextureToCanvas(tex: THREE.Texture): { canvas: HTMLCanvasElement; width: number; height: number } | null {
+function drawTextureToCanvas(
+  tex: THREE.Texture,
+  maxDimOverride?: number,
+): { canvas: HTMLCanvasElement; width: number; height: number } | null {
   const image = tex.image ?? (tex.source as any)?.data;
   if (!image) return null;
   const rawW = image.width || image.videoWidth || image.naturalWidth || 0;
   const rawH = image.height || image.videoHeight || image.naturalHeight || 0;
   if (!rawW || !rawH) return null;
 
-  const maxDim = isCompactMobileDevice() ? MAX_IMPORT_TEX_DIM_MOBILE : MAX_IMPORT_TEX_DIM_DESKTOP;
+  const maxDim = resolveImportTextureMaxDim(maxDimOverride);
   const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
   const width = Math.max(1, Math.round(rawW * scale));
   const height = Math.max(1, Math.round(rawH * scale));
@@ -924,6 +956,7 @@ async function unpackOrmTextureAssets(
   tex: THREE.Texture,
   labelBase: string,
   textures: TextureAsset[],
+  maxTexDim?: number,
 ): Promise<UnpackedOrmIds | null> {
   const hit = ormCache.get(tex);
   if (hit && textures.some((t) => t.id === hit.roughnessId)) return hit;
@@ -931,7 +964,7 @@ async function unpackOrmTextureAssets(
     const image = tex.image ?? (tex.source as any)?.data;
     if (!image) return null;
     if (typeof image.decode === 'function') await image.decode().catch(() => undefined);
-    const drawn = drawTextureToCanvas(tex);
+    const drawn = drawTextureToCanvas(tex, maxTexDim);
     if (!drawn) return null;
     const ctx = drawn.canvas.getContext('2d');
     if (!ctx) return null;
@@ -1013,6 +1046,7 @@ async function textureAsset(
   fallbackName: string,
   textures: TextureAsset[],
   cache: Map<THREE.Texture, string>,
+  maxTexDim?: number,
 ): Promise<string | null> {
   if (!tex) return null;
   const cached = cache.get(tex);
@@ -1021,7 +1055,7 @@ async function textureAsset(
     const image = tex.image ?? (tex.source as any)?.data;
     if (!image) return null;
     if (typeof image.decode === 'function') await image.decode().catch(() => undefined);
-    const drawn = drawTextureToCanvas(tex);
+    const drawn = drawTextureToCanvas(tex, maxTexDim);
     if (!drawn) return null;
     const { canvas, width, height } = drawn;
 
@@ -1052,6 +1086,7 @@ async function materialFromSource(
   textureCache: Map<THREE.Texture, string>,
   materialCache: Map<string, Promise<MaterialData>>,
   forceVertexColors: boolean,
+  maxTexDim?: number,
 ): Promise<MaterialData> {
   const key = src ? `${src.uuid}:${forceVertexColors ? 'vc' : 'plain'}` : null;
   const cached = key ? materialCache.get(key) : undefined;
@@ -1064,12 +1099,20 @@ async function materialFromSource(
     if (std && Number.isFinite(std.metalness)) mat.metallic = std.metalness;
     if (std?.emissive) mat.emissive = `#${std.emissive.getHexString()}`;
     if (std && Number.isFinite(std.emissiveIntensity)) mat.emissiveIntensity = std.emissiveIntensity;
+    const transmission = Number.isFinite((std as any)?.transmission) ? Math.max(0, Number((std as any).transmission)) : 0;
+    let rescuedZeroOpacity = false;
     if (std && Number.isFinite(std.opacity)) {
-      mat.opacity = (!std.transparent && std.opacity <= 0.001) ? 1 : std.opacity;
+      if (std.opacity <= 0.001 && transmission <= 0.01) {
+        mat.opacity = 1;
+        rescuedZeroOpacity = true;
+      } else {
+        mat.opacity = std.opacity;
+      }
     }
     if (std) {
       const alphaTest = Number((std as any).alphaTest ?? 0);
-      mat.transparent = Boolean(std.transparent || mat.opacity < 0.995 || ((std as any).alphaMap && alphaTest <= 0));
+      const hasAlphaMapSrc = Boolean((std as any).alphaMap);
+      mat.transparent = Boolean((!rescuedZeroOpacity && std.transparent) || mat.opacity < 0.995 || (hasAlphaMapSrc && alphaTest <= 0));
       mat.doubleSided = std.side === THREE.DoubleSide || alphaTest > 0;
       mat.flatShading = Boolean(std.flatShading);
       mat.wireframe = false;
@@ -1118,15 +1161,15 @@ async function materialFromSource(
     }
 
     const baseMap = (std as any)?.map as THREE.Texture | undefined;
-    mat.textureId = await textureAsset(baseMap, `${meshName} · baseColor`, textures, textureCache);
+    mat.textureId = await textureAsset(baseMap, `${meshName} · baseColor`, textures, textureCache, maxTexDim);
     if (baseMap) {
       if (baseMap.repeat.x !== 1 || baseMap.repeat.y !== 1) mat.textureRepeat = [baseMap.repeat.x, baseMap.repeat.y];
       if (baseMap.offset.x !== 0 || baseMap.offset.y !== 0) mat.textureOffset = [baseMap.offset.x, baseMap.offset.y];
       if (baseMap.rotation !== 0) mat.textureRotation = baseMap.rotation;
       if (baseMap.wrapS === THREE.ClampToEdgeWrapping) mat.textureWrap = 'clamp';
     }
-    mat.normalTextureId = await textureAsset((std as any)?.normalMap, `${meshName} · normal`, textures, textureCache);
-    mat.bumpTextureId = await textureAsset((std as any)?.bumpMap, `${meshName} · bump`, textures, textureCache);
+    mat.normalTextureId = await textureAsset((std as any)?.normalMap, `${meshName} · normal`, textures, textureCache, maxTexDim);
+    mat.bumpTextureId = await textureAsset((std as any)?.bumpMap, `${meshName} · bump`, textures, textureCache, maxTexDim);
 
     const roughMap = (std as any)?.roughnessMap as THREE.Texture | undefined;
     const metalMap = (std as any)?.metalnessMap as THREE.Texture | undefined;
@@ -1140,7 +1183,7 @@ async function materialFromSource(
           : undefined;
 
     if (ormSource) {
-      const unpacked = await unpackOrmTextureAssets(ormSource, `${meshName} · ORM`, textures);
+      const unpacked = await unpackOrmTextureAssets(ormSource, `${meshName} · ORM`, textures, maxTexDim);
       if (unpacked) {
         mat.aoTextureId = unpacked.aoId;
         mat.roughnessTextureId = unpacked.roughnessId;
@@ -1149,18 +1192,46 @@ async function materialFromSource(
     }
 
     if (!mat.roughnessTextureId) {
-      mat.roughnessTextureId = await textureAsset(roughMap, `${meshName} · roughness`, textures, textureCache);
+      mat.roughnessTextureId = await textureAsset(roughMap, `${meshName} · roughness`, textures, textureCache, maxTexDim);
     }
     if (!mat.metalnessTextureId) {
-      mat.metalnessTextureId = await textureAsset(metalMap, `${meshName} · metalness`, textures, textureCache);
+      mat.metalnessTextureId = await textureAsset(metalMap, `${meshName} · metalness`, textures, textureCache, maxTexDim);
     }
     if (!mat.aoTextureId) {
-      mat.aoTextureId = await textureAsset(aoMap, `${meshName} · ao`, textures, textureCache);
+      mat.aoTextureId = await textureAsset(aoMap, `${meshName} · ao`, textures, textureCache, maxTexDim);
     }
 
-    mat.emissiveTextureId = await textureAsset((std as any)?.emissiveMap, `${meshName} · emissive`, textures, textureCache);
-    mat.alphaTextureId = await textureAsset((std as any)?.alphaMap, `${meshName} · alpha`, textures, textureCache);
+    mat.emissiveTextureId = await textureAsset((std as any)?.emissiveMap, `${meshName} · emissive`, textures, textureCache, maxTexDim);
+    const alphaMapSrc = (std as any)?.alphaMap as THREE.Texture | undefined;
+    let validAlphaMap = alphaMapSrc;
+    if (validAlphaMap) {
+      try {
+        const img = validAlphaMap.image ?? (validAlphaMap.source as any)?.data;
+        if (img) {
+          if (typeof img.decode === 'function') await img.decode().catch(() => undefined);
+          const drawn = drawTextureToCanvas(validAlphaMap, 64);
+          if (drawn) {
+            const ctx = drawn.canvas.getContext('2d');
+            if (ctx) {
+              const px = ctx.getImageData(0, 0, drawn.width, drawn.height).data;
+              let maxG = 0;
+              for (let i = 1; i < px.length; i += 4) {
+                if (px[i] > maxG) maxG = px[i];
+                if (maxG > 8) break;
+              }
+              if (maxG <= 8) validAlphaMap = undefined;
+            }
+          }
+        }
+      } catch {
+        // Keep alphaMap as-is if unreadable
+      }
+    }
+    mat.alphaTextureId = await textureAsset(validAlphaMap, `${meshName} · alpha`, textures, textureCache, maxTexDim);
     if (mat.alphaTextureId && !(mat.alphaTest && mat.alphaTest > 0)) mat.transparent = true;
+    else if (!mat.alphaTextureId && mat.opacity >= 0.995 && !((std as any)?.transmission > 0.01) && rescuedZeroOpacity) {
+      mat.transparent = false;
+    }
     mat.normalScale = Math.min(2.0, Math.max(0, (std as any)?.normalScale?.x ?? 1));
     mat.vertexColors = forceVertexColors;
     if (mat.textureId && (mat.vertexColors || mat.color === '#000000')) mat.color = '#ffffff';
@@ -1228,22 +1299,90 @@ function extractArmatureForNode(
     ? armWorld.clone().invert()
     : new THREE.Matrix4();
   const boneSet = new Set(bonesList);
-  const boneIdByBone = new Map<THREE.Bone, ID>();
-  for (const b of bonesList) boneIdByBone.set(b, uid('bone_'));
-
-  const boneDataById = new Map<ID, BoneData>();
-  const boneRestById = new Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; scale: THREE.Vector3; directParent: boolean; posDeltaMat: THREE.Matrix4 | null }>();
-  const restWorldInvById = new Map<ID, THREE.Matrix4>();
   const boneArmPos = (bone: THREE.Bone) => {
     const w = new THREE.Vector3();
     bone.getWorldPosition(w);
     return sanitizeVec3(w.applyMatrix4(armInvWorld));
   };
+  const invBindTrans = (bone: THREE.Bone): THREE.Vector3 | null => {
+    const raw = primaryBoneInverses?.get(bone);
+    if (!isFiniteMatrix4(raw)) return null;
+    const e = raw.elements;
+    return new THREE.Vector3(e[12], e[13], e[14]);
+  };
 
-  // Pre-index direct + indirect child bones within this armature component for tail direction
+  // Deduplicate identical cloned bone chains (common in multi-SkinnedMesh FBX/GLB exports where
+  // every sub-mesh embeds its own copy of the same skeleton with identical names & bind transforms).
+  // Prefer bones that carry a finite inverse-bind matrix as the canonical representative.
+  const orderedForDedup = [...bonesList].sort((a, b) => {
+    const ha = isFiniteMatrix4(primaryBoneInverses?.get(a)) ? 0 : 1;
+    const hb = isFiniteMatrix4(primaryBoneInverses?.get(b)) ? 0 : 1;
+    return ha - hb;
+  });
+
+  const boneIdByBone = new Map<THREE.Bone, ID>();
+  const canonicalByBone = new Map<THREE.Bone, THREE.Bone>();
+  const canonicalBones: THREE.Bone[] = [];
+  const canonBuckets = new Map<string, Array<{ bone: THREE.Bone; id: ID; pos: THREE.Vector3; invPos: THREE.Vector3 | null }>>();
+
+  for (const b of orderedForDedup) {
+    const normName = (b.name || '').trim().toLowerCase();
+    const pos = boneArmPos(b);
+    const invPos = invBindTrans(b);
+    let matched: { bone: THREE.Bone; id: ID; pos: THREE.Vector3; invPos: THREE.Vector3 | null } | null = null;
+    if (normName) {
+      const bucket = canonBuckets.get(normName);
+      if (bucket) {
+        for (const cand of bucket) {
+          if (cand.pos.distanceToSquared(pos) > 1e-6) continue;
+          if (cand.invPos && invPos && cand.invPos.distanceToSquared(invPos) > 1e-6) continue;
+          matched = cand;
+          break;
+        }
+      }
+    }
+    if (matched) {
+      boneIdByBone.set(b, matched.id);
+      canonicalByBone.set(b, matched.bone);
+    } else {
+      const id = uid('bone_');
+      boneIdByBone.set(b, id);
+      canonicalByBone.set(b, b);
+      canonicalBones.push(b);
+      if (normName) {
+        const entry = { bone: b, id, pos, invPos };
+        const bucket = canonBuckets.get(normName);
+        if (bucket) bucket.push(entry);
+        else canonBuckets.set(normName, [entry]);
+      }
+    }
+  }
+
+  // Keep canonical bones in original traversal order so parent chains remain clean
+  const canonicalSet = new Set(canonicalBones);
+  const orderedCanonicalBones = bonesList.filter((b) => canonicalSet.has(b));
+
+  const boneDataById = new Map<ID, BoneData>();
+  const boneRestById = new Map<ID, { pos: THREE.Vector3; quat: THREE.Quaternion; rawLocalQuat: THREE.Quaternion; scale: THREE.Vector3; directParent: boolean; posDeltaMat: THREE.Matrix4 | null }>();
+  const restWorldInvById = new Map<ID, THREE.Matrix4>();
+
+  const findCanonicalParentBone = (b: THREE.Bone): THREE.Bone | null => {
+    const myCanon = canonicalByBone.get(b) ?? b;
+    let cur: THREE.Object3D | null = b.parent;
+    while (cur) {
+      if ((cur as THREE.Bone).isBone && boneSet.has(cur as THREE.Bone)) {
+        const candCanon = canonicalByBone.get(cur as THREE.Bone) ?? (cur as THREE.Bone);
+        if (candCanon !== myCanon) return candCanon;
+      }
+      cur = cur.parent;
+    }
+    return null;
+  };
+
+  // Pre-index child canonical bones for tail direction
   const directChildBones = new Map<THREE.Bone, THREE.Bone[]>();
-  for (const b of bonesList) {
-    const pb = findNearestAncestorBone(b, boneSet);
+  for (const b of orderedCanonicalBones) {
+    const pb = findCanonicalParentBone(b);
     if (pb) {
       const list = directChildBones.get(pb);
       if (list) list.push(b);
@@ -1252,9 +1391,9 @@ function extractArmatureForNode(
   }
 
   const bones: BoneData[] = [];
-  for (const b of bonesList) {
+  for (const b of orderedCanonicalBones) {
     const id = boneIdByBone.get(b)!;
-    const parentBone = findNearestAncestorBone(b, boneSet);
+    const parentBone = findCanonicalParentBone(b);
     const parentId = parentBone ? boneIdByBone.get(parentBone)! : null;
     const headVec = boneArmPos(b);
     const childBones = directChildBones.get(b) ?? [];
@@ -1692,6 +1831,7 @@ async function buildImportedModel(
   const objects: SceneObject[] = [];
   const textureCache = new Map<THREE.Texture, string>();
   const materialCache = new Map<string, Promise<MaterialData>>();
+  const maxTexDim = resolveImportTextureMaxDim(options?.maxTextureSize);
   const root = new THREE.Group();
   root.add(rootNode);
   root.updateMatrixWorld(true);
@@ -2106,7 +2246,7 @@ async function buildImportedModel(
         if (parts.length === 1) {
           const part = parts[0];
           const src = sources[part.materialIndex] ?? sources[0];
-          const mat = await materialFromSource(src, node.name || name, textures, textureCache, materialCache, Boolean(part.data.colors));
+          const mat = await materialFromSource(src, node.name || name, textures, textureCache, materialCache, Boolean(part.data.colors), maxTexDim);
           if (!materials.includes(mat)) materials.push(mat);
           const obj: SceneObject = {
             ...baseObject('mesh', node.name || `${name} · ${objects.length + 1}`, collectionId),
@@ -2132,7 +2272,7 @@ async function buildImportedModel(
             const part = parts[i];
             const src = sources[part.materialIndex] ?? sources[0];
             const partName = src?.name ? `${node.name || name} · ${src.name}` : `${node.name || name} · parte ${i + 1}`;
-            const mat = await materialFromSource(src, partName, textures, textureCache, materialCache, Boolean(part.data.colors));
+            const mat = await materialFromSource(src, partName, textures, textureCache, materialCache, Boolean(part.data.colors), maxTexDim);
             if (!materials.includes(mat)) materials.push(mat);
             const obj: SceneObject = {
               ...baseObject('mesh', partName, collectionId),
@@ -2568,6 +2708,215 @@ async function bakeUniformScaleIntoHierarchy(
   }
 }
 
+/**
+ * Detects imported humanoid rigged characters whose rest-pose skeleton is lying flat
+ * (common Z-up / sideways FBX/DAE/glTF exports) or upside down, and rotates their
+ * top-level hierarchy root by the minimal 90°/180° axis-snapped quaternion to stand +Y up.
+ */
+function autoUprightImportedCharacters(objects: SceneObject[]): void {
+  if (!objects.length) return;
+  const objById = new Map<string, SceneObject>();
+  for (const o of objects) objById.set(o.id, o);
+
+  const worldCache = new Map<string, THREE.Matrix4>();
+  const boneRestCache = new Map<string, THREE.Matrix4>();
+  const tmpPos = new THREE.Vector3();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpEuler = new THREE.Euler();
+  const tmpScale = new THREE.Vector3();
+  const tmpLocal = new THREE.Matrix4();
+
+  const restBoneInArm = (armObj: SceneObject, boneId: string): THREE.Matrix4 => {
+    const cacheKey = `${armObj.id}:${boneId}`;
+    const hit = boneRestCache.get(cacheKey);
+    if (hit) return hit;
+    const armData = armObj.armature;
+    if (!armData?.bones?.length) return new THREE.Matrix4();
+    const bMap = new Map(armData.bones.map((b) => [b.id, b]));
+    const chain: BoneData[] = [];
+    let cur = bMap.get(boneId);
+    const seenB = new Set<string>();
+    while (cur && !seenB.has(cur.id)) {
+      seenB.add(cur.id);
+      chain.unshift(cur);
+      cur = cur.parentId ? bMap.get(cur.parentId) : undefined;
+    }
+    const m = new THREE.Matrix4();
+    for (const b of chain) {
+      if (b.restLocalPos && b.restLocalQuat) {
+        tmpPos.set(b.restLocalPos[0], b.restLocalPos[1], b.restLocalPos[2]);
+        tmpQuat.set(b.restLocalQuat[0], b.restLocalQuat[1], b.restLocalQuat[2], b.restLocalQuat[3]);
+        const rs = b.restLocalScale ?? [1, 1, 1];
+        tmpScale.set(rs[0], rs[1], rs[2]);
+        tmpLocal.compose(tmpPos, tmpQuat, tmpScale);
+      } else {
+        const head = tmpPos.set(b.head[0], b.head[1], b.head[2]);
+        const dir = new THREE.Vector3(b.tail[0] - b.head[0], b.tail[1] - b.head[1], b.tail[2] - b.head[2]);
+        if (dir.lengthSq() > 1e-6) tmpQuat.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+        else tmpQuat.identity();
+        const rs = b.restLocalScale ?? [1, 1, 1];
+        tmpScale.set(rs[0], rs[1], rs[2]);
+        tmpLocal.compose(head, tmpQuat, tmpScale);
+      }
+      m.multiply(tmpLocal);
+    }
+    boneRestCache.set(cacheKey, m.clone());
+    return m;
+  };
+
+  const worldOf = (obj: SceneObject): THREE.Matrix4 => {
+    const cached = worldCache.get(obj.id);
+    if (cached) return cached;
+    const chain: SceneObject[] = [];
+    let cur: SceneObject | undefined = obj;
+    const seen = new Set<string>();
+    while (cur && !seen.has(cur.id)) {
+      if (worldCache.has(cur.id)) break;
+      seen.add(cur.id);
+      chain.unshift(cur);
+      if (cur.boneAttachment && objById.has(cur.boneAttachment.armatureId)) break;
+      cur = cur.parentId ? objById.get(cur.parentId) : undefined;
+    }
+    let m: THREE.Matrix4;
+    if (chain[0]?.boneAttachment && objById.has(chain[0].boneAttachment.armatureId)) {
+      const armObj = objById.get(chain[0].boneAttachment.armatureId)!;
+      m = worldOf(armObj).clone().multiply(restBoneInArm(armObj, chain[0].boneAttachment.boneId));
+    } else {
+      const base = cur ? worldCache.get(cur.id) : undefined;
+      m = base ? base.clone() : new THREE.Matrix4();
+    }
+    for (const o of chain) {
+      tmpPos.set(o.transform.position[0], o.transform.position[1], o.transform.position[2]);
+      tmpEuler.set(o.transform.rotation[0], o.transform.rotation[1], o.transform.rotation[2], 'XYZ');
+      tmpQuat.setFromEuler(tmpEuler);
+      tmpScale.set(o.transform.scale[0], o.transform.scale[1], o.transform.scale[2]);
+      tmpLocal.compose(tmpPos, tmpQuat, tmpScale);
+      m.multiply(tmpLocal);
+      worldCache.set(o.id, m.clone());
+    }
+    return worldCache.get(obj.id) ?? m;
+  };
+
+  const normBoneName = (name: string) => name.toLowerCase().replace(/[:|./\\_-]+/g, ' ').trim();
+  const boneWorldPos = (armObj: SceneObject, boneId: string): THREE.Vector3 => {
+    const m = worldOf(armObj).clone().multiply(restBoneInArm(armObj, boneId));
+    return new THREE.Vector3().setFromMatrixPosition(m);
+  };
+
+  const rotatedRoots = new Set<string>();
+  const topReList = [
+    /\bhead\b/,
+    /\bneck\b/,
+    /\bupper ?chest\b/,
+    /\bchest\b/,
+    /\bspine ?0?[234]\b/,
+    /\bspine ?0?1\b/,
+    /\bspine\b/,
+  ];
+  const baseReList = [
+    /\b(foot|ankle|toe|toes|ball)\b/,
+    /\b(shin|calf|lower ?leg|knee|leg|thigh|upleg)\b/,
+    /\b(hips|hip|pelvis)\b/,
+  ];
+
+  for (const armObj of objects) {
+    if (armObj.kind !== 'armature' || !armObj.armature?.bones?.length) continue;
+    const bones = armObj.armature.bones;
+    if (bones.length < 4) continue;
+
+    let root = armObj;
+    const seen = new Set<string>([root.id]);
+    while (root.parentId && objById.has(root.parentId) && !seen.has(root.parentId)) {
+      root = objById.get(root.parentId)!;
+      seen.add(root.id);
+    }
+    if (rotatedRoots.has(root.id)) continue;
+
+    const boneMap = (armObj.armature as { avatar?: { boneMap?: Record<string, string> } }).avatar?.boneMap;
+    const validIds = new Set(bones.map((b) => b.id));
+
+    let topPos: THREE.Vector3 | null = null;
+    if (boneMap) {
+      for (const slot of ['head', 'neck', 'upperChest', 'chest', 'spine']) {
+        const bid = boneMap[slot];
+        if (bid && validIds.has(bid)) {
+          topPos = boneWorldPos(armObj, bid);
+          break;
+        }
+      }
+    }
+    if (!topPos) {
+      for (const re of topReList) {
+        const match = bones.find((b) => re.test(normBoneName(b.name)));
+        if (match) {
+          topPos = boneWorldPos(armObj, match.id);
+          break;
+        }
+      }
+    }
+    if (!topPos) continue;
+
+    let basePos: THREE.Vector3 | null = null;
+    if (boneMap) {
+      const footPts: THREE.Vector3[] = [];
+      for (const slot of ['leftFoot', 'rightFoot', 'leftToes', 'rightToes']) {
+        const bid = boneMap[slot];
+        if (bid && validIds.has(bid)) footPts.push(boneWorldPos(armObj, bid));
+      }
+      if (footPts.length > 0) {
+        basePos = new THREE.Vector3();
+        for (const p of footPts) basePos.add(p);
+        basePos.multiplyScalar(1 / footPts.length);
+      } else if (boneMap.hips && validIds.has(boneMap.hips)) {
+        basePos = boneWorldPos(armObj, boneMap.hips);
+      }
+    }
+    if (!basePos) {
+      for (const re of baseReList) {
+        const matches = bones.filter((b) => re.test(normBoneName(b.name)));
+        if (matches.length > 0) {
+          basePos = new THREE.Vector3();
+          for (const b of matches) basePos.add(boneWorldPos(armObj, b.id));
+          basePos.multiplyScalar(1 / matches.length);
+          break;
+        }
+      }
+    }
+    if (!basePos) continue;
+
+    const upVec = topPos.clone().sub(basePos);
+    const len = upVec.length();
+    if (len < 1e-4) continue;
+
+    const horiz = Math.hypot(upVec.x, upVec.z);
+    const lyingFlat = horiz > Math.abs(upVec.y) * 1.4;
+    const upsideDown = upVec.y < -0.5 * len;
+    if (!lyingFlat && !upsideDown) continue;
+
+    const qFix = new THREE.Quaternion();
+    const halfPi = Math.PI * 0.5;
+    if (Math.abs(upVec.z) >= Math.abs(upVec.x) && Math.abs(upVec.z) >= Math.abs(upVec.y)) {
+      qFix.setFromAxisAngle(new THREE.Vector3(1, 0, 0), upVec.z > 0 ? -halfPi : halfPi);
+    } else if (Math.abs(upVec.x) >= Math.abs(upVec.y)) {
+      qFix.setFromAxisAngle(new THREE.Vector3(0, 0, 1), upVec.x > 0 ? halfPi : -halfPi);
+    } else if (upVec.y < 0) {
+      qFix.setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+    } else {
+      continue;
+    }
+
+    const rEuler = new THREE.Euler(root.transform.rotation[0], root.transform.rotation[1], root.transform.rotation[2], 'XYZ');
+    const rQuat = new THREE.Quaternion().setFromEuler(rEuler);
+    rQuat.premultiply(qFix);
+    const newEuler = new THREE.Euler().setFromQuaternion(rQuat, 'XYZ');
+    root.transform.rotation = [newEuler.x, newEuler.y, newEuler.z];
+    const rPos = new THREE.Vector3(root.transform.position[0], root.transform.position[1], root.transform.position[2]).applyQuaternion(qFix);
+    root.transform.position = [rPos.x, rPos.y, rPos.z];
+    rotatedRoots.add(root.id);
+    worldCache.clear();
+  }
+}
+
 async function applyImportOptions(
   objects: SceneObject[],
   options?: ModelImportOptions,
@@ -2576,6 +2925,9 @@ async function applyImportOptions(
   actions: ActionData[] = [],
   materialNames: string[] = [],
 ): Promise<void> {
+  // Orient lying-flat / upside-down humanoid characters upright before measuring bounds & grounding.
+  autoUprightImportedCharacters(objects);
+
   const effective: ModelImportOptions = {
     unitScale: 1,
     autoNormalizeScale: false,

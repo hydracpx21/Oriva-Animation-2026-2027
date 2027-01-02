@@ -10,6 +10,7 @@ import { useSettings } from '../../settings/settingsStore';
 import { useT } from '../../i18n/useT';
 import type { TKey } from '../../i18n';
 import { Modal } from '../ui/controls';
+import { WorldClock } from '../ui/WorldClock';
 import { openAboutLegal } from '../../data/aboutLegalDocs';
 import { useCollab } from '../../store/collabStore';
 import { CollabAvatar } from './CollabPanel';
@@ -791,6 +792,7 @@ export function TopBar({
           >
             <PrismIcons.Settings size={14} />
           </button>
+          <WorldClock compact />
         </div>
       </div>
 

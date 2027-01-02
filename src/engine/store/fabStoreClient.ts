@@ -304,7 +304,7 @@ export function loadFabFavorites(): FabListingSummary[] {
 
 export function saveFabFavorites(items: FabListingSummary[]): void {
   try {
-    window.localStorage.setItem(FAVORITES_KEY, JSON.stringify(items.slice(0, 120)));
+    window.localStorage.setItem(FAVORITES_KEY, JSON.stringify(items));
   } catch {
     // ignore storage quota errors
   }

@@ -3,7 +3,6 @@ import { Readable } from 'node:stream';
 
 const FAB_ORIGIN = 'https://www.fab.com';
 const CACHE_TTL_MS = 120 * 1000;
-const MAX_DOWNLOAD_BYTES = 120 * 1024 * 1024; // 120 MB safe streaming cap
 
 const BROWSER_UA =
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
@@ -99,7 +98,6 @@ export interface NormalizedFabListing {
 }
 
 const responseCache = new Map<string, { expiresAt: number; data: unknown }>();
-const rateBuckets = new Map<string, { count: number; resetAt: number }>();
 
 const PRISM_IMPORTABLE_CODES = new Set([
   'glb',
@@ -134,18 +132,6 @@ const PRISM_IMPORTABLE_EXTS = new Set([
   'flac',
   'm4a',
 ]);
-
-function checkRateLimit(key: string, max = 90, windowMs = 60_000): boolean {
-  const now = Date.now();
-  const cur = rateBuckets.get(key);
-  if (!cur || cur.resetAt <= now) {
-    rateBuckets.set(key, { count: 1, resetAt: now + windowMs });
-    return true;
-  }
-  if (cur.count >= max) return false;
-  cur.count += 1;
-  return true;
-}
 
 function getCache<T>(key: string): T | null {
   const hit = responseCache.get(key);
@@ -564,7 +550,7 @@ async function fetchFabJson(url: string, init?: RequestInit): Promise<{ status: 
 }
 
 function sanitizeDownloadFilename(name: string): string {
-  const cleaned = name.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_{2,}/g, '_').slice(0, 120);
+  const cleaned = name.replace(/[^a-zA-Z0-9._-]/g, '_').replace(/_{2,}/g, '_').slice(0, 200);
   return cleaned || 'fab_asset.zip';
 }
 
@@ -655,13 +641,7 @@ export function createFabRouter(): Router {
   });
 
   router.get('/search', async (req: Request, res: Response) => {
-    const ip = req.ip || 'local';
-    if (!checkRateLimit(`search:${ip}`, 120, 60_000)) {
-      res.status(429).json({ ok: false, error: 'Limite de consultas atingido. Aguarde alguns segundos.' });
-      return;
-    }
-
-    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 120) : '';
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const category = (typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'all') as PrismStoreCategory;
     const format = typeof req.query.format === 'string' ? req.query.format.trim().toLowerCase() : 'all';
     const license = typeof req.query.license === 'string' ? req.query.license.trim().toLowerCase() : 'all';
@@ -671,10 +651,11 @@ export function createFabRouter(): Router {
     const has3dPreview = req.query.has3dPreview === '1' || req.query.has3dPreview === 'true';
     const sortRaw = typeof req.query.sort === 'string' ? req.query.sort.trim() : 'relevance';
     const cursor = typeof req.query.cursor === 'string' && CURSOR_RE.test(req.query.cursor) ? req.query.cursor : '';
-    const countNum = Math.min(36, Math.max(1, Number.parseInt(String(req.query.count ?? '24'), 10) || 24));
+    const parsedCount = Number.parseInt(String(req.query.count ?? '24'), 10);
+    const countNum = Number.isFinite(parsedCount) && parsedCount > 0 ? parsedCount : 24;
 
     const params = new URLSearchParams();
-    params.set('count', String(Math.min(36, priceFilter === 'free' || priceFilter === 'paid' ? 36 : countNum)));
+    params.set('count', String(priceFilter === 'free' || priceFilter === 'paid' ? Math.max(36, countNum) : countNum));
 
     let effectiveQuery = q;
     switch (category) {
@@ -897,14 +878,8 @@ export function createFabRouter(): Router {
     }
   });
 
-  /** Safe streaming proxy for Fab-authorized downloadable assets (free/CC-BY files) */
+  /** Safe streaming proxy for Fab-authorized downloadable assets (respecting licenses) */
   router.get('/listings/:uid/download', async (req: Request, res: Response) => {
-    const ip = req.ip || 'local';
-    if (!checkRateLimit(`download:${ip}`, 25, 60_000)) {
-      res.status(429).json({ ok: false, error: 'Limite de downloads atingido. Aguarde um momento.' });
-      return;
-    }
-
     const uid = String(req.params.uid ?? '').trim();
     const format = String(req.query.format ?? '').trim().toLowerCase();
     const fileUid = String(req.query.fileUid ?? '').trim();
@@ -936,64 +911,95 @@ export function createFabRouter(): Router {
         return;
       }
 
+      const abortController = new AbortController();
+      const onClientClose = () => {
+        if (!res.writableEnded) abortController.abort();
+      };
+      res.on('close', onClientClose);
+
+      const streamBodyToRes = (body: NonNullable<globalThis.Response['body']>) => {
+        const nodeStream = Readable.fromWeb(body as any);
+        const cleanup = () => {
+          res.off('close', onClientClose);
+          res.off('error', onResError);
+          if (!res.writableEnded) {
+            nodeStream.destroy();
+            abortController.abort();
+          }
+        };
+        const onResError = () => cleanup();
+        nodeStream.on('error', (streamErr: any) => {
+          if (streamErr?.name === 'AbortError' || streamErr?.code === 'ERR_STREAM_PREMATURE_CLOSE') {
+            return;
+          }
+          if (!res.headersSent) {
+            res.status(502).json({ ok: false, error: 'Falha ao transferir arquivo autorizado da Fab.' });
+          } else if (!res.writableEnded) {
+            res.destroy(streamErr);
+          }
+        });
+        res.on('error', onResError);
+        res.once('close', () => {
+          nodeStream.destroy();
+        });
+        res.once('finish', () => {
+          res.off('close', onClientClose);
+          res.off('error', onResError);
+        });
+        nodeStream.pipe(res);
+      };
+
       const fileRes = await fetch(signedUrl, {
         headers: { 'User-Agent': BROWSER_UA },
         redirect: 'manual',
-        signal: AbortSignal.timeout(90_000),
+        signal: abortController.signal,
       });
 
       if (fileRes.status >= 300 && fileRes.status < 400) {
         const loc = fileRes.headers.get('location');
+        fileRes.body?.cancel().catch(() => {});
         if (!loc || !isAllowedFabDownloadUrl(loc)) {
+          res.off('close', onClientClose);
           res.status(502).json({ ok: false, error: 'Redirecionamento de download não permitido.' });
           return;
         }
         const redirectedRes = await fetch(loc, {
           headers: { 'User-Agent': BROWSER_UA },
           redirect: 'error',
-          signal: AbortSignal.timeout(90_000),
+          signal: abortController.signal,
         });
         if (!redirectedRes.ok || !redirectedRes.body) {
+          res.off('close', onClientClose);
           res.status(502).json({ ok: false, error: `Falha ao baixar arquivo da CDN (${redirectedRes.status}).` });
           return;
         }
         const rLen = Number(redirectedRes.headers.get('content-length') || 0);
-        if (rLen > MAX_DOWNLOAD_BYTES) {
-          res.status(413).json({ ok: false, error: 'Arquivo excede o limite de 120 MB para instalação direta.' });
-          return;
-        }
         const safeName = sanitizeDownloadFilename(rawName);
         res.setHeader('Content-Type', redirectedRes.headers.get('content-type') || 'application/octet-stream');
         res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
         if (rLen > 0) res.setHeader('Content-Length', String(rLen));
         res.setHeader('Cache-Control', 'no-store');
-        Readable.fromWeb(redirectedRes.body as any).pipe(res);
+        streamBodyToRes(redirectedRes.body);
         return;
       }
 
       if (!fileRes.ok || !fileRes.body) {
+        res.off('close', onClientClose);
         res.status(502).json({ ok: false, error: `CDN da Fab retornou status ${fileRes.status}.` });
         return;
       }
 
       const contentLen = Number(fileRes.headers.get('content-length') || 0);
-      if (contentLen > MAX_DOWNLOAD_BYTES) {
-        res.status(413).json({
-          ok: false,
-          error: 'Arquivo excede o limite de 120 MB para instalação direta.',
-        });
-        return;
-      }
-
       const safeName = sanitizeDownloadFilename(rawName);
       res.setHeader('Content-Type', fileRes.headers.get('content-type') || 'application/octet-stream');
       res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
       if (contentLen > 0) res.setHeader('Content-Length', String(contentLen));
       res.setHeader('Cache-Control', 'no-store');
-      Readable.fromWeb(fileRes.body as any).pipe(res);
-    } catch {
+      streamBodyToRes(fileRes.body);
+    } catch (err: any) {
+      if (err?.name === 'AbortError' || err?.code === 'ERR_STREAM_PREMATURE_CLOSE') return;
       if (!res.headersSent) {
-        res.status(502).json({ ok: false, error: 'Tempo esgotado ou falha ao transferir arquivo autorizado da Fab.' });
+        res.status(502).json({ ok: false, error: 'Falha ao transferir arquivo autorizado da Fab.' });
       }
     }
   });

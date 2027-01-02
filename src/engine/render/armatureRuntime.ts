@@ -348,6 +348,7 @@ export function deformSkin(
   target: THREE.BufferAttribute,
   poseSig: string,
   meshToArm?: THREE.Matrix4 | null,
+  normalTarget?: THREE.BufferAttribute | null,
 ): boolean {
   const sm = expressions?.smile ?? DEFAULT_EXPR.smile;
   const fr = expressions?.frown ?? DEFAULT_EXPR.frown;
@@ -419,6 +420,11 @@ export function deformSkin(
   const src = skin.exprPositions;
   const count = Math.min(Math.floor(src.length / 3), target.count);
   const out = target.array as Float32Array;
+  const srcNormals =
+    normalTarget && skin.source.normals && skin.source.normals.length >= count * 3
+      ? skin.source.normals
+      : null;
+  const nOut = srcNormals && normalTarget ? (normalTarget.array as Float32Array) : null;
   if (!anyMatrixMoved && !hasActiveExpr) {
     let copied = false;
     for (let i = 0; i < count * 3; i++) {
@@ -427,6 +433,16 @@ export function deformSkin(
         target.needsUpdate = true;
         copied = true;
         break;
+      }
+    }
+    if (srcNormals && nOut && normalTarget) {
+      for (let i = 0; i < count * 3; i++) {
+        if (Math.abs(nOut[i] - srcNormals[i]) > 1e-5) {
+          for (let j = 0; j < count * 3; j++) nOut[j] = srcNormals[j];
+          normalTarget.needsUpdate = true;
+          copied = true;
+          break;
+        }
       }
     }
     return copied;
@@ -440,10 +456,19 @@ export function deformSkin(
     const ws = allWeights[v];
     if (!ids?.length) {
       out[v3] = x; out[v3 + 1] = y; out[v3 + 2] = z;
+      if (srcNormals && nOut) {
+        nOut[v3] = srcNormals[v3];
+        nOut[v3 + 1] = srcNormals[v3 + 1];
+        nOut[v3 + 2] = srcNormals[v3 + 2];
+      }
       continue;
     }
     let ox = 0, oy = 0, oz = 0;
+    let nox = 0, noy = 0, noz = 0;
     let applied = 0;
+    const nx = srcNormals ? srcNormals[v3] : 0;
+    const ny = srcNormals ? srcNormals[v3 + 1] : 0;
+    const nz = srcNormals ? srcNormals[v3 + 2] : 0;
     for (let k = 0; k < ids.length; k++) {
       const e = boneMats[ids[k]];
       if (!e) continue;
@@ -451,6 +476,11 @@ export function deformSkin(
       ox += (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
       oy += (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
       oz += (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+      if (srcNormals) {
+        nox += (e[0] * nx + e[4] * ny + e[8] * nz) * w;
+        noy += (e[1] * nx + e[5] * ny + e[9] * nz) * w;
+        noz += (e[2] * nx + e[6] * ny + e[10] * nz) * w;
+      }
       applied += w;
     }
     if (applied > 1e-5 && Number.isFinite(ox) && Number.isFinite(oy) && Number.isFinite(oz)) {
@@ -459,11 +489,30 @@ export function deformSkin(
         ox *= inv; oy *= inv; oz *= inv;
       }
       out[v3] = ox; out[v3 + 1] = oy; out[v3 + 2] = oz;
+      if (srcNormals && nOut) {
+        const nLen = Math.hypot(nox, noy, noz);
+        if (nLen > 1e-6 && Number.isFinite(nLen)) {
+          const invN = 1 / nLen;
+          nOut[v3] = nox * invN;
+          nOut[v3 + 1] = noy * invN;
+          nOut[v3 + 2] = noz * invN;
+        } else {
+          nOut[v3] = nx;
+          nOut[v3 + 1] = ny;
+          nOut[v3 + 2] = nz;
+        }
+      }
     } else {
       out[v3] = x; out[v3 + 1] = y; out[v3 + 2] = z;
+      if (srcNormals && nOut) {
+        nOut[v3] = nx;
+        nOut[v3 + 1] = ny;
+        nOut[v3 + 2] = nz;
+      }
     }
   }
   target.needsUpdate = true;
+  if (normalTarget && nOut) normalTarget.needsUpdate = true;
   return true;
 }
 

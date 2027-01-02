@@ -782,11 +782,12 @@ export class SceneRuntime {
           float secondAxis = 1.0 - min(abs(p.x) / max(fwidth(p.x), 1e-5), 1.0);
           float dist = distance(hit, uCameraPos);
           float fade = uIs2d > 0.5 ? 1.0 : (1.0 - smoothstep(uFade * 0.45, uFade, dist));
-          float gridA = max(minor * 0.48, major * 0.9) * uGridAlpha * fade;
+          float graze = uIs2d > 0.5 ? 1.0 : smoothstep(0.008, 0.075, abs(normalize(ray).y));
+          float gridA = max(minor * 0.48, major * 0.9) * uGridAlpha * fade * graze;
           vec3 gridColor = mix(uMinor, uMajor, major);
           gridColor = mix(gridColor, uAxisX, xAxis);
           gridColor = mix(gridColor, uIs2d > 0.5 ? uAxisY : uAxisZ, secondAxis);
-          gridA = max(gridA, max(xAxis, secondAxis) * 0.95 * uGridAlpha * fade);
+          gridA = max(gridA, max(xAxis, secondAxis) * 0.95 * uGridAlpha * fade * graze);
 
           float alpha = gridA;
           if (alpha < 0.006) discard;
@@ -796,7 +797,8 @@ export class SceneRuntime {
             color = mix(color, uFogColor, fogMix);
           }
 
-          vec3 depthHit = uIs2d > 0.5 ? hit : vec3(hit.x, hit.y + 0.002, hit.z);
+          float depthLift = min(0.03, max(0.004, dist * 0.0008));
+          vec3 depthHit = uIs2d > 0.5 ? hit : vec3(hit.x, hit.y + depthLift, hit.z);
           vec4 clip = uViewProj * vec4(depthHit, 1.0);
           if (clip.w <= 0.0) discard;
           gl_FragDepth = uIs2d > 0.5 ? 0.999 : clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
@@ -2243,6 +2245,20 @@ export class SceneRuntime {
       if (hit && hit.key === key) continue;
       if (hit) { hit.mat.dispose(); hit.textures.forEach((t) => t.dispose()); }
       const compiled = compileMaterial(mat, project.textures, this.imageCache, maxAniso, texOpts);
+      const isCheckerGroundMat =
+        mat.name.includes('Chão Quadriculado') ||
+        Boolean(mat.textureId && project.textures.some((t) => t.id === mat.textureId && t.name === 'Unity_Checker_Gray'));
+      if (isCheckerGroundMat) {
+        compiled.material.polygonOffset = true;
+        compiled.material.polygonOffsetFactor = 2;
+        compiled.material.polygonOffsetUnits = 2;
+        if (compiled.material.map) {
+          compiled.material.map.anisotropy = Math.min(8, Math.max(4, maxAniso));
+          compiled.material.map.minFilter = THREE.LinearMipmapLinearFilter;
+          compiled.material.map.magFilter = THREE.LinearFilter;
+          compiled.material.map.needsUpdate = true;
+        }
+      }
       this.materials.set(mat.id, { key, mat: compiled.material, textures: compiled.textures });
     }
   }
@@ -2427,6 +2443,7 @@ export class SceneRuntime {
               ? rt.stylizedMat
               : mat;
       if (obj.skin) {
+        rt.mesh.frustumCulled = false;
         const armObj = project.objects.find((o) => o.id === obj.skin!.armatureId);
         const armRt = obj.skin ? this.runtimes.get(obj.skin.armatureId) : undefined;
         if (armObj?.armature && armRt?.armature) {
@@ -2441,6 +2458,7 @@ export class SceneRuntime {
         }
       } else {
         rt.skin = undefined;
+        rt.mesh.frustumCulled = true;
       }
     }
 
@@ -2552,11 +2570,14 @@ export class SceneRuntime {
     rt.triToFace = visibleTriangleFaceMap(evaluated);
     rt.skin = undefined;
     if (obj.skin) {
+      rt.mesh.frustumCulled = false;
       const armObj = project.objects.find((o) => o.id === obj.skin!.armatureId);
       if (armObj?.armature) {
         rt.skin = buildSkin(evaluated, armObj.armature, obj.skin.influences);
         rt.sigs.skinRev = String(obj.meshRev ?? 0);
       }
+    } else {
+      rt.mesh.frustumCulled = true;
     }
     const matData = project.materials.find((m) => m.id === obj.mesh!.materialId);
     const eff = this.effectiveShaderModel(matData);
@@ -4698,6 +4719,12 @@ export class SceneRuntime {
         meshToArm ? meshToArm.elements : armInv.elements,
         armRt.armature,
       );
+      const hasAuthoredNormals = Boolean(
+        rt.skin.source.normals && rt.skin.source.normals.length >= attr.count * 3,
+      );
+      const normalAttr = hasAuthoredNormals
+        ? (rt.mesh.geometry.getAttribute('normal') as THREE.BufferAttribute | undefined) ?? null
+        : null;
       const changed = deformSkin(
         rt.skin,
         armRt.armature,
@@ -4706,9 +4733,12 @@ export class SceneRuntime {
         attr,
         poseSig,
         isIdentity ? null : meshToArm,
+        normalAttr,
       );
       if (changed) {
-        rt.mesh.geometry.computeVertexNormals();
+        if (!normalAttr) {
+          rt.mesh.geometry.computeVertexNormals();
+        }
         ensureSmoothOutlineNormals(rt.mesh.geometry);
         rt.mesh.geometry.computeBoundingSphere();
       }

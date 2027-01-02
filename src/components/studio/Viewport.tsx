@@ -465,7 +465,7 @@ export function Viewport({ isMobileStudio = false }: { isMobileStudio?: boolean 
       const colId = st.activeCollectionId ?? p.collections[0]?.id ?? 'col_default';
       const groups = splitModelImportGroups(arr);
       let totalObjs = 0;
-      for (const group of groups.slice(0, 12)) {
+      for (const group of groups) {
         const result = await importModelFiles(group, colId, getImportOptionsFromSettings());
         if (dropWorldPoint) {
           const importedIds = new Set(result.objects.map((o) => o.id));

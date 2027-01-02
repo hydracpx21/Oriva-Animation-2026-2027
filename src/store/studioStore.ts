@@ -1199,9 +1199,14 @@ export const useStudio = create<StudioState>((set, get) => ({
         collectionId,
         mat.id,
       );
+      const isFlatGround = kind === 'plane' || kind === 'grid' || kind === 'circle' || kind === 'checker_ground';
+      const meshBounds = isFlatGround ? null : computeMeshBounds(mesh);
+      const liftY = meshBounds && Number.isFinite(meshBounds.min[1]) && meshBounds.min[1] < -1e-4
+        ? -meshBounds.min[1] * (obj.transform.scale[1] || 1)
+        : 0;
       obj.transform.position = atPosition
-        ? [atPosition[0], atPosition[1], atPosition[2]]
-        : [0, 0, 0];
+        ? [atPosition[0], atPosition[1] + liftY, atPosition[2]]
+        : [0, liftY, 0];
       obj.physics = buildAutoPhysicsForObject(obj, proj.objects) ?? { enabled: false, mass: 1, gravity: false, isStatic: false };
       proj.objects.push(obj);
       set({ selection: { ...emptySelection(), objectIds: [obj.id] }, activeMaterialId: mat.id });

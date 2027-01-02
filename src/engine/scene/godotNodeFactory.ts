@@ -11,6 +11,7 @@ import type {
 } from '../../types';
 import { baseObject, createMeshObject, defaultMaterial, uid } from '../../lib/utils';
 import { createPrimitive, orientOutward, torus } from '../geometry/meshData';
+import { computeMeshBounds } from '../edit/meshOps';
 import {
   CHECKER_GROUND_SIZE,
   CHECKER_GROUND_TILE_REPEAT,
@@ -330,9 +331,18 @@ export function instantiateGodotNodeInProject(
         : 'custom') as any;
     obj = createMeshObject({ ...mesh, primitive: primKey }, name, collectionId, mat.id);
     if (b.scale) obj.transform.scale = [...b.scale];
+    const isFlatGround = b.primitive === 'plane' || b.primitive === 'grid' || b.primitive === 'circle' || b.primitive === 'checker_ground';
+    const meshBounds = isFlatGround ? null : computeMeshBounds(mesh);
+    const liftY =
+      meshBounds &&
+      Number.isFinite(meshBounds.min[1]) &&
+      meshBounds.max[1] - meshBounds.min[1] > 1e-4 &&
+      meshBounds.min[1] < -1e-4
+        ? -meshBounds.min[1] * (obj.transform.scale[1] || 1)
+        : 0;
     obj.transform.position = options?.atPosition
-      ? [options.atPosition[0], options.atPosition[1], options.atPosition[2]]
-      : [0, 0, 0];
+      ? [options.atPosition[0], options.atPosition[1] + liftY, options.atPosition[2]]
+      : [0, liftY, 0];
     if (b.physics) {
       const fittedCol = b.physics.colliderShape
         ? buildFittedColliderForObject(obj, b.physics.colliderShape, proj.objects, {

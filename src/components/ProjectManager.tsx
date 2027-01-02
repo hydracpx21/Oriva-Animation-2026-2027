@@ -16,6 +16,7 @@ import { SupportOrviaPage } from './SupportOrviaPage';
 import { OrviaFileBrowser, type BrowserSection } from './ui/OrviaFileBrowser';
 import { PrismAssetStore } from './studio/PrismAssetStore';
 import { QuickSettingsPanel } from './QuickSettingsPanel';
+import { WorldClock } from './ui/WorldClock';
 import { useT } from '../i18n/useT';
 import { Modal, SelectField, TextField, Toast, useToast } from './ui/controls';
 
@@ -472,7 +473,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
 
                 <SelectField
                   size="sm"
-                  style={{ width: 128 }}
+                  className="pmx-sort-select"
                   align="right"
                   value={sort}
                   onChange={(v) => setSort(v as 'recent' | 'name')}
@@ -521,6 +522,8 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
               <PrismIcons.Plus size={14} />
               <span>{t('newProject')}</span>
             </button>
+
+            <WorldClock />
           </div>
         </header>
 

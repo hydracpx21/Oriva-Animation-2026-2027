@@ -64,12 +64,8 @@ export interface ExternalProjectImportResult {
 /* File Detection & Limits                                             */
 /* ------------------------------------------------------------------ */
 
-const MAX_EXTRACTED_FILES = 2500;
-const MAX_SINGLE_FILE_BYTES = 48 * 1024 * 1024;
-const MAX_TEXT_SAVE_BYTES = 3 * 1024 * 1024;
-const MAX_IMAGE_SAVE_BYTES = 24 * 1024 * 1024;
-const MAX_BINARY_SAVE_BYTES = 40 * 1024 * 1024;
-const MAX_BYTES_CACHE_TOTAL = 64 * 1024 * 1024;
+// Non-destructive LRU byte cache ceiling (evicted entries are re-read on demand to respect real device RAM)
+const MAX_BYTES_CACHE_TOTAL = 128 * 1024 * 1024;
 
 const MODEL_EXT_RE = /\.(glb|gltf|obj|fbx|stl|dae|ply|3mf)$/i;
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|svg)$/i;
@@ -964,10 +960,6 @@ export async function importExternalProjectFiles(
     for (let i = 0; i < zipEntries.length; i++) {
       const entry = zipEntries[i];
       if ((i & 31) === 0) await budget();
-      if (rawVirtual.length >= MAX_EXTRACTED_FILES) {
-        warnings.push(`Limite de ${MAX_EXTRACTED_FILES} arquivos atingido; arquivos excedentes ignorados.`);
-        break;
-      }
       const norm = normalizeSafePath(entry.name);
       if (!norm || shouldSkipArchivePath(norm, hasEngineRootMarkers)) continue;
       const name = baseNameOf(norm);
@@ -986,10 +978,6 @@ export async function importExternalProjectFiles(
     for (let i = 0; i < inputFiles.length; i++) {
       const file = inputFiles[i];
       if ((i & 15) === 0) await budget();
-      if (rawVirtual.length >= MAX_EXTRACTED_FILES) {
-        warnings.push(`Limite de ${MAX_EXTRACTED_FILES} arquivos atingido.`);
-        break;
-      }
       const rel = ((file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name).replace(/\\/g, '/');
       const norm = normalizeSafePath(rel);
       if (!norm || shouldSkipArchivePath(norm, hasEngineRootMarkers)) continue;
@@ -1101,9 +1089,11 @@ export async function importExternalProjectFiles(
     if (cached) return cached;
     const f = vfs.get(resolved);
     if (!f) return null;
-    const bytes = await f.getBytes();
-    if (bytes.byteLength > MAX_SINGLE_FILE_BYTES) {
-      warnings.push(`Arquivo ignorado por tamanho: ${resolved}`);
+    let bytes: Uint8Array;
+    try {
+      bytes = await f.getBytes();
+    } catch {
+      warnings.push(`Memória insuficiente do dispositivo para ler: ${resolved}`);
       return null;
     }
     evictBytesIfNeeded(bytes.byteLength);
@@ -1276,7 +1266,7 @@ export async function importExternalProjectFiles(
     }
     const lower = relPath.toLowerCase();
     if (lower === 'project.godot') {
-      if (configText !== null && configText.length <= MAX_TEXT_SAVE_BYTES) {
+      if (configText !== null) {
         preservedFiles.push({ path: 'Projeto.cfg', kind: 'text', text: configText });
       }
       continue;
@@ -1286,7 +1276,7 @@ export async function importExternalProjectFiles(
 
     if (IMAGE_EXT_RE.test(lower)) {
       const bytes = await readBytes(relPath);
-      if (!bytes || bytes.byteLength > MAX_IMAGE_SAVE_BYTES) continue;
+      if (!bytes) continue;
       const mime = mimeForImagePath(lower);
       const b64 = await bytesToBase64Async(bytes);
       const dataUrl = `data:${mime};base64,${b64}`;
@@ -1323,7 +1313,7 @@ export async function importExternalProjectFiles(
       textureAssetByPath.set(relPath, texAsset);
     } else if (AUDIO_EXT_RE.test(lower)) {
       const bytes = await readBytes(relPath);
-      if (!bytes || bytes.byteLength > MAX_BINARY_SAVE_BYTES) continue;
+      if (!bytes) continue;
       const mime = mimeForAudioPath(lower);
       const b64 = await bytesToBase64Async(bytes);
       const dataUrl = `data:${mime};base64,${b64}`;
@@ -1347,7 +1337,7 @@ export async function importExternalProjectFiles(
       });
     } else if (TEXT_PRESERVE_RE.test(lower)) {
       const txt = await readText(relPath);
-      if (txt !== null && txt.length <= MAX_TEXT_SAVE_BYTES) {
+      if (txt !== null) {
         preservedFiles.push({ path: relPath, kind: 'text', text: txt });
         if (/\.(gd|cs|gdshader|shader|ps)$/i.test(lower)) {
           scriptsPreserved++;
@@ -1355,7 +1345,7 @@ export async function importExternalProjectFiles(
       }
     } else if (MODEL_EXT_RE.test(lower) || FONT_EXT_RE.test(lower)) {
       const bytes = await readBytes(relPath);
-      if (bytes && bytes.byteLength <= MAX_BINARY_SAVE_BYTES) {
+      if (bytes) {
         const mime = mimeForBinaryPath(lower);
         const b64 = await bytesToBase64Async(bytes);
         const dataUrl = `data:${mime};base64,${b64}`;

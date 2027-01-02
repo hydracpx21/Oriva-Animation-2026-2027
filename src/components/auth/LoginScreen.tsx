@@ -5,6 +5,8 @@ import { cinematicAudio } from '../../audio/cinematicAudio';
 import { Capacitor } from '@capacitor/core';
 import { tryLockLandscapeOrientation } from '../../hooks/useFullscreenEditor';
 import { isMobileDevice } from '../../lib/uiMode';
+import { PRISM_LOGO_SRC } from '../ui/Brand';
+import { WHATS_NEW_ITEMS } from '../../data/whatsNew';
 
 interface LoginScreenProps {
   onSuccess: () => void;
@@ -13,15 +15,26 @@ interface LoginScreenProps {
 type AuthView = 'login' | 'register' | 'forgot';
 type ForgotStep = 'request' | 'confirm';
 
-const PRISM_LOGO_SRC = '/assets/aistudio/download_e48a30da.webp';
 const PRISM_MECH_SCENE_SRC = '/assets/aistudio/download_d6c65846.jpeg';
+const REMEMBER_EMAIL_KEY = 'prism.auth.rememberEmail';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const FEATURED_NEWS = WHATS_NEW_ITEMS.slice(0, 3);
+
+function readRememberedEmail(): string {
+  try {
+    return localStorage.getItem(REMEMBER_EMAIL_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
 
 export function LoginScreen({ onSuccess }: LoginScreenProps) {
   const [view, setView] = useState<AuthView>('login');
   const [forgotStep, setForgotStep] = useState<ForgotStep>('request');
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => readRememberedEmail());
+  const [rememberMe, setRememberMe] = useState(() => Boolean(readRememberedEmail()));
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -135,6 +148,15 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
       : await register(name.trim(), trimmedEmail, password);
 
     if (ok) {
+      try {
+        if (rememberMe) {
+          localStorage.setItem(REMEMBER_EMAIL_KEY, trimmedEmail);
+        } else {
+          localStorage.removeItem(REMEMBER_EMAIL_KEY);
+        }
+      } catch {
+        // ignore storage errors
+      }
       cinematicAudio.play('success');
       onSuccess();
     } else {
@@ -257,13 +279,13 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             )
           : '';
 
-  const renderBrandLockup = () => (
-    <div className="pm-brand-lockup" aria-label="PRISM ENGINE">
+  const renderBrandLockup = (variant: 'form' | 'showcase') => (
+    <div className={`pm-brand-lockup is-${variant}`} aria-label="PRISM ENGINE">
       {!logoBroken ? (
         <span className="pm-brand-mark-wrap" aria-hidden="true">
           <img
             src={PRISM_LOGO_SRC}
-            alt=""
+            alt="Logo PRISM ENGINE"
             className="pm-brand-mark"
             draggable={false}
             referrerPolicy="no-referrer"
@@ -287,38 +309,16 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   return (
     <main
       className={`pm-login${forceRotatedHorizontal ? ' is-portrait-horizontal' : ''}`}
-      aria-label="Acesso à Prism Engine"
+      aria-label="Acesso à PRISM ENGINE"
     >
       <div className="pm-login-stage">
         <div className="pm-login-shell">
-          {/* Left full-bleed 3D wireframe showcase */}
-          <section className="pm-login-showcase" aria-hidden="true">
-            <div className="pm-login-grid" />
-            {!mechBroken ? (
-              <svg
-                className="pm-mech-artwork"
-                viewBox="0 0 796 756"
-                preserveAspectRatio="xMidYMid slice"
-                role="presentation"
-              >
-                <image
-                  href={PRISM_MECH_SCENE_SRC}
-                  x="0"
-                  y="0"
-                  width="1344"
-                  height="756"
-                  onError={() => setMechBroken(true)}
-                />
-              </svg>
-            ) : null}
-            <div className="pm-login-vignette" />
-            <div className="pm-login-edge-fade" />
-          </section>
-
-          {/* Right clean dark authentication column */}
+          {/* Left column: clean PRISM ENGINE authentication form */}
           <section className="pm-login-workspace">
             <div className="pm-login-panel">
-              {renderBrandLockup()}
+              <div className="pm-login-brand-slot">
+                {renderBrandLockup('form')}
+              </div>
 
               {view === 'forgot' ? (
                 <div className="pm-view-body" key={`forgot-${forgotStep}`}>
@@ -345,7 +345,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     <form className="pm-form" onSubmit={handleForgotRequest} noValidate>
                       <label className="pm-field">
                         <span className="pm-field-label">E-mail</span>
-                        <div className="pm-input-wrap">
+                        <div className="pm-input-wrap has-leading">
+                          <PrismIcons.Envelope size={15} className="pm-input-ico" aria-hidden="true" />
                           <input
                             ref={emailRef}
                             type="email"
@@ -404,7 +405,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
                       <label className="pm-field">
                         <span className="pm-field-label">Código de verificação</span>
-                        <div className="pm-input-wrap">
+                        <div className="pm-input-wrap has-leading">
+                          <PrismIcons.Key size={15} className="pm-input-ico" aria-hidden="true" />
                           <input
                             ref={codeRef}
                             type="text"
@@ -423,7 +425,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
                       <div className="pm-field">
                         <label htmlFor="pm-new-password" className="pm-field-label">Nova senha</label>
-                        <div className="pm-input-wrap has-trailing">
+                        <div className="pm-input-wrap has-leading has-trailing">
+                          <PrismIcons.Lock size={15} className="pm-input-ico" aria-hidden="true" />
                           <input
                             id="pm-new-password"
                             type={showNewPassword ? 'text' : 'password'}
@@ -449,7 +452,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
                       <label className="pm-field">
                         <span className="pm-field-label">Confirmar nova senha</span>
-                        <div className="pm-input-wrap">
+                        <div className="pm-input-wrap has-leading">
+                          <PrismIcons.Lock size={15} className="pm-input-ico" aria-hidden="true" />
                           <input
                             type={showNewPassword ? 'text' : 'password'}
                             name="confirm-password"
@@ -503,7 +507,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     <h1>{view === 'login' ? 'Entrar na sua conta' : 'Criar sua conta'}</h1>
                     <p>
                       {view === 'login'
-                        ? 'Acesse seus projetos, assets e workspaces'
+                        ? 'Por favor, informe seus dados para continuar'
                         : 'Cadastre suas credenciais para começar a criar'}
                     </p>
                   </header>
@@ -512,7 +516,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     {view === 'register' ? (
                       <label className="pm-field">
                         <span className="pm-field-label">Nome completo</span>
-                        <div className="pm-input-wrap">
+                        <div className="pm-input-wrap has-leading">
+                          <PrismIcons.Person size={15} className="pm-input-ico" aria-hidden="true" />
                           <input
                             ref={nameRef}
                             type="text"
@@ -529,7 +534,8 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
                     <label className="pm-field">
                       <span className="pm-field-label">E-mail</span>
-                      <div className="pm-input-wrap">
+                      <div className="pm-input-wrap has-leading">
+                        <PrismIcons.Envelope size={15} className="pm-input-ico" aria-hidden="true" />
                         <input
                           ref={emailRef}
                           type="email"
@@ -544,20 +550,9 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     </label>
 
                     <div className="pm-field">
-                      <div className="pm-field-label-row">
-                        <label htmlFor="pm-password" className="pm-field-label">Senha</label>
-                        {view === 'login' ? (
-                          <button
-                            type="button"
-                            className="pm-text-link"
-                            onClick={() => switchView('forgot')}
-                            disabled={loading}
-                          >
-                            Esqueceu a senha?
-                          </button>
-                        ) : null}
-                      </div>
-                      <div className="pm-input-wrap has-trailing">
+                      <label htmlFor="pm-password" className="pm-field-label">Senha</label>
+                      <div className="pm-input-wrap has-leading has-trailing">
+                        <PrismIcons.Lock size={15} className="pm-input-ico" aria-hidden="true" />
                         <input
                           id="pm-password"
                           type={showPassword ? 'text' : 'password'}
@@ -580,6 +575,28 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                         </button>
                       </div>
                     </div>
+
+                    {view === 'login' ? (
+                      <div className="pm-form-options">
+                        <label className="pm-remember">
+                          <input
+                            type="checkbox"
+                            checked={rememberMe}
+                            onChange={(e) => setRememberMe(e.target.checked)}
+                            disabled={loading}
+                          />
+                          <span>Lembrar e-mail</span>
+                        </label>
+                        <button
+                          type="button"
+                          className="pm-text-link is-accent"
+                          onClick={() => switchView('forgot')}
+                          disabled={loading}
+                        >
+                          Esqueceu a senha?
+                        </button>
+                      </div>
+                    ) : null}
 
                     {statusText ? (
                       <div
@@ -606,19 +623,76 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                     </button>
                   </form>
 
-                  <div className="pm-switch-row">
-                    <span>{view === 'login' ? 'Novo na Prism Engine?' : 'Já possui uma conta?'}</span>
-                    <button
-                      type="button"
-                      className="pm-text-link is-strong"
-                      onClick={() => switchView(view === 'login' ? 'register' : 'login')}
-                      disabled={loading}
-                    >
-                      {view === 'login' ? 'Criar conta' : 'Entrar'}
-                    </button>
+                  <div className="pm-divider-row" aria-hidden="true">
+                    <span className="pm-divider-line" />
+                    <span className="pm-divider-text">OU</span>
+                    <span className="pm-divider-line" />
                   </div>
+
+                  <button
+                    type="button"
+                    className="pm-alt-btn"
+                    onClick={() => switchView(view === 'login' ? 'register' : 'login')}
+                    disabled={loading}
+                  >
+                    <PrismIcons.Person size={15} aria-hidden="true" />
+                    <span>{view === 'login' ? 'Criar uma conta' : 'Entrar com conta existente'}</span>
+                  </button>
                 </div>
               )}
+
+              <p className="pm-login-footnote">
+                Sincronização segura dos seus projetos pela sua conta PRISM ENGINE.
+              </p>
+            </div>
+          </section>
+
+          {/* Right column: branded PRISM ENGINE obsidian-teal showcase with logo, welcome & news */}
+          <section className="pm-login-showcase" aria-label="Boas-vindas e novidades da PRISM ENGINE">
+            <div className="pm-showcase-arcs" aria-hidden="true" />
+            <div className="pm-login-grid" aria-hidden="true" />
+            {!mechBroken ? (
+              <img
+                src={PRISM_MECH_SCENE_SRC}
+                alt=""
+                aria-hidden="true"
+                className="pm-showcase-bg-art"
+                referrerPolicy="no-referrer"
+                draggable={false}
+                onError={() => setMechBroken(true)}
+              />
+            ) : null}
+            <div className="pm-showcase-scrim" aria-hidden="true" />
+
+            <div className="pm-showcase-content">
+              <div className="pm-showcase-top">
+                {renderBrandLockup('showcase')}
+                <h2 className="pm-showcase-title">Bem-vindo à PRISM ENGINE</h2>
+                <p className="pm-showcase-desc">
+                  Crie jogos 2D e 3D completos com renderização em tempo real, física, animação, áudio espacial e multiplayer na nuvem.
+                </p>
+              </div>
+
+              <div className="pm-showcase-news-wrap">
+                <div className="pm-showcase-news-card">
+                  <div className="pm-showcase-news-head">
+                    <PrismIcons.ScrollText size={14} aria-hidden="true" />
+                    <span>Novidades da Engine</span>
+                  </div>
+                  <ul className="pm-showcase-news-list">
+                    {FEATURED_NEWS.map((item) => (
+                      <li key={item.id} className="pm-showcase-news-item">
+                        <div className="pm-showcase-news-meta">
+                          <span>{item.tag}</span>
+                          <span aria-hidden="true">·</span>
+                          <strong>{item.title}</strong>
+                        </div>
+                        <p>{item.description}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
             </div>
           </section>
         </div>

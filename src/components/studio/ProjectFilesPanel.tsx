@@ -1076,7 +1076,7 @@ export function ProjectFilesPanel({ compact = false, onImportModel, onAddImage2D
         ];
         const groups = splitModelImportGroups([...primaryModels, ...sharedCompanions]);
         let importedObjs = 0;
-        for (const group of groups.slice(0, 12)) {
+        for (const group of groups) {
           const payload = await importModelFiles(group, colId, getImportOptionsFromSettings());
           importIntoTarget(payload, { mode: 'root', collectionId: colId });
           importedObjs += payload.objects.length;

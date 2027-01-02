@@ -76,7 +76,7 @@ function loadInstalledRecords(): FabInstalledAssetRecord[] {
 
 function saveInstalledRecords(items: FabInstalledAssetRecord[]) {
   try {
-    window.localStorage.setItem(INSTALLED_STORAGE_KEY, JSON.stringify(items.slice(0, 200)));
+    window.localStorage.setItem(INSTALLED_STORAGE_KEY, JSON.stringify(items));
   } catch {
     // ignore quota errors
   }
@@ -150,7 +150,7 @@ export const useFabDownloads = create<FabDownloadStoreState>((set, get) => ({
       projectName,
     };
 
-    set((s) => ({ jobs: [job, ...s.jobs].slice(0, 40) }));
+    set((s) => ({ jobs: [job, ...s.jobs] }));
     return { jobId, signal: controller.signal };
   },
 
