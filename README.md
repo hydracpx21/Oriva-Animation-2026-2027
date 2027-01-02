@@ -54,13 +54,12 @@ preservando projetos e contas.
 Ao publicar uma versão nova, suba **os dois arquivos** na release
 (`PRISM-ENGINE-<versao>.apk` e `PRISM-ENGINE-<versao>-Setup.exe`, cada um com `.sha256`).
 
-## Programa beta
+## Versão oficial
 
-- Builds `x.y.z-beta.n` mostram o selo **BETA** na barra superior e o painel
-  *Programa beta* (`src/beta/betaProgram.ts`, `src/components/beta/BetaProgram.tsx`).
-- O período de testes termina em **01/02/2027**; a partir dessa data o painel informa o
-  encerramento oficial do beta.
-- A versão exibida no painel vem de `package.json`: faça o bump antes de cada build.
+- O programa beta foi encerrado em **01/02/2027** e removido do aplicativo: não há mais
+  selo **BETA** nem painel de testes.
+- A versão exibida nos menus e no painel *Sobre* vem de `package.json`: faça o bump antes
+  de cada build (Android usa `versionName`/`versionCode` em `android/app/build.gradle`).
 
 ## Assinatura
 
