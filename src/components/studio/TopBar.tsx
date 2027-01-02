@@ -595,7 +595,7 @@ export function TopBar({
                 <div className="menu-sep" />
               </>
             )}
-            <Row label="Sobre a PS ENGINE" icon={PrismIcons.Info} onClick={() => run(() => openAboutLegal('about'))} />
+            <Row label="Sobre a PS Engine" icon={PrismIcons.Info} onClick={() => run(() => openAboutLegal('about'))} />
             <Row label="Créditos e Licenças" icon={PrismIcons.Medal} onClick={() => run(() => openAboutLegal('credits'))} />
             <div className="menu-sep" />
             <Row label="Termos de Uso" icon={PrismIcons.FileText} onClick={() => run(() => openAboutLegal('terms'))} />
@@ -685,7 +685,7 @@ export function TopBar({
             <button
               type="button"
               className={`rbs-test-btn${menuDropdownOpen || openMenu ? ' open' : ''}`}
-              title="Menus do PS ENGINE"
+              title="Menus do PS Engine"
               onClick={() => {
                 if (menuDropdownOpen) {
                   setMenuDropdownOpen(false);
@@ -706,7 +706,7 @@ export function TopBar({
                 role="menu"
                 onPointerDown={(e) => e.stopPropagation()}
               >
-                <div className="menu-title">PS ENGINE</div>
+                <div className="menu-title">PS Engine</div>
                 {visibleMenuCategories.map((c) => (
                   <button
                     key={c.id}

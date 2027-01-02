@@ -23,8 +23,8 @@ const MAX_REDIRECTS = 5;
 app.setAppUserModelId('com.prism.engine');
 
 // Keep the data folder stable across rebrands so projects and settings survive the rename.
-const DATA_DIR = path.join(app.getPath('appData'), 'PS ENGINE');
-const LEGACY_DATA_DIR = path.join(app.getPath('appData'), 'PS ENGINE');
+const DATA_DIR = path.join(app.getPath('appData'), 'PS Engine');
+const LEGACY_DATA_DIR = path.join(app.getPath('appData'), 'PS Engine');
 if (!fs.existsSync(DATA_DIR) && fs.existsSync(LEGACY_DATA_DIR)) {
   try {
     fs.renameSync(LEGACY_DATA_DIR, DATA_DIR);
@@ -201,7 +201,7 @@ function createWindow(port) {
     show: false,
     backgroundColor: '#04060b',
     autoHideMenuBar: true,
-    title: `PS ENGINE ${app.getVersion()}`,
+    title: `PS Engine ${app.getVersion()}`,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -231,7 +231,7 @@ function createWindow(port) {
 
 async function bootstrap() {
   if (!fs.existsSync(DIST_DIR)) {
-    dialog.showErrorBox('PS ENGINE', 'Arquivos da interface não encontrados. Reinstale o aplicativo.');
+    dialog.showErrorBox('PS Engine', 'Arquivos da interface não encontrados. Reinstale o aplicativo.');
     app.quit();
     return;
   }
@@ -239,7 +239,7 @@ async function bootstrap() {
   try {
     port = await startEmbeddedServer();
   } catch (err) {
-    dialog.showErrorBox('PS ENGINE', `Falha ao iniciar o motor interno:\n${err && err.message ? err.message : err}`);
+    dialog.showErrorBox('PS Engine', `Falha ao iniciar o motor interno:\n${err && err.message ? err.message : err}`);
     app.quit();
     return;
   }

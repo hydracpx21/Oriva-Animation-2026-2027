@@ -1,5 +1,5 @@
 /**
- * PS ENGINE — GPU-Instanced Vegetation System.
+ * PS Engine — GPU-Instanced Vegetation System.
  * Uses Three.js InstancedMesh with:
  * - Extensible procedural species registry (grass, shrub, conifer, broadleaf, fern, rock)
  * - Terrain height/slope/biome scattering (unlimited layers & count)

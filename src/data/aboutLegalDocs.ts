@@ -1,5 +1,5 @@
 /**
- * Documentos Institucionais & Legais Oficiais da PS ENGINE.
+ * Documentos Institucionais & Legais Oficiais da PS Engine.
  *
  * SOMENTE LEITURA: Todos os textos (Sobre, Créditos & Licenças, Termos de Uso
  * e Política de Privacidade) são permanentes e definidos exclusivamente no código-fonte.
@@ -78,7 +78,7 @@ export const OFFICIAL_INSTITUTIONAL_DOCS: PrismInstitutionalDocs = Object.freeze
   identity: Object.freeze({
     appName: OFFICIAL_CREDITS.appName,
     engineVersion: '2026.1.0-lts',
-    packageVersion: '1.1.3',
+    packageVersion: '1.2.1',
     primaryTech: 'Godot Engine (MIT) · React + Three.js + PRISM Script',
     developer: OFFICIAL_CREDITS.studio,
     owner: OFFICIAL_CREDITS.studio,
@@ -93,7 +93,7 @@ export const OFFICIAL_INSTITUTIONAL_DOCS: PrismInstitutionalDocs = Object.freeze
     tagline:
       'Engine oficial de criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.',
     description:
-      'A PS ENGINE, desenvolvida pela DMC Studio Power sob direção de Carlos Anderson e apoio de Lucas Oliveira, é uma plataforma integrada para criação 2D e 3D em tempo real. Reúne modelagem, animação, rigging, física, materiais PBR, shaders, terreno, água, vegetação, áudio espacial, IA, navegação, scripting visual (Blueprints) e linguagem oficial PRISM Script (PS), com otimização para PC e Android.',
+      'A PS Engine, desenvolvida pela DMC Studio Power sob direção de Carlos Anderson e apoio de Lucas Oliveira, é uma plataforma integrada para criação 2D e 3D em tempo real. Reúne modelagem, animação, rigging, física, materiais PBR, shaders, terreno, água, vegetação, áudio espacial, IA, navegação, scripting visual (Blueprints) e linguagem oficial PRISM Script (PS), com otimização para PC e Android.',
     highlights: Object.freeze([
       'Registro oficial de 1.274 recursos únicos de desenvolvimento 2D e 3D (274 nativos + 1.000 recursos profissionais expandidos) integrados ao runtime.',
       'Projetos locais reais com pasta dedicada no armazenamento e manifesto Projeto.prism sincronizado em tempo real.',
@@ -103,7 +103,7 @@ export const OFFICIAL_INSTITUTIONAL_DOCS: PrismInstitutionalDocs = Object.freeze
       'Desenvolvimento colaborativo e controle de versão via GitHub, unindo Japão 🇯🇵 e Brasil 🇧🇷.',
     ]),
     copyrightNotice:
-      '© 2026–2027 DMC Studio Power · PS ENGINE. Todos os direitos reservados.',
+      '© 2026–2027 DMC Studio Power · PS Engine. Todos os direitos reservados.',
   }),
   credits: Object.freeze({
     intro: OFFICIAL_CREDITS.intro,
@@ -124,17 +124,17 @@ export const OFFICIAL_INSTITUTIONAL_DOCS: PrismInstitutionalDocs = Object.freeze
     title: 'Termos de Uso',
     lastUpdated: '2027-01-01',
     statusNote:
-      'Registro oficial permanente da PS ENGINE (DMC Studio Power). Documento somente leitura, modificável exclusivamente no código-fonte.',
+      'Registro oficial permanente da PS Engine (DMC Studio Power). Documento somente leitura, modificável exclusivamente no código-fonte.',
     sections: Object.freeze([
       Object.freeze({
         id: 't_1',
         title: '1. Titularidade e Identificação Oficial',
-        body: 'A PS ENGINE é um software mantido pela DMC Studio Power, sob direção de Carlos Anderson, com apoio de Lucas Oliveira e colaboração internacional entre Japão 🇯🇵 e Brasil 🇧🇷 via GitHub.',
+        body: 'A PS Engine é um software mantido pela DMC Studio Power, sob direção de Carlos Anderson, com apoio de Lucas Oliveira e colaboração internacional entre Japão 🇯🇵 e Brasil 🇧🇷 via GitHub.',
       }),
       Object.freeze({
         id: 't_2',
         title: '2. Licença de Uso e Projetos Criados',
-        body: 'A PS ENGINE é disponibilizada para criação, edição, animação, simulação e desenvolvimento de jogos e experiências 2D e 3D em PC e Android. Os projetos originais, cenas, scripts e conteúdos criados por você pertencem integralmente a você.',
+        body: 'A PS Engine é disponibilizada para criação, edição, animação, simulação e desenvolvimento de jogos e experiências 2D e 3D em PC e Android. Os projetos originais, cenas, scripts e conteúdos criados por você pertencem integralmente a você.',
       }),
       Object.freeze({
         id: 't_3',
@@ -162,12 +162,12 @@ export const OFFICIAL_INSTITUTIONAL_DOCS: PrismInstitutionalDocs = Object.freeze
     title: 'Política de Privacidade',
     lastUpdated: '2027-01-01',
     statusNote:
-      'Registro oficial permanente da PS ENGINE (DMC Studio Power). Documento somente leitura, modificável exclusivamente no código-fonte.',
+      'Registro oficial permanente da PS Engine (DMC Studio Power). Documento somente leitura, modificável exclusivamente no código-fonte.',
     sections: Object.freeze([
       Object.freeze({
         id: 'p_1',
         title: '1. Armazenamento Local de Projetos (Projeto.prism)',
-        body: 'Os projetos criados na PS ENGINE são armazenados diretamente em pastas locais no ambiente configurado do servidor, identificados pelo arquivo Projeto.prism. Criações, edições, renomeações e exclusões são sincronizadas em tempo real com o disco local, com backups automáticos para recuperação.',
+        body: 'Os projetos criados na PS Engine são armazenados diretamente em pastas locais no ambiente configurado do servidor, identificados pelo arquivo Projeto.prism. Criações, edições, renomeações e exclusões são sincronizadas em tempo real com o disco local, com backups automáticos para recuperação.',
       }),
       Object.freeze({
         id: 'p_2',
@@ -177,7 +177,7 @@ export const OFFICIAL_INSTITUTIONAL_DOCS: PrismInstitutionalDocs = Object.freeze
       Object.freeze({
         id: 'p_3',
         title: '3. Coleta de Dados e Serviços Externos',
-        body: 'A PS ENGINE prioriza operação local e não comercializa dados pessoais. Serviços externos ou recursos de rede (como verificação de atualizações, colaboração ou links oficiais do GitHub e comunidade) só são acionados quando utilizados explicitamente pelo usuário.',
+        body: 'A PS Engine prioriza operação local e não comercializa dados pessoais. Serviços externos ou recursos de rede (como verificação de atualizações, colaboração ou links oficiais do GitHub e comunidade) só são acionados quando utilizados explicitamente pelo usuário.',
       }),
       Object.freeze({
         id: 'p_4',

@@ -1,4 +1,4 @@
-/* PS ENGINE Login Screen and Integrated File Browser. */
+/* PS Engine Login Screen and Integrated File Browser. */
 
 /* ---------- PS Engine Login Screen ---------- */
 
@@ -87,7 +87,7 @@
   align-items: center;
 }
 
-/* Official PS ENGINE lockup */
+/* Official PS Engine lockup */
 .pm-brand-lockup {
   display: inline-flex;
   align-items: center;
@@ -497,7 +497,7 @@
   min-width: 0;
 }
 
-/* PS ENGINE signature teal primary button */
+/* PS Engine signature teal primary button */
 .pm-submit {
   width: 100%;
   height: 42px;
@@ -654,7 +654,7 @@
   justify-content: center;
 }
 
-/* Right rounded showcase card in PS ENGINE obsidian-teal palette */
+/* Right rounded showcase card in PS Engine obsidian-teal palette */
 .pm-login-showcase {
   position: relative;
   width: 100%;

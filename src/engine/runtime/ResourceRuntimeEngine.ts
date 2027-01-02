@@ -80,7 +80,7 @@ function hslToHexInt(h: number, s: number, l: number): number {
 }
 
 /**
- * Runtime execution engine for the 1,000-resource PS ENGINE expansion pack.
+ * Runtime execution engine for the 1,000-resource PS Engine expansion pack.
  * Every domain maps to real per-frame simulation, Three.js scene updates,
  * Web Audio synthesis, and PC/Android adaptive budget throttling.
  */

@@ -1,5 +1,5 @@
 /**
- * PS ENGINE — Modular AI Behavior Tree, Perception, Steering & Squad Module.
+ * PS Engine — Modular AI Behavior Tree, Perception, Steering & Squad Module.
  * Designed for continuous extensibility via custom node and steering registries.
  */
 

@@ -1,5 +1,5 @@
 /**
- * PRISM Script (PS) — Official Programming Language of PS ENGINE.
+ * PRISM Script (PS) — Official Programming Language of PS Engine.
  * Token definitions, keyword table, and compiler diagnostic types.
  */
 

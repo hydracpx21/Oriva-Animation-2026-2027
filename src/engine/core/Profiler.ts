@@ -300,7 +300,7 @@ export class EngineProfiler implements EngineSystemModule {
   exportJson(): string {
     return JSON.stringify(
       {
-        engine: 'PS ENGINE',
+        engine: 'PS Engine',
         snapshot: this.getSnapshot(),
         systems: engineSystems.snapshotMetrics(),
       },

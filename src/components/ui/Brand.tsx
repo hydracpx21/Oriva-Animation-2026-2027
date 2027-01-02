@@ -8,7 +8,7 @@ export function Brand({ compact = false }: { compact?: boolean }) {
       </div>
       <div className="word">
         <b>PS</b>
-        <span>ENGINE</span>
+        <span>Engine</span>
       </div>
     </div>
   );

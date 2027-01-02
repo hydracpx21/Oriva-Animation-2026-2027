@@ -150,7 +150,7 @@ export function UpdateModal() {
           <div className="updater-callout is-warn" role="status">
             <PrismIcons.CircleExclamation size={15} aria-hidden="true" />
             <span>
-              Autorize o Android a instalar atualizações do PS ENGINE e depois toque em <b>Instalar agora</b>.
+              Autorize o Android a instalar atualizações do PS Engine e depois toque em <b>Instalar agora</b>.
             </span>
           </div>
         )}

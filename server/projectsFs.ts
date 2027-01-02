@@ -19,7 +19,7 @@ export type OrviaFsEntry = PrismFsEntry;
 export interface PrismProjectManifest {
   format: '.prism' | '.orvia';
   version: 1;
-  engine: 'PS ENGINE' | 'ORVIA ENGINE';
+  engine: 'PS Engine' | 'ORVIA ENGINE';
   id: string;
   name: string;
   engineMode: '2d' | '3d';
@@ -434,7 +434,7 @@ function promoteManifestToRoot(projectDir: string): PrismProjectManifest | null 
   const normalized: PrismProjectManifest = {
     ...source,
     format: '.prism',
-    engine: 'PS ENGINE',
+    engine: 'PS Engine',
     mainScene: typeof source.mainScene === 'string' && source.mainScene.startsWith('res://') && !/Projeto\.(prism|orvia)$/i.test(source.mainScene)
       ? source.mainScene
       : 'res://',
@@ -460,7 +460,7 @@ function syncManifestMetadata(projectDir: string, patch?: Partial<PrismProjectMa
       ...prev,
       ...patch,
       format: '.prism',
-      engine: 'PS ENGINE',
+      engine: 'PS Engine',
       mainScene: typeof prev.mainScene === 'string' && prev.mainScene.startsWith('res://') && !/Projeto\.(prism|orvia)$/i.test(prev.mainScene)
         ? prev.mainScene
         : 'res://',
@@ -811,7 +811,7 @@ function materializeProject(
   const manifest: PrismProjectManifest = {
     format: '.prism',
     version: 1,
-    engine: 'PS ENGINE',
+    engine: 'PS Engine',
     id: projectId,
     name: String(project.name ?? prevManifest?.name ?? 'Novo Projeto'),
     engineMode,
@@ -1022,7 +1022,7 @@ export function createProjectsFsRouter(): Router {
           ...manifest,
           id: entry.name,
           format: '.prism',
-          engine: 'PS ENGINE',
+          engine: 'PS Engine',
           diskPath: relativeDiskPath(entry.name),
           folders: listProjectFolders(projectDir),
           thumbnail: readCachedImageDataUrl(projectDir, 'cover'),
@@ -1065,7 +1065,7 @@ export function createProjectsFsRouter(): Router {
           ...manifest,
           id: entry.name,
           format: '.prism',
-          engine: 'PS ENGINE',
+          engine: 'PS Engine',
           diskPath: relativeDiskPath(entry.name),
           folders: listProjectFolders(projectDir),
           recovered: loaded.recovered,

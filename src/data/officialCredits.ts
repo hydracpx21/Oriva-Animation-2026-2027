@@ -1,5 +1,5 @@
 /**
- * Créditos Oficiais Permanentes da PS ENGINE.
+ * Créditos Oficiais Permanentes da PS Engine.
  *
  * SOMENTE LEITURA: Este arquivo é a única fonte oficial dos créditos.
  * Não há persistência em localStorage, importação ou permissão de edição pela interface.
@@ -26,7 +26,7 @@ export interface OfficialThirdPartyLicense {
 }
 
 export const OFFICIAL_CREDITS = Object.freeze({
-  appName: 'PS ENGINE',
+  appName: 'PS Engine',
   studio: 'DMC Studio Power',
   director: 'Carlos Anderson',
   support: 'Lucas Oliveira',
@@ -34,13 +34,13 @@ export const OFFICIAL_CREDITS = Object.freeze({
   technology: 'Godot Engine (MIT License)',
   collaboration: 'GitHub',
   intro:
-    'Reconhecimento oficial permanente à direção, apoio, região, tecnologia e colaboração responsáveis pela PS ENGINE.',
+    'Reconhecimento oficial permanente à direção, apoio, região, tecnologia e colaboração responsáveis pela PS Engine.',
   entries: Object.freeze<OfficialCreditEntry[]>([
     Object.freeze({
       id: 'studio',
       role: 'Estúdio',
       value: 'DMC Studio Power',
-      detail: 'Estúdio responsável pela direção criativa, produto e visão da PS ENGINE.',
+      detail: 'Estúdio responsável pela direção criativa, produto e visão da PS Engine.',
       badge: 'OFICIAL',
     }),
     Object.freeze({
@@ -172,5 +172,5 @@ export const OFFICIAL_CREDITS = Object.freeze({
       url: 'https://github.com/vitejs/vite/blob/main/LICENSE',
     }),
   ]),
-  footerNote: 'DMC Studio Power · PS ENGINE · Créditos permanentes (somente leitura).',
+  footerNote: 'DMC Studio Power · PS Engine · Créditos permanentes (somente leitura).',
 });

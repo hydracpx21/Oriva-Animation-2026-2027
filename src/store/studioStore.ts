@@ -559,7 +559,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       activeCollectionId: normalizedProject.collections[0]?.id ?? null,
       activeMaterialId: normalizedProject.materials[0]?.id ?? null,
       assetStoreOpen: false,
-      console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto no PS ENGINE.`],
+      console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto no PS Engine.`],
     });
   },
   createNewScene: (mode, opts) => {

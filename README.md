@@ -1,8 +1,8 @@
-# PS ENGINE
+# PS Engine
 
 Engine completa de animação e criação 2D/3D para PC e Android: modelagem, escultura, criação de personagem, rigging, câmeras cinematográficas, animação, efeitos visuais, iluminação e render de alta qualidade. Feita para produções de anime, cartoon e cinema 3D.
 
-**Versão oficial:** 1.2.0 — repositório `hydracpx21/Prism-Engine`
+**Versão oficial:** 1.2.1 — repositório `hydracpx21/Prism-Engine`
 
 ## Downloads oficiais
 
@@ -10,8 +10,8 @@ Baixe sempre pela página de releases: <https://github.com/hydracpx21/Prism-Engi
 
 | Plataforma | Arquivo | Observação |
 | --- | --- | --- |
-| Android | `PS-ENGINE-v1.2.0.apk` | Assinado com a chave oficial; instala por cima da versão anterior |
-| Windows (PC) | `PS-ENGINE-1.2.0-Setup.exe` | Instalador NSIS, x64 |
+| Android | `PS-ENGINE-v1.2.1.apk` | Assinado com a chave oficial; instala por cima da versão anterior |
+| Windows (PC) | `PS-ENGINE-1.2.1-Setup.exe` | Instalador NSIS, x64 |
 | Verificação | `*.sha256` | Hash SHA-256 publicado ao lado de cada arquivo |
 
 ## Atualização automática dentro do aplicativo
@@ -57,4 +57,4 @@ Build e publicação: crie uma tag `vX.Y.Z` (ou rode os workflows *Android Relea
 `.github/workflows/desktop-release.yml` geram os artefatos `PS-ENGINE-*` com SHA-256 e
 publicam na release correspondente.
 
-© PS ENGINE — todos os direitos reservados.
+© PS Engine — todos os direitos reservados.

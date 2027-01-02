@@ -69,7 +69,7 @@ interface OrviaUpdaterPlugin {
 
 const OrviaUpdater = registerPlugin<OrviaUpdaterPlugin>('OrviaUpdater');
 
-const FALLBACK_VERSION = '1.2.0';
+const FALLBACK_VERSION = '1.2.1';
 const DISMISSED_KEY = 'prism.updater.dismissedVersion';
 const LEGACY_DISMISSED_KEY = 'orvia.updater.dismissedVersion';
 const ALLOWED_HOSTS = new Set([

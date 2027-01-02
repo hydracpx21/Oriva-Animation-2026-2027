@@ -1,7 +1,7 @@
 /**
  * PRISM Script (PS) — Official Language Service:
  * syntax tokenizer, keyword/type/stdlib catalogs, member schemas,
- * and context-aware autocomplete engine for the native PS ENGINE code editor.
+ * and context-aware autocomplete engine for the native PS Engine code editor.
  */
 
 export type PsTokenKind =
@@ -490,7 +490,7 @@ export function getContextualCompletions(
     ...[...PS_ENGINE_GLOBALS].map((g) => ({
       label: g,
       kind: 'global' as const,
-      detail: 'API nativa PS ENGINE',
+      detail: 'API nativa PS Engine',
     })),
     ...PS_STDLIB_ITEMS,
     ...[...PS_KEYWORDS].map((kw) => ({ label: kw, kind: 'keyword' as const })),
