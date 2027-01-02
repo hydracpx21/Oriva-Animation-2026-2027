@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PrismIcons } from '../ui/PrismIcons';
@@ -180,23 +180,65 @@ export function TopBar({
   const isPaused = playStatus === 'paused';
 
   const [openMenu, setOpenMenu] = useState<MenuCategoryId | null>(null);
-  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; maxHeight: number; width: number } | null>(null);
   const [helpModal, setHelpModal] = useState<'shortcuts' | null>(null);
 
   const barRef = useRef<HTMLDivElement>(null);
+  const mainMenuRef = useRef<HTMLDivElement>(null);
+  const subMenuRef = useRef<HTMLDivElement>(null);
+  const menuAnchorTopRef = useRef<number>(34);
   const tool = useStudio((s) => s.tool);
+
+  const computeSubMenuBounds = (anchorTop?: number) => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const mainRect = mainMenuRef.current?.getBoundingClientRect();
+    const baseTop = Math.max(32, Math.round(mainRect?.top ?? 34));
+    const width = Math.min(264, Math.max(200, vw - (mainRect ? mainRect.right + 14 : 216)));
+    const rawLeft = mainRect ? mainRect.right + 6 : 210;
+    const left = Math.max(8, Math.min(rawLeft, vw - width - 8));
+    // On compact/landscape viewports always align the 3rd submenu to the top of the menu
+    // so every resource stays high, visible, and never pushed near the bottom edge.
+    const top = vh < 760 ? baseTop : Math.max(baseTop, Math.round(anchorTop ?? baseTop));
+    const maxHeight = Math.max(120, vh - top - 10);
+    return { top, left, maxHeight, width };
+  };
+
+  useLayoutEffect(() => {
+    if (!openMenu) return;
+    const subEl = subMenuRef.current;
+    const mainRect = mainMenuRef.current?.getBoundingClientRect();
+    if (!subEl || !menuPos) return;
+    const vh = window.innerHeight;
+    const baseTop = Math.max(32, Math.round(mainRect?.top ?? 34));
+    const desiredTop = vh < 760 ? baseTop : Math.max(baseTop, Math.round(menuAnchorTopRef.current));
+    const naturalH = subEl.scrollHeight + 10;
+    const clampedTop = Math.max(baseTop, Math.min(desiredTop, Math.max(baseTop, vh - naturalH - 10)));
+    const clampedMaxH = Math.max(120, vh - clampedTop - 10);
+    if (Math.abs(clampedTop - menuPos.top) > 1 || Math.abs(clampedMaxH - menuPos.maxHeight) > 1) {
+      setMenuPos({ ...menuPos, top: clampedTop, maxHeight: clampedMaxH });
+    }
+  }, [openMenu]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const close = (e: PointerEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('.menu-pop-portal')) return;
       if (target?.closest('.menu-trigger')) return;
+      if (target?.closest('.rbs-test-btn')) return;
       setOpenMenu(null);
+      setMenuDropdownOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpenMenu(null);
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+        setMenuDropdownOpen(false);
+      }
     };
-    const onResize = () => setOpenMenu(null);
+    const onResize = () => {
+      setOpenMenu(null);
+      setMenuDropdownOpen(false);
+    };
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
@@ -231,6 +273,7 @@ export function TopBar({
 
   const run = (fn: () => void) => {
     setOpenMenu(null);
+    setMenuDropdownOpen(false);
     fn();
   };
 
@@ -589,10 +632,8 @@ export function TopBar({
   const canDelete = Boolean(selectedCollider) || selection.objectIds.length > 0;
   const openCategoryMenu = (cat: MenuCategoryId, e: React.MouseEvent<HTMLButtonElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
-    const width = 264;
-    const left = Math.max(8, Math.min(r.right + 4, window.innerWidth - width - 8));
-    const maxTop = Math.max(34, window.innerHeight - 240);
-    setMenuPos({ top: Math.max(34, Math.min(r.top, maxTop)), left });
+    menuAnchorTopRef.current = r.top;
+    setMenuPos(computeSubMenuBounds(r.top));
     setOpenMenu(cat);
   };
 
@@ -660,6 +701,7 @@ export function TopBar({
             </button>
             {menuDropdownOpen && (
               <div
+                ref={mainMenuRef}
                 className="menu-pop menu-pop-portal rbs-main-menu"
                 role="menu"
                 onPointerDown={(e) => e.stopPropagation()}
@@ -672,7 +714,11 @@ export function TopBar({
                     role="menuitem"
                     className={`menu-row${openMenu === c.id ? ' active' : ''}`}
                     onClick={(e) => openCategoryMenu(c.id, e)}
-                    onMouseEnter={(e) => openCategoryMenu(c.id, e)}
+                    onMouseEnter={(e) => {
+                      if (typeof window !== 'undefined' && window.matchMedia?.('(hover: hover)').matches) {
+                        openCategoryMenu(c.id, e);
+                      }
+                    }}
                   >
                     <span>{t(c.labelKey)}</span>
                     <span className="spacer" />
@@ -876,6 +922,7 @@ export function TopBar({
           <span className="rbs-sep" aria-hidden="true" />
 
           {/* Contextual tools per active Ribbon tab */}
+          <div className="rbs-ribbon-ctx" key={ribbonTab}>
           {ribbonTab === 'home' && (
             <div className="rbs-group">
               <RibbonBtn label="Desfazer" icon={PrismIcons.Undo} disabled={!past} onClick={undo} title={showKbd ? 'Desfazer (Ctrl+Z)' : 'Desfazer'} />
@@ -970,16 +1017,25 @@ export function TopBar({
               <RibbonBtn label="Skybox" icon={PrismIcons.Sun} onClick={onImportSkybox} />
             </div>
           )}
+          </div>
         </div>
       </div>
 
       {/* Category Submenu Portal (opened from Menu dropdown) */}
       {openMenu && menuPos && createPortal(
         <div
-          className="menu-pop menu-pop-portal"
+          key={openMenu}
+          ref={subMenuRef}
+          className="menu-pop menu-pop-portal rbs-sub-menu"
           role="menu"
           aria-label={openMenu}
-          style={{ position: 'fixed', top: menuPos.top, left: menuPos.left, width: 264, maxHeight: 'calc(100dvh - 44px)' }}
+          style={{
+            position: 'fixed',
+            top: menuPos.top,
+            left: menuPos.left,
+            width: menuPos.width,
+            maxHeight: menuPos.maxHeight,
+          }}
           onPointerDown={(e) => e.stopPropagation()}
         >
           {renderMenuContent(openMenu)}

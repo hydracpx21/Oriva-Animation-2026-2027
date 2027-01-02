@@ -129,9 +129,13 @@ html[data-mobile-device="true"] .colorfield .hex {
 }
 
 /* Menus, Popovers, Context Menus & Modals (including React Portals) */
-html[data-mobile-device="true"] .menu-pop-portal:not(.rbs-main-menu) {
+html[data-mobile-device="true"] .menu-pop-portal:not(.rbs-main-menu):not(.rbs-sub-menu) {
   width: min(260px, calc(100vw - 16px)) !important;
   max-height: calc(100dvh - 44px) !important;
+  padding: 5px;
+  border-radius: 10px;
+}
+html[data-mobile-device="true"] .menu-pop-portal.rbs-sub-menu {
   padding: 5px;
   border-radius: 10px;
 }

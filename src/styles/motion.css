@@ -96,6 +96,39 @@
   }
 }
 
+@keyframes prismSubMenuIn {
+  from {
+    opacity: 0;
+    transform: translateX(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes prismRibbonIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes prismDockBodyIn {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
 /* ── 1. Modals, Dialogs & Backdrops ── */
 .modal-backdrop,
 .oxm-backdrop,
@@ -127,11 +160,43 @@
 .vp-ctx-menu,
 .ctx-menu,
 .menu,
+.menu-pop,
+.menu-pop-portal,
+.rbs-main-menu,
 .dropdown,
 .oxp-menu,
 .ovs-add-menu,
 .os-select-menu {
-  animation: prismMenuIn var(--dur-fast) var(--ease-out-expo);
+  animation: prismMenuIn 155ms var(--ease-out-expo);
+  transform-origin: top left;
+}
+
+.menu-pop.menu-pop-portal.rbs-sub-menu {
+  animation: prismSubMenuIn 165ms var(--ease-out-expo);
+  transform-origin: top left;
+}
+
+.rbs-menu-backdrop {
+  animation: prismBackdropIn 120ms var(--ease-smooth);
+}
+
+.rbs-ribbon-ctx {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  flex: 0 0 auto;
+  animation: prismRibbonIn 170ms var(--ease-out-expo);
+}
+
+.dock-body {
+  animation: prismDockBodyIn 165ms var(--ease-out-expo);
+}
+
+.rbs-test-btn svg {
+  transition: transform 170ms var(--ease-spring);
+}
+.rbs-test-btn.open svg {
+  transform: rotate(180deg);
 }
 
 /* ── 3. Panels, Tabs, Sections & Sidebars ── */
@@ -183,6 +248,23 @@
 .iconbtn,
 .tool-btn,
 .topbar-btn,
+.rbs-test-btn,
+.rbs-tab,
+.rbs-btn,
+.rbs-ico-btn,
+.rbs-play-ico,
+.rbs-pause-ico,
+.rbs-stop-ico,
+.rbs-snap-check,
+.rbs-snap-pill,
+.menu-row,
+.vp-ctx-item,
+.ofs-ctx-item,
+.dock-tab,
+.dock-ctrl-btn,
+.dock-peek-bar,
+.outliner-tab,
+.vp-scene-tab,
 .oxm-tab,
 .oxp-tab,
 .oxp-target,
@@ -206,16 +288,39 @@
   transition-timing-function: var(--ease-spring);
 }
 
+.menu-row:hover:not(:disabled),
+.vp-ctx-item:hover:not(:disabled),
+.ofs-ctx-item:hover:not(:disabled) {
+  transform: translateX(2px);
+}
+
+.menu-row.active {
+  background: color-mix(in srgb, var(--accent-2) 18%, var(--panel-3));
+  color: var(--white);
+}
+
 .btn:active:not(:disabled),
 .iconbtn:active:not(:disabled),
 .tool-btn:active:not(:disabled),
 .topbar-btn:active:not(:disabled),
+.rbs-test-btn:active:not(:disabled),
+.rbs-tab:active:not(:disabled),
+.rbs-btn:active:not(:disabled),
+.rbs-ico-btn:active:not(:disabled),
+.rbs-play-ico:active:not(:disabled),
+.rbs-pause-ico:active:not(:disabled),
+.rbs-stop-ico:active:not(:disabled),
+.dock-tab:active:not(:disabled),
+.dock-ctrl-btn:active:not(:disabled),
+.outliner-tab:active:not(:disabled),
+.vp-scene-tab:active:not(:disabled),
+.menu-row:active:not(:disabled),
 .oxp-target:active,
 .oxp-seg button:active,
 .oxm-icon-btn:active,
 .oxp-close:active,
 .oxp-rail-add:active {
-  transform: scale(0.965);
+  transform: scale(0.96);
 }
 
 .switch::after,

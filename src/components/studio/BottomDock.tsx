@@ -255,7 +255,7 @@ export function BottomDock({
         </div>
       </div>
       {!minimized && (
-        <div className="dock-body">
+        <div className="dock-body" key={tab}>
           {tab === 'console' && <ConsolePanel />}
           {tab === 'profiler' && <ProfilerPanel />}
           {tab === 'audio' && <AudioLipSyncPanel />}
