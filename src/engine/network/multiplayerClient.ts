@@ -1,3 +1,4 @@
+import { apiUrl } from '../../lib/apiBase';
 export interface MpPlayer {
   id: string;
   name: string;
@@ -87,7 +88,7 @@ export const multiplayerClient = {
     });
   },
   subscribeRoom(code: string, onEvent: (ev: MpStreamEvent) => void): () => void {
-    const es = new EventSource(`/api/mp/rooms/${encodeURIComponent(code)}/stream`);
+    const es = new EventSource(apiUrl(`/api/mp/rooms/${encodeURIComponent(code)}/stream`));
     const bind = (type: MpStreamEvent['type']) => {
       es.addEventListener(type, (e) => {
         try {

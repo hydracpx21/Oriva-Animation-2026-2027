@@ -15,7 +15,7 @@ interface LoginScreenProps {
 type AuthView = 'login' | 'register' | 'forgot';
 type ForgotStep = 'request' | 'confirm';
 
-const PRISM_MECH_SCENE_SRC = '/assets/aistudio/download_d6c65846.jpeg';
+const PRISM_MECH_SCENE_SRC = '/assets/aistudio/ps-mech-scene.jpeg';
 const REMEMBER_EMAIL_KEY = 'prism.auth.rememberEmail';
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 

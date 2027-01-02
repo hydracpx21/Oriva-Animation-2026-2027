@@ -1,4 +1,5 @@
 import ReactDOM from 'react-dom/client';
+import { installApiBaseInterceptors } from './lib/apiBase';
 import App from './App';
 import './styles.css';
 import './styles/intro.css';
@@ -22,6 +23,8 @@ import '@fontsource/noto-sans-kr/korean-600.css';
 import '@fontsource/noto-sans-sc/chinese-simplified-400.css';
 import '@fontsource/noto-sans-sc/chinese-simplified-600.css';
 
+
+installApiBaseInterceptors();
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <App />,

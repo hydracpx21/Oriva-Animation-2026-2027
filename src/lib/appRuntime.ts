@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { hasRemoteApi } from './apiBase';
 
 const LEGACY_OFFLINE_FLAG_KEY = 'orvia.offlineMode';
 
@@ -12,6 +13,8 @@ export function isStandaloneApp(): boolean {
   try {
     localStorage.removeItem(LEGACY_OFFLINE_FLAG_KEY);
   } catch { /* ignore storage restrictions */ }
+
+  if (hasRemoteApi()) return false;
 
   if (Capacitor.isNativePlatform()) {
     const { protocol, hostname } = window.location;

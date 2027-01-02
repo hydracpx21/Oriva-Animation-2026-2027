@@ -78,7 +78,7 @@ export const OFFICIAL_INSTITUTIONAL_DOCS: PrismInstitutionalDocs = Object.freeze
   identity: Object.freeze({
     appName: OFFICIAL_CREDITS.appName,
     engineVersion: '2026.1.0-lts',
-    packageVersion: '1.2.1',
+    packageVersion: '1.2.2',
     primaryTech: 'Godot Engine (MIT) · React + Three.js + PRISM Script',
     developer: OFFICIAL_CREDITS.studio,
     owner: OFFICIAL_CREDITS.studio,
