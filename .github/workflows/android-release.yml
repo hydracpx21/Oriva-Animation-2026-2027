@@ -163,7 +163,7 @@ jobs:
         run: |
           TAG="${{ steps.meta.outputs.tag_name }}"
           APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
-          APK_OUT="PRISM-ENGINE-${TAG}.apk"
+          APK_OUT="PS-ENGINE-${TAG}.apk"
           cp "$APK_SRC" "$APK_OUT"
           BT_DIR="$ANDROID_HOME/build-tools/34.0.0"
           "$BT_DIR/apksigner" verify --verbose "$APK_OUT"

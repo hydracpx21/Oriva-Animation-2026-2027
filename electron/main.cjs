@@ -163,7 +163,7 @@ function registerIpcHandlers() {
     const expectedSha = payload && typeof payload.sha256 === 'string' ? payload.sha256.toLowerCase() : '';
     if (!isAllowedDownloadUrl(url)) throw new Error('Endereço de download não permitido.');
 
-    const fileName = (rawName || 'PRISM-ENGINE-Setup.exe').replace(/[^A-Za-z0-9._-]/g, '_');
+    const fileName = (rawName || 'PS-ENGINE-Setup.exe').replace(/[^A-Za-z0-9._-]/g, '_');
     const downloadDir = path.join(app.getPath('temp'), 'prism-updates');
     fs.mkdirSync(downloadDir, { recursive: true });
     const destPath = path.join(downloadDir, fileName);

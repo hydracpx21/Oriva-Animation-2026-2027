@@ -24,7 +24,7 @@ O instalador `.exe` roda a mesma engine com o servidor embutido no próprio apli
 npm install
 npm run desktop:dev     # janela Electron apontando para o dev server
 npm run build           # gera dist/ (interface) antes do empacotamento
-npm run desktop:build   # gera release/desktop/PRISM-ENGINE-<versao>-Setup.exe
+npm run desktop:build   # gera release/desktop/PS-ENGINE-<versao>-Setup.exe
 npm run desktop:build -- --linux --dir   # versão descompactada para testes
 ```
 
@@ -45,14 +45,14 @@ preservando projetos e contas.
 
 - `server/updaterRouter.ts` consulta `api.github.com/repos/<owner>/<repo>/releases/latest`
   e devolve apenas ativos de hosts oficiais (`github.com`, `objects.githubusercontent.com`).
-- `src/updater/updateService.ts` escolhe o ativo da plataforma: `PRISM-ENGINE-*.apk`
-  no Android e `PRISM-ENGINE-*-Setup.exe` no desktop.
+- `src/updater/updateService.ts` escolhe o ativo da plataforma: `PS-ENGINE-*.apk`
+  no Android e `PS-ENGINE-*-Setup.exe` no desktop.
 - O download mostra progresso, confere o **SHA-256** publicado ao lado do arquivo e instala:
   - Android: intent de instalação do APK (é preciso permitir "instalar apps desconhecidos").
   - Windows: executa o instalador NSIS em modo silencioso.
 
 Ao publicar uma versão nova, suba **os dois arquivos** na release
-(`PRISM-ENGINE-<versao>.apk` e `PRISM-ENGINE-<versao>-Setup.exe`, cada um com `.sha256`).
+(`PS-ENGINE-<versao>.apk` e `PS-ENGINE-<versao>-Setup.exe`, cada um com `.sha256`).
 
 ## Versão oficial
 

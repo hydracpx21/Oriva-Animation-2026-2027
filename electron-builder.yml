@@ -23,7 +23,7 @@ win:
       arch:
         - x64
   icon: electron/build/icon.ico
-  artifactName: PRISM-ENGINE-${version}-Setup.${ext}
+  artifactName: PS-ENGINE-${version}-Setup.${ext}
 
 nsis:
   oneClick: false
@@ -34,7 +34,7 @@ nsis:
   shortcutName: PS ENGINE
   uninstallDisplayName: PS ENGINE
   deleteAppDataOnUninstall: false
-  artifactName: PRISM-ENGINE-${version}-Setup.${ext}
+  artifactName: PS-ENGINE-${version}-Setup.${ext}
 
 linux:
   executableName: prism-engine
@@ -42,11 +42,11 @@ linux:
     - AppImage
   category: Graphics
   icon: electron/build/icons
-  artifactName: PRISM-ENGINE-${version}-${arch}.${ext}
+  artifactName: PS-ENGINE-${version}-${arch}.${ext}
 
 mac:
   target:
     - dmg
   category: public.app-category.graphics-design
   icon: electron/build/icon.png
-  artifactName: PRISM-ENGINE-${version}-${arch}.${ext}
+  artifactName: PS-ENGINE-${version}-${arch}.${ext}

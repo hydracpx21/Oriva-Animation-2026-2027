@@ -53,11 +53,11 @@ jobs:
         run: |
           set -euo pipefail
           VERSION=$(node -p "require('./package.json').version")
-          EXE="release/desktop/PRISM-ENGINE-${VERSION}-Setup.exe"
+          EXE="release/desktop/PS-ENGINE-${VERSION}-Setup.exe"
           test -f "$EXE"
-          cp "$EXE" "PRISM-ENGINE-${VERSION}-Setup.exe"
-          sha256sum "PRISM-ENGINE-${VERSION}-Setup.exe" > "PRISM-ENGINE-${VERSION}-Setup.exe.sha256"
-          echo "exe_file=PRISM-ENGINE-${VERSION}-Setup.exe" >> "$GITHUB_OUTPUT"
+          cp "$EXE" "PS-ENGINE-${VERSION}-Setup.exe"
+          sha256sum "PS-ENGINE-${VERSION}-Setup.exe" > "PS-ENGINE-${VERSION}-Setup.exe.sha256"
+          echo "exe_file=PS-ENGINE-${VERSION}-Setup.exe" >> "$GITHUB_OUTPUT"
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
