@@ -280,12 +280,12 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           : '';
 
   const renderBrandLockup = (variant: 'form' | 'showcase') => (
-    <div className={`pm-brand-lockup is-${variant}`} aria-label="PS ENGINE">
+    <div className={`pm-brand-lockup is-${variant}`} aria-label="PS Engine">
       {!logoBroken ? (
         <span className="pm-brand-mark-wrap" aria-hidden="true">
           <img
             src={PRISM_LOGO_SRC}
-            alt="Logo PS ENGINE"
+            alt="Logo PS Engine"
             className="pm-brand-mark"
             draggable={false}
             referrerPolicy="no-referrer"
@@ -299,7 +299,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
         <span className="pm-brand-name">PS</span>
         <span className="pm-brand-sub">
           <span className="pm-brand-rule" aria-hidden="true" />
-          <span>ENGINE</span>
+          <span>Engine</span>
           <span className="pm-brand-rule" aria-hidden="true" />
         </span>
       </div>
@@ -309,11 +309,11 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   return (
     <main
       className={`pm-login${forceRotatedHorizontal ? ' is-portrait-horizontal' : ''}`}
-      aria-label="Acesso à PS ENGINE"
+      aria-label="Acesso à PS Engine"
     >
       <div className="pm-login-stage">
         <div className="pm-login-shell">
-          {/* Left column: clean PS ENGINE authentication form */}
+          {/* Left column: clean PS Engine authentication form */}
           <section className="pm-login-workspace">
             <div className="pm-login-panel">
               <div className="pm-login-brand-slot">
@@ -642,13 +642,13 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               )}
 
               <p className="pm-login-footnote">
-                Sincronização segura dos seus projetos pela sua conta PS ENGINE.
+                Sincronização segura dos seus projetos pela sua conta PS Engine.
               </p>
             </div>
           </section>
 
-          {/* Right column: branded PS ENGINE obsidian-teal showcase with logo, welcome & news */}
-          <section className="pm-login-showcase" aria-label="Boas-vindas e novidades da PS ENGINE">
+          {/* Right column: branded PS Engine obsidian-teal showcase with logo, welcome & news */}
+          <section className="pm-login-showcase" aria-label="Boas-vindas e novidades da PS Engine">
             <div className="pm-showcase-arcs" aria-hidden="true" />
             <div className="pm-login-grid" aria-hidden="true" />
             {!mechBroken ? (
@@ -667,7 +667,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
             <div className="pm-showcase-content">
               <div className="pm-showcase-top">
                 {renderBrandLockup('showcase')}
-                <h2 className="pm-showcase-title">Bem-vindo à PS ENGINE</h2>
+                <h2 className="pm-showcase-title">Bem-vindo à PS Engine</h2>
                 <p className="pm-showcase-desc">
                   Crie jogos 2D e 3D completos com renderização em tempo real, física, animação, áudio espacial e multiplayer na nuvem.
                 </p>

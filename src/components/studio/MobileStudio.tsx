@@ -583,7 +583,7 @@ export function MobileStudio({ onExit, onLogout }: { onExit?: () => void; onLogo
           <div className="mobile-landscape-card">
             <PrismIcons.Redo size={28} />
             <b>Modo Horizontal Obrigatório</b>
-            <p>Gire seu celular para a posição horizontal para utilizar a PS ENGINE com o layout completo.</p>
+            <p>Gire seu celular para a posição horizontal para utilizar a PS Engine com o layout completo.</p>
             <button type="button" className="btn primary" onClick={() => void enterHorizontalFullscreen()}>
               <PrismIcons.Expand size={14} /> Ativar Tela Cheia Horizontal
             </button>

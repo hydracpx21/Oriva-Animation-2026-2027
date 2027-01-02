@@ -188,7 +188,7 @@ export type PrismIconProps = ComponentProps<'svg'> & {
 
 /**
  * Wraps any @gravity-ui/icons SVG component (817+ official icons) with unified sizing
- * for the PS ENGINE editor UI.
+ * for the PS Engine editor UI.
  */
 function wrapIcon(Icon: React.ComponentType<ComponentProps<'svg'>>) {
   return function PrismIcon({ size = 14, width, height, ...rest }: PrismIconProps) {

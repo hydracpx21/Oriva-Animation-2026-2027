@@ -1,5 +1,5 @@
 /**
- * PS ENGINE — Water 3D System.
+ * PS Engine — Water 3D System.
  * Real GLSL Gerstner multi-wave shader with scene-synchronized sky reflection,
  * Fresnel refraction/absorption, subsurface sun scatter, crest/shore foam,
  * distance fog integration, procedural caustics, and CPU buoyancy sampling.

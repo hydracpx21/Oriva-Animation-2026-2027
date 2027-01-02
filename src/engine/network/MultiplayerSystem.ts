@@ -1,5 +1,5 @@
 /**
- * PS ENGINE — Multiplayer Networking System.
+ * PS Engine — Multiplayer Networking System.
  * Built on real server-backed SSE/HTTP transport (/api/mp/*) with:
  * - Room lobby management & presence tracking
  * - Snapshot interpolation buffer for smooth remote players

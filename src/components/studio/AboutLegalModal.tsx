@@ -100,7 +100,7 @@ export function AboutLegalModal() {
       className="orl-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Sobre, Créditos e Informações Legais da PS ENGINE"
+      aria-label="Sobre, Créditos e Informações Legais da PS Engine"
       onClick={() => setOpen(false)}
     >
       <div className="orl-shell" onClick={(e) => e.stopPropagation()}>

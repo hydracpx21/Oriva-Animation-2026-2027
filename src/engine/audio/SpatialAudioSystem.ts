@@ -1,5 +1,5 @@
 /**
- * PS ENGINE — 3D Spatial Audio System (Web Audio API).
+ * PS Engine — 3D Spatial Audio System (Web Audio API).
  * Real PannerNode (HRTF / equalpower), distance attenuation, directional cones,
  * Doppler pitch shifting, occlusion lowpass filtering, procedural ConvolverNode
  * impulse-response reverb (room/cave/hall/forest/canyon), synthesized ambient

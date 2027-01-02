@@ -745,7 +745,7 @@ export function OrviaFileBrowser({
       className="ov-fb-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Armazenamento PS ENGINE"
+      aria-label="Armazenamento PS Engine"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -1067,7 +1067,7 @@ export function OrviaFileBrowser({
                 <div className="ov-fb-empty">
                   <span className="ov-fb-folder-emoji lg" aria-hidden="true"><EditorIcon name="Folder" size={28} /></span>
                   <b>Nenhuma pasta local conectada</b>
-                  <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local da PS ENGINE para organizar e abrir seus projetos.</span>
+                  <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local da PS Engine para organizar e abrir seus projetos.</span>
                   <div className="ov-fb-empty-actions">
                     <button type="button" className="btn primary small" onClick={() => void connectFolder()}>
                       <span className="ov-fb-folder-emoji" aria-hidden="true"><EditorIcon name="Folder" size={14} /></span> Conectar pasta

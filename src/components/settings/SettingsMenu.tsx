@@ -407,7 +407,7 @@ export function SettingsMenu({
 
       {open && (
         <Modal
-          title="Configurações do Editor — PS ENGINE"
+          title="Configurações do Editor — PS Engine"
           onClose={close}
           wide
           className="settings-modal"
@@ -940,7 +940,7 @@ export function SettingsMenu({
                       />
                       <ToggleRow
                         title="Autocomplete contextual"
-                        desc="Sugere APIs da PS ENGINE, objetos da cena e ações do Input Map."
+                        desc="Sugere APIs da PS Engine, objetos da cena e ações do Input Map."
                         checked={scriptEditor.autocompleteEnabled}
                         onChange={(v) => choose(() => updateScriptEditorPrefs({ autocompleteEnabled: v }))}
                       />
@@ -2191,7 +2191,7 @@ export function SettingsMenu({
                   <section className="settings-section">
                     <div className="settings-section-head">
                       <h3>Institucional &amp; Legal</h3>
-                      <p>DMC Studio Power · PS ENGINE · Créditos oficiais permanentes e licenças de código aberto.</p>
+                      <p>DMC Studio Power · PS Engine · Créditos oficiais permanentes e licenças de código aberto.</p>
                     </div>
                     <div className="settings-actions">
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('about'); }}>

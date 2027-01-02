@@ -1,6 +1,6 @@
 appId: com.prism.engine
-productName: PS ENGINE
-copyright: PS ENGINE
+productName: PS Engine
+copyright: PS Engine
 
 directories:
   output: release/desktop
@@ -31,8 +31,8 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: PS ENGINE
-  uninstallDisplayName: PS ENGINE
+  shortcutName: PS Engine
+  uninstallDisplayName: PS Engine
   deleteAppDataOnUninstall: false
   artifactName: PS-ENGINE-${version}-Setup.${ext}
 

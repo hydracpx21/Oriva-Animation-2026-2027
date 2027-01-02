@@ -447,7 +447,7 @@ export function QuickSettingsPanel({ onSyncNow, syncBusy = false, onNotify }: Qu
               {tab === 'news' && (
                 <div className="pmx-qs-stack">
                   <div className="pmx-qs-news-head">
-                    <span className="pmx-qs-label">Novidades da PS ENGINE</span>
+                    <span className="pmx-qs-label">Novidades da PS Engine</span>
                     <span className="pmx-qs-news-count tabular-nums">{WHATS_NEW_ITEMS.length}</span>
                   </div>
 

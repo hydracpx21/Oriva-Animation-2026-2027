@@ -80,7 +80,7 @@ async function startServer() {
 
   const port = Number(process.env['PORT']) || 3000;
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`PS ENGINE server listening on http://0.0.0.0:${port}`);
+    console.log(`PS Engine server listening on http://0.0.0.0:${port}`);
   });
 }
 

@@ -135,7 +135,7 @@ export function CinematicIntro({ mode, onComplete }: Props) {
     <div
       className={`cine-intro mode-${mode} stage-${stage}${exiting ? ' is-exiting' : ''}`}
       role="region"
-      aria-label="PS ENGINE"
+      aria-label="PS Engine"
     >
       <div className="ci-backdrop" aria-hidden="true" />
       <div className="ci-grid-floor" aria-hidden="true" />
@@ -149,13 +149,13 @@ export function CinematicIntro({ mode, onComplete }: Props) {
             {!logoError ? (
               <img
                 src="/assets/aistudio/download_e48a30da.webp"
-                alt="PS ENGINE"
+                alt="PS Engine"
                 className="ci-logo"
                 draggable={false}
                 onError={() => setLogoError(true)}
               />
             ) : (
-              <span className="ci-logo-text">PS ENGINE</span>
+              <span className="ci-logo-text">PS Engine</span>
             )}
             <div className="ci-sheen" aria-hidden="true" />
           </div>

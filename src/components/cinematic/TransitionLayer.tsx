@@ -25,13 +25,13 @@ export function TransitionLayer({ mode, stage, onSkip }: Props) {
       className={`cine-transition mode-${mode} stage-${stage}`}
       role="status"
       aria-live="polite"
-      aria-label="PS ENGINE"
+      aria-label="PS Engine"
     >
       <div className="ct-surface" aria-hidden="true" />
       <div className="ct-app-wrap">
         <img
           src="/assets/aistudio/download_e48a30da.webp"
-          alt="PS ENGINE"
+          alt="PS Engine"
           className="ct-logo"
           draggable={false}
         />

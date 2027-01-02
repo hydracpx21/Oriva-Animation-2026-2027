@@ -1,5 +1,5 @@
 /**
- * PRISM Script (PS) — Official Native Runtime for PS ENGINE.
+ * PRISM Script (PS) — Official Native Runtime for PS Engine.
  * Compiles `.ps` sources to custom JSON-serializable bytecode and executes them
  * inside isolated Client & Server stack-based VMs directly bound to the 2D/3D core.
  */

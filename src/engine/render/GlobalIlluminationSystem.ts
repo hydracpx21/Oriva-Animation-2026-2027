@@ -1,5 +1,5 @@
 /**
- * PS ENGINE — Dynamic Global Illumination & Light Probe System.
+ * PS Engine — Dynamic Global Illumination & Light Probe System.
  * Real Three.js L0/L1/L2 Spherical Harmonics (SH) LightProbe + multi-bounce
  * sky/ground hemisphere fill + sun-aligned indirect bounce + emissive injection.
  * Zero per-frame allocations in bake/step loops; scales cleanly Android <-> PC.
