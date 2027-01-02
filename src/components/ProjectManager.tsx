@@ -9,7 +9,6 @@ import {
   listProjects, loadProject, placeholderThumbnail, processHdProjectImage, saveProject,
   syncAllProjectsNow, syncFolderProjects, updateProjectAppearance,
 } from '../storage/projectStorage';
-import { recoverDiskProjects } from '../storage/orviaFsClient';
 import { useSyncStore } from '../storage/syncStore';
 import { useAuthStore } from '../store/authStore';
 import { Brand } from './ui/Brand';
@@ -80,10 +79,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
   };
 
   const user = useAuthStore((s) => s.user);
-  const syncStatus = useSyncStore((s) => s.status);
-  const pendingCount = useSyncStore((s) => s.pendingIds.length);
   const autoSync = useSyncStore((s) => s.autoSync);
-  const [rescanning, setRescanning] = useState(false);
   const [syncing, setSyncing] = useState(false);
 
   const refresh = async () => {
@@ -110,24 +106,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
       }
     } finally {
       setSyncing(false);
-    }
-  };
-
-  const handleRescan = async () => {
-    if (rescanning) return;
-    setRescanning(true);
-    try {
-      const res = await recoverDiskProjects();
-      await refresh();
-      if (res.recoveredCount > 0) {
-        show(`${res.projects.length} projeto(s) encontrado(s) na conta (${res.recoveredCount} recuperado(s)).`);
-      } else {
-        show(`${res.projects.length} projeto(s) sincronizado(s) com sua conta.`);
-      }
-    } catch (err) {
-      show(err instanceof Error ? err.message : 'Falha ao reescanear projetos na conta.');
-    } finally {
-      setRescanning(false);
     }
   };
 
@@ -397,16 +375,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
           <button
             type="button"
             className="pmx-nav-item"
-            disabled={rescanning}
-            title="Reescanear pastas locais e recuperar projetos salvos no disco"
-            onClick={() => void handleRescan()}
-          >
-            <PrismIcons.Refresh size={16} />
-            <span>{rescanning ? 'Verificando…' : 'Reescanear'}</span>
-          </button>
-          <button
-            type="button"
-            className="pmx-nav-item"
             title={`${t('storage')}: ${activeStorageLabel}`}
             onClick={() => openBrowser('folder')}
           >
@@ -416,27 +384,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         </div>
 
         <div className="pmx-side-footer">
-          {user && (
-            <div className="pmx-account-card" title={`${user.name} · ${user.email}`}>
-              <span className="pmx-account-avatar" aria-hidden="true">
-                {user.name
-                  .trim()
-                  .split(/\s+/)
-                  .slice(0, 2)
-                  .map((part) => part[0]?.toUpperCase() ?? '')
-                  .join('') || <PrismIcons.Person size={12} />}
-              </span>
-              <span className="pmx-account-meta">
-                <b>{user.name}</b>
-                <small>{user.email}</small>
-              </span>
-              <span
-                className={`pmx-account-dot${syncStatus === 'offline' ? ' is-off' : syncStatus === 'error' ? ' is-err' : ''}`}
-                aria-hidden="true"
-              />
-            </div>
-          )}
-
           <button
             type="button"
             className="pmx-storage-card"
@@ -559,28 +506,6 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                 </div>
               </>
             )}
-
-            <button
-              type="button"
-              className={`pmx-sync-btn${syncing || syncStatus === 'syncing' ? ' is-syncing' : syncStatus === 'offline' ? ' is-offline' : syncStatus === 'error' ? ' is-error' : ''}`}
-              disabled={syncing || syncStatus === 'syncing'}
-              title={
-                syncing || syncStatus === 'syncing'
-                  ? 'Sincronizando projetos…'
-                  : syncStatus === 'offline'
-                    ? pendingCount > 0
-                      ? `Offline · ${pendingCount} projeto(s) aguardando sincronização`
-                      : 'Sem conexão com o servidor (clique para tentar)'
-                    : syncStatus === 'error'
-                      ? 'Falha na sincronização (clique para tentar novamente)'
-                      : 'Sincronizado com sua conta (clique para atualizar)'
-              }
-              aria-label="Sincronizar projetos"
-              onClick={() => void handleSyncNow()}
-            >
-              <PrismIcons.Refresh size={14} className={syncing || syncStatus === 'syncing' ? 'pmx-spin' : undefined} />
-              {pendingCount > 0 && <em className="pmx-sync-badge tabular-nums">{pendingCount}</em>}
-            </button>
 
             <QuickSettingsPanel
               onSyncNow={handleSyncNow}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
-  AIState, ColliderComponentKind, ColliderData, ColliderShape, ExpressionWeights,
+  ColliderComponentKind, ColliderData, ColliderShape, ExpressionWeights,
   ModifierData, ObjectKind, PhysicsBodyType, SceneObject, Ui2DKind, Vec3,
 } from '../../types';
 import { useStudio } from '../../store/studioStore';
@@ -171,7 +171,6 @@ export function Inspector({
   const setShowColliders = useStudio((s) => s.setShowColliders);
   const selectedCollider = useStudio((s) => s.selectedCollider);
   const setSelectedCollider = useStudio((s) => s.setSelectedCollider);
-  const setObjectAI = useStudio((s) => s.setObjectAI);
   const updateTerrain = useStudio((s) => s.updateTerrain);
   const flattenTerrain = useStudio((s) => s.flattenTerrain);
   const sculptTerrain = useStudio((s) => s.sculptTerrain);
@@ -230,9 +229,7 @@ export function Inspector({
   const attachDiskPsToObject = useStudio((s) => s.attachDiskPsToObject);
   const addTexture = useStudio((s) => s.addTexture);
   const setObjectCharacter = useStudio((s) => s.setObjectCharacter);
-  const playTargetId = usePlayMode((s) => s.targetId);
   const setPlayTargetId = usePlayMode((s) => s.setTargetId);
-  const playerMovementEnabled = usePlayMode((s) => s.playerMovementEnabled);
   const setPlayerMovementEnabled = usePlayMode((s) => s.setPlayerMovementEnabled);
   const [tab, setTab] = useState<Tab>('object');
   const [handSide, setHandSide] = useState<'L' | 'R'>('L');
@@ -2646,92 +2643,6 @@ export function Inspector({
                         <button type="button" className="btn small ghost" onClick={() => useSettings.getState().openToTab('inputMap')}>
                           Input Map
                         </button>
-                      </div>
-                    </>
-                  )}
-                </Section>
-              );
-            })()}
-
-            {!isHudTarget && (obj.kind === 'armature' || obj.kind === 'mesh' || obj.kind === 'group' || obj.kind === 'empty') && (
-              <Section title="Jogador (Play Mode)" defaultOpen={playTargetId === obj.id || obj.kind === 'armature'}>
-                <ToggleRow
-                  label="Definir como Jogador Principal"
-                  hint={playTargetId === obj.id ? 'Objeto alvo para câmera, pulo e controles' : 'Marque para usar como personagem jogável'}
-                  on={playTargetId === obj.id}
-                  onChange={(v) => setPlayTargetId(v ? obj.id : null)}
-                />
-                {playTargetId === obj.id && (
-                  <ToggleRow
-                    label={showKbd ? 'Controle integrado (WASD + Espaço)' : 'Controle integrado (Joystick + Toque)'}
-                    hint="Move na cena sem precisar programar"
-                    on={playerMovementEnabled}
-                    onChange={(v) => setPlayerMovementEnabled(v)}
-                  />
-                )}
-              </Section>
-            )}
-
-            {!is2d && !isHudTarget && ['mesh', 'armature', 'empty', 'group'].includes(obj.kind) && (() => {
-              const ai = obj.aiAgent;
-              return (
-                <Section title="Agente IA (NavGrid &amp; FSM)" defaultOpen={Boolean(ai?.enabled)}>
-                  <ToggleRow
-                    label="Ativar Agente IA"
-                    hint="Pathfinding A*, evasão de obstáculos e FSM"
-                    on={Boolean(ai?.enabled)}
-                    onChange={(v) => setObjectAI(obj.id, { enabled: v })}
-                  />
-                  {ai?.enabled && (
-                    <>
-                      <Field label="Estado Inicial">
-                        <SelectField
-                          value={ai.state}
-                          onChange={(v) => setObjectAI(obj.id, { state: v as AIState })}
-                          options={[
-                            { value: 'idle', label: 'Ocioso (Idle)' },
-                            { value: 'patrol', label: 'Patrulha (Waypoints)' },
-                            { value: 'chase', label: 'Perseguir Alvo' },
-                            { value: 'attack', label: 'Atacar Alvo' },
-                            { value: 'flee', label: 'Fugir do Alvo' },
-                          ]}
-                        />
-                      </Field>
-                      <Field label="Alvo (Target)">
-                        <SelectField
-                          value={ai.targetObjectId ?? ''}
-                          onChange={(v) => setObjectAI(obj.id, { targetObjectId: v || null })}
-                          options={[
-                            { value: '', label: 'Jogador / Nenhum' },
-                            ...modeObjects.filter((o) => o.id !== obj.id).map((o) => ({ value: o.id, label: o.name })),
-                          ]}
-                        />
-                      </Field>
-                      <SliderField label="Velocidade" value={ai.speed} min={0.5} max={18} step={0.2} onChange={(v) => setObjectAI(obj.id, { speed: v }, true)} />
-                      <SliderField label="Raio Detecção" value={ai.detectionRadius} min={1} max={40} step={0.5} onChange={(v) => setObjectAI(obj.id, { detectionRadius: v }, true)} />
-                      <SliderField label="Raio Ataque" value={ai.attackRadius} min={0.5} max={10} step={0.2} onChange={(v) => setObjectAI(obj.id, { attackRadius: v }, true)} />
-                      <ToggleRow label="Desviar obstáculos" on={ai.avoidObstacles} onChange={(v) => setObjectAI(obj.id, { avoidObstacles: v })} />
-                      <ToggleRow label="Patrulha em loop" on={ai.patrolLoop} onChange={(v) => setObjectAI(obj.id, { patrolLoop: v })} />
-                      <div className="row between" style={{ gap: 6, marginTop: 4 }}>
-                        <span className="muted" style={{ fontSize: 10.5 }}>{ai.waypoints.length} ponto(s) de patrulha</span>
-                        <div className="row" style={{ gap: 4 }}>
-                          <button
-                            type="button"
-                            className="btn tiny"
-                            onClick={() => setObjectAI(obj.id, { waypoints: [...ai.waypoints, [...obj.transform.position]] })}
-                          >
-                            <PrismIcons.FaceRobot size={10} /> + Ponto Atual
-                          </button>
-                          {ai.waypoints.length > 0 && (
-                            <button
-                              type="button"
-                              className="btn tiny danger"
-                              onClick={() => setObjectAI(obj.id, { waypoints: [] })}
-                            >
-                              Limpar
-                            </button>
-                          )}
-                        </div>
                       </div>
                     </>
                   )}

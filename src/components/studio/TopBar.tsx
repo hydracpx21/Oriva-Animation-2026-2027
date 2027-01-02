@@ -79,7 +79,6 @@ interface Props {
 export function TopBar({
   onSave, onSaveAll, onBack, onImportModel, onImportSkybox, onRenderImage,
   onOpenExportDialog, onAddImage2D, onOpenExtensions,
-  isEditorFullscreen, onToggleFullscreen,
 }: Props) {
   const t = useT();
   const { showKeyboardCommands: showKbd } = usePlatformInput();
@@ -182,7 +181,6 @@ export function TopBar({
   const [openMenu, setOpenMenu] = useState<MenuCategoryId | null>(null);
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const [helpModal, setHelpModal] = useState<'shortcuts' | null>(null);
-  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(document.fullscreenElement));
 
   const barRef = useRef<HTMLDivElement>(null);
   const tool = useStudio((s) => s.tool);
@@ -198,16 +196,13 @@ export function TopBar({
       if (e.key === 'Escape') setOpenMenu(null);
     };
     const onResize = () => setOpenMenu(null);
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onResize);
-    document.addEventListener('fullscreenchange', onFs);
     return () => {
       window.removeEventListener('pointerdown', close);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onResize);
-      document.removeEventListener('fullscreenchange', onFs);
     };
   }, []);
 
@@ -252,19 +247,6 @@ export function TopBar({
   const resetSelectedTransforms = () => {
     for (const id of selection.objectIds) {
       setTransform(id, { position: [0, 0, 0], rotation: [0, 0, 0], scale: [1, 1, 1] }, false);
-    }
-  };
-
-  const effectiveFullscreen = isEditorFullscreen ?? isFullscreen;
-  const toggleFullscreen = () => {
-    if (onToggleFullscreen) {
-      onToggleFullscreen();
-      return;
-    }
-    if (document.fullscreenElement) {
-      void document.exitFullscreen?.();
-    } else {
-      void document.documentElement.requestFullscreen?.();
     }
   };
 
@@ -909,9 +891,6 @@ export function TopBar({
               <RibbonBtn label="Excluir" icon={PrismIcons.Trash} disabled={!canDelete} onClick={handleTopDelete} accent={canDelete ? 'red' : undefined} />
               <span className="rbs-sep" aria-hidden="true" />
               <RibbonBtn label="Focar" icon={PrismIcons.Target} onClick={() => getViewportRenderer()?.focusSelection()} title={showKbd ? 'Focar seleção (F)' : 'Focar seleção'} />
-              <RibbonBtn label="Colisores" icon={PrismIcons.ShieldCheck} active={showColliders} onClick={() => setShowColliders(!showColliders)} />
-              <RibbonBtn label="Tela Cheia" icon={PrismIcons.Expand} active={effectiveFullscreen} onClick={toggleFullscreen} />
-              <RibbonBtn label="Projetos" icon={PrismIcons.FolderOpen} onClick={onBack} />
             </div>
           )}
 

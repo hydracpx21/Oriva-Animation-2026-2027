@@ -417,7 +417,17 @@ export function Studio({ onExit, onLogout }: { onExit?: () => void; onLogout?: (
               onPointerCancel={() => { dragSplitRef.current = null; setActiveSplit(null); }}
             />
 
-            <div className="studio-col-right rbs-right-dock" ref={rightColRef} style={{ width: rightWidth }} aria-hidden={isPlayingUi || undefined}>
+            <div
+              className="studio-col-right rbs-right-dock"
+              ref={rightColRef}
+              style={{
+                width: rightWidth,
+                minWidth: rightWidth,
+                maxWidth: rightWidth,
+                flex: `0 0 ${rightWidth}px`,
+              }}
+              aria-hidden={isPlayingUi || undefined}
+            >
               {!explorerCollapsed && (
                 <div
                   className="rbs-right-top"

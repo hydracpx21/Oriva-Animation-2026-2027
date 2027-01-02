@@ -380,7 +380,10 @@ html[data-mobile-device="true"] .studio.studio-mobile .studio-splitter-x {
   margin-right: -3px;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .studio-splitter-x::before {
-  inset: 0 -8px;
+  top: 0;
+  bottom: 0;
+  left: -8px;
+  right: -1px;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .studio-splitter-y {
   height: 6px;
@@ -886,13 +889,16 @@ html[data-mobile-device="true"] .studio.studio-mobile .section-body {
   gap: 9px;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .field {
-  grid-template-columns: minmax(66px, 38%) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 38fr) minmax(0, 62fr);
   gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .field.col,
 html[data-mobile-device="true"] .studio.studio-mobile .field:has(.vec3),
 html[data-mobile-device="true"] .studio.studio-mobile .field:has(.inspector-scale-row) {
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 5px;
 }
 html[data-mobile-device="true"] .studio.studio-mobile .field > label {

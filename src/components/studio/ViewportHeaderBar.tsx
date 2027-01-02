@@ -349,15 +349,7 @@ export function ViewportHeaderBar({
           </div>
           </div>
 
-          <div className="vp-it-group vp-it-pinned" role="group" aria-label="Colisores, foco, câmera e menu rápido">
-            <button
-              type="button"
-              className={`vp-it-btn${showColliders ? ' active' : ''}`}
-              title={showColliders ? 'Ocultar colisores' : 'Mostrar colisores'}
-              onClick={() => setShowColliders(!showColliders)}
-            >
-              <EditorToolIcon name="CollisionShape3D" size={14} />
-            </button>
+          <div className="vp-it-group vp-it-pinned" role="group" aria-label="Foco, câmera e menu rápido">
             <button
               type="button"
               className="vp-it-btn"

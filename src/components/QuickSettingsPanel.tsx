@@ -228,7 +228,7 @@ export function QuickSettingsPanel({ onSyncNow, syncBusy = false, onNotify }: Qu
                   markNewsSeen();
                 })}
               >
-                <PrismIcons.Sparkles size={13} />
+                <PrismIcons.ScrollText size={13} />
                 <span>Novidades</span>
                 {hasUnreadNews && <i className="pmx-qs-tab-dot" aria-hidden="true" />}
               </button>
@@ -453,7 +453,7 @@ export function QuickSettingsPanel({ onSyncNow, syncBusy = false, onNotify }: Qu
 
                   <div className="pmx-qs-news-list" role="list" aria-label="Novidades">
                     {WHATS_NEW_ITEMS.map((item) => {
-                      const Icon = PrismIcons[NEWS_ICON[item.category]] ?? PrismIcons.Sparkles;
+                      const Icon = PrismIcons[NEWS_ICON[item.category]] ?? PrismIcons.ScrollText;
                       return (
                         <article
                           key={item.id}
