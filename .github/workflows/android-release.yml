@@ -15,7 +15,7 @@ on:
       release_name:
         description: 'Título da release no GitHub'
         required: true
-        default: 'PRISM ENGINE v1.2.0-beta.1'
+        default: 'PS ENGINE v1.2.0-beta.1'
 
 permissions:
   contents: write
@@ -186,7 +186,7 @@ jobs:
         with:
           tag_name: ${{ steps.pkg.outputs.tag_name }}
           target_commitish: ${{ github.sha }}
-          name: ${{ github.event.inputs.release_name || format('PRISM ENGINE {0} (Android)', steps.pkg.outputs.tag_name) }}
+          name: ${{ github.event.inputs.release_name || format('PS ENGINE {0} (Android)', steps.pkg.outputs.tag_name) }}
           generate_release_notes: true
           prerelease: false
           make_latest: 'true'

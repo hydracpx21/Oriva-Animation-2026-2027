@@ -15,7 +15,6 @@ import { openAboutLegal } from '../../data/aboutLegalDocs';
 import { useCollab } from '../../store/collabStore';
 import { CollabAvatar } from './CollabPanel';
 import { usePlatformInput } from '../../lib/uiMode';
-import { BetaBadge } from '../beta/BetaProgram';
 import type { ToolId, Workspace } from '../../types';
 
 const WORKSPACES: Array<{ id: Workspace; labelKey: TKey; icon: any }> = [
@@ -594,7 +593,7 @@ export function TopBar({
                 <div className="menu-sep" />
               </>
             )}
-            <Row label="Sobre a PRISM ENGINE" icon={PrismIcons.Info} onClick={() => run(() => openAboutLegal('about'))} />
+            <Row label="Sobre a PS ENGINE" icon={PrismIcons.Info} onClick={() => run(() => openAboutLegal('about'))} />
             <Row label="Créditos e Licenças" icon={PrismIcons.Medal} onClick={() => run(() => openAboutLegal('credits'))} />
             <div className="menu-sep" />
             <Row label="Termos de Uso" icon={PrismIcons.FileText} onClick={() => run(() => openAboutLegal('terms'))} />
@@ -610,7 +609,7 @@ export function TopBar({
       <div className="topbar-strip">
         <Brand compact />
 
-        <div className="menubar" role="menubar" aria-label="Menus do Prism Engine">
+        <div className="menubar" role="menubar" aria-label="Menus do PS Engine">
           {visibleMenuCategories.map((c) => (
             <div className="menu-item" key={c.id}>
               <button
@@ -632,7 +631,6 @@ export function TopBar({
         <span className="topbar-strip-spacer" aria-hidden="true" />
 
         <div className="topbar-strip-actions">
-          <BetaBadge />
           <div className="topbar-collab-group" role="group" aria-label="Plugins e Colaboração">
             <button
               type="button"

@@ -160,7 +160,7 @@ export function MecanimAvatarTab({ targetObj, armature, actions, sceneObjects }:
           </div>
 
           <p className="muted" style={{ fontSize: 11.5, lineHeight: 1.45, margin: '4px 0 10px' }}>
-            Transfere qualquer clipe de animação (Mixamo, Unreal, PRISM, FBX/GLTF) preservando orientação mundial
+            Transfere qualquer clipe de animação (Mixamo, Unreal, PS, FBX/GLTF) preservando orientação mundial
             e escalando translação do quadril proporcionalmente ao tamanho deste esqueleto.
           </p>
 

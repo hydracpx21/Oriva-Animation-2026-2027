@@ -1,6 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 
-const DEFAULT_REPO = 'hydracpx21/Oriva-Animation-2026-2027';
+const DEFAULT_REPO = 'hydracpx21/Prism-Engine';
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ALLOWED_DOWNLOAD_HOSTS = new Set([
   'github.com',
@@ -198,14 +198,16 @@ async function fetchLatestOfficialRelease(repo: string, force: boolean): Promise
   const apkAssets = assets.filter((a) => lowerName(a).endsWith('.apk') && allowed(a));
   const exeAssets = assets.filter((a) => lowerName(a).endsWith('.exe') && allowed(a));
 
+  const brandMatches = (name: string) => name.includes('ps-engine') || name.includes('ps_engine') || name.includes('prism');
+
   const chosenApk =
-    apkAssets.find((a) => lowerName(a).includes('prism'))
+    apkAssets.find((a) => brandMatches(lowerName(a)))
     ?? apkAssets.find((a) => lowerName(a).includes('orvia'))
     ?? apkAssets[0];
 
   const chosenExe =
-    exeAssets.find((a) => lowerName(a).includes('prism') && lowerName(a).includes('setup'))
-    ?? exeAssets.find((a) => lowerName(a).includes('prism'))
+    exeAssets.find((a) => brandMatches(lowerName(a)) && lowerName(a).includes('setup'))
+    ?? exeAssets.find((a) => brandMatches(lowerName(a)))
     ?? exeAssets.find((a) => lowerName(a).includes('setup'))
     ?? exeAssets[0];
 

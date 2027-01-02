@@ -69,7 +69,7 @@ interface OrviaUpdaterPlugin {
 
 const OrviaUpdater = registerPlugin<OrviaUpdaterPlugin>('OrviaUpdater');
 
-const FALLBACK_VERSION = '1.2.0-beta.1';
+const FALLBACK_VERSION = '1.2.0';
 const DISMISSED_KEY = 'prism.updater.dismissedVersion';
 const LEGACY_DISMISSED_KEY = 'orvia.updater.dismissedVersion';
 const ALLOWED_HOSTS = new Set([
@@ -296,7 +296,7 @@ export const useUpdaterStore = create<UpdaterState>((set, get) => ({
   currentVersion: FALLBACK_VERSION,
   platform: resolvePlatform(),
   isAndroidNative: isNativeAndroid(),
-  repo: 'hydracpx21/Oriva-Animation-2026-2027',
+  repo: 'hydracpx21/Prism-Engine',
   status: 'idle',
   release: null,
   error: null,

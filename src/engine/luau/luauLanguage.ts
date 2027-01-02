@@ -218,7 +218,7 @@ export const LUAU_COMPLETIONS: LuauCompletionItem[] = [
   { label: 'script', insertText: 'script', kind: 'api', detail: 'Metadados e objeto dono (script.object)' },
   { label: 'script.object', insertText: 'script.object', kind: 'api', detail: 'Handle do objeto anexado' },
   { label: 'game', insertText: 'game', kind: 'api', detail: 'API principal da cena' },
-  { label: 'Prism', insertText: 'Prism', kind: 'api', detail: 'Namespace da PRISM ENGINE (Prism.Remote)' },
+  { label: 'Prism', insertText: 'Prism', kind: 'api', detail: 'Namespace do PS ENGINE (Prism.Remote)' },
   { label: 'Prism.Remote', insertText: 'Prism.Remote', kind: 'api', detail: 'Comunicação isolada cliente-servidor' },
   { label: 'Vector2', insertText: 'Vector2', kind: 'api', detail: 'Construtor Vector2.new(x, y)' },
   { label: 'Vector3', insertText: 'Vector3', kind: 'api', detail: 'Construtor Vector3.new(x, y, z)' },

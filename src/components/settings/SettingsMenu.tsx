@@ -404,7 +404,7 @@ export function SettingsMenu({
 
       {open && (
         <Modal
-          title="Configurações do Editor — PRISM ENGINE"
+          title="Configurações do Editor — PS ENGINE"
           onClose={close}
           wide
           className="settings-modal"
@@ -932,7 +932,7 @@ export function SettingsMenu({
                       />
                       <ToggleRow
                         title="Autocomplete contextual"
-                        desc="Sugere APIs da PRISM ENGINE, objetos da cena e ações do Input Map."
+                        desc="Sugere APIs do PS ENGINE, objetos da cena e ações do Input Map."
                         checked={scriptEditor.autocompleteEnabled}
                         onChange={(v) => choose(() => updateScriptEditorPrefs({ autocompleteEnabled: v }))}
                       />
@@ -2150,7 +2150,7 @@ export function SettingsMenu({
                   <section className="settings-section">
                     <div className="settings-section-head">
                       <h3>Institucional &amp; Legal</h3>
-                      <p>DMC Studio LTD. · PRISM ENGINE · Licenças de código aberto e documentos editáveis.</p>
+                      <p>DMC Studio LTD. · PS ENGINE · Licenças de código aberto e documentos editáveis.</p>
                     </div>
                     <div className="settings-actions">
                       <button type="button" className="btn small" onClick={() => { close(); openAboutLegal('about'); }}>

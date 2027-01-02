@@ -22,6 +22,18 @@ const MAX_REDIRECTS = 5;
 
 app.setAppUserModelId('com.prism.engine');
 
+// Keep the data folder stable across rebrands so projects and settings survive the rename.
+const DATA_DIR = path.join(app.getPath('appData'), 'PS ENGINE');
+const LEGACY_DATA_DIR = path.join(app.getPath('appData'), 'PRISM ENGINE');
+if (!fs.existsSync(DATA_DIR) && fs.existsSync(LEGACY_DATA_DIR)) {
+  try {
+    fs.renameSync(LEGACY_DATA_DIR, DATA_DIR);
+  } catch {
+    // fall back to the legacy folder below
+  }
+}
+app.setPath('userData', fs.existsSync(DATA_DIR) ? DATA_DIR : LEGACY_DATA_DIR);
+
 function isAllowedDownloadUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
@@ -81,7 +93,7 @@ function streamDownload(url, destPath, onProgress, redirectsLeft = MAX_REDIRECTS
       reject(new Error('Endereço de download não permitido.'));
       return;
     }
-    const req = https.get(url, { headers: { 'User-Agent': 'PRISM-ENGINE-Updater' } }, (res) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'PS-ENGINE-Updater' } }, (res) => {
       const status = res.statusCode || 0;
       if (status >= 300 && status < 400 && res.headers.location) {
         res.resume();
@@ -189,7 +201,7 @@ function createWindow(port) {
     show: false,
     backgroundColor: '#04060b',
     autoHideMenuBar: true,
-    title: `PRISM ENGINE ${app.getVersion()}`,
+    title: `PS ENGINE ${app.getVersion()}`,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -219,7 +231,7 @@ function createWindow(port) {
 
 async function bootstrap() {
   if (!fs.existsSync(DIST_DIR)) {
-    dialog.showErrorBox('PRISM ENGINE', 'Arquivos da interface não encontrados. Reinstale o aplicativo.');
+    dialog.showErrorBox('PS ENGINE', 'Arquivos da interface não encontrados. Reinstale o aplicativo.');
     app.quit();
     return;
   }
@@ -227,7 +239,7 @@ async function bootstrap() {
   try {
     port = await startEmbeddedServer();
   } catch (err) {
-    dialog.showErrorBox('PRISM ENGINE', `Falha ao iniciar o motor interno:\n${err && err.message ? err.message : err}`);
+    dialog.showErrorBox('PS ENGINE', `Falha ao iniciar o motor interno:\n${err && err.message ? err.message : err}`);
     app.quit();
     return;
   }

@@ -252,7 +252,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           : '';
 
   const renderBrandLockup = () => (
-    <div className="pm-brand-lockup" aria-label="PRISM ENGINE">
+    <div className="pm-brand-lockup" aria-label="PS ENGINE">
       {!logoBroken ? (
         <span className="pm-brand-mark-wrap" aria-hidden="true">
           <img
@@ -265,10 +265,10 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
           />
         </span>
       ) : (
-        <span className="pm-brand-mark-fallback" aria-hidden="true">P</span>
+        <span className="pm-brand-mark-fallback" aria-hidden="true">PS</span>
       )}
       <div className="pm-brand-wordmark">
-        <span className="pm-brand-name">PRISM</span>
+        <span className="pm-brand-name">PS</span>
         <span className="pm-brand-sub">
           <span className="pm-brand-rule" aria-hidden="true" />
           <span>ENGINE</span>
@@ -281,7 +281,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
   return (
     <main
       className={`pm-login${forceRotatedHorizontal ? ' is-portrait-horizontal' : ''}`}
-      aria-label="Acesso à Prism Engine"
+      aria-label="Acesso à PS Engine"
     >
       <div className="pm-login-stage">
         <div className="pm-login-shell">
@@ -601,7 +601,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
                   </form>
 
                   <div className="pm-switch-row">
-                    <span>{view === 'login' ? 'Novo na Prism Engine?' : 'Já possui uma conta?'}</span>
+                    <span>{view === 'login' ? 'Novo no PS Engine?' : 'Já possui uma conta?'}</span>
                     <button
                       type="button"
                       className="pm-text-link is-strong"

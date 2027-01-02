@@ -1,10 +1,10 @@
 {
   "name": "over-studio-animation",
-  "productName": "PRISM ENGINE",
-  "description": "PRISM ENGINE — modelagem, animação, VFX e criação de jogos 2D/3D.",
-  "author": "PRISM ENGINE",
+  "productName": "PS ENGINE",
+  "description": "PS ENGINE — modelagem, animação, VFX e criação de jogos 2D/3D.",
+  "author": "PS ENGINE",
   "private": true,
-  "version": "1.2.0-beta.1",
+  "version": "1.2.0",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

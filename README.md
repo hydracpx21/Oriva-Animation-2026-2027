@@ -29,7 +29,7 @@ npm run desktop:build -- --linux --dir   # versão descompactada para testes
 ```
 
 - O app sobe em `127.0.0.1` numa porta livre, em modo produção, e guarda os dados em
-  `%APPDATA%/PRISM ENGINE`.
+  `%APPDATA%/PS ENGINE`.
 - Instalador NSIS por usuário (não exige administrador), com atalhos na área de trabalho
   e no menu Iniciar.
 - Links externos abrem no navegador do sistema; a navegação interna fica restrita ao

@@ -69,13 +69,13 @@ const LEGACY_STORAGE_KEY = 'orvia:institutional-docs:v1';
 const DEFAULT_DOCS: PrismInstitutionalDocs = {
   lastUpdated: '2026-12-28',
   identity: {
-    appName: 'PRISM ENGINE',
+    appName: 'PS ENGINE',
     engineVersion: '2026.1.0-lts',
-    packageVersion: '1.2.0-beta.1',
+    packageVersion: '1.2.0',
     primaryTech: 'React + Three.js + Luau',
-    developer: 'PRISM',
-    owner: 'PRISM ENGINE',
-    supportName: 'PRISM Support',
+    developer: 'PS',
+    owner: 'PS ENGINE',
+    supportName: 'PS Support',
     copyrightYear: '2026',
     contactEmail: '',
     privacyEmail: '',
@@ -85,23 +85,23 @@ const DEFAULT_DOCS: PrismInstitutionalDocs = {
   about: {
     tagline: 'Criação, modelagem, animação e desenvolvimento de jogos 2D e 3D.',
     description:
-      'A PRISM ENGINE é um ambiente integrado para modelagem, animação, materiais em nós, scripting visual e Luau, áudio, física e exportação de projetos 2D e 3D diretamente no navegador.',
+      'A PS ENGINE é um ambiente integrado para modelagem, animação, materiais em nós, scripting visual e Luau, áudio, física e exportação de projetos 2D e 3D diretamente no navegador.',
     highlights: [
       'Editor 2D e 3D em tempo real com renderização WebGL via Three.js.',
       'Sistema de animação com timeline, editor de curvas, rigging e lip sync.',
       'Scripting visual (Blueprints) e suporte a scripts Luau via luau-web.',
       'Gerenciamento de projetos .prism com estrutura organizada de cenas e ativos.',
     ],
-    copyrightNotice: '© 2026 PRISM ENGINE. Todos os direitos reservados.',
+    copyrightNotice: '© 2026 PS ENGINE. Todos os direitos reservados.',
   },
   credits: {
     intro:
-      'A PRISM ENGINE é construída com tecnologias abertas amplamente consolidadas para gráficos, áudio, interface e empacotamento.',
+      'A PS ENGINE é construída com tecnologias abertas amplamente consolidadas para gráficos, áudio, interface e empacotamento.',
     team: [
       {
         id: 'prism-core',
         role: 'Direção & Desenvolvimento',
-        name: 'PRISM ENGINE',
+        name: 'PS ENGINE',
         detail: 'Arquitetura do editor, pipeline 2D/3D, sistema de projetos e interface.',
       },
     ],
@@ -209,7 +209,7 @@ const DEFAULT_DOCS: PrismInstitutionalDocs = {
       {
         id: 't_1',
         title: '1. Uso do Software',
-        body: 'A PRISM ENGINE é disponibilizada para criação, edição, animação e desenvolvimento de projetos 2D e 3D. Você permanece titular dos projetos e conteúdos originais criados na ferramenta.',
+        body: 'A PS ENGINE é disponibilizada para criação, edição, animação e desenvolvimento de projetos 2D e 3D. Você permanece titular dos projetos e conteúdos originais criados na ferramenta.',
       },
       {
         id: 't_2',
@@ -262,7 +262,14 @@ export function loadInstitutionalDocs(): PrismInstitutionalDocs {
     if (!parsed.identity || !parsed.about || !parsed.credits || !parsed.terms || !parsed.privacy) {
       return cloneDefaults();
     }
-    return parsed as PrismInstitutionalDocs;
+    const docs = parsed as PrismInstitutionalDocs;
+    if (docs.identity.appName !== DEFAULT_DOCS.identity.appName) {
+      docs.identity.appName = DEFAULT_DOCS.identity.appName;
+      docs.identity.owner = DEFAULT_DOCS.identity.owner;
+      docs.about.copyrightNotice = DEFAULT_DOCS.about.copyrightNotice;
+    }
+    docs.identity.packageVersion = DEFAULT_DOCS.identity.packageVersion;
+    return docs;
   } catch {
     return cloneDefaults();
   }

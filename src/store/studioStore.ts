@@ -519,7 +519,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       screenMode: false,
       activeCollectionId: normalizedProject.collections[0]?.id ?? null,
       activeMaterialId: normalizedProject.materials[0]?.id ?? null,
-      console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto no PRISM ENGINE.`],
+      console: [`Projeto ${is2d ? '2D' : '3D'} “${project.name}” aberto no PS ENGINE.`],
     });
   },
   createNewScene: (mode, opts) => {
@@ -3753,7 +3753,7 @@ export const useStudio = create<StudioState>((set, get) => ({
       : (findObjectContainer(project, target.objectId)?.obj.luauScripts?.length ?? 0);
     const defaultName = `Script_${existingCount + 1}.luau`;
     const scriptName = (opts?.name ?? defaultName).trim() || defaultName;
-    const initialSource = opts?.source ?? '-- Script Luau (PRISM ENGINE)\n\nfunction Start()\n\t\nend\n\nfunction Update(dt: number)\n\t\nend\n';
+    const initialSource = opts?.source ?? '-- Script Luau (PS ENGINE)\n\nfunction Start()\n\t\nend\n\nfunction Update(dt: number)\n\t\nend\n';
     const asset: LuauScriptAsset = {
       id: uid('luau_'),
       name: scriptName.endsWith('.luau') ? scriptName : `${scriptName}.luau`,

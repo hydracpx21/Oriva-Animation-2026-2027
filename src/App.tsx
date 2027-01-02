@@ -16,7 +16,6 @@ import { cinematicAudio } from './audio/cinematicAudio';
 import { ToastHost } from './components/ui/controls';
 import { ImportProgressOverlay } from './components/ui/ImportProgressOverlay';
 import { UpdateModal } from './components/updater/UpdateModal';
-import { BetaProgramModal } from './components/beta/BetaProgram';
 import { AboutLegalModal } from './components/studio/AboutLegalModal';
 import { initAutoUpdateCheck } from './updater/updateService';
 import { initAutoFullscreen } from './lib/fullscreen';
@@ -247,7 +246,6 @@ export default function App() {
       <ToastHost />
       <ImportProgressOverlay />
       <UpdateModal />
-      <BetaProgramModal />
       <AboutLegalModal />
     </>
   );

@@ -71,7 +71,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
-          name: ${{ format('PRISM ENGINE {0}', steps.meta.outputs.tag_name) }}
+          name: ${{ format('PS ENGINE {0}', steps.meta.outputs.tag_name) }}
           prerelease: false
           make_latest: 'true'
           files: |

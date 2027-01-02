@@ -723,7 +723,7 @@ export function OrviaFileBrowser({
       className="ov-fb-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Armazenamento PRISM ENGINE"
+      aria-label="Armazenamento PS ENGINE"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -768,7 +768,7 @@ export function OrviaFileBrowser({
         <header className="ov-fb-head">
           <div className="ov-fb-title">
             <PrismIcons.HardDrive size={15} aria-hidden="true" />
-            <span>Armazenamento PRISM</span>
+            <span>Armazenamento PS</span>
           </div>
 
           <div className="ov-fb-nav-actions">
@@ -795,7 +795,7 @@ export function OrviaFileBrowser({
           </div>
 
           <div className="ov-fb-breadcrumb" aria-label="Caminho atual">
-            <span className="ov-fb-crumb-root">PRISM</span>
+            <span className="ov-fb-crumb-root">PS</span>
             <PrismIcons.ChevronRight size={12} />
             {section === 'projects' && <span className="ov-fb-crumb active">Projetos Salvos</span>}
             {section === 'library' && <span className="ov-fb-crumb active">Biblioteca 3D</span>}
@@ -1045,7 +1045,7 @@ export function OrviaFileBrowser({
                 <div className="ov-fb-empty">
                   <span className="ov-fb-folder-emoji lg" aria-hidden="true">📁</span>
                   <b>Nenhuma pasta local conectada</b>
-                  <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local da PRISM ENGINE para organizar e abrir seus projetos.</span>
+                  <span>Conecte uma pasta do seu dispositivo ou crie uma pasta local do PS ENGINE para organizar e abrir seus projetos.</span>
                   <div className="ov-fb-empty-actions">
                     <button type="button" className="btn primary small" onClick={() => void connectFolder()}>
                       <span className="ov-fb-folder-emoji" aria-hidden="true">📁</span> Conectar pasta

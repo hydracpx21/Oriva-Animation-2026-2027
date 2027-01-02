@@ -228,7 +228,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
         <span className="spacer" style={{ flex: 1 }} />
         <div className="pm-storage">
           {folder || localFallbackLabel ? <span>{t('storage')}: <b>{folder || localFallbackLabel}</b></span> : <span>{t('storage')}: <b>{t('local')}</b></span>}
-          <button className="btn tiny" onClick={() => openBrowser('folder')} title="Abrir armazenamento da PRISM ENGINE">
+          <button className="btn tiny" onClick={() => openBrowser('folder')} title="Abrir armazenamento do PS ENGINE">
             {folder || localFallbackLabel ? t('change') : 'Arquivos Locais'}
           </button>
         </div>
@@ -333,7 +333,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                         <div className="pm-card-titles">
                           <h3 className="name" title={p.name}>{p.name}</h3>
                           <span className="pm-card-sub" title={p.path || storageLabel}>
-                            {p.path || `${storageLabel} · PRISM ENGINE`}
+                            {p.path || `${storageLabel} · PS ENGINE`}
                           </span>
                         </div>
                       </div>
@@ -543,7 +543,7 @@ export function ProjectManager({ onOpenProject, onCloseApp, onLogout }: ProjectM
                             ? folderMsg
                             : folder
                               ? `Armazenamento conectado: ${folder}`
-                              : 'Diretório local gerenciado pela PRISM ENGINE.'}
+                              : 'Diretório local gerenciado pela PS ENGINE.'}
                       </span>
                     </div>
 

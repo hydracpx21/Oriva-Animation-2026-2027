@@ -204,7 +204,7 @@ export const GODOT_2D_NODES: GodotNodeDef[] = [
   n2('ShaderGlobalsOverride', 'Node', ['Node', 'ShaderGlobalsOverride'], 'Sobrescreve parâmetros globais de shader localmente.', 'fx', { type: 'empty' }, { active: true }),
   n2('MultiplayerSpawner', 'Node', ['Node', 'MultiplayerSpawner'], 'Instancia cenas 2D sincronizadas em rede.', 'node', { type: 'empty' }, { spawnLimit: 0 }),
   n2('MultiplayerSynchronizer', 'Node', ['Node', 'MultiplayerSynchronizer'], 'Sincroniza propriedades de nós 2D entre clientes.', 'node', { type: 'empty' }, { replicationInterval: 0.05 }),
-  n2('StatusIndicator', 'Node', ['Node', 'StatusIndicator'], 'Indicador de status do aplicativo integrado ao sistema.', 'node', { type: 'empty' }, { visible: true, tooltip: 'PRISM' }),
+  n2('StatusIndicator', 'Node', ['Node', 'StatusIndicator'], 'Indicador de status do aplicativo integrado ao sistema.', 'node', { type: 'empty' }, { visible: true, tooltip: 'PS' }),
 
   // 2. Node2D (16)
   n2('Node2D', 'Node2D', ['Node', 'CanvasItem', 'Node2D'], 'Objeto espacial base em 2D com posição, rotação e escala.', 'node2d', { type: 'group' }, { zIndex: 0, ySortEnabled: false }),
@@ -387,7 +387,7 @@ export const GODOT_3D_NODES: GodotNodeDef[] = [
   n3('QuadMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'QuadMesh'], 'Quad vertical simples voltado para frente (Z+).', 'node3d', { type: 'mesh', primitive: 'quad', color: '#e2e8f0' }, { width: 1.6, height: 1.6 }, undefined, 'Quad', 'quad placa painel'),
   n3('TubeTrailMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TubeTrailMesh'], 'Anel / tubo base para efeitos de trilha tubular.', 'node3d', { type: 'mesh', primitive: 'ring', color: '#38bdf8' }, { radius: 0.5, sections: 24 }),
   n3('RibbonTrailMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'RibbonTrailMesh'], 'Fita geométrica para rastros e banners 3D.', 'node3d', { type: 'mesh', primitive: 'quad', scale: [2.0, 0.35, 1], color: '#818cf8' }, { sections: 8 }),
-  n3('TextMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TextMesh'], 'Placa de suporte para texto extrudado 3D.', 'node3d', { type: 'mesh', primitive: 'cube', scale: [1.8, 0.55, 0.16], color: '#f8fafc' }, { text: 'PRISM', depth: 0.16 }),
+  n3('TextMesh3D', 'Node3D / GeometryInstance3D', ['Node', 'Node3D', 'GeometryInstance3D', 'MeshInstance3D', 'TextMesh'], 'Placa de suporte para texto extrudado 3D.', 'node3d', { type: 'mesh', primitive: 'cube', scale: [1.8, 0.55, 0.16], color: '#f8fafc' }, { text: 'PS', depth: 0.16 }),
 
   // 3b. Node3D / Materiais & Shaders 3D (16)
   n3('StandardMaterial3D', 'Node3D / Materiais & Shaders 3D', ['Resource', 'Material', 'BaseMaterial3D', 'StandardMaterial3D'], 'Material PBR padrão. Aplica ao objeto selecionado ou cria esfera de material na cena.', 'material', { type: 'material', color: '#cbd5e1', roughness: 0.48, metallic: 0.06 }, { roughness: 0.48, metallic: 0.06 }, undefined, 'PBR Padrão', 'material pbr standard padrao'),

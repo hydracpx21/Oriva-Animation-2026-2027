@@ -514,7 +514,7 @@ export function compileLuauScript(
 }
 
 /**
- * Official Luau Scripting Runtime for PRISM ENGINE.
+ * Official Luau Scripting Runtime for PS ENGINE.
  * Powered by `luau-web` (real compiled open-source Luau C++ source in WebAssembly).
  */
 export class LuauRuntime {

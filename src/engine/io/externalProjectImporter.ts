@@ -1195,7 +1195,7 @@ export async function importExternalProjectFiles(
   const mainSceneDoc = findScene(resolvedMainScenePath) || Array.from(sceneMap.values())[0] || null;
   const engineMode = detectModeFromScene(mainSceneDoc, Array.from(sceneMap.values()));
 
-  // 4. Create real PRISM ENGINE Project
+  // 4. Create real PS ENGINE Project
   const project = createEmptyProject(
     config.name,
     { width: config.width, height: config.height, quality: config.quality },
